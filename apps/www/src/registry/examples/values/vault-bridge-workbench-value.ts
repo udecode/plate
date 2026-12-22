@@ -83,7 +83,7 @@ Rollout starts with 12 design partners in week 2, then opens to Pro teams in wee
 Should agents write straight to disk, or always stage a proposal first?
 `,
   relPath: 'architecture-brief.md',
-  summary: 'Size the rollout and add an open question on agent writes',
+  summary: 'Size the rollout, add an open question',
 } as const;
 
 const POLICY_PDF = {
@@ -201,13 +201,7 @@ export const VAULT_BRIDGE_WORKBENCH_GROUNDING: VaultGroundingSeed = {
   sources: [
     {
       id: POLICY_PDF.sourceId,
-      ingestion: {
-        chunkCount: 68,
-        completedChunks: 51,
-        percent: 69,
-        stage: 'embed',
-        status: 'running',
-      },
+      ingestion: { chunkCount: 68, status: 'indexed' },
       kind: 'pdf',
       localOnly: false,
       meta: 'PDF · 24 pages',

@@ -734,6 +734,7 @@
     "test:partition:workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-branch-inbox",
     "test:partition:workspace-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-core",
     "test:partition:workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-document-tabs",
+    "test:partition:workspace-fs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-fs",
     "test:partition:workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-gitsync",
     "test:partition:workspace-local": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-local",
     "test:partition:workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-migrator",

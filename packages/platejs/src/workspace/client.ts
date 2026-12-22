@@ -1166,6 +1166,15 @@ export function createWorkspace<TEditor = Editor>(
       persistedDocs.set(docId, cloneValue(safeDocument));
       dirtyDocs.delete(docId);
       store.putDocument(docId, safeDocument, summary.title);
+      if (editors.has(docId) && options?.createEditor) {
+        const refreshed = options.createEditor({
+          docId,
+          initialValue: cloneValue(safeDocument),
+          summary,
+        });
+        attachEditor(docId, refreshed);
+        dirtyDocs.delete(docId);
+      }
       notifyHandle(docId);
       emitCommitAndDelta(
         {

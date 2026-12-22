@@ -6,18 +6,18 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   CheckIcon,
+  ChevronDownIcon,
   CloudIcon,
-  Columns2Icon,
   FileCodeIcon,
   FileTextIcon,
   FileUpIcon,
   GitCompareArrowsIcon,
   GitForkIcon,
   GlobeIcon,
-  LayersIcon,
   LinkIcon,
   Loader2Icon,
   LockIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -66,6 +66,13 @@ import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Popover,
   PopoverContent,
@@ -162,6 +169,8 @@ export type VaultGroundingSeed = Readonly<{
 }>;
 
 export type VaultBridgeWorkbenchProps = Readonly<{
+  /** Stage `proposal` as tracked edits as soon as its note opens. Defaults to `true`. */
+  autoStageProposal?: boolean;
   className?: string;
   grounding?: VaultGroundingSeed;
   initialFiles: Readonly<Record<string, string>>;
@@ -172,6 +181,11 @@ export type VaultBridgeWorkbenchProps = Readonly<{
 }>;
 
 type SidePane = NonNullable<VaultBridgeWorkbenchProps['initialSidePane']>;
+
+const SIDE_PANES = [
+  { label: 'Raw .md', value: 'raw' },
+  { label: 'Retrieval', value: 'grounding' },
+] as const;
 
 const BASE_PLUGINS = [
   ...BasicNodesKit,
@@ -188,6 +202,7 @@ const EMPTY_NOTE: EditorDocumentValue = {
 const CONFLICT_SIBLING = /\.conflict-[0-9a-f]{6,16}\.md$/iu;
 const BLOCK_ID_TAG = /<block\s+id=/giu;
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/u;
+const LIST_MARKER = /^\s*(?:[-*+]|\d+\.)\s+/u;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -281,6 +296,7 @@ const stageProposal = (
   const live = editor.read.value().children;
 
   createEditorView(editor, { authorId: proposal.authorId }).update((tx) => {
+    tx.history.skip();
     tx.plugin(AuthoredPlugin).propose({
       changeId: proposal.id,
       data: { reason: proposal.summary },
@@ -337,13 +353,97 @@ const stageProposal = (
   });
 };
 
-const withoutIds = (nodes: readonly Descendant[]): Descendant[] =>
-  nodes.map((node) => {
-    if (!ElementApi.isElement(node)) return node;
-    const { id: _id, ...rest } = node;
+const headingAbove = (lines: readonly string[], index: number) => {
+  for (let at = index; at >= 0; at -= 1) {
+    if (/^#{1,6}\s/u.test(lines[at] ?? '')) return at;
+  }
 
-    return { ...rest, children: withoutIds(node.children) };
+  return -1;
+};
+
+type TextRange = Readonly<{ end: number; start: number }>;
+
+// The lines of `next` that differ from `previous`, widened to their heading.
+const changedSection = (previous: string, next: string): TextRange => {
+  const before = previous.split('\n');
+  const after = next.split('\n');
+  let first = 0;
+  let tail = 0;
+
+  while (first < after.length && after[first] === before[first]) first += 1;
+  while (
+    tail < after.length - first &&
+    after.at(-1 - tail) === before.at(-1 - tail)
+  ) {
+    tail += 1;
+  }
+
+  return {
+    end: after.slice(0, after.length - tail).join('\n').length,
+    start: after.slice(0, Math.max(0, headingAbove(after, first))).join('\n')
+      .length,
+  };
+};
+
+const textHeight = (field: HTMLTextAreaElement, end: number) => {
+  const probe = document.createElement('textarea');
+
+  probe.className = field.className;
+  probe.value = field.value.slice(0, end);
+  Object.assign(probe.style, {
+    height: '0',
+    overflow: 'hidden',
+    position: 'absolute',
+    visibility: 'hidden',
+    width: `${field.clientWidth}px`,
   });
+  field.after(probe);
+  const { scrollHeight } = probe;
+
+  probe.remove();
+
+  return scrollHeight;
+};
+
+const revealRange = (field: HTMLTextAreaElement, { end, start }: TextRange) => {
+  const top = start === 0 ? 0 : textHeight(field, start) - 16;
+  const bottom = textHeight(field, end);
+
+  if (
+    top >= field.scrollTop &&
+    bottom <= field.scrollTop + field.clientHeight
+  ) {
+    return;
+  }
+  field.scrollTo({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth',
+    top,
+  });
+};
+
+// Adds each block only the sidecar has after the note block at its position.
+const mergeSidecar = (noteText: string, sidecarText: string) => {
+  const mine = codec.parseWithSpans(noteText);
+  const theirs = codec.parseWithSpans(sidecarText);
+
+  if (!mine.ok || !theirs.ok) return null;
+  const known = new Set(mine.blockSpans.map((span) => span.rawHash));
+  const extras = theirs.blockSpans.filter((span) => !known.has(span.rawHash));
+
+  return extras.reduceRight((text, span) => {
+    const anchor =
+      mine.blockSpans[Math.min(span.blockIndex, mine.blockSpans.length - 1)];
+    const at = anchor?.endOffset ?? text.length;
+    const inList =
+      !!anchor &&
+      anchor.groupEndOffset - anchor.groupStartOffset >
+        anchor.endOffset - anchor.startOffset;
+
+    return `${text.slice(0, at)}${inList ? '\n' : '\n\n'}${sidecarText.slice(span.startOffset, span.endOffset)}${text.slice(at)}`;
+  }, noteText);
+};
 
 const boot = async (fs: FileSystemAdapter) => {
   const server = createWorkspaceSyncServer({
@@ -450,38 +550,63 @@ type View = Readonly<{
   disk: string;
   editor: NoteEditor;
   note: Note;
+  rev: number;
 }>;
 
-const CLASH_PAIRS = [
+const CLASH_ENDINGS = [
   {
-    disk: 'External agent on disk: hold rollout until the lock-file review signs off.',
-    editor:
-      'Rollout starts with 12 design partners in week 2 after the vault canary passes.',
+    disk: ', after the lock-file review signs off.',
+    editor: ', once the vault canary passes.',
   },
   {
-    disk: 'External agent on disk: open directly to Pro teams with automated vault checks.',
-    editor:
-      'Rollout shifts to week 3 so multi-device conflict drills finish first.',
+    disk: ', after legal clears the pilot terms.',
+    editor: ', once the multi-device drills finish.',
   },
 ] as const;
 
+const clashSides = (text: string) => {
+  const current = CLASH_ENDINGS.flatMap(({ disk, editor }) => [
+    disk,
+    editor,
+  ]).find((ending) => text.endsWith(ending));
+  const stem = current
+    ? text.slice(0, -current.length)
+    : text.replace(/[.!?]+$/u, '');
+  const { disk, editor } =
+    CLASH_ENDINGS.find(
+      (pair) => pair.disk !== current && pair.editor !== current
+    ) ?? CLASH_ENDINGS[0];
+
+  return { disk: stem + disk, editor: stem + editor };
+};
+
 const findClashTarget = (editor: NoteEditor, disk: string) => {
-  const diskLines = disk.split('\n');
-  const { children } = editor.read.value();
-  let fallback: { blockIndex: number; lineIndex: number; text: string } | null =
-    null;
-
-  for (let index = 0; index < children.length; index += 1) {
-    const block = children[index];
-    if (!ElementApi.isElement(block) || block.type !== 'paragraph') continue;
+  const diskLines = disk
+    .split('\n')
+    .map((line) => line.replace(LIST_MARKER, '').trim());
+  const targets = editor.read.value().children.flatMap((block, blockIndex) => {
+    if (!ElementApi.isElement(block) || block.type !== 'paragraph') return [];
     const text = NodeApi.string(block).trim();
-    if (!text || text.includes('[[') || text.startsWith('!')) continue;
-    const lineIndex = diskLines.findIndex((line) => line.trim() === text);
-    if (lineIndex === -1) continue;
-    fallback = { blockIndex: index, lineIndex, text };
-  }
+    const lineIndex = text ? diskLines.indexOf(text) : -1;
 
-  return fallback;
+    return lineIndex === -1 ? [] : [{ blockIndex, lineIndex, text }];
+  });
+
+  return targets.find(({ text }) => text.startsWith('Rollout')) ?? targets[0];
+};
+
+const describeSidecar = (sidecar: string, disk: string) => {
+  const lines = sidecar.split('\n');
+  const kept = new Set(disk.split('\n'));
+  const changes = lines.flatMap((line, index) =>
+    line.trim() && !kept.has(line) ? [{ line, number: index + 1 }] : []
+  );
+  const heading = lines[headingAbove(lines, (changes[0]?.number ?? 0) - 1)];
+
+  return {
+    changes,
+    section: heading ? plainLine(heading.replace(/^#+/u, '')) : 'this note',
+  };
 };
 
 const scanVault = async (rt: Runtime): Promise<Note[]> => {
@@ -517,14 +642,53 @@ const scanVault = async (rt: Runtime): Promise<Note[]> => {
   );
 };
 
+const stageDraft = async (
+  rt: Runtime,
+  editor: NoteEditor,
+  draft: VaultAgentProposalDraft,
+  vaultId: string
+): Promise<VaultAgentProposal | string> => {
+  const baseSha256 = await sha256Hex(await rt.fs.readFile(draft.relPath));
+
+  if (draft.baseSha256 && draft.baseSha256 !== baseSha256) {
+    return 'The file changed after the agent read it. Refused';
+  }
+  const parsed = editor.api.markdown.parse(draft.proposedMarkdown, {
+    lossPolicy: 'allow',
+  });
+
+  if (!parsed.ok) return 'The proposal is not valid Markdown';
+  const createdAt = Date.now();
+  const staged: VaultAgentProposal = {
+    ...draft,
+    baseSha256,
+    createdAt,
+    id: `proposal-${createdAt.toString(36)}`,
+    status: 'pending',
+    vaultId,
+  };
+
+  stageProposal(editor, parsed.document.children, staged);
+
+  return staged;
+};
+
 const RESULT_NOTICE: Partial<Record<FileReconcileResult['status'], string>> = {
+  'authority-lost': 'Folder lock was lost',
   'blocked-private': 'Private note kept on this device',
-  conflict: 'Both sides changed the same lines',
   'flushed-to-disk': 'Edits written to disk',
   merged: 'Disk and editor edits merged',
   'pulled-from-disk': 'Disk edits pulled into the editor',
   unchanged: 'Already in sync',
 };
+
+const KEEP_ACTIONS = [
+  { keep: 'editor', label: 'Keep mine', notice: 'Kept your version' },
+  { keep: 'disk', label: 'Keep disk', notice: 'Kept the disk version' },
+  { keep: 'both', label: 'Keep both', notice: 'Kept both versions' },
+] as const;
+
+type KeepAction = (typeof KEEP_ACTIONS)[number];
 
 type DirectoryPicker = () => Promise<FileSystemDirectoryHandle>;
 
@@ -541,8 +705,6 @@ const readDirectoryPicker = (): DirectoryPicker | null => {
     : null;
 };
 
-// Tight enough that all seven header actions sit beside the note title at 1152px.
-const HEADER_ACTION = 'gap-1 px-2 has-[>svg]:px-2';
 const STAGE_SPAN = 100 / VAULT_INGESTION_STAGES.length;
 const INGESTION_STEP = 6;
 const INGESTION_TICK_MS = 230;
@@ -658,7 +820,7 @@ const plainLine = (line: string) =>
   line
     .replaceAll(/!\[\[[^\]]*\]\]/gu, '')
     .replaceAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/gu, '$1')
-    .replace(/^\s*(?:[-*+]|\d+\.)\s+/u, '')
+    .replace(LIST_MARKER, '')
     .replaceAll(/[*_`]/gu, '')
     .trim();
 
@@ -1106,6 +1268,7 @@ const playFlip = (list: HTMLElement, from: ReadonlyMap<string, number>) => {
  * non-destructive `.conflict-<sha>.md` resolution.
  */
 export function VaultBridgeWorkbench({
+  autoStageProposal = true,
   className,
   grounding,
   initialFiles,
@@ -1125,6 +1288,8 @@ export function VaultBridgeWorkbench({
     null
   );
   const [sidePane, setSidePane] = React.useState<SidePane>(initialSidePane);
+  const [mobileEdit, setMobileEdit] = React.useState(true);
+  const [switcherOpen, setSwitcherOpen] = React.useState(false);
   const [groundingState, dispatchGrounding] = React.useReducer(
     groundingReducer,
     grounding,
@@ -1132,77 +1297,111 @@ export function VaultBridgeWorkbench({
   );
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [written, setWritten] = React.useState<TextRange | null>(null);
   const [, setTick] = React.useState(0);
   const current = React.useRef<Runtime | null>(null);
   const flushTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
-  const proposalPaused = React.useRef(false);
+  const lastAccepted = React.useRef<{ after: string; before: string } | null>(
+    null
+  );
   const mounted = React.useRef(true);
-
-  const open = React.useCallback(
-    async (runtime: Runtime, relPath: string | undefined) => {
-      const scanned = await scanVault(runtime);
-      const note =
-        scanned.find((item) => item.relPath === relPath) ?? scanned[0];
-      const texts = await Promise.all(
-        scanned.map((item) => readText(runtime.fs, item.relPath))
-      );
-
-      dispatchGrounding({
-        notes: scanned.map((item, index) => ({
-          localOnly: item.local,
-          relPath: item.relPath,
-          text: texts[index] ?? '',
-        })),
-        prune: true,
-        type: 'vault',
-      });
-      setNotes(scanned);
-      if (!note) {
-        setView(null);
-
-        return;
-      }
-      const [disk, cloudSafe, conflictEntries] = await Promise.all([
-        readText(runtime.fs, note.relPath),
-        runtime.bridge.checkCloudSafe({ path: note.relPath }),
-        Promise.all(
-          note.conflicts.map(
-            async (conflictPath) =>
-              [conflictPath, await readText(runtime.fs, conflictPath)] as const
-          )
-        ),
-      ]);
-      const parsed = codec.parseWithSpans(disk);
-      const handle = note.local
-        ? null
-        : await runtime.workspace.open(note.docId);
-      const editor =
-        handle?.editor() ??
-        createNoteEditor(note.docId, parsed.ok ? parsed.document : undefined);
-
-      setView({
-        cloudSafe,
-        conflictTexts: Object.fromEntries(conflictEntries),
-        disk,
-        editor,
-        note,
-      });
-      setDraft(disk);
-    },
-    []
+  const rawField = React.useRef<HTMLTextAreaElement>(null);
+  // Set before the staging transaction runs, so its own change never auto-flushes.
+  const stagedPath = React.useRef<string | null>(null);
+  const groundingRunning = groundingState.sources.some(
+    (source) => source.ingestion.status === 'running'
   );
 
-  const adopt = React.useCallback(
-    async (runtime: Runtime, relPath?: string) => {
-      clearTimeout(flushTimer.current);
-      proposalPaused.current = false;
-      current.current = runtime;
-      setProposal(null);
-      setResult(null);
-      setRt(runtime);
-      await open(runtime, relPath);
-    },
-    [open]
+  const open = async (runtime: Runtime, relPath?: string, stage = false) => {
+    const scanned = await scanVault(runtime);
+    const note = scanned.find((item) => item.relPath === relPath) ?? scanned[0];
+    const texts = await Promise.all(
+      scanned.map((item) => readText(runtime.fs, item.relPath))
+    );
+
+    dispatchGrounding({
+      notes: scanned.map((item, index) => ({
+        localOnly: item.local,
+        relPath: item.relPath,
+        text: texts[index] ?? '',
+      })),
+      prune: true,
+      type: 'vault',
+    });
+    setNotes(scanned);
+    if (!note) {
+      setView(null);
+
+      return undefined;
+    }
+    const [disk, cloudSafe, conflictEntries] = await Promise.all([
+      readText(runtime.fs, note.relPath),
+      runtime.bridge.checkCloudSafe({ path: note.relPath }),
+      Promise.all(
+        note.conflicts.map(
+          async (conflictPath) =>
+            [conflictPath, await readText(runtime.fs, conflictPath)] as const
+        )
+      ),
+    ]);
+    const parsed = codec.parseWithSpans(disk);
+    const handle = note.local ? null : await runtime.workspace.open(note.docId);
+    const editor =
+      handle?.editor() ??
+      createNoteEditor(note.docId, parsed.ok ? parsed.document : undefined);
+    let refusal: string | undefined;
+
+    if (stage && !note.local && note.relPath === draftProposal?.relPath) {
+      stagedPath.current = note.relPath;
+      const staged = await stageDraft(
+        runtime,
+        editor,
+        draftProposal,
+        vaultId
+      ).catch((error: unknown) =>
+        error instanceof Error ? error.message : 'Could not stage the proposal'
+      );
+
+      if (typeof staged === 'string') {
+        stagedPath.current = null;
+        refusal = staged;
+      } else {
+        setProposal(staged);
+      }
+    }
+    if (
+      view?.note.relPath === note.relPath &&
+      view.disk !== disk &&
+      note.conflicts.length === 0
+    ) {
+      setWritten(changedSection(view.disk, disk));
+    }
+    setView((prev) => ({
+      cloudSafe,
+      conflictTexts: Object.fromEntries(conflictEntries),
+      disk,
+      editor,
+      note,
+      rev: (prev?.rev ?? 0) + (prev?.editor === editor ? 0 : 1),
+    }));
+    setDraft(disk);
+
+    return refusal;
+  };
+
+  const adopt = async (runtime: Runtime, relPath?: string, stage = false) => {
+    clearTimeout(flushTimer.current);
+    lastAccepted.current = null;
+    stagedPath.current = null;
+    current.current = runtime;
+    setProposal(null);
+    setResult(null);
+    setRt(runtime);
+    setNotice((await open(runtime, relPath, stage)) ?? null);
+  };
+
+  const onBooted = React.useEffectEvent((runtime: Runtime, relPath?: string) =>
+    adopt(runtime, relPath, autoStageProposal)
   );
 
   React.useEffect(() => {
@@ -1221,7 +1420,7 @@ export function VaultBridgeWorkbench({
         return;
       }
 
-      void adopt(booted, initialPath);
+      void onBooted(booted, initialPath);
     });
 
     return () => {
@@ -1231,7 +1430,7 @@ export function VaultBridgeWorkbench({
       void current.current?.destroy();
       current.current = null;
     };
-  }, [adopt, initialFiles, initialPath]);
+  }, [initialFiles, initialPath]);
 
   React.useEffect(() => {
     if (!notice) return undefined;
@@ -1239,6 +1438,24 @@ export function VaultBridgeWorkbench({
 
     return () => clearTimeout(timer);
   }, [notice]);
+
+  React.useEffect(() => {
+    if (!written) return undefined;
+    if (rawField.current) revealRange(rawField.current, written);
+    const timer = setTimeout(() => setWritten(null), 1400);
+
+    return () => clearTimeout(timer);
+  }, [written]);
+
+  React.useEffect(() => {
+    if (!groundingRunning) return undefined;
+    const timer = setInterval(
+      () => dispatchGrounding({ type: 'tick' }),
+      INGESTION_TICK_MS
+    );
+
+    return () => clearInterval(timer);
+  }, [groundingRunning]);
 
   if (!rt || !view) {
     return (
@@ -1264,30 +1481,33 @@ export function VaultBridgeWorkbench({
 
   const { note } = view;
   const rawDirty = draft !== view.disk;
-  const pending = proposal?.status === 'pending';
+  const pending = proposal?.relPath === note.relPath;
   const sends = rt.sends.get(note.docId) ?? 0;
   const blockIds = view.disk.match(BLOCK_ID_TAG)?.length ?? 0;
   const untouched =
-    result?.status === 'flushed-to-disk' || result?.status === 'merged'
+    result?.relPath === note.relPath &&
+    (result.status === 'flushed-to-disk' || result.status === 'merged')
       ? result.preservedSpanCount
       : null;
-  const lease = rt.bridge.lock.lease();
-  const groundingRunning = groundingState.sources.some(
-    (source) => source.ingestion.status === 'running'
-  );
+  const lockHeld = rt.bridge.lock.isHeld();
   const groundingStale =
     !!groundingState.ran &&
     groundingState.indexVersion > groundingState.ran.indexVersion;
-  const canPropose =
-    !!draftProposal &&
-    draftProposal.relPath === note.relPath &&
-    !note.local &&
-    proposal?.status !== 'pending' &&
-    proposal?.status !== 'accepted';
+  const groundingAttention = groundingRunning || groundingStale;
+  const mobilePane = mobileEdit ? 'none' : sidePane;
+  const proposalNote = notes.find(
+    (item) => item.relPath === draftProposal?.relPath
+  );
+  const [conflictPath] = note.conflicts;
+  const sidecarText = conflictPath
+    ? (view.conflictTexts[conflictPath] ?? '')
+    : '';
+  const sidecar = describeSidecar(sidecarText, view.disk);
 
   const run = async (task: () => Promise<string | undefined>) => {
     if (busy) return;
     setBusy(true);
+    setNotice(null);
     try {
       const message = await task();
 
@@ -1304,15 +1524,53 @@ export function VaultBridgeWorkbench({
     if (next.status === 'blocked-private') rt.blocked.add(next.relPath);
     setResult(next);
     await open(rt, note.relPath);
+    const base = RESULT_NOTICE[next.status];
 
-    return RESULT_NOTICE[next.status];
+    if (
+      base &&
+      (next.status === 'flushed-to-disk' || next.status === 'merged') &&
+      next.preservedSpanCount > 0
+    ) {
+      return `${base} · ${next.preservedSpanCount} spans kept`;
+    }
+
+    return base;
+  };
+
+  // Writes an unsaved raw draft, then lets the bridge flush, pull or fork the note.
+  const syncNote = async () => {
+    clearTimeout(flushTimer.current);
+    if (rawDirty) await rt.fs.writeFile(note.relPath, encoder.encode(draft));
+
+    return rt.bridge.reconcileFile(note.relPath);
+  };
+
+  const decideStaged = (
+    staged: VaultAgentProposal,
+    action: 'accept' | 'reject'
+  ) => {
+    let applied = false;
+
+    view.editor.update((tx) => {
+      tx.history.skip();
+      const decision = tx.plugin(AuthoredPlugin).decide({
+        action,
+        all: true,
+        authorId: staged.authorId,
+      });
+
+      applied =
+        decision?.status === 'applied' || decision?.status === 'unchanged';
+    });
+    if (!applied) throw new Error('Could not resolve the staged proposal');
+    stagedPath.current = null;
+    setProposal(null);
   };
 
   const flushSoon = () => {
     clearTimeout(flushTimer.current);
-    if (note.local || pending || proposalPaused.current || rawDirty) return;
+    if (note.local || rawDirty || stagedPath.current === note.relPath) return;
     flushTimer.current = setTimeout(() => {
-      if (proposalPaused.current) return;
       void rt.bridge
         .flushDoc(note.docId)
         .then(async (next) => {
@@ -1344,34 +1602,37 @@ export function VaultBridgeWorkbench({
     }, 500);
   };
 
-  const reconcile = () =>
-    run(async () => {
-      clearTimeout(flushTimer.current);
-      if (rawDirty) await rt.fs.writeFile(note.relPath, encoder.encode(draft));
-
-      return settle(await rt.bridge.reconcileFile(note.relPath));
-    });
+  const reconcile = () => run(async () => settle(await syncNote()));
 
   const clash = () =>
     run(async () => {
-      if (note.local || pending || proposalPaused.current) return undefined;
-      clearTimeout(flushTimer.current);
-      const currentDisk = await readText(rt.fs, note.relPath);
-      const target = findClashTarget(view.editor, currentDisk);
-      if (!target) {
-        return 'Add a plain paragraph before triggering a 3-way clash';
-      }
-      const pair =
-        target.text === CLASH_PAIRS[0].editor ? CLASH_PAIRS[1] : CLASH_PAIRS[0];
-      view.editor.update((tx) => {
-        tx.nodes.replaceChildren([{ text: pair.editor }], {
+      if (pending) decideStaged(proposal, 'reject');
+      const synced = await syncNote();
+
+      if (synced.status === 'conflict') return settle(synced);
+      const [disk, handle] = await Promise.all([
+        readText(rt.fs, note.relPath),
+        rt.workspace.open(note.docId),
+      ]);
+      const editor = handle.editor() ?? view.editor;
+      const target = findClashTarget(editor, disk);
+
+      if (!target) return 'Add a plain paragraph first, then simulate again';
+      const sides = clashSides(target.text);
+
+      editor.update((tx) => {
+        tx.nodes.replaceChildren([{ text: sides.editor }], {
           at: [target.blockIndex],
         });
       });
-      // Cancel the debounced auto-flush scheduled by onValueChange so both sides stay diverged until reconcileFile runs.
+      // The edit above scheduled an auto-flush; both sides must stay diverged until the bridge compares them.
       clearTimeout(flushTimer.current);
-      const lines = currentDisk.split('\n');
-      lines[target.lineIndex] = pair.disk;
+      const lines = disk.split('\n');
+
+      lines[target.lineIndex] = (lines[target.lineIndex] ?? '').replace(
+        target.text,
+        sides.disk
+      );
       await rt.fs.writeFile(note.relPath, encoder.encode(lines.join('\n')));
 
       return settle(await rt.bridge.reconcileFile(note.relPath));
@@ -1379,7 +1640,8 @@ export function VaultBridgeWorkbench({
 
   const markPrivate = () =>
     run(async () => {
-      clearTimeout(flushTimer.current);
+      if (pending) decideStaged(proposal, 'reject');
+      await syncNote();
       const rawDisk = await readText(rt.fs, note.relPath);
       const hasBom = rawDisk.startsWith('\uFEFF');
       const disk = hasBom ? rawDisk.slice(1) : rawDisk;
@@ -1410,40 +1672,26 @@ export function VaultBridgeWorkbench({
       return settle(await rt.bridge.reconcileFile(note.relPath));
     });
 
-  const propose = () =>
+  // An untouched accepted write is rewound first, so the replay has edits to show.
+  const replayProposal = () =>
     run(async () => {
       if (!draftProposal) return undefined;
-      const diskSha = await sha256Hex(await rt.fs.readFile(note.relPath));
+      const { relPath } = draftProposal;
 
-      if (draftProposal.baseSha256 && draftProposal.baseSha256 !== diskSha) {
-        return 'The file changed after the agent read it. Refused';
+      await syncNote();
+      if (
+        lastAccepted.current &&
+        lastAccepted.current.after === (await readText(rt.fs, relPath))
+      ) {
+        await rt.fs.writeFile(
+          relPath,
+          encoder.encode(lastAccepted.current.before)
+        );
+        await rt.bridge.reconcileFile(relPath);
       }
-      const parsed = view.editor.api.markdown.parse(
-        draftProposal.proposedMarkdown,
-        { lossPolicy: 'allow' }
-      );
+      setMobileEdit(true);
 
-      if (!parsed.ok) return 'The proposal is not valid Markdown';
-      const staged: VaultAgentProposal = {
-        ...draftProposal,
-        baseSha256: diskSha,
-        createdAt: Date.now(),
-        id: `proposal-${Date.now().toString(36)}`,
-        status: 'pending',
-        vaultId,
-      };
-
-      clearTimeout(flushTimer.current);
-      proposalPaused.current = true;
-      try {
-        stageProposal(view.editor, parsed.document.children, staged);
-      } catch (error) {
-        proposalPaused.current = false;
-        throw error;
-      }
-      setProposal(staged);
-
-      return 'Proposal staged. The file on disk is unchanged';
+      return open(rt, relPath, stagedPath.current !== relPath);
     });
 
   const decide = (action: 'accept' | 'reject') =>
@@ -1452,127 +1700,78 @@ export function VaultBridgeWorkbench({
       const disk = await sha256Hex(await rt.fs.readFile(note.relPath));
       const stale = action === 'accept' && disk !== proposal.baseSha256;
 
-      clearTimeout(flushTimer.current);
-      let decisionOk = true;
+      if (action === 'reject' || stale) {
+        decideStaged(proposal, 'reject');
+        await settle(await syncNote());
 
-      view.editor.update((tx) => {
-        const decision = tx.plugin(AuthoredPlugin).decide({
-          action: stale ? 'reject' : action,
-          all: true,
-          authorId: proposal.authorId,
-        });
-
-        decisionOk =
-          decision?.status === 'applied' || decision?.status === 'unchanged';
-      });
-      if (!decisionOk) {
-        return 'Could not resolve the staged proposal';
+        return stale
+          ? 'The file changed after the agent read it. Refused'
+          : 'Proposal rejected';
       }
-      proposalPaused.current = false;
-      setProposal({
-        ...proposal,
-        status: action === 'accept' && !stale ? 'accepted' : 'rejected',
-      });
-      if (stale) return 'The file changed after the agent read it. Refused';
-      if (action === 'reject') return 'Proposal rejected';
+      decideStaged(proposal, 'accept');
+      clearTimeout(flushTimer.current);
+      const flushed = await rt.bridge.flushDoc(note.docId);
 
-      return settle(await rt.bridge.flushDoc(note.docId));
+      lastAccepted.current = {
+        after: await readText(rt.fs, note.relPath),
+        before: view.disk,
+      };
+      if (!window.matchMedia('(min-width: 64rem)').matches) {
+        setSidePane('raw');
+        setMobileEdit(false);
+      }
+
+      return settle(flushed);
     });
 
-  const resolve = (conflictPath: VaultPath, keep: 'both' | 'disk' | 'editor') =>
+  const resolve = (path: VaultPath, { keep, notice: kept }: KeepAction) =>
     run(async () => {
-      if (pending || proposalPaused.current) return undefined;
-      clearTimeout(flushTimer.current);
-      if (keep === 'disk') {
-        if (!rt.bridge.lock.isHeld()) return 'Folder lock was lost';
-        const bytes = await rt.fs.readFile(conflictPath);
+      if (!rt.bridge.lock.isHeld()) return 'Folder lock was lost';
+      let next = await syncNote();
+
+      if (next.status === 'conflict') return settle(next);
+      if (keep !== 'editor') {
+        const bytes = await rt.fs.readFile(path);
 
         if (!bytes) return 'Conflict file is missing';
-        await rt.fs.writeFile(note.relPath, bytes);
-        const reconciled = await rt.bridge.reconcileFile(note.relPath);
+        let resolved: Uint8Array = bytes;
 
-        if (
-          reconciled.status === 'authority-lost' ||
-          reconciled.status === 'error' ||
-          reconciled.status === 'conflict'
-        ) {
-          if (reconciled.status === 'conflict') {
-            return settle(reconciled);
+        if (keep === 'both') {
+          const safe = await verifyCloudSafeFile(rt.fs, path);
+
+          if (!safe.ok && !note.local) {
+            return 'Conflict file is private and cannot merge into a public note';
           }
-
-          return reconciled.status === 'authority-lost'
-            ? 'Folder lock was lost'
-            : reconciled.message;
-        }
-        await rt.fs.deleteFile(conflictPath);
-
-        return settle(reconciled);
-      }
-      if (keep === 'both') {
-        const siblingSafe = await verifyCloudSafeFile(rt.fs, conflictPath);
-
-        if (!siblingSafe.ok && !note.local) {
-          return 'Conflict file is private and cannot merge into a public note';
-        }
-        const sibling = await readText(rt.fs, conflictPath);
-        const body = sibling.replace(FRONTMATTER, '');
-
-        if (note.local) {
-          const currentDisk = await readText(rt.fs, note.relPath);
-
-          await rt.fs.writeFile(
-            note.relPath,
-            encoder.encode(`${currentDisk.trimEnd()}\n\n${body.trimStart()}`)
+          const merged = mergeSidecar(
+            await readText(rt.fs, note.relPath),
+            decoder.decode(bytes)
           );
-          await rt.fs.deleteFile(conflictPath);
-          await open(rt, note.relPath);
 
-          return 'Kept both versions';
+          if (merged === null) return 'Conflict file is not valid Markdown';
+          resolved = encoder.encode(merged);
         }
-        if (!rt.bridge.lock.isHeld()) return 'Folder lock was lost';
-        const parsed = codec.parseWithSpans(body);
-
-        if (!parsed.ok) return parsed.message;
-        const blocks = withoutIds(parsed.document.children);
-        const at = view.editor.read.value().children.length;
-
-        view.editor.update((tx) => {
-          blocks.forEach((block, index) => {
-            tx.nodes.insert(block, { at: [at + index] });
-          });
-        });
-        clearTimeout(flushTimer.current);
-        const flushed = await rt.bridge.flushDoc(note.docId);
-
-        if (
-          flushed.status !== 'flushed-to-disk' &&
-          flushed.status !== 'merged' &&
-          flushed.status !== 'unchanged'
-        ) {
-          return (
-            RESULT_NOTICE[flushed.status] ??
-            'Could not save merged note; conflict copy kept'
-          );
+        await rt.fs.writeFile(note.relPath, resolved);
+        next = await rt.bridge.reconcileFile(note.relPath);
+        if (next.status === 'error') return next.message;
+        if (next.status === 'authority-lost' || next.status === 'conflict') {
+          return settle(next);
         }
       }
-      await rt.fs.deleteFile(conflictPath);
-      await open(rt, note.relPath);
+      await rt.fs.deleteFile(path);
+      await settle(next);
 
-      return keep === 'both' ? 'Kept both versions' : 'Kept the editor version';
+      return kept;
     });
 
   const openNote = (relPath: string) =>
     void run(async () => {
-      clearTimeout(flushTimer.current);
-      setResult(null);
-      await open(rt, relPath);
+      if (!pending) await syncNote();
 
-      return undefined;
+      return open(rt, relPath);
     });
 
   const openFolder = () =>
     run(async () => {
-      if (pending || proposalPaused.current) return undefined;
       const picker = readDirectoryPicker();
 
       if (!picker) return 'Opening folders needs a Chromium browser';
@@ -1592,10 +1791,14 @@ export function VaultBridgeWorkbench({
       );
 
       if (!booted.ok) return describeLockConflict(booted.conflict);
-      if (!mounted.current) {
+      const found = await scanVault(booted);
+
+      if (found.length === 0 || !mounted.current) {
         await booted.destroy();
 
-        return undefined;
+        return found.length === 0
+          ? 'No Markdown notes found in that folder'
+          : undefined;
       }
       clearTimeout(flushTimer.current);
       await rt.destroy();
@@ -1613,14 +1816,121 @@ export function VaultBridgeWorkbench({
       data-slot="vault-bridge-workbench"
       data-state={busy ? 'busy' : 'ready'}
     >
-      <header className="flex min-h-11 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border px-3 py-1.5">
-        <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="truncate text-sm font-medium">{note.name}</span>
+      <header className="flex h-11 shrink-0 flex-nowrap items-center gap-1.5 border-b border-border px-2">
+        <Popover onOpenChange={setSwitcherOpen} open={switcherOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              className="min-w-0 shrink gap-1.5 px-2 has-[>svg]:px-2"
+              data-slot="vault-note-switcher"
+              size="sm"
+              variant="ghost"
+            >
+              <span className="relative inline-flex shrink-0 items-center justify-center">
+                <FileTextIcon className="size-4 text-muted-foreground" />
+                {notes.some((item) => item.conflicts.length > 0) && (
+                  <span
+                    className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-amber-500 ring-1 ring-background"
+                    data-slot="vault-conflict-dot"
+                  >
+                    <span className="sr-only">Vault has a conflict file</span>
+                  </span>
+                )}
+              </span>
+              <span className="truncate">{note.name}</span>
+              <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-76 p-1">
+            <nav aria-label={`${vaultId} vault`}>
+              <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">
+                {vaultId}
+              </p>
+              <ul>
+                {notes.map((item) => (
+                  <li key={item.relPath}>
+                    <button
+                      aria-current={
+                        item.relPath === note.relPath ? 'page' : undefined
+                      }
+                      className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-start text-sm outline-none hover:bg-accent focus-visible:bg-accent aria-[current=page]:font-medium max-lg:h-10"
+                      data-vault-note={item.relPath}
+                      onClick={() => {
+                        setSwitcherOpen(false);
+                        openNote(item.relPath);
+                      }}
+                      type="button"
+                    >
+                      {item.local ? (
+                        <LockIcon
+                          aria-label="Local only"
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                      ) : (
+                        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                      <MiddleTruncate className="min-w-0">
+                        {item.relPath}
+                      </MiddleTruncate>
+                      <span className="ms-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                        {item.local && (
+                          <span className="text-xs text-muted-foreground">
+                            Local only
+                          </span>
+                        )}
+                        {item.conflicts.length > 0 && (
+                          <GitCompareArrowsIcon
+                            aria-label="Has a conflict file"
+                            className="size-3.5 text-amber-600 dark:text-amber-400"
+                          />
+                        )}
+                        {item.backlinks > 0 && (
+                          <span
+                            className="flex items-center gap-0.5"
+                            title={`${item.backlinks} ${item.backlinks === 1 ? 'backlink' : 'backlinks'}`}
+                          >
+                            <LinkIcon className="size-3" />
+                            {item.backlinks}
+                          </span>
+                        )}
+                        <CheckIcon
+                          className={cn(
+                            'size-3.5 text-foreground',
+                            item.relPath !== note.relPath && 'invisible'
+                          )}
+                        />
+                      </span>
+                    </button>
+                    {item.conflicts.map((path) => {
+                      const stem = item.relPath.replace(/\.md$/iu, '');
+                      const suffix = path.startsWith(`${stem}.`)
+                        ? path.slice(stem.length)
+                        : path;
+
+                      return (
+                        <p
+                          className="flex h-7 items-center gap-1.5 ps-5.5 pe-2 text-xs text-muted-foreground"
+                          data-vault-sidecar={path}
+                          key={path}
+                          title={path}
+                        >
+                          <TriangleAlertIcon className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <MiddleTruncate className="font-mono">
+                            {suffix}
+                          </MiddleTruncate>
+                        </p>
+                      );
+                    })}
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </PopoverContent>
+        </Popover>
         <Popover>
           <PopoverTrigger asChild>
             <button
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
+                'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
                 note.local
                   ? 'border-red-500/30 bg-red-500/10 text-red-700 hover:bg-red-500/15 dark:text-red-300'
                   : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300'
@@ -1630,20 +1940,15 @@ export function VaultBridgeWorkbench({
               type="button"
             >
               {note.local ? (
-                <>
-                  <LockIcon className="size-3" />
-                  Private · Local only
-                </>
+                <LockIcon className="size-3" />
               ) : (
-                <>
-                  <ShieldCheckIcon className="size-3" />
-                  CloudSafe
-                </>
+                <ShieldCheckIcon className="size-3" />
               )}
+              {note.local ? 'Private' : 'CloudSafe'}
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 text-xs">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+          <PopoverContent align="start" className="w-80 p-0 text-xs">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 p-3">
               <dt className="text-muted-foreground">File</dt>
               <dd className="flex min-w-0 font-mono">
                 <MiddleTruncate>{note.relPath}</MiddleTruncate>
@@ -1663,216 +1968,175 @@ export function VaultBridgeWorkbench({
                 </>
               ) : (
                 <>
-                  <dt className="text-muted-foreground">Reason</dt>
-                  <dd className="font-mono text-rose-700 dark:text-rose-300">
-                    {view.cloudSafe.reason}
+                  <dt className="text-muted-foreground">Receipt</dt>
+                  <dd className="text-red-700 dark:text-red-300">
+                    Withheld · {view.cloudSafe.reason}
                   </dd>
                   <dt className="text-muted-foreground">Detail</dt>
                   <dd>{view.cloudSafe.detail}</dd>
                 </>
               )}
-              <dt className="text-muted-foreground">Lock</dt>
-              <dd className="font-mono">
-                {rt.bridge.lock.isHeld() ? 'Held' : 'Lost'}
+              <dt className="text-muted-foreground">Cloud sends</dt>
+              <dd className="tabular-nums" data-cloud-sends={sends}>
+                {sends}
+              </dd>
+              <dt className="text-muted-foreground">Folder lock</dt>
+              <dd
+                className="flex items-center gap-1.5"
+                data-authority-lock={lockHeld ? 'held' : 'lost'}
+                title={`${rt.bridge.lock.lockPath} · ${rt.bridge.lock.atomic ? 'atomic writes' : 'checked before rename'}`}
+              >
+                <span
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    lockHeld ? 'bg-emerald-500' : 'bg-amber-500'
+                  )}
+                />
+                {lockHeld
+                  ? `Held by ${rt.bridge.lock.lease()?.holderLabel ?? 'this tab'}`
+                  : 'Lost'}
               </dd>
             </dl>
+            <div className="border-t border-border p-1.5">
+              <Button
+                className="w-full"
+                data-vault-action="private"
+                disabled={busy || note.local}
+                onClick={() => void markPrivate()}
+                size="sm"
+                variant="ghost"
+              >
+                <LockIcon data-icon="inline-start" />
+                Mark private (local only)
+              </Button>
+            </div>
           </PopoverContent>
         </Popover>
-        <span
-          className="font-mono text-xs text-muted-foreground tabular-nums"
-          data-cloud-sends={sends}
-        >
-          {sends} cloud {sends === 1 ? 'send' : 'sends'}
-        </span>
-        <Badge
-          className="hidden text-muted-foreground sm:inline-flex"
-          data-authority-lock={rt.bridge.lock.isHeld() ? 'held' : 'lost'}
-          title={`Folder lock at ${rt.bridge.lock.lockPath} · ${rt.bridge.lock.atomic ? 'atomic writes' : 'checked before rename'}`}
-          variant="outline"
-        >
-          <span
-            className={cn(
-              'size-1.5 rounded-full',
-              rt.bridge.lock.isHeld() ? 'bg-emerald-500' : 'bg-amber-500'
-            )}
-          />
-          {lease?.holderLabel ?? 'Folder lock'}
-        </Badge>
-        <div className="ms-auto flex max-w-full min-w-0 flex-wrap items-center gap-0.5">
-          {notice && (
-            <span className="px-1 text-xs text-muted-foreground" role="status">
-              {notice}
-            </span>
-          )}
-          {draftProposal && (
-            <Button
-              data-vault-action="agent-diff"
-              disabled={busy || !canPropose}
-              onClick={() => void propose()}
-              className={HEADER_ACTION}
-              size="sm"
-              variant="ghost"
+        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+          <div
+            aria-label="Side pane"
+            className="hidden items-center gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5 lg:inline-flex"
+            role="group"
+          >
+            {SIDE_PANES.map(({ label, value }) => (
+              <button
+                aria-pressed={sidePane === value}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+                data-vault-action={value}
+                key={value}
+                onClick={() =>
+                  setSidePane((pane) => (pane === value ? 'none' : value))
+                }
+                type="button"
+              >
+                {label}
+                {value === 'grounding' && groundingAttention && (
+                  <span className="size-1.5 rounded-full bg-amber-500">
+                    <span className="sr-only">Index changed</span>
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label="More vault actions"
+                className="relative max-lg:size-9"
+                data-vault-action="more"
+                size="icon-sm"
+                variant="ghost"
+              >
+                <MoreHorizontalIcon />
+                {rawDirty && (
+                  <span className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-amber-500" />
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-56 max-lg:*:data-[slot=dropdown-menu-item]:h-10"
             >
-              <PlateAiIcon data-icon="inline-start" />
-              Agent diff
-            </Button>
-          )}
-          <Button
-            data-vault-action="clash"
-            disabled={busy || pending || note.local}
-            onClick={() => void clash()}
-            className={HEADER_ACTION}
-            size="sm"
-            variant="ghost"
-          >
-            <GitForkIcon data-icon="inline-start" />
-            Clash
-          </Button>
-          <Button
-            data-vault-action="reconcile"
-            disabled={busy || pending}
-            onClick={() => void reconcile()}
-            className={HEADER_ACTION}
-            size="sm"
-            variant={rawDirty ? 'default' : 'ghost'}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            Reconcile
-          </Button>
-          <Button
-            aria-pressed={note.local}
-            data-vault-action="private"
-            disabled={busy || note.local || pending}
-            onClick={() => void markPrivate()}
-            className={HEADER_ACTION}
-            size="sm"
-            variant="ghost"
-          >
-            <LockIcon data-icon="inline-start" />
-            Private
-          </Button>
-          <Button
-            data-vault-action="open-folder"
-            disabled={busy || pending}
-            onClick={() => void openFolder()}
-            className={HEADER_ACTION}
-            size="sm"
-            variant="ghost"
-          >
-            Open folder
-          </Button>
-          <Button
-            aria-pressed={sidePane === 'grounding'}
-            data-vault-action="grounding"
-            onClick={() =>
-              setSidePane((pane) =>
-                pane === 'grounding' ? 'none' : 'grounding'
-              )
-            }
-            className={HEADER_ACTION}
-            size="sm"
-            variant={sidePane === 'grounding' ? 'secondary' : 'ghost'}
-          >
-            <LayersIcon data-icon="inline-start" />
-            Retrieval
-          </Button>
-          <Button
-            aria-pressed={sidePane === 'raw'}
-            data-vault-action="raw"
-            onClick={() =>
-              setSidePane((pane) => (pane === 'raw' ? 'none' : 'raw'))
-            }
-            className={HEADER_ACTION}
-            size="sm"
-            variant={sidePane === 'raw' ? 'secondary' : 'ghost'}
-          >
-            <Columns2Icon data-icon="inline-start" />
-            Raw .md
-          </Button>
+              {draftProposal && (
+                <DropdownMenuItem
+                  data-vault-action="agent-diff"
+                  disabled={
+                    busy || pending || !proposalNote || proposalNote.local
+                  }
+                  onSelect={() => void replayProposal()}
+                >
+                  <PlateAiIcon />
+                  Replay agent edit
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                data-vault-action="clash"
+                disabled={busy || note.local}
+                onSelect={() => void clash()}
+              >
+                <GitForkIcon />
+                Simulate conflicting edits
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-vault-action="reconcile"
+                disabled={busy || pending}
+                onSelect={() => void reconcile()}
+              >
+                <RefreshCwIcon />
+                Reconcile with disk
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-vault-action="open-folder"
+                disabled={busy}
+                onSelect={() => void openFolder()}
+              >
+                <FileUpIcon />
+                Open local folder…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
-      <div className="flex min-h-0 flex-1">
-        <nav
-          aria-label={`${vaultId} vault`}
-          className="hidden w-48 shrink-0 flex-col gap-0.5 overflow-y-auto border-e border-border bg-muted/30 p-2 md:flex"
-        >
-          <span className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
-            {vaultId}
-          </span>
-          {notes.map((item) => (
+      <div
+        aria-label="Vault pane"
+        className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-muted/40 p-1 lg:hidden"
+        role="tablist"
+      >
+        {([{ label: 'Edit', value: 'none' }, ...SIDE_PANES] as const).map(
+          ({ label, value }) => (
             <button
-              aria-current={item.relPath === note.relPath ? 'page' : undefined}
-              className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-start text-sm text-muted-foreground hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground"
-              data-vault-note={item.relPath}
-              disabled={busy || pending}
-              key={item.relPath}
-              onClick={() => openNote(item.relPath)}
+              aria-selected={mobilePane === value}
+              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-muted-foreground transition-colors aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs"
+              data-vault-pane={value === 'none' ? 'edit' : value}
+              key={value}
+              onClick={() => {
+                setMobileEdit(value === 'none');
+                if (value !== 'none') setSidePane(value);
+              }}
+              role="tab"
               type="button"
             >
-              <span
-                className={cn(
-                  'size-1.5 shrink-0 rounded-full',
-                  item.local ? 'bg-red-500' : 'bg-emerald-500'
-                )}
-                title={item.local ? 'Private · Local only' : 'CloudSafe'}
-              />
-              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              {item.conflicts.length > 0 && (
-                <GitCompareArrowsIcon
-                  aria-label="Has a conflict file"
-                  className="size-3.5 shrink-0 text-amber-600"
-                />
-              )}
-              {item.backlinks > 0 && (
-                <span
-                  className="flex shrink-0 items-center gap-0.5 text-xs tabular-nums"
-                  title={`${item.backlinks} backlinks`}
-                >
-                  <LinkIcon className="size-3" />
-                  {item.backlinks}
+              {label}
+              {value === 'grounding' && groundingAttention && (
+                <span className="size-1.5 rounded-full bg-amber-500">
+                  <span className="sr-only">Index changed</span>
                 </span>
               )}
             </button>
-          ))}
-          <button
-            aria-pressed={sidePane === 'grounding'}
-            className="mt-auto flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-start text-xs text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-            data-slot="vault-grounding-trigger"
-            data-state={
-              groundingRunning || groundingStale ? 'attention' : 'idle'
-            }
-            onClick={() => setSidePane('grounding')}
-            type="button"
-          >
-            <LayersIcon className="size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
-              Retrieval · {groundingState.sources.length} sources
-            </span>
-            {(groundingRunning || groundingStale) && (
-              <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
-            )}
-          </button>
-        </nav>
-        <div
-          className={cn(
-            'grid min-h-0 min-w-0 flex-1 grid-cols-1',
-            sidePane === 'raw' &&
-              'lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]',
-            sidePane === 'grounding' &&
-              'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]'
-          )}
-        >
-          <section className="flex min-h-0 min-w-0 flex-col">
-            {proposal && proposal.status === 'pending' && (
-              <div
-                className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs"
-                data-vault-proposal={proposal.status}
-              >
-                <PlateAiIcon className="size-3.5 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">
-                  <b className="font-medium">{proposal.authorId}</b> ·{' '}
-                  {proposal.summary}
-                </span>
+          )
+        )}
+      </div>
+      <div
+        className={cn(
+          'grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] lg:grid-rows-[auto_minmax(0,1fr)]',
+          sidePane !== 'none' && 'lg:grid-cols-[minmax(0,1.95fr)_minmax(0,1fr)]'
+        )}
+      >
+        {pending && (
+          <VaultDecisionBar
+            actions={
+              <>
                 <Button
                   disabled={busy}
                   onClick={() => void decide('reject')}
@@ -1890,156 +2154,193 @@ export function VaultBridgeWorkbench({
                   <CheckIcon data-icon="inline-start" />
                   Accept and write
                 </Button>
-              </div>
-            )}
-            {note.conflicts.map((conflictPath) => {
-              const sidecarText = view.conflictTexts[conflictPath] ?? '';
-              const diskLines = new Set(view.disk.split('\n'));
-              const sidecarChanges = sidecarText
-                .split('\n')
-                .map((line, index) => ({ line, number: index + 1 }))
-                .filter(({ line }) => line.trim() && !diskLines.has(line));
-
-              return (
-                <div
-                  className="border-b border-amber-500/30 bg-amber-500/5 text-xs"
-                  data-vault-conflict={conflictPath}
-                  key={conflictPath}
-                >
-                  <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-                    <TriangleAlertIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <MiddleTruncate className="min-w-0 font-mono text-amber-950 dark:text-amber-100">
-                      {conflictPath}
-                    </MiddleTruncate>
-                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-800 dark:text-amber-200">
-                      Non-destructive sidecar
-                    </span>
-                    <div className="ms-auto flex flex-wrap gap-1.5">
-                      {(['editor', 'disk', 'both'] as const).map((keep) => (
-                        <Button
-                          data-vault-resolve={keep}
-                          disabled={busy || pending}
-                          key={keep}
-                          onClick={() => void resolve(conflictPath, keep)}
-                          size="xs"
-                          variant={keep === 'both' ? 'default' : 'outline'}
-                        >
-                          {keep === 'editor'
-                            ? 'Keep editor'
-                            : keep === 'disk'
-                              ? 'Keep disk'
-                              : 'Keep both'}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                  {sidecarChanges.length > 0 && (
-                    <ol className="border-t border-amber-500/20 py-1.5 font-mono leading-5">
-                      {sidecarChanges.map(({ line, number }) => (
-                        <li className="flex gap-3 px-4" key={number}>
-                          <span className="w-6 shrink-0 text-right text-muted-foreground tabular-nums">
+              </>
+            }
+            className="border-border bg-muted/40"
+            data-vault-proposal={proposal.status}
+            mobileEdit={mobileEdit}
+          >
+            <PlateAiIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate" title={proposal.summary}>
+              <b className="font-medium">{proposal.authorId}</b> ·{' '}
+              {proposal.summary}
+            </span>
+          </VaultDecisionBar>
+        )}
+        {!pending && conflictPath && (
+          <VaultDecisionBar
+            actions={KEEP_ACTIONS.map((action) => (
+              <Button
+                data-vault-resolve={action.keep}
+                disabled={busy}
+                key={action.keep}
+                onClick={() => void resolve(conflictPath, action)}
+                size="xs"
+                variant={action.keep === 'both' ? 'default' : 'outline'}
+              >
+                {action.label}
+              </Button>
+            ))}
+            className="border-amber-500/30 bg-amber-500/5"
+            data-vault-conflict={conflictPath}
+            detail={
+              <>
+                {sidecar.changes.length > 0 && (
+                  <div className="px-3 pt-1.5">
+                    <p className="mb-1 text-xs font-medium text-amber-900/80 dark:text-amber-200/80">
+                      Disk version
+                    </p>
+                    <ol className="max-h-24 overflow-y-auto pb-1 font-mono leading-5">
+                      {sidecar.changes.map(({ line, number }) => (
+                        <li className="flex gap-2" key={number}>
+                          <span className="w-5 shrink-0 text-end text-muted-foreground tabular-nums">
                             {number}
                           </span>
-                          <span className="min-w-0 whitespace-pre-wrap text-amber-900 dark:text-amber-100">
+                          <span className="min-w-0 whitespace-pre-wrap text-amber-950 dark:text-amber-100">
                             {line}
                           </span>
                         </li>
                       ))}
                     </ol>
-                  )}
-                  {sidecarText && (
-                    <details className="border-t border-amber-500/20">
-                      <summary className="cursor-pointer px-4 py-1.5 text-muted-foreground">
-                        Full sidecar file
-                      </summary>
-                      <pre className="max-h-40 overflow-auto px-4 pb-2.5 font-mono leading-5 whitespace-pre-wrap text-muted-foreground">
-                        {sidecarText}
-                      </pre>
-                    </details>
-                  )}
-                </div>
-              );
-            })}
-            {note.local && (
-              <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
-                This note stays on this device.{' '}
-                {sidePane === 'raw'
-                  ? 'Edit the file on the right'
-                  : 'Open Raw .md to edit the file'}
-                ; the preview updates when you reconcile.
-              </p>
-            )}
-            <EditorRoot
-              editor={view.editor}
-              key={`${note.docId}-${note.local}`}
-              onValueChange={flushSoon}
-              readOnly={note.local}
-            >
-              <EditorContainer>
-                <Editor
-                  aria-label={`${note.name} note`}
-                  className="size-full px-6 pt-5 pb-10 text-sm leading-relaxed sm:px-8 [&_h1]:mt-0 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-5 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold"
-                  variant="none"
-                />
-              </EditorContainer>
-            </EditorRoot>
-          </section>
-          {sidePane === 'grounding' && (
-            <VaultGroundingDrawer
-              disabled={busy || pending}
-              dispatch={dispatchGrounding}
-              onOpenNote={openNote}
-              seed={grounding}
-              state={groundingState}
-            />
-          )}
-          {sidePane === 'raw' && (
-            <section
-              className="flex min-h-64 min-w-0 flex-col border-t border-border bg-muted/20 lg:border-s lg:border-t-0"
-              data-vault-raw={note.relPath}
-            >
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2 text-xs text-muted-foreground">
-                <span className="font-mono text-foreground">
-                  {note.relPath}
-                </span>
-                {rawDirty ? (
-                  <span className="text-amber-700 dark:text-amber-300">
-                    Edited · Reconcile to merge
-                  </span>
-                ) : (
-                  <span>on disk</span>
+                  </div>
                 )}
-                <span className="ms-auto flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
-                  <Badge
-                    className="font-normal text-muted-foreground"
-                    data-block-id-tags={blockIds}
-                    variant="outline"
-                  >
-                    {blockIds === 0 && <CheckIcon />}
-                    {blockIds} block id tags
-                  </Badge>
-                  {untouched !== null && (
-                    <Badge
-                      className="font-normal text-muted-foreground"
-                      data-untouched-spans={untouched}
-                      variant="outline"
-                    >
-                      {untouched} spans untouched
-                    </Badge>
+                <details className="px-3 pb-1.5 text-muted-foreground">
+                  <summary className="w-fit cursor-pointer hover:text-foreground">
+                    Full .conflict file
+                  </summary>
+                  <pre className="mt-1.5 max-h-40 overflow-auto font-mono leading-5 whitespace-pre-wrap">
+                    {sidecarText}
+                  </pre>
+                </details>
+              </>
+            }
+            mobileEdit={mobileEdit}
+            mobileHeader={mobileEdit || mobilePane === 'raw'}
+          >
+            <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="min-w-0 truncate font-medium">
+              {note.conflicts.length}{' '}
+              {note.conflicts.length === 1 ? 'conflict' : 'conflicts'} · You and
+              disk both changed {sidecar.section}
+            </span>
+          </VaultDecisionBar>
+        )}
+        <section
+          className={cn(
+            'col-start-1 flex min-h-0 min-w-0 flex-col max-lg:row-start-3 lg:row-start-2',
+            mobilePane !== 'none' && 'max-lg:hidden'
+          )}
+        >
+          {note.local && (
+            <p className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 text-xs text-muted-foreground">
+              <LockIcon className="size-3.5 shrink-0" />
+              <span className="truncate">
+                Stays on this device. Edit the file in Raw .md, then reconcile.
+              </span>
+            </p>
+          )}
+          <EditorRoot
+            editor={view.editor}
+            key={`${note.docId}-${note.local}-${view.rev}`}
+            onValueChange={flushSoon}
+            readOnly={note.local}
+          >
+            <EditorContainer>
+              <Editor
+                aria-label={`${note.name} note`}
+                className="size-full px-4 pt-5 pb-10 text-sm leading-relaxed sm:px-8 [&_h1]:mt-0 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-5 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold"
+                variant="none"
+              />
+            </EditorContainer>
+          </EditorRoot>
+        </section>
+        {sidePane === 'grounding' && (
+          <VaultGroundingDrawer
+            className={cn(
+              'max-lg:col-start-1 max-lg:row-start-3 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-s',
+              mobileEdit && 'max-lg:hidden'
+            )}
+            disabled={busy}
+            dispatch={dispatchGrounding}
+            onOpenNote={(relPath) => {
+              setMobileEdit(true);
+              openNote(relPath);
+            }}
+            seed={grounding}
+            state={groundingState}
+          />
+        )}
+        {sidePane === 'raw' && (
+          <section
+            className={cn(
+              'group/raw @container/raw flex min-h-0 min-w-0 flex-col border-border bg-muted/20 max-lg:col-start-1 max-lg:row-start-3 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-s',
+              mobileEdit && 'max-lg:hidden'
+            )}
+            data-state={written ? 'written' : 'idle'}
+            data-vault-raw={note.relPath}
+          >
+            <div className="flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border px-3 text-xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2">
+                <MiddleTruncate className="font-mono text-foreground">
+                  {note.relPath}
+                </MiddleTruncate>
+                <span
+                  className={cn(
+                    'shrink-0',
+                    rawDirty && 'text-amber-700 dark:text-amber-300'
                   )}
+                >
+                  {rawDirty ? 'Edited' : conflictPath ? 'mine' : 'on disk'}
                 </span>
+                {rawDirty && (
+                  <Button
+                    data-vault-action="reconcile"
+                    disabled={busy}
+                    onClick={() => void reconcile()}
+                    size="xs"
+                  >
+                    Reconcile
+                  </Button>
+                )}
               </div>
-              <div className="flex min-h-0 flex-1 p-2">
-                <textarea
-                  aria-label={`${note.relPath} on disk`}
-                  className="min-h-0 w-full flex-1 resize-none rounded-md bg-transparent px-2 py-2 font-mono text-xs leading-relaxed text-foreground outline-none"
-                  disabled={pending}
-                  onChange={(event) => setDraft(event.target.value)}
-                  spellCheck={false}
-                  value={draft}
-                />
-              </div>
-            </section>
+              <Badge
+                className="shrink-0 font-normal whitespace-nowrap text-muted-foreground transition-colors duration-200 group-data-[state=written]/raw:border-emerald-500/40 group-data-[state=written]/raw:bg-emerald-500/10 group-data-[state=written]/raw:text-emerald-700 motion-reduce:transition-none dark:group-data-[state=written]/raw:text-emerald-300"
+                data-block-id-tags={blockIds}
+                data-untouched-spans={untouched ?? undefined}
+                title={
+                  untouched !== null ? `${untouched} spans kept` : undefined
+                }
+                variant="outline"
+              >
+                {blockIds === 0 && <CheckIcon />}
+                {blockIds} block id tags
+              </Badge>
+            </div>
+            <div className="relative flex min-h-0 flex-1">
+              <textarea
+                aria-label={`${note.relPath} on disk`}
+                className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 py-3 font-mono text-xs leading-relaxed text-foreground outline-none"
+                onChange={(event) => setDraft(event.target.value)}
+                readOnly={pending}
+                ref={rawField}
+                spellCheck={false}
+                value={draft}
+              />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-0 bg-emerald-500/5 opacity-0 ring-2 ring-emerald-500/40 transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ring-inset group-data-[state=written]/raw:opacity-100 motion-reduce:transition-none"
+              />
+            </div>
+          </section>
+        )}
+        <div
+          className="pointer-events-none z-10 col-start-1 mb-3 self-end justify-self-center px-3 max-lg:row-start-3 lg:row-start-2"
+          role="status"
+        >
+          {notice && (
+            <span className="block rounded-full border border-border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md">
+              {notice}
+            </span>
           )}
         </div>
       </div>
@@ -2047,13 +2348,67 @@ export function VaultBridgeWorkbench({
   );
 }
 
+// One row above the editor on desktop; on mobile the same actions pin to the bottom of the workbench.
+function VaultDecisionBar({
+  actions,
+  children,
+  className,
+  detail,
+  mobileEdit,
+  mobileHeader = mobileEdit,
+  ...props
+}: React.ComponentProps<'div'> & {
+  actions: React.ReactNode;
+  detail?: React.ReactNode;
+  mobileEdit: boolean;
+  mobileHeader?: boolean;
+}) {
+  return (
+    <div
+      className="min-w-0 max-lg:contents lg:col-start-1 lg:row-start-1 lg:flex lg:flex-wrap"
+      {...props}
+    >
+      <div
+        className={cn(
+          'flex h-10 min-w-0 flex-1 items-center gap-2 border-b px-3 text-xs max-lg:col-start-1 max-lg:row-start-1',
+          !mobileHeader && 'max-lg:hidden',
+          className
+        )}
+      >
+        {children}
+      </div>
+      <div
+        className={cn(
+          'flex items-center gap-1.5 max-lg:col-start-1 max-lg:row-start-4 max-lg:border-t max-lg:p-2 max-lg:*:h-11 max-lg:*:flex-1 max-lg:*:text-sm lg:h-10 lg:border-b lg:pe-3',
+          className
+        )}
+      >
+        {actions}
+      </div>
+      {detail && (
+        <div
+          className={cn(
+            'min-w-0 basis-full border-b text-xs max-lg:col-start-1 max-lg:row-start-2',
+            !mobileEdit && 'max-lg:hidden',
+            className
+          )}
+        >
+          {detail}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function VaultGroundingDrawer({
+  className,
   disabled,
   dispatch,
   onOpenNote,
   seed,
   state,
 }: {
+  className?: string;
   disabled: boolean;
   dispatch: React.Dispatch<GroundingAction>;
   onOpenNote: (relPath: string) => void;
@@ -2070,9 +2425,6 @@ function VaultGroundingDrawer({
   const fileInput = React.useRef<HTMLInputElement>(null);
   const resultsList = React.useRef<HTMLOListElement>(null);
   const flipFrom = React.useRef<ReadonlyMap<string, number> | null>(null);
-  const running = state.sources.some(
-    (source) => source.ingestion.status === 'running'
-  );
   const stale = !!state.ran && state.indexVersion > state.ran.indexVersion;
   const hasSample = state.sources.some(
     (source) => source.name === SAMPLE_POLICY.name
@@ -2081,16 +2433,6 @@ function VaultGroundingDrawer({
   const hits = [...(state.ran?.hits ?? [])].sort((a, b) =>
     rerank ? a.rerankRank - b.rerankRank : a.cosineRank - b.cosineRank
   );
-
-  React.useEffect(() => {
-    if (!running) return undefined;
-    const timer = setInterval(
-      () => dispatch({ type: 'tick' }),
-      INGESTION_TICK_MS
-    );
-
-    return () => clearInterval(timer);
-  }, [dispatch, running]);
 
   React.useLayoutEffect(() => {
     const from = flipFrom.current;
@@ -2121,13 +2463,16 @@ function VaultGroundingDrawer({
 
   return (
     <section
-      className="flex min-h-64 min-w-0 flex-col border-t border-border bg-muted/20 lg:border-s lg:border-t-0"
+      className={cn(
+        '@container/grounding flex min-h-0 min-w-0 flex-col border-border bg-muted/20',
+        className
+      )}
       data-slot="vault-grounding-drawer"
       data-state={tab}
     >
       <div
         aria-label="Grounding pipeline"
-        className="flex items-center gap-1 border-b border-border px-2 py-1.5"
+        className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2"
         role="tablist"
       >
         {(['sources', 'retrieval'] as const).map((value) => (
@@ -2502,21 +2847,17 @@ function VaultGroundingDrawer({
                         {delta > 0 ? `+${delta}` : delta}
                       </span>
                     )}
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="relative h-1.5 w-12 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className={cn(
-                            'absolute inset-0 origin-left rounded-full transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-                            rerank ? 'bg-violet-500' : 'bg-blue-500'
-                          )}
-                          data-score-tone={rerank ? 'rerank' : 'cosine'}
-                          data-slot="retrieval-score-bar"
-                          style={{ transform: `scaleX(${score})` }}
-                        />
-                      </span>
-                      <span className="w-7 text-end font-mono text-xs tabular-nums">
-                        {score.toFixed(2)}
-                      </span>
+                    <span
+                      className={cn(
+                        'w-8 shrink-0 text-end font-mono text-xs tabular-nums transition-colors duration-200 motion-reduce:transition-none',
+                        rerank
+                          ? 'font-medium text-violet-700 dark:text-violet-300'
+                          : 'text-muted-foreground'
+                      )}
+                      data-score-tone={rerank ? 'rerank' : 'cosine'}
+                      data-slot="retrieval-score"
+                    >
+                      {score.toFixed(2)}
                     </span>
                   </div>
                   <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">

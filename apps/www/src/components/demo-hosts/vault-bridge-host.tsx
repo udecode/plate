@@ -45,13 +45,13 @@ const TABS: ReadonlyArray<{
   label: string;
 }> = [
   {
-    hint: 'Lossless Markdown, CloudSafe receipt, Agent diff & 3-way Clash reconcile',
+    hint: 'Edit your Markdown vault in Plate. Files stay plain .md.',
     icon: <FileTextIcon className="size-3.5 shrink-0" />,
     id: 'vault',
     label: 'Vault Bridge',
   },
   {
-    hint: 'SQLite FTS5 BM25 search, facets, keyset paging & live budget rollup',
+    hint: 'Search vault notes and structured records in browser SQLite.',
     icon: <SearchIcon className="size-3.5 shrink-0" />,
     id: 'search',
     label: 'SQLite Search',

@@ -2622,6 +2622,7 @@
         "test:partition:workspace-branch-inbox",
         "test:partition:workspace-core",
         "test:partition:workspace-document-tabs",
+        "test:partition:workspace-fs",
         "test:partition:workspace-gitsync",
         "test:partition:workspace-local",
         "test:partition:workspace-migrator",
@@ -5694,6 +5695,36 @@
         "test/workspace/document-tabs/**",
         "test/workspace/document-tabs.*",
         "test/workspace/document-tabs-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-fs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:markdown",
+        "source-hash:partition:sync",
+        "source-hash:partition:workspace",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/fs/**",
+        "test/workspace/fs/**",
+        "test/workspace/fs.*",
+        "test/workspace/fs-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
       "env": [
         "BENCH_MEASURE",

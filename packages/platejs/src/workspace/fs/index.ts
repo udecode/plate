@@ -534,11 +534,320 @@ export function memoryFileSystemAdapter(
   };
 }
 
-/** Creates a `FileSystemAdapter` backed by a directory handle option object. */
+const DEFAULT_IGNORED_DIRECTORY_SEGMENTS = new Set(['.git', 'node_modules']);
+
+type DirEntryLike = Readonly<{
+  readonly kind: 'directory' | 'file';
+  readonly name: string;
+}>;
+
+type DirWritableLike = Readonly<{
+  abort?: () => Promise<void>;
+  close: () => Promise<void>;
+  write: (data: Uint8Array<ArrayBuffer>) => Promise<void>;
+}>;
+
+type DirFileHandleLike = Readonly<{
+  createWritable: () => Promise<DirWritableLike>;
+  getFile: () => Promise<
+    Readonly<{
+      arrayBuffer: () => Promise<ArrayBuffer>;
+      lastModified?: number;
+      size?: number;
+    }>
+  >;
+  isSameEntry?: (other: DirEntryLike) => Promise<boolean>;
+  readonly kind: 'file';
+  move?: (destination: DirHandleLike, newName: string) => Promise<void>;
+  readonly name: string;
+}>;
+
+type DirHandleLike = Readonly<{
+  entries: () => AsyncIterable<readonly [string, DirEntryLike]>;
+  getDirectoryHandle: (
+    name: string,
+    options?: Readonly<{ create?: boolean }>
+  ) => Promise<DirHandleLike>;
+  getFileHandle: (
+    name: string,
+    options?: Readonly<{ create?: boolean }>
+  ) => Promise<DirFileHandleLike>;
+  readonly kind: 'directory';
+  readonly name: string;
+  removeEntry: (
+    name: string,
+    options?: Readonly<{ recursive?: boolean }>
+  ) => Promise<void>;
+}>;
+
+const isDirHandleLike = (value: unknown): value is DirHandleLike =>
+  typeof value === 'object' &&
+  value !== null &&
+  'entries' in value &&
+  typeof value.entries === 'function' &&
+  'getDirectoryHandle' in value &&
+  typeof value.getDirectoryHandle === 'function' &&
+  'getFileHandle' in value &&
+  typeof value.getFileHandle === 'function';
+
+const getFsErrField = (error: unknown, key: 'code' | 'name') => {
+  if (typeof error !== 'object' || error === null || !(key in error)) {
+    return undefined;
+  }
+  const value = Reflect.get(error, key);
+  return typeof value === 'string' ? value : undefined;
+};
+
+const isNotFoundErr = (error: unknown) => {
+  const name = getFsErrField(error, 'name');
+  const code = getFsErrField(error, 'code');
+  return name === 'NotFoundError' || code === 'ENOENT';
+};
+
+const isTypeMismatchErr = (error: unknown) => {
+  const name = getFsErrField(error, 'name');
+  const code = getFsErrField(error, 'code');
+  return (
+    name === 'TypeMismatchError' || code === 'EISDIR' || code === 'ENOTDIR'
+  );
+};
+
+const toArrayBufferView = (data: Uint8Array): Uint8Array<ArrayBuffer> => {
+  const copy = new Uint8Array(new ArrayBuffer(data.byteLength));
+  copy.set(data);
+  return copy;
+};
+
+const writeFileHandle = async (handle: DirFileHandleLike, data: Uint8Array) => {
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(toArrayBufferView(data));
+    await writable.close();
+  } catch (error) {
+    try {
+      await writable.abort?.();
+    } catch {
+      // Preserve primary write error.
+    }
+    throw error;
+  }
+};
+
+/** Creates a `FileSystemAdapter` backed by a browser `FileSystemDirectoryHandle`. */
 export function directoryHandleFileSystemAdapter(
-  _options: DirectoryHandleFsOptions
+  options: DirectoryHandleFsOptions
 ): FileSystemAdapter {
-  return memoryFileSystemAdapter();
+  const ignoreSegments = new Set(
+    options.ignoreSegments ?? DEFAULT_IGNORED_DIRECTORY_SEGMENTS
+  );
+  let rootPromise: Promise<DirHandleLike> | null = null;
+
+  const getRoot = (): Promise<DirHandleLike> => {
+    if (!rootPromise) {
+      const resolveHandle =
+        typeof options.directory === 'function'
+          ? Promise.resolve().then(options.directory as () => unknown)
+          : Promise.resolve(options.directory);
+      rootPromise = resolveHandle
+        .then((handle) => {
+          if (!isDirHandleLike(handle)) {
+            throw new TypeError(
+              'directoryHandleFileSystemAdapter requires a FileSystemDirectoryHandle'
+            );
+          }
+          return handle;
+        })
+        .catch((error: unknown) => {
+          rootPromise = null;
+          throw error;
+        });
+    }
+    return rootPromise;
+  };
+
+  const splitSegments = (key: VaultPath) => {
+    const segments = key.split('/');
+    return {
+      leaf: segments.at(-1) ?? key,
+      parentSegments: segments.slice(0, -1),
+    };
+  };
+
+  const resolveDir = async (
+    root: DirHandleLike,
+    segments: readonly string[],
+    create: boolean
+  ): Promise<DirHandleLike | null> => {
+    let current = root;
+    for (const segment of segments) {
+      try {
+        current = await current.getDirectoryHandle(segment, { create });
+      } catch (error) {
+        if (!create && (isNotFoundErr(error) || isTypeMismatchErr(error))) {
+          return null;
+        }
+        throw error;
+      }
+    }
+    return current;
+  };
+
+  return Object.freeze<FileSystemAdapter>({
+    deleteFile: async (path) => {
+      const key = requireVaultPath(path, 'deleteFile');
+      const root = await getRoot();
+      const { leaf, parentSegments } = splitSegments(key);
+      const parent = await resolveDir(root, parentSegments, false);
+      if (!parent) return;
+      try {
+        await parent.removeEntry(leaf, { recursive: false });
+      } catch (error) {
+        if (!isNotFoundErr(error)) throw error;
+      }
+    },
+    listFiles: async (dirPath) => {
+      const root = await getRoot();
+      let startDir: DirHandleLike | null = root;
+      let startPrefix = '';
+      if (dirPath !== undefined) {
+        const dirKey = requireVaultPath(dirPath, 'listFiles');
+        startPrefix = dirKey;
+        startDir = await resolveDir(root, dirKey.split('/'), false);
+        if (!startDir) return Object.freeze([]);
+      }
+      const entries: FileSystemEntry[] = [];
+      const walk = async (dir: DirHandleLike, prefix: string) => {
+        for await (const [rawName, entry] of dir.entries()) {
+          if (rawName.endsWith('.crswap')) continue;
+          if (entry.kind === 'directory' && ignoreSegments.has(rawName)) {
+            continue;
+          }
+          const rawRel = prefix ? `${prefix}/${rawName}` : rawName;
+          const normalized = normalizeVaultPath(rawRel);
+          if (!normalized) continue;
+          if (entry.kind === 'file') {
+            entries.push(Object.freeze({ kind: 'file', path: normalized }));
+          } else {
+            let childDir: DirHandleLike;
+            if (isDirHandleLike(entry)) {
+              childDir = entry;
+            } else {
+              try {
+                childDir = await dir.getDirectoryHandle(rawName, {
+                  create: false,
+                });
+              } catch (error) {
+                if (isNotFoundErr(error) || isTypeMismatchErr(error)) continue;
+                throw error;
+              }
+            }
+            await walk(childDir, normalized);
+          }
+        }
+      };
+      await walk(startDir, startPrefix);
+      entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      return Object.freeze(entries);
+    },
+    readFile: async (path) => {
+      const key = requireVaultPath(path, 'readFile');
+      const root = await getRoot();
+      const { leaf, parentSegments } = splitSegments(key);
+      const parent = await resolveDir(root, parentSegments, false);
+      if (!parent) return null;
+      try {
+        const handle = await parent.getFileHandle(leaf, { create: false });
+        const file = await handle.getFile();
+        return new Uint8Array(await file.arrayBuffer());
+      } catch (error) {
+        if (isNotFoundErr(error) || isTypeMismatchErr(error)) return null;
+        throw error;
+      }
+    },
+    rename: async (from, to) => {
+      const fromKey = requireVaultPath(from, 'rename');
+      const toKey = requireVaultPath(to, 'rename');
+      const root = await getRoot();
+      const { leaf: fromLeaf, parentSegments: fromParents } =
+        splitSegments(fromKey);
+      const fromParent = await resolveDir(root, fromParents, false);
+      if (!fromParent) {
+        throw new Error(`Cannot rename missing file "${fromKey}".`);
+      }
+      const fromHandle = await fromParent.getFileHandle(fromLeaf, {
+        create: false,
+      });
+      if (fromKey === toKey) return;
+      const { leaf: toLeaf, parentSegments: toParents } = splitSegments(toKey);
+      const toParent = await resolveDir(root, toParents, true);
+      if (!toParent) {
+        throw new Error(`Cannot create parent directory for "${toKey}".`);
+      }
+      if (typeof fromHandle.move === 'function') {
+        try {
+          await fromHandle.move(toParent, toLeaf);
+          return;
+        } catch (error) {
+          if (getFsErrField(error, 'name') !== 'NotSupportedError') throw error;
+        }
+      }
+      const sourceFile = await fromHandle.getFile();
+      const sourceBuffer = await sourceFile.arrayBuffer();
+      const bytes = new Uint8Array(sourceBuffer);
+      const toHandle = await toParent.getFileHandle(toLeaf, { create: true });
+      await writeFileHandle(toHandle, bytes);
+      await fromParent.removeEntry(fromLeaf, { recursive: false });
+    },
+    stat: async (path) => {
+      const key = requireVaultPath(path, 'stat');
+      const root = await getRoot();
+      const { leaf, parentSegments } = splitSegments(key);
+      const parent = await resolveDir(root, parentSegments, false);
+      if (!parent) return null;
+      try {
+        const handle = await parent.getFileHandle(leaf, { create: false });
+        const file = await handle.getFile();
+        let size: number;
+        if (typeof file.size === 'number') {
+          ({ size } = file);
+        } else {
+          const buf = await file.arrayBuffer();
+          size = buf.byteLength;
+        }
+        return Object.freeze({
+          kind: 'file' as const,
+          mtimeMs:
+            typeof file.lastModified === 'number' ? file.lastModified : 0,
+          size,
+        });
+      } catch (error) {
+        if (isNotFoundErr(error)) return null;
+        if (!isTypeMismatchErr(error)) throw error;
+      }
+      try {
+        await parent.getDirectoryHandle(leaf, { create: false });
+        return Object.freeze({
+          kind: 'directory' as const,
+          mtimeMs: 0,
+          size: 0,
+        });
+      } catch (error) {
+        if (isNotFoundErr(error) || isTypeMismatchErr(error)) return null;
+        throw error;
+      }
+    },
+    writeFile: async (path, data) => {
+      const key = requireVaultPath(path, 'writeFile');
+      const root = await getRoot();
+      const { leaf, parentSegments } = splitSegments(key);
+      const parent = await resolveDir(root, parentSegments, true);
+      if (!parent) {
+        throw new Error(`Cannot create parent directory for "${key}".`);
+      }
+      const handle = await parent.getFileHandle(leaf, { create: true });
+      await writeFileHandle(handle, data);
+    },
+  });
 }
 
 const VERIFIED_RECEIPTS = new WeakSet<object>();
@@ -895,8 +1204,113 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
     return (stem.length > 0 ? stem : 'doc') as DocId;
   };
 
+  const CONFLICT_SIBLING_RE = /\.conflict-[0-9a-f]{6,16}\.md$/iu;
+
   const hashDoc = (doc: DocumentValue): string =>
     sha256Hex(UTF8_ENCODER.encode(JSON.stringify(doc)));
+
+  const serializeDocForDisk = (
+    doc: DocumentValue,
+    rec: FileBridgeRecord | undefined,
+    baseSpans: readonly TextSourceSpan[]
+  ) => {
+    let serialized:
+      | {
+          readonly blockSpans?: readonly TextSourceSpan[];
+          readonly fellBackToFresh?: boolean;
+          readonly frontmatterSpan?: TextSourceSpan;
+          readonly ok: true;
+          readonly preservedSpanCount?: number;
+          readonly rewrittenSpanCount?: number;
+          readonly text: string;
+        }
+      | { readonly message?: string; readonly ok: false }
+      | null = null;
+    if (rec && typeof codec.serializePreservingSpans === 'function') {
+      serialized = codec.serializePreservingSpans({
+        baseDoc: rec.lastProjectedDoc,
+        baseSpans,
+        baseText: rec.lastBaseText,
+        ...(rec.frontmatterSpan
+          ? { frontmatterSpan: rec.frontmatterSpan }
+          : {}),
+        nextDoc: doc,
+      });
+    }
+    if (
+      (!serialized || !serialized.ok) &&
+      typeof codec.serializeFresh === 'function'
+    ) {
+      serialized = codec.serializeFresh(doc);
+    }
+    return serialized && serialized.ok ? serialized : null;
+  };
+
+  const writeDocToDisk = async (
+    docId: DocId,
+    relPath: VaultPath,
+    currentDoc: DocumentValue,
+    rec: FileBridgeRecord | undefined
+  ): Promise<FileReconcileResult> => {
+    const baseSpans = spansByDocId.get(docId) ?? [];
+    const serialized = serializeDocForDisk(currentDoc, rec, baseSpans);
+    if (!serialized) {
+      return {
+        docId,
+        echoDropped: false,
+        metrics: defaultMetrics,
+        relPath,
+        sha256: rec?.lastDiskSha256 ?? '',
+        status: 'unchanged' as const,
+      };
+    }
+    const nextBytes = UTF8_ENCODER.encode(serialized.text);
+    const nextSha = sha256Hex(nextBytes);
+    await options.fs.writeFile(relPath, nextBytes);
+
+    const nextSpans = serialized.blockSpans ?? [];
+    const nextDocClone = cloneValue(currentDoc);
+    const nextRecord: FileBridgeRecord = {
+      blockIdSpanMap: buildSpanMap(nextDocClone, nextSpans),
+      docId,
+      ...(serialized.frontmatterSpan
+        ? { frontmatterSpan: serialized.frontmatterSpan }
+        : rec?.frontmatterSpan
+          ? { frontmatterSpan: rec.frontmatterSpan }
+          : {}),
+      lastBaseText: serialized.text,
+      lastDiskSha256: nextSha,
+      lastDocHash: hashDoc(nextDocClone),
+      lastFrontiers: [],
+      lastProjectedDoc: nextDocClone,
+      relPath,
+      version: 1,
+    };
+    recordsByPath.set(relPath, nextRecord);
+    recordsByDocId.set(docId, nextRecord);
+    spansByDocId.set(docId, nextSpans);
+
+    return {
+      docId,
+      fellBackToFresh: Boolean(serialized.fellBackToFresh),
+      metrics: {
+        bytesRead: 0,
+        merged: false,
+        parsed: false,
+        written: true,
+      },
+      preservedSpanCount: serialized.preservedSpanCount ?? 0,
+      relPath,
+      rewrittenSpanCount: serialized.rewrittenSpanCount ?? 0,
+      sha256: nextSha,
+      status: 'flushed-to-disk' as const,
+    };
+  };
+
+  const conflictSiblingPath = (relPath: VaultPath, sha: string): VaultPath => {
+    const stem = relPath.replace(/\.md$/iu, '');
+    return `${stem}.conflict-${sha.slice(0, 8)}.md`;
+  };
 
   const reconcileOne = async (
     rawRelPath: VaultPath
@@ -917,7 +1331,17 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
     const { diskSha256 } = checked.receipt;
     const { text } = checked.receipt.value;
     const bytesRead = UTF8_ENCODER.encode(text).byteLength;
-    if (existing && existing.lastDiskSha256 === diskSha256) {
+    const liveDoc = existing ? await workspace.readDocument(docId) : null;
+    const liveDocHash = liveDoc ? hashDoc(liveDoc) : existing?.lastDocHash;
+    const diskChanged = !existing || existing.lastDiskSha256 !== diskSha256;
+    const crdtChanged = Boolean(
+      existing && liveDoc && liveDocHash !== existing.lastDocHash
+    );
+
+    if (existing && !diskChanged) {
+      if (crdtChanged && liveDoc) {
+        return writeDocToDisk(docId, relPath, liveDoc, existing);
+      }
       return {
         docId,
         echoDropped: false,
@@ -960,23 +1384,104 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
       nextSpans: blockSpans,
     });
     const finalDoc = cloneValue(rebound.document);
-    await workspace.importCold(docId, finalDoc);
-
-    const record: FileBridgeRecord = {
-      blockIdSpanMap: rebound.blockIdSpanMap,
-      docId,
-      ...(frontmatterSpan ? { frontmatterSpan } : {}),
-      lastBaseText: text,
-      lastDiskSha256: diskSha256,
-      lastDocHash: hashDoc(finalDoc),
-      lastFrontiers: [],
-      lastProjectedDoc: finalDoc,
-      relPath,
-      version: 1,
+    const saveDiskRecord = () => {
+      const record: FileBridgeRecord = {
+        blockIdSpanMap: rebound.blockIdSpanMap,
+        docId,
+        ...(frontmatterSpan ? { frontmatterSpan } : {}),
+        lastBaseText: text,
+        lastDiskSha256: diskSha256,
+        lastDocHash: hashDoc(finalDoc),
+        lastFrontiers: [],
+        lastProjectedDoc: finalDoc,
+        relPath,
+        version: 1,
+      };
+      recordsByPath.set(relPath, record);
+      recordsByDocId.set(docId, record);
+      spansByDocId.set(docId, blockSpans);
     };
-    recordsByPath.set(relPath, record);
-    recordsByDocId.set(docId, record);
-    spansByDocId.set(docId, blockSpans);
+
+    if (existing && crdtChanged && liveDoc) {
+      if (hashDoc(finalDoc) === liveDocHash) {
+        saveDiskRecord();
+        return {
+          docId,
+          echoDropped: false,
+          metrics: { bytesRead, merged: false, parsed: true, written: false },
+          relPath,
+          sha256: diskSha256,
+          status: 'unchanged' as const,
+        };
+      }
+      const conflictPolicy = options.conflictPolicy ?? 'conflict-file';
+      const conflictWinner = options.conflictWinner ?? 'crdt';
+      if (conflictPolicy === 'disk-wins') {
+        await workspace.importCold(docId, finalDoc);
+        saveDiskRecord();
+        return {
+          docId,
+          metrics: { bytesRead, merged: false, parsed: true, written: false },
+          preservedIds: [],
+          relPath,
+          remintedIds: [],
+          sha256: diskSha256,
+          status: 'pulled-from-disk' as const,
+        };
+      }
+      if (conflictPolicy === 'crdt-wins') {
+        return writeDocToDisk(docId, relPath, liveDoc, existing);
+      }
+      if (conflictPolicy === 'keep-conflicts') {
+        return {
+          conflicts: [{ kind: 'concurrent-edit', relPath }],
+          docId,
+          frontmatterConflict: false,
+          lossyBlockIds: [],
+          metrics: { bytesRead, merged: false, parsed: true, written: false },
+          relPath,
+          status: 'conflict' as const,
+        };
+      }
+      if (conflictWinner === 'disk') {
+        const serializedCrdt = serializeDocForDisk(
+          liveDoc,
+          existing,
+          spansByDocId.get(docId) ?? []
+        );
+        const crdtBytes = UTF8_ENCODER.encode(serializedCrdt?.text ?? '');
+        const conflictPath = conflictSiblingPath(relPath, sha256Hex(crdtBytes));
+        await options.fs.writeFile(conflictPath, crdtBytes);
+        await workspace.importCold(docId, finalDoc);
+        saveDiskRecord();
+        return {
+          conflictPath,
+          conflicts: [{ kind: 'concurrent-edit', relPath }],
+          docId,
+          frontmatterConflict: false,
+          lossyBlockIds: [],
+          metrics: { bytesRead, merged: false, parsed: true, written: true },
+          relPath,
+          status: 'conflict' as const,
+        };
+      }
+      const conflictPath = conflictSiblingPath(relPath, diskSha256);
+      await options.fs.writeFile(conflictPath, UTF8_ENCODER.encode(text));
+      await writeDocToDisk(docId, relPath, liveDoc, existing);
+      return {
+        conflictPath,
+        conflicts: [{ kind: 'concurrent-edit', relPath }],
+        docId,
+        frontmatterConflict: false,
+        lossyBlockIds: [],
+        metrics: { bytesRead, merged: false, parsed: true, written: true },
+        relPath,
+        status: 'conflict' as const,
+      };
+    }
+
+    await workspace.importCold(docId, finalDoc);
+    saveDiskRecord();
 
     return {
       docId,
@@ -985,7 +1490,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
       relPath,
       remintedIds: [],
       sha256: diskSha256,
-      status: 'imported' as const,
+      status: existing ? ('pulled-from-disk' as const) : ('imported' as const),
     };
   };
 
@@ -1015,87 +1520,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
           status: 'unchanged' as const,
         };
       }
-      const baseSpans = spansByDocId.get(docId) ?? [];
-      let serialized:
-        | {
-            readonly blockSpans?: readonly TextSourceSpan[];
-            readonly fellBackToFresh?: boolean;
-            readonly frontmatterSpan?: TextSourceSpan;
-            readonly ok: true;
-            readonly preservedSpanCount?: number;
-            readonly rewrittenSpanCount?: number;
-            readonly text: string;
-          }
-        | { readonly message?: string; readonly ok: false }
-        | null = null;
-      if (rec && typeof codec.serializePreservingSpans === 'function') {
-        serialized = codec.serializePreservingSpans({
-          baseDoc: rec.lastProjectedDoc,
-          baseSpans,
-          baseText: rec.lastBaseText,
-          ...(rec.frontmatterSpan
-            ? { frontmatterSpan: rec.frontmatterSpan }
-            : {}),
-          nextDoc: currentDoc,
-        });
-      }
-      if (
-        (!serialized || !serialized.ok) &&
-        typeof codec.serializeFresh === 'function'
-      ) {
-        serialized = codec.serializeFresh(currentDoc);
-      }
-      if (!serialized || !serialized.ok) {
-        return {
-          docId,
-          echoDropped: false,
-          metrics: defaultMetrics,
-          relPath,
-          sha256: rec?.lastDiskSha256 ?? '',
-          status: 'unchanged' as const,
-        };
-      }
-      const nextBytes = UTF8_ENCODER.encode(serialized.text);
-      const nextSha = sha256Hex(nextBytes);
-      await options.fs.writeFile(relPath, nextBytes);
-
-      const nextSpans = serialized.blockSpans ?? [];
-      const nextDocClone = cloneValue(currentDoc);
-      const nextRecord: FileBridgeRecord = {
-        blockIdSpanMap: buildSpanMap(nextDocClone, nextSpans),
-        docId,
-        ...(serialized.frontmatterSpan
-          ? { frontmatterSpan: serialized.frontmatterSpan }
-          : rec?.frontmatterSpan
-            ? { frontmatterSpan: rec.frontmatterSpan }
-            : {}),
-        lastBaseText: serialized.text,
-        lastDiskSha256: nextSha,
-        lastDocHash: hashDoc(nextDocClone),
-        lastFrontiers: [],
-        lastProjectedDoc: nextDocClone,
-        relPath,
-        version: 1,
-      };
-      recordsByPath.set(relPath, nextRecord);
-      recordsByDocId.set(docId, nextRecord);
-      spansByDocId.set(docId, nextSpans);
-
-      return {
-        docId,
-        fellBackToFresh: Boolean(serialized.fellBackToFresh),
-        metrics: {
-          bytesRead: 0,
-          merged: false,
-          parsed: false,
-          written: true,
-        },
-        preservedSpanCount: serialized.preservedSpanCount ?? 0,
-        relPath,
-        rewrittenSpanCount: serialized.rewrittenSpanCount ?? 0,
-        sha256: nextSha,
-        status: 'flushed-to-disk' as const,
-      };
+      return writeDocToDisk(docId, relPath, currentDoc, rec);
     },
     getRecord: (target) => {
       if ('docId' in target) {
@@ -1109,7 +1534,13 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
       const entries = await options.fs.listFiles();
       const results: FileReconcileResult[] = [];
       for (const entry of entries) {
-        if (entry.kind !== 'file' || !entry.path.endsWith('.md')) continue;
+        if (
+          entry.kind !== 'file' ||
+          !entry.path.endsWith('.md') ||
+          CONFLICT_SIBLING_RE.test(entry.path)
+        ) {
+          continue;
+        }
         results.push(await reconcileOne(entry.path));
       }
       return { results };
