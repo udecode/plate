@@ -282,7 +282,7 @@ function AIDemoWorkspace({
   });
 
   return (
-    <div className="relative flex h-[650px] min-w-0">
+    <div className="relative flex h-[504px] min-w-0 md:h-[580px]">
       <EditorFrame className="h-full min-w-0 grow">
         <AIDemoToolbar
           chatOpen={chatOpen}

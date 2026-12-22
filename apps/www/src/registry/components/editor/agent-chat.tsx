@@ -748,7 +748,7 @@ function AgentChatSession({
         </div>
       )}
 
-      <form className="border-t p-3" onSubmit={promptQueue.onSubmit}>
+      <form className="border-t p-2.5 md:p-3" onSubmit={promptQueue.onSubmit}>
         <PromptQueueRail {...promptQueue.railProps} className="mb-2" />
         {(activeSelection || activeCommentId) && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -862,7 +862,7 @@ function AgentChatSession({
             ref={editorRef}
             aria-label="Message the document agent"
             citeContainerRef={messagesRef}
-            className="max-h-40 overflow-y-auto p-3 text-sm"
+            className="max-h-40 min-h-10 overflow-y-auto px-3 py-2 text-base md:min-h-16 md:py-3 md:text-sm"
             items={mentionItems}
             placeholder={
               busy

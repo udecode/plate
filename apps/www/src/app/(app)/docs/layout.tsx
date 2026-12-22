@@ -28,11 +28,18 @@ export default function DocsLayout({ children }: ({
             } as CSSProperties
           }
         >
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              <div
+                aria-hidden
+                className="hidden w-(--sidebar-width) shrink-0 lg:block"
+              />
+            }
+          >
             <DocsNav sidebar={sidebar} />
           </Suspense>
 
-          <div className="h-full w-full min-w-0">{children}</div>
+          <div className="h-full w-full min-w-0 lg:col-start-2">{children}</div>
         </SidebarProvider>
       </div>
     </>

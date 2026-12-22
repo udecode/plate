@@ -25,7 +25,13 @@ npx shadcn@latest add @plate/editor-markdown
 
 ## Compose from individual kits
 
-To compose a minimal custom editor instead of installing the full starter, add `@plate/editor-basic` (or `@plate/basic-blocks @plate/basic-marks @plate/editor`) and render inside a client component (`'use client'` in Next.js App Router):
+To compose a minimal custom editor instead of installing the full starter, install the base kits and editor shell:
+
+```bash
+npx shadcn@latest add @plate/basic-blocks @plate/basic-marks @plate/editor
+```
+
+Render them inside a client component (`'use client'` in Next.js App Router):
 
 ```tsx title="components/my-editor.tsx"
 'use client';
@@ -69,6 +75,8 @@ export function MyEditor() {
   );
 }
 ```
+
+For a pre-wired minimal starter with its own route, run `npx shadcn@latest add @plate/editor-basic` instead.
 
 ### Framework notes
 
