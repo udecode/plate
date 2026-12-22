@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-citations-demo-grounding-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-citations-demo-grounding-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Surface the source mismatch at its claim, with one-click correction, a stacked References panel and a mobile claim popover",
+  "targets": [
+    {
+      "name": "citation",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-static.tsx",
+        "apps/www/src/registry/components/editor/citation.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "math",
+      "files": ["apps/www/src/registry/components/editor/math.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citations-demo",
+      "files": [
+        "apps/www/src/registry/examples/citations-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/citations-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-citation-surface-source-mismatch-at-01931423",
+      "kind": "fix",
+      "summary": "Render auto-numbered equation tags and table/figure target captions from `CitationTargetPlugin`, render italicized inline citations and bibliography segments across APA 7th, Chicago, IEEE, and Bluebook, highlight mismatched figures in the document, show the quoted source in the Verifier card or a claim popover, and replace only that figure with the sourced one. Add `CitationGroundingPlugin`, `DiligenceGroundingAlert`, `describeFinding` on `CitationWorkspaceProvider` and `breakpoint` on `TufteSidenoteLayout`. `DiligenceGroundingPanel` no longer takes `canFixFinding` or `onFixFinding`, because the provider applies the fix",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["citation"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-citations-demo-grounding-polish",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-22-citations-demo-grounding-polish-2",
+      "kind": "behavior",
+      "summary": "Render bare superscript numerals on footnote references and sidenote labels so note markers match bottom definitions and never collide with bracketed IEEE citations",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["footnote"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-citations-demo-grounding-polish",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-22-citations-demo-grounding-polish-3",
+      "kind": "behavior",
+      "summary": "Keep a wide block equation inside its container on small screens",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["math"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-citations-demo-grounding-polish",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-22-citations-demo-grounding-polish-4",
+      "kind": "behavior",
+      "summary": "Keep the matrix, the flagged claim and References together in one compact layout on desktop and mobile",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["citations-demo"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-citations-demo-grounding-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

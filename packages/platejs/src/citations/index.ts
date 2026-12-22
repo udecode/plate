@@ -23,6 +23,7 @@ export {
   type DocumentCitationIndex,
   type FormatCitationOptions,
   type FormattedBibliographyEntry,
+  type FormattedBibliographyPart,
   type FormattedCitationCluster,
   type FormattedCitationKey,
   type GroundingCorpus,

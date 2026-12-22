@@ -1,0 +1,17 @@
+---
+id: 2026-12-22-citations-demo-grounding-polish
+date: 2026-12-22
+status: draft
+kind: fix
+summary: 'Surface the source mismatch at its claim, with one-click correction, a stacked References panel and a mobile claim popover'
+change: { 'type': 'source', 'date': '2026-12-22', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-22-citation-surface-source-mismatch-at-01931423","kind":"fix","migrationNotes":[]} -->
+
+- **`citation`**: Render auto-numbered equation tags and table/figure target captions from `CitationTargetPlugin`, render italicized inline citations and bibliography segments across APA 7th, Chicago, IEEE, and Bluebook, highlight mismatched figures in the document, show the quoted source in the Verifier card or a claim popover, and replace only that figure with the sourced one. Add `CitationGroundingPlugin`, `DiligenceGroundingAlert`, `describeFinding` on `CitationWorkspaceProvider` and `breakpoint` on `TufteSidenoteLayout`. `DiligenceGroundingPanel` no longer takes `canFixFinding` or `onFixFinding`, because the provider applies the fix
+- **`footnote`**: Render bare superscript numerals on footnote references and sidenote labels so note markers match bottom definitions and never collide with bracketed IEEE citations
+- **`math`**: Keep a wide block equation inside its container on small screens
+- **`citations-demo`**: Keep the matrix, the flagged claim and References together in one compact layout on desktop and mobile

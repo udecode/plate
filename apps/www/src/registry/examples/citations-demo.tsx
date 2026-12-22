@@ -1,6 +1,7 @@
 'use client';
 
-import { BookOpenCheck, Check, Columns2 } from 'lucide-react';
+import { cn } from 'cn';
+import { BookOpenCheck, Columns2, ShieldCheck } from 'lucide-react';
 import { BaseBoldPlugin, BaseItalicPlugin, BaseLinkPlugin } from 'platejs';
 import type { GroundingFinding } from 'platejs/citations';
 import { EquationPlugin } from 'platejs/math';
@@ -13,6 +14,7 @@ import {
   BibliographyPanel,
   CitationKit,
   CitationWorkspaceProvider,
+  DiligenceGroundingAlert,
   DiligenceGroundingPanel,
   TufteSidenoteLayout,
 } from '@/registry/components/editor/citation';
@@ -37,6 +39,37 @@ import {
   type CitationsSectorPreset,
 } from './values/citations-presets';
 
+function ToolbarToggle({
+  children,
+  className,
+  onPressedChange,
+  pressed,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  onPressedChange: (pressed: boolean) => void;
+  pressed: boolean;
+}) {
+  return (
+    <Button
+      aria-pressed={pressed}
+      className={cn(
+        'h-7 w-26 text-xs',
+        pressed
+          ? 'bg-secondary text-foreground hover:bg-secondary/80'
+          : 'text-muted-foreground hover:bg-muted/60',
+        className
+      )}
+      onClick={() => onPressedChange(!pressed)}
+      size="sm"
+      type="button"
+      variant="ghost"
+    >
+      {children}
+    </Button>
+  );
+}
+
 function CitationsWorkbench({
   onPresetChange,
   preset,
@@ -44,13 +77,8 @@ function CitationsWorkbench({
   onPresetChange: (id: CitationsSectorPreset['id']) => void;
   preset: CitationsSectorPreset;
 }) {
-  const [tufteEnabled, setTufteEnabled] = React.useState(true);
-  const [drawerOpen, setDrawerOpen] = React.useState(true);
-  const [activeSource, setActiveSource] = React.useState<{
-    blockText: string;
-    docTitle: string;
-    finding: GroundingFinding;
-  } | null>(null);
+  const [sidenotesOpen, setSidenotesOpen] = React.useState(true);
+  const [verifierOpen, setVerifierOpen] = React.useState(true);
 
   const refWorkspaceStore = React.useMemo(
     () =>
@@ -91,50 +119,19 @@ function CitationsWorkbench({
     plugins,
   });
 
-  const handleSelectSource = React.useCallback(
+  const describeFinding = React.useCallback(
     (finding: GroundingFinding) => {
       const doc = preset.documents.find(
-        (d) => d.documentId === finding.targetRef
+        (item) => item.documentId === finding.targetRef
       );
-      const blk = doc?.blocks.find((b) => b.id === finding.blockId);
-      setActiveSource({
-        blockText:
-          blk?.text ??
-          finding.pinnedQuote ??
-          'Source document is outside the allowlisted corpus.',
-        docTitle: doc?.title ?? finding.targetRef,
-        finding,
-      });
+      const block = doc?.blocks.find((item) => item.id === finding.blockId);
+
+      return doc && block
+        ? { subtitle: `${doc.title} · ${block.section}`, title: block.metric }
+        : { title: doc?.title ?? finding.targetRef };
     },
     [preset.documents]
   );
-
-  const { fixTarget } = preset;
-  const canFixFinding = (finding: GroundingFinding) =>
-    finding.targetRef === fixTarget.targetRef &&
-    finding.blockId === fixTarget.blockId;
-
-  const handleAlignFinding = (finding: GroundingFinding) => {
-    if (!canFixFinding(finding)) return;
-    editor.update((tx) => {
-      const blockPath = finding.path.slice(0, -1);
-      const textPath = [...blockPath, 0];
-      const leaf = editor.read.nodes.get(textPath)?.[0];
-      const leafLen =
-        leaf &&
-        typeof leaf === 'object' &&
-        'text' in leaf &&
-        typeof leaf.text === 'string'
-          ? leaf.text.length
-          : 0;
-      tx.text.insert(fixTarget.replacementText, {
-        at: {
-          anchor: { offset: 0, path: textPath },
-          focus: { offset: leafLen, path: textPath },
-        },
-      });
-    });
-  };
 
   return (
     <EditorRoot editor={editor}>
@@ -142,55 +139,55 @@ function CitationsWorkbench({
         <CitationWorkspaceProvider
           corpus={preset.corpus}
           defaultBibliography={preset.bibliography}
-          onSelectSource={handleSelectSource}
+          describeFinding={describeFinding}
         >
           <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
             <Toolbar className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/95 px-3 py-1.5">
               <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-                <BookOpenCheck className="size-4 text-primary" />
+                <BookOpenCheck className="size-4 text-muted-foreground" />
                 <SectorPresetPicker
                   options={CITATIONS_SECTOR_PRESETS}
                   value={preset.id}
                   onValueChange={onPresetChange}
                 />
               </div>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => setTufteEnabled((v) => !v)}
-                  size="sm"
-                  type="button"
-                  variant={tufteEnabled ? 'default' : 'outline'}
+              <div className="flex items-center gap-1 max-lg:hidden">
+                <ToolbarToggle
+                  className={verifierOpen ? 'max-xl:hidden' : undefined}
+                  onPressedChange={setSidenotesOpen}
+                  pressed={sidenotesOpen}
                 >
-                  <Columns2 className="mr-1.5 size-3.5" />
-                  {tufteEnabled ? 'Tufte sidenotes' : 'Bottom footnotes'}
-                </Button>
-                <Button
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => setDrawerOpen((v) => !v)}
-                  size="sm"
-                  type="button"
-                  variant={drawerOpen ? 'secondary' : 'outline'}
+                  <Columns2 className="size-3.5" />
+                  Sidenotes
+                </ToolbarToggle>
+                <ToolbarToggle
+                  onPressedChange={setVerifierOpen}
+                  pressed={verifierOpen}
                 >
-                  <Check className="mr-1.5 size-3.5" />
-                  {drawerOpen ? 'Hide verifier' : 'Corpus verifier'}
-                </Button>
+                  <ShieldCheck className="size-3.5" />
+                  Verifier
+                </ToolbarToggle>
               </div>
             </Toolbar>
 
             <div
-              className={
-                drawerOpen
-                  ? 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]'
-                  : 'grid gap-4'
-              }
+              className={cn(
+                'grid gap-4',
+                verifierOpen && 'lg:grid-cols-[minmax(0,1fr)_304px]'
+              )}
             >
               <div className="min-w-0 space-y-4">
-                <EditorFrame className="rounded-lg border border-border bg-card">
-                  <EditorContainer className="min-h-[420px] p-6">
-                    <TufteSidenoteLayout enabled={tufteEnabled}>
+                <DiligenceGroundingAlert
+                  className={verifierOpen ? 'lg:hidden' : undefined}
+                />
+                <EditorFrame className="h-auto max-h-none rounded-lg border border-border bg-card">
+                  <EditorContainer className="p-4 sm:p-5">
+                    <TufteSidenoteLayout
+                      breakpoint={verifierOpen ? 'xl' : 'lg'}
+                      enabled={sidenotesOpen}
+                    >
                       <Editor
-                        className="px-0 py-0"
+                        className="[&_h1]:mt-0 [&_h1]:text-2xl [&_h1]:leading-tight sm:[&_h1]:text-[1.75rem] [&_h2]:mt-4 [&_h2]:text-xl [&_tr>*:first-child]:w-[34%]"
                         placeholder="Write a memo, type [@ for cross-refs/citations or [^ for sidenotes..."
                         variant="none"
                       />
@@ -201,26 +198,8 @@ function CitationsWorkbench({
                 <BibliographyPanel />
               </div>
 
-              {drawerOpen && (
-                <div className="space-y-4">
-                  <DiligenceGroundingPanel
-                    canFixFinding={canFixFinding}
-                    onFixFinding={handleAlignFinding}
-                  />
-                  {activeSource && (
-                    <section
-                      className="rounded-lg border border-border bg-card p-4 text-xs"
-                      data-slot="source-span-inspector"
-                    >
-                      <div className="font-semibold text-foreground">
-                        {activeSource.docTitle}
-                      </div>
-                      <p className="mt-2 rounded bg-amber-500/10 p-2.5 leading-relaxed text-foreground">
-                        “{activeSource.blockText}”
-                      </p>
-                    </section>
-                  )}
-                </div>
+              {verifierOpen && (
+                <DiligenceGroundingPanel className="self-start max-lg:hidden lg:sticky lg:top-4" />
               )}
             </div>
           </div>

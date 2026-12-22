@@ -534,7 +534,11 @@ export function EquationElement(
             type="button"
           >
             {latex.length > 0 ? (
-              <span ref={katexRef} dir="ltr" />
+              <span
+                ref={katexRef}
+                className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
+                dir="ltr"
+              />
             ) : (
               <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
                 <RadicalIcon className="size-6 text-muted-foreground/80" />

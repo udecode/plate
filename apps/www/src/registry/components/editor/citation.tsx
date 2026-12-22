@@ -4,11 +4,20 @@ import { cn } from 'cn';
 import {
   BookOpenCheck,
   Check,
-  ExternalLink,
+  FileText,
   Hash,
+  ShieldCheck,
   TriangleAlert,
 } from 'lucide-react';
-import { defineIndex } from 'platejs';
+import {
+  defineIndex,
+  ElementApi,
+  type ElementNode,
+  type Path,
+  PathApi,
+  type Range,
+  TextApi,
+} from 'platejs';
 import {
   type BibliographyEntry,
   type CitationDocumentLike,
@@ -17,8 +26,10 @@ import {
   type DocumentCitationIndex,
   type GroundingCorpus,
   type GroundingFinding,
+  type GroundingItemStatus,
   CITATION_STYLES,
   evaluateCitationGrounding,
+  extractQuantitativeTokens,
   formatBibliography,
   formatCitationCluster,
   indexDocumentCitations,
@@ -30,7 +41,10 @@ import { FootnotePlugin, useFootnoteLabel } from 'platejs/footnote/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
+  type Editor,
   type EditorElementProps,
+  type ReactDecoration,
+  definePlugin,
   EditorContent,
   EditorElement,
   EditorRoot,
@@ -60,7 +74,6 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
@@ -72,15 +85,347 @@ const citationDocumentIndex = defineIndex('citation.document', {
   compute: (ctx) => ctx.value() as CitationDocumentLike,
 });
 
-export const CitationTargetPlugin = toReactPlugin(BaseCitationTargetPlugin);
+const CITATION_TARGET_CLASS = cn(
+  '[&_[data-citation-eq-number]]:relative [&_[data-citation-eq-number]]:pr-8 sm:[&_[data-citation-eq-number]]:pr-10 [&_[data-citation-eq-number]]:after:pointer-events-none [&_[data-citation-eq-number]]:after:absolute [&_[data-citation-eq-number]]:after:top-1/2 [&_[data-citation-eq-number]]:after:right-2 [&_[data-citation-eq-number]]:after:-translate-y-1/2 [&_[data-citation-eq-number]]:after:text-xs [&_[data-citation-eq-number]]:after:text-muted-foreground [&_[data-citation-eq-number]]:after:tabular-nums [&_[data-citation-eq-number]]:after:content-[attr(data-citation-eq-number)]',
+  '[&_[data-citation-caption]]:before:mt-2 [&_[data-citation-caption]]:before:mb-1.5 [&_[data-citation-caption]]:before:block [&_[data-citation-caption]]:before:text-xs [&_[data-citation-caption]]:before:font-medium [&_[data-citation-caption]]:before:text-muted-foreground [&_[data-citation-caption]]:before:content-[attr(data-citation-caption)]',
+  '[&_[data-citation-target^="tbl-"][data-citation-caption]]:before:ps-4 [&_[data-citation-target^="tbl-"][data-citation-caption]]:before:-mb-3'
+);
+
+export const CitationTargetPlugin = toReactPlugin(
+  BaseCitationTargetPlugin
+).configure({
+  render: {
+    contentAttributes: {
+      className: CITATION_TARGET_CLASS,
+    },
+  },
+});
 export const CitationPlugin = toReactPlugin(BaseCitationPlugin);
+
+type FindingTone = 'amber' | 'emerald' | 'rose';
+
+const TONE_STYLES: Readonly<
+  Record<FindingTone, Readonly<{ badge: string; claim: string }>>
+> = {
+  amber: {
+    badge: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+    claim: 'rounded-xs bg-amber-500/15',
+  },
+  emerald: {
+    badge: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    claim: 'rounded-xs bg-emerald-500/15',
+  },
+  rose: {
+    badge: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+    claim: 'rounded-xs bg-rose-500/10',
+  },
+};
+
+const STATUS_COPY: Readonly<
+  Record<
+    GroundingItemStatus,
+    Readonly<{ label: string; message?: string; tone: FindingTone }>
+  >
+> = {
+  'attribution-verified': { label: 'Verified', tone: 'emerald' },
+  'cross-ref': { label: 'Verified', tone: 'emerald' },
+  drifted: {
+    label: 'Drifted',
+    message: 'The pinned passage changed or moved in the source.',
+    tone: 'amber',
+  },
+  fabricated: {
+    label: 'Unlisted source',
+    message: 'This source is outside the approved corpus.',
+    tone: 'rose',
+  },
+  'numeric-mismatch': { label: 'Mismatch', tone: 'rose' },
+  'quote-mismatch': {
+    label: 'Quote mismatch',
+    message: 'The pinned quote does not appear in the source passage.',
+    tone: 'rose',
+  },
+  unavailable: {
+    label: 'Unavailable',
+    message: 'The source is unavailable.',
+    tone: 'rose',
+  },
+  unpinned: {
+    label: 'Unpinned',
+    message: 'No source passage is pinned to this claim.',
+    tone: 'amber',
+  },
+  unverified: {
+    label: 'Unverified',
+    message: 'The source could not be read in full.',
+    tone: 'rose',
+  },
+  verified: { label: 'Verified', tone: 'emerald' },
+};
+
+const isFlaggedFinding = (finding: GroundingFinding) =>
+  finding.status !== 'verified' && finding.status !== 'unpinned';
+
+const getFindingKey = (finding: GroundingFinding) =>
+  `${finding.root}:${finding.path.join('.')}:${finding.targetRef}#${finding.blockId ?? ''}`;
+
+const findFigure = (text: string, figure: string) => {
+  const pattern = figure
+    .replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+    .replaceAll(' ', String.raw`\s+`);
+  const match = new RegExp(String.raw`(?<![\d.,])${pattern}(?!\d|[.,]\d)`).exec(
+    text
+  );
+
+  return match && { end: match.index + match[0].length, start: match.index };
+};
+
+type GroundingCorrection = Readonly<{ from: string; to: string }>;
+
+/**
+ * Pairs each mismatched draft figure with the one source figure of the same
+ * unit that the draft never states. Returns `null` when a pairing is ambiguous,
+ * so a fix never guesses.
+ */
+function resolveCorrections(
+  finding: GroundingFinding
+): readonly GroundingCorrection[] | null {
+  const mismatched = finding.mismatchedTokens ?? [];
+  const draft = extractQuantitativeTokens(finding.claimText ?? '');
+  const unstated = extractQuantitativeTokens(finding.pinnedQuote ?? '').filter(
+    (token) =>
+      !draft.some(
+        (stated) =>
+          stated.unitKind === token.unitKind &&
+          stated.currency === token.currency &&
+          stated.scaled === token.scaled
+      )
+  );
+  const corrections = mismatched.flatMap((from) => {
+    const stated = draft.find((token) => token.raw === from);
+    const matches = unstated.filter(
+      (token) =>
+        token.unitKind === stated?.unitKind &&
+        token.currency === stated.currency
+    );
+
+    return matches.length === 1 ? [{ from, to: matches[0].raw }] : [];
+  });
+  const sources = new Set(corrections.map(({ to }) => to));
+
+  return mismatched.length > 0 && sources.size === mismatched.length
+    ? corrections
+    : null;
+}
+
+/**
+ * Reads the text the grounding engine compares for one pin: the whole block
+ * inside a table cell, otherwise the run between the previous pin and this one.
+ */
+function readClaim(block: ElementNode, finding: GroundingFinding) {
+  const blockPath = PathApi.parent(finding.path);
+  const pinIndex = finding.path.at(-1) ?? 0;
+  const pins = block.children.flatMap((child, index) =>
+    ElementApi.isElement(child) && child.type === 'reference' ? [index] : []
+  );
+  let prevPin = -1;
+  for (const index of pins) {
+    if (index < pinIndex) prevPin = index;
+  }
+  const first = finding.inDiligenceTable ? 0 : prevPin + 1;
+  const last =
+    finding.inDiligenceTable || !pins.some((index) => index > pinIndex)
+      ? block.children.length
+      : pinIndex;
+  const leaves: Array<{ end: number; path: Path; start: number }> = [];
+  let text = '';
+
+  for (let index = first; index < last; index += 1) {
+    const child = block.children[index];
+    const start = text.length;
+
+    text += TextApi.isText(child) ? child.text : ' ';
+    if (TextApi.isText(child)) {
+      leaves.push({ end: text.length, path: [...blockPath, index], start });
+    }
+  }
+
+  return {
+    text,
+    /** Splits a span of `text` into one document range per text leaf. */
+    toRanges: (span: { end: number; start: number }): Range[] =>
+      leaves.flatMap((leaf) => {
+        const start = Math.max(span.start, leaf.start) - leaf.start;
+        const end = Math.min(span.end, leaf.end) - leaf.start;
+
+        return start < end
+          ? [
+              {
+                anchor: { offset: start, path: leaf.path },
+                focus: { offset: end, path: leaf.path },
+              },
+            ]
+          : [];
+      }),
+  };
+}
+
+type GroundingMark = Readonly<{
+  finding: GroundingFinding;
+  /** Paints the whole claim, not only its mismatched figures. */
+  highlighted: boolean;
+}>;
+
+const EMPTY_MARKS: readonly GroundingMark[] = [];
+const EMPTY_DECORATIONS: readonly ReactDecoration[] = [];
+
+const isSameMark = (a: GroundingMark, b: GroundingMark | undefined) =>
+  b !== undefined &&
+  a.highlighted === b.highlighted &&
+  a.finding.status === b.finding.status &&
+  getFindingKey(a.finding) === getFindingKey(b.finding) &&
+  a.finding.mismatchedTokens?.join(',') ===
+    b.finding.mismatchedTokens?.join(',');
+
+function paintGroundingMark(
+  { finding, highlighted }: GroundingMark,
+  block: ElementNode
+): ReactDecoration[] {
+  const key = getFindingKey(finding);
+  const claim = readClaim(block, finding);
+  const claimStart = claim.text.search(/\S/);
+  const claimRanges =
+    highlighted && claimStart !== -1
+      ? claim.toRanges({ end: claim.text.trimEnd().length, start: claimStart })
+      : [];
+  const figureRanges = (finding.mismatchedTokens ?? []).flatMap((figure) => {
+    const match = findFigure(claim.text, figure);
+
+    return match ? claim.toRanges(match) : [];
+  });
+
+  return [
+    ...claimRanges.map((range) => ({
+      attributes: {
+        className: TONE_STYLES[STATUS_COPY[finding.status].tone].claim,
+        'data-grounding-claim': key,
+      },
+      key: `claim:${key}`,
+      range,
+    })),
+    ...figureRanges.map((range) => ({
+      attributes: {
+        className:
+          'cursor-pointer rounded-xs bg-rose-500/15 font-medium text-rose-700 underline decoration-rose-500 decoration-2 underline-offset-4 dark:text-rose-300',
+        'data-grounding-figure': key,
+      },
+      key: `figure:${key}:${range.anchor.offset}`,
+      range,
+    })),
+  ];
+}
+
+/**
+ * Paints `CitationWorkspaceProvider` grounding findings on the claims they
+ * judge. Marks are view state and never enter the document or undo history.
+ */
+export const CitationGroundingPlugin = definePlugin('citationGrounding', {
+  initialState: {
+    marks: EMPTY_MARKS,
+    onInspect: null as ((key: string) => void) | null,
+  },
+  decorate: {
+    observe: ({ editor: view, refresh }): (() => void) =>
+      view
+        .plugin(CitationGroundingPlugin)
+        .store.subscribe((state, previous) => {
+          if (state.marks !== previous.marks) refresh({ nodeKeys: 'all' });
+        }),
+    read: ({
+      editor: view,
+      entry: [node, path],
+      store,
+    }): readonly ReactDecoration[] => {
+      const marks = store.get('marks');
+
+      if (marks.length === 0 || !TextApi.isText(node)) return EMPTY_DECORATIONS;
+
+      const blockPath = PathApi.parent(path);
+      const root = view.read((state) => state.view.root()) ?? 'main';
+      const blockMarks = marks.filter(
+        ({ finding }) =>
+          finding.root === root &&
+          PathApi.equals(PathApi.parent(finding.path), blockPath)
+      );
+      const block =
+        blockMarks.length > 0 ? view.read.nodes.get(blockPath)?.[0] : undefined;
+
+      if (!ElementApi.isElement(block)) return EMPTY_DECORATIONS;
+
+      return blockMarks
+        .flatMap((mark) => paintGroundingMark(mark, block))
+        .filter(
+          ({ range }) =>
+            range !== undefined && PathApi.equals(range.anchor.path, path)
+        );
+    },
+    static: false,
+  },
+  on: {
+    click: ({ editor, event }: { editor: Editor; event: MouseEvent }) => {
+      const figure =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>('[data-grounding-figure]')
+          : null;
+      const key = figure?.dataset.groundingFigure;
+
+      if (key) {
+        editor.plugin(CitationGroundingPlugin).store.get('onInspect')?.(key);
+      }
+    },
+  },
+});
+
+export type GroundingFindingLabel = Readonly<{
+  subtitle?: string;
+  title: string;
+}>;
+
+type ClaimAnchor = Readonly<{
+  contextElement: Element;
+  getBoundingClientRect: () => DOMRect;
+}>;
+
+/** Resolves the mark on every read, because repainting replaces its element. */
+const createClaimAnchor = (editable: Element, key: string): ClaimAnchor => ({
+  contextElement: editable,
+  getBoundingClientRect: () => {
+    const id = CSS.escape(key);
+    const claim =
+      editable.querySelector(`[data-grounding-claim="${id}"]`) ??
+      editable.querySelector(`[data-grounding-figure="${id}"]`);
+    const container =
+      claim?.closest('td, [data-editor-node="element"]') ?? claim;
+
+    return (container ?? editable).getBoundingClientRect();
+  },
+});
 
 export type CitationWorkspaceContextValue = Readonly<{
   bibliography: readonly BibliographyEntry[];
   corpus?: GroundingCorpus;
+  describeFinding: (finding: GroundingFinding) => GroundingFindingLabel;
+  dismissInspection: () => void;
+  /** Writes the source figures over the mismatched ones in the claim. */
+  fixFinding: (finding: GroundingFinding) => void;
   grounding: CitationGroundingReport | null;
   index: DocumentCitationIndex;
-  onSelectSource?: (finding: GroundingFinding) => void;
+  /** Scrolls to a claim, highlights it, and opens its source passage. */
+  inspectFinding: (finding: GroundingFinding) => void;
+  inspectedKey: string | null;
+  panelRef: React.RefObject<HTMLElement | null>;
+  /** The finding fixed a moment ago, while its confirmation shows. */
+  resolvedKey: string | null;
   setBibliography: (entries: readonly BibliographyEntry[]) => void;
   setStyle: (style: CitationStyleId) => void;
   style: CitationStyleId;
@@ -93,11 +438,20 @@ const EMPTY_INDEX = indexDocumentCitations(
   EMPTY_BIBLIOGRAPHY
 );
 
+const RESOLVED_CONFIRMATION_MS = 2400;
+
 const CitationWorkspaceContext =
   React.createContext<CitationWorkspaceContextValue>({
     bibliography: [],
+    describeFinding: (finding) => ({ title: finding.targetRef }),
+    dismissInspection: () => {},
+    fixFinding: () => {},
     grounding: null,
     index: EMPTY_INDEX,
+    inspectFinding: () => {},
+    inspectedKey: null,
+    panelRef: { current: null },
+    resolvedKey: null,
     setBibliography: () => {},
     setStyle: () => {},
     style: 'apa',
@@ -117,6 +471,7 @@ export function CitationWorkspaceProvider({
   corpus,
   defaultBibliography = EMPTY_BIBLIOGRAPHY,
   defaultStyle = 'apa',
+  describeFinding: describeFindingProp,
   onBibliographyChange,
   onSelectSource,
   onStyleChange,
@@ -127,11 +482,21 @@ export function CitationWorkspaceProvider({
   corpus?: GroundingCorpus;
   defaultBibliography?: readonly BibliographyEntry[];
   defaultStyle?: CitationStyleId;
+  /** Names a finding for readers. Defaults to its source document title. */
+  describeFinding?: (finding: GroundingFinding) => GroundingFindingLabel;
   onBibliographyChange?: (entries: readonly BibliographyEntry[]) => void;
   onSelectSource?: (finding: GroundingFinding) => void;
   onStyleChange?: (style: CitationStyleId) => void;
   style?: CitationStyleId;
 }) {
+  const editor = useEditor();
+  const panelRef = React.useRef<HTMLElement | null>(null);
+  const [inspection, setInspection] = React.useState<{
+    /** `null` while the panel beside the document shows the finding. */
+    anchor: ClaimAnchor | null;
+    key: string;
+  } | null>(null);
+  const [resolvedKey, setResolvedKey] = React.useState<string | null>(null);
   const [internalBib, setInternalBib] =
     React.useState<readonly BibliographyEntry[]>(defaultBibliography);
   const [internalStyle, setInternalStyle] =
@@ -175,13 +540,155 @@ export function CitationWorkspaceProvider({
     });
   }, [bibliography, corpus, doc]);
 
+  const describeFinding = React.useCallback(
+    (finding: GroundingFinding) =>
+      describeFindingProp?.(finding) ?? {
+        title:
+          corpus?.documents.get(finding.targetRef)?.title ?? finding.targetRef,
+      },
+    [corpus, describeFindingProp]
+  );
+
+  const dismissInspection = React.useCallback(() => setInspection(null), []);
+
+  const revealClaim = React.useCallback(
+    (finding: GroundingFinding, bottom: number) => {
+      if (finding.path.length === 0) return;
+
+      editor.api.dom.scrollIntoView(PathApi.parent(finding.path), {
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
+        block: 'center',
+        scrollMargin: { bottom, top: 96 },
+        scrollMode: 'if-needed',
+      });
+    },
+    [editor]
+  );
+
+  const inspectFinding = React.useCallback(
+    (finding: GroundingFinding) => {
+      const key = getFindingKey(finding);
+      const editable = editor.api.dom.editable();
+      const canvas = editable?.getBoundingClientRect();
+      const panel = panelRef.current?.getBoundingClientRect();
+      const panelBeside =
+        canvas &&
+        panel &&
+        panel.width > 0 &&
+        panel.height > 0 &&
+        (panel.left >= canvas.right || panel.right <= canvas.left);
+
+      setInspection({
+        anchor:
+          editable && !panelBeside ? createClaimAnchor(editable, key) : null,
+        key,
+      });
+      // The popover opens below its claim, so keep that space in view.
+      revealClaim(finding, panelBeside ? 96 : 320);
+      onSelectSource?.(finding);
+    },
+    [editor, onSelectSource, revealClaim]
+  );
+
+  const fixFinding = React.useCallback(
+    (finding: GroundingFinding) => {
+      const corrections = resolveCorrections(finding);
+      const block =
+        finding.path.length > 0
+          ? editor.read.nodes.get(PathApi.parent(finding.path))?.[0]
+          : undefined;
+
+      if (!corrections || !ElementApi.isElement(block)) return;
+
+      const claim = readClaim(block, finding);
+      // Right to left, so no replacement shifts a range still to be written.
+      const edits = corrections
+        .flatMap(({ from, to }) => {
+          const match = findFigure(claim.text, from);
+
+          return match ? [{ ...match, to }] : [];
+        })
+        .sort((a, b) => b.start - a.start);
+
+      editor.update((tx) => {
+        for (const edit of edits) {
+          const ranges = claim.toRanges(edit);
+
+          tx.text.insert(edit.to, {
+            at: {
+              anchor: ranges[0].anchor,
+              focus: (ranges.at(-1) ?? ranges[0]).focus,
+            },
+          });
+        }
+      });
+      setInspection(null);
+      setResolvedKey(getFindingKey(finding));
+      revealClaim(finding, 96);
+    },
+    [editor, revealClaim]
+  );
+
+  React.useEffect(() => {
+    if (resolvedKey === null) return undefined;
+
+    const timer = setTimeout(
+      () => setResolvedKey(null),
+      RESOLVED_CONFIRMATION_MS
+    );
+
+    return () => clearTimeout(timer);
+  }, [resolvedKey]);
+
+  const inspectedKey = inspection?.key ?? null;
+
+  React.useLayoutEffect(() => {
+    const plugin = editor.plugin(CitationGroundingPlugin);
+
+    if (!plugin.installed) return;
+
+    const findings = (grounding?.findings ?? []).filter(
+      (finding) => finding.kind === 'reference' && finding.path.length > 0
+    );
+    const marks = findings.flatMap((finding) => {
+      const key = getFindingKey(finding);
+      const highlighted = key === inspectedKey || key === resolvedKey;
+
+      return highlighted || isFlaggedFinding(finding)
+        ? [{ finding, highlighted }]
+        : [];
+    });
+    const painted = plugin.store.get('marks');
+
+    plugin.store.set({
+      marks:
+        marks.length === painted.length &&
+        marks.every((mark, position) => isSameMark(mark, painted[position]))
+          ? painted
+          : marks,
+      onInspect: (key) => {
+        const finding = findings.find((item) => getFindingKey(item) === key);
+
+        if (finding) inspectFinding(finding);
+      },
+    });
+  }, [editor, grounding, inspectFinding, inspectedKey, resolvedKey]);
+
   const value = React.useMemo<CitationWorkspaceContextValue>(
     () => ({
       bibliography,
       corpus,
+      describeFinding,
+      dismissInspection,
+      fixFinding,
       grounding,
       index,
-      onSelectSource,
+      inspectFinding,
+      inspectedKey,
+      panelRef,
+      resolvedKey,
       setBibliography,
       setStyle,
       style,
@@ -189,9 +696,14 @@ export function CitationWorkspaceProvider({
     [
       bibliography,
       corpus,
+      describeFinding,
+      dismissInspection,
+      fixFinding,
       grounding,
       index,
-      onSelectSource,
+      inspectFinding,
+      inspectedKey,
+      resolvedKey,
       setBibliography,
       setStyle,
       style,
@@ -201,7 +713,145 @@ export function CitationWorkspaceProvider({
   return (
     <CitationWorkspaceContext.Provider value={value}>
       {children}
+      <GroundingClaimPopover anchor={inspection?.anchor ?? null} />
     </CitationWorkspaceContext.Provider>
+  );
+}
+
+function GroundingFindingBody({
+  children,
+  expanded,
+  finding,
+}: {
+  children?: React.ReactNode;
+  expanded: boolean;
+  finding: GroundingFinding;
+}) {
+  const { describeFinding, fixFinding } = useCitationWorkspace();
+  const readOnly = useEditorReadOnly();
+  const { subtitle, title } = describeFinding(finding);
+  const { label, message, tone } = STATUS_COPY[finding.status];
+  const corrections = resolveCorrections(finding);
+  const draftFigures = finding.mismatchedTokens?.join(', ');
+  const quote = expanded ? finding.pinnedQuote : undefined;
+  const quoted =
+    quote && corrections?.length === 1
+      ? findFigure(quote, corrections[0].to)
+      : null;
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-medium text-foreground">
+          {title}
+        </p>
+        <span
+          className={cn(
+            'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+            TONE_STYLES[tone].badge
+          )}
+        >
+          {label}
+        </span>
+      </div>
+      {subtitle && (
+        <p className="mt-0.5 truncate text-muted-foreground">{subtitle}</p>
+      )}
+      {draftFigures ? (
+        <p className="mt-2 text-sm text-foreground">
+          Draft says{' '}
+          <span className="font-semibold text-rose-700 dark:text-rose-300">
+            {draftFigures}
+          </span>
+          .{' '}
+          {corrections ? (
+            <>
+              Source says{' '}
+              <span className="font-semibold">
+                {corrections.map(({ to }) => to).join(', ')}
+              </span>
+              .
+            </>
+          ) : (
+            'The source gives no matching figure.'
+          )}
+        </p>
+      ) : (
+        message && <p className="mt-1.5 text-muted-foreground">{message}</p>
+      )}
+      {quote && (
+        <blockquote
+          className="mt-2 rounded-md bg-muted px-2.5 py-2 leading-relaxed text-foreground"
+          data-slot="source-span"
+        >
+          “
+          {quoted ? (
+            <>
+              {quote.slice(0, quoted.start)}
+              <mark className="rounded-xs bg-emerald-500/20 px-0.5 font-medium text-inherit">
+                {quote.slice(quoted.start, quoted.end)}
+              </mark>
+              {quote.slice(quoted.end)}
+            </>
+          ) : (
+            quote
+          )}
+          ”
+        </blockquote>
+      )}
+      <div className="mt-2.5 flex flex-wrap items-center gap-2 empty:hidden">
+        {corrections && !readOnly && (
+          <Button
+            className="h-7 px-2.5 text-xs max-lg:h-9 max-lg:px-3"
+            onClick={() => fixFinding(finding)}
+            size="sm"
+            type="button"
+          >
+            {corrections.length === 1
+              ? `Replace with ${corrections[0].to}`
+              : 'Align to source'}
+          </Button>
+        )}
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** Shows the inspected finding at its claim when no panel sits beside it. */
+function GroundingClaimPopover({ anchor }: { anchor: ClaimAnchor | null }) {
+  const editor = useEditor();
+  const { dismissInspection, grounding, inspectedKey } = useCitationWorkspace();
+  const finding =
+    anchor &&
+    grounding?.findings.find((item) => getFindingKey(item) === inspectedKey);
+
+  if (!finding) return null;
+
+  return (
+    <FloatingPopover
+      isInside={(target) => target.closest('[data-grounding-figure]') !== null}
+      onOpenChange={(open) => {
+        if (!open) dismissInspection();
+      }}
+      open
+    >
+      <FloatingPopoverAnchor element={anchor} />
+      <FloatingPopoverContent
+        aria-label="Source check"
+        className="w-80 max-w-[calc(100vw-2rem)] p-3 text-xs"
+        collisionBehavior="dock"
+        data-slot="grounding-claim-popover"
+        onInitialFocus={(event) => {
+          // A click on the claim keeps its caret, so the figure stays editable.
+          if (editor.api.dom.isFocused()) event.preventDefault();
+        }}
+        role="dialog"
+        sideOffset={8}
+      >
+        <GroundingFindingBody expanded finding={finding} />
+      </FloatingPopoverContent>
+    </FloatingPopover>
   );
 }
 
@@ -310,6 +960,7 @@ export function CitationElement(
   };
 
   const isWarning = formatted.hasUnresolved || formatted.hasCollision;
+  const allowWrap = style === 'bluebook' || formatted.text.length > 44;
 
   return (
     <EditorElement
@@ -321,10 +972,13 @@ export function CitationElement(
       {props.children}
       <span
         className={cn(
-          'mx-0.5 inline-flex cursor-pointer items-baseline gap-1 rounded px-1.5 py-0.5 text-[0.875em] font-medium transition-colors select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
+          'cursor-pointer rounded border px-1 py-px text-[0.875em] font-medium transition-colors select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
+          allowWrap
+            ? 'box-decoration-slice'
+            : 'inline-block max-w-full align-baseline whitespace-nowrap',
           isWarning
-            ? 'border border-dashed border-amber-500/80 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
-            : 'border border-border/60 bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground'
+            ? 'border-dashed border-amber-500/80 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
+            : 'border-border/60 bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground'
         )}
         contentEditable={false}
         data-citation-keys={keys.join(',')}
@@ -342,8 +996,18 @@ export function CitationElement(
         role="button"
         tabIndex={0}
       >
-        {isWarning && <TriangleAlert className="size-3 shrink-0 self-center" />}
-        <span>{formatted.text}</span>
+        {isWarning && (
+          <TriangleAlert className="me-1 inline-block size-3 align-[-0.1em]" />
+        )}
+        {formatted.parts
+          ? formatted.parts.map((part, partIndex) =>
+              part.italic ? (
+                <em key={partIndex}>{part.text}</em>
+              ) : (
+                <React.Fragment key={partIndex}>{part.text}</React.Fragment>
+              )
+            )
+          : formatted.text}
       </span>
       <FloatingPopover
         insideElement={anchorEl}
@@ -391,10 +1055,18 @@ export function CitationElement(
                 )}
                 {item.kind === 'bibliography' && bib && (
                   <p className="text-muted-foreground">
-                    {bib.authors
-                      .map((a) => a.family ?? a.literal ?? a.given)
-                      .filter(Boolean)
-                      .join(', ')}
+                    {(() => {
+                      const names = bib.authors
+                        .map((a) => a.family ?? a.literal ?? a.given)
+                        .filter((n): n is string => Boolean(n));
+                      if (names.length === 2) {
+                        return `${names[0]} & ${names[1]}`;
+                      }
+                      if (names.length > 2) {
+                        return `${names[0]} et al.`;
+                      }
+                      return names[0] ?? '';
+                    })()}
                     {bib.year ? ` (${bib.year})` : ''}
                     {bib.containerTitle ? ` · ${bib.containerTitle}` : ''}
                     {bib.court ? ` · ${bib.court}` : ''}
@@ -634,26 +1306,45 @@ function SidenoteInlineEditor({
 function SidenoteLabel({ refId }: { refId: string }) {
   const label = useFootnoteLabel({ ref: refId });
 
-  return <span className="font-semibold text-foreground">[{label}]</span>;
+  return (
+    <span className="font-semibold text-foreground tabular-nums">{label}</span>
+  );
 }
+
+const SIDENOTE_RAIL_STYLES = {
+  lg: {
+    layout: 'lg:grid lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-8',
+    notes: 'lg:[&_[data-slot="footnote-definition"]]:hidden',
+    rail: 'lg:block',
+  },
+  xl: {
+    layout: 'xl:grid xl:grid-cols-[minmax(0,1fr)_208px] xl:gap-6',
+    notes: 'xl:[&_[data-slot="footnote-definition"]]:hidden',
+    rail: 'xl:block',
+  },
+} as const;
 
 /**
  * Tufte margin sidenote layout over live `BaseFootnotePlugin` definitions.
  *
  * Keeps editable `FootnoteDefinitionElement` blocks intact at the document root
  * (`slice: { endMatter: true }`) and projects a collision-free right-margin rail
- * on `lg+` aligned to each note's first reference anchor (`layoutMarginEls` bump),
+ * from `breakpoint` up, aligned to each note's first reference anchor (`layoutMarginEls` bump),
  * with click-to-edit in place via `createPageFootnotesLens`.
  */
 export function TufteSidenoteLayout({
+  breakpoint = 'lg',
   children,
   enabled = true,
   className,
 }: {
+  /** Use `xl` when a sidebar shares the row, so the prose keeps its measure. */
+  breakpoint?: keyof typeof SIDENOTE_RAIL_STYLES;
   children: React.ReactNode;
   className?: string;
   enabled?: boolean;
 }) {
+  const railStyles = SIDENOTE_RAIL_STYLES[breakpoint];
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -767,26 +1458,17 @@ export function TufteSidenoteLayout({
 
   return (
     <div
-      className={cn(
-        'relative',
-        enabled && 'lg:grid lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-8',
-        className
-      )}
+      className={cn('relative', enabled && railStyles.layout, className)}
       data-slot="tufte-sidenote-layout"
       ref={containerRef}
     >
-      <div
-        className={cn(
-          'min-w-0',
-          enabled && 'lg:[&_[data-slot="footnote-definition"]]:hidden'
-        )}
-      >
+      <div className={cn('min-w-0', enabled && railStyles.notes)}>
         {children}
       </div>
       {enabled && definitions.length > 0 && (
         <aside
           aria-label="Margin sidenotes"
-          className="relative hidden lg:block"
+          className={cn('relative hidden', railStyles.rail)}
           data-slot="tufte-sidenote-rail"
           style={{ minHeight: railMinHeight > 0 ? railMinHeight : undefined }}
         >
@@ -958,18 +1640,28 @@ export function BibliographyPanel({ className }: { className?: string }) {
           </h3>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {CITATION_STYLES.map((s) => (
-            <Button
-              className="h-7 px-2.5 text-xs"
-              key={s}
-              onClick={() => setStyle(s)}
-              size="sm"
-              type="button"
-              variant={style === s ? 'default' : 'outline'}
-            >
-              {STYLE_LABELS[s]}
-            </Button>
-          ))}
+          <div
+            aria-label="Citation style"
+            className="inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-muted/50 p-0.5"
+            role="group"
+          >
+            {CITATION_STYLES.map((s) => (
+              <button
+                aria-pressed={style === s}
+                className={cn(
+                  'h-6 rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors',
+                  style === s
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+                key={s}
+                onClick={() => setStyle(s)}
+                type="button"
+              >
+                {STYLE_LABELS[s]}
+              </button>
+            ))}
+          </div>
           <Button
             className="h-7 px-2.5 text-xs"
             onClick={() => setImportOpen((v) => !v)}
@@ -993,9 +1685,14 @@ export function BibliographyPanel({ className }: { className?: string }) {
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
-              Parsed with pure zero-dep BibTeX scanner
+              Paste one or more BibTeX entries
             </span>
-            <Button onClick={handleImport} size="sm" type="button">
+            <Button
+              onClick={handleImport}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Import entries
             </Button>
           </div>
@@ -1027,15 +1724,61 @@ export function BibliographyPanel({ className }: { className?: string }) {
         </p>
       ) : (
         <ol className="mt-3 space-y-2 text-xs leading-relaxed text-foreground">
-          {formattedEntries.map((item) => (
-            <li
-              className="rounded px-2 py-1 transition-colors hover:bg-muted/50"
-              id={`bib-${item.id}`}
-              key={item.id}
-            >
-              {item.text}
-            </li>
-          ))}
+          {formattedEntries.map((item) => {
+            const isIeee = style === 'ieee';
+            const hasHangingIndent =
+              style === 'apa' || style === 'chicago-author-date';
+            const ieeePrefix = `[${item.citationNumber}] `;
+            const renderParts = (
+              parts: typeof item.parts,
+              stripPrefix?: string
+            ) => {
+              if (!parts) {
+                return stripPrefix && item.text.startsWith(stripPrefix)
+                  ? item.text.slice(stripPrefix.length)
+                  : item.text;
+              }
+              return parts.map((part, partIndex) => {
+                const text =
+                  partIndex === 0 &&
+                  stripPrefix &&
+                  part.text.startsWith(stripPrefix)
+                    ? part.text.slice(stripPrefix.length)
+                    : part.text;
+                if (!text) return null;
+                return part.italic ? (
+                  <em key={partIndex}>{text}</em>
+                ) : (
+                  <React.Fragment key={partIndex}>{text}</React.Fragment>
+                );
+              });
+            };
+
+            return (
+              <li
+                className={cn(
+                  'rounded px-2 py-1 transition-colors hover:bg-muted/50',
+                  hasHangingIndent && 'ps-8 -indent-6',
+                  isIeee && 'flex items-baseline gap-2'
+                )}
+                id={`bib-${item.id}`}
+                key={item.id}
+              >
+                {isIeee ? (
+                  <>
+                    <span className="shrink-0 tabular-nums">
+                      [{item.citationNumber}]
+                    </span>
+                    <span className="min-w-0">
+                      {renderParts(item.parts, ieeePrefix)}
+                    </span>
+                  </>
+                ) : (
+                  renderParts(item.parts)
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
     </section>
@@ -1043,52 +1786,49 @@ export function BibliographyPanel({ className }: { className?: string }) {
 }
 
 /**
- * Deterministic corpus-grounding verification panel highlighting verified,
- * drifted, and unverified/mismatched span citations side by side.
+ * Lists every pinned claim against its source passage, flagged claims first.
+ * `Inspect` reveals the claim in the document and quotes the source in the card.
  */
-export function DiligenceGroundingPanel({
-  canFixFinding,
-  className,
-  onFixFinding,
-}: {
-  canFixFinding?: (finding: GroundingFinding) => boolean;
-  className?: string;
-  onFixFinding?: (finding: GroundingFinding) => void;
-}) {
-  const { grounding, onSelectSource } = useCitationWorkspace();
+export function DiligenceGroundingPanel({ className }: { className?: string }) {
+  const {
+    dismissInspection,
+    grounding,
+    inspectFinding,
+    inspectedKey,
+    panelRef,
+    resolvedKey,
+  } = useCitationWorkspace();
+
+  // A closed panel must not leave its claim highlighted in the document.
+  React.useEffect(() => dismissInspection, [dismissInspection]);
 
   if (!grounding) return null;
 
-  const spanFindings = grounding.findings.filter((f) => f.kind === 'reference');
-  const flaggedSpanCount = spanFindings.filter(
-    (f) => f.status !== 'verified' && f.status !== 'unpinned'
-  ).length;
-  const spansOk = flaggedSpanCount === 0;
+  const findings = grounding.findings.filter((f) => f.kind === 'reference');
+  const flagged = findings.filter(isFlaggedFinding);
+  const tone = flagged.length === 0 ? 'emerald' : 'rose';
 
   return (
     <section
       className={cn(
-        'rounded-lg border border-border bg-card p-4 text-xs',
+        'rounded-lg border border-border bg-card p-3 text-xs',
         className
       )}
       data-slot="diligence-grounding-panel"
+      ref={panelRef}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+      <div className="flex items-center justify-between gap-2 px-0.5 pb-3">
         <div className="flex items-center gap-2">
-          <PlateAiIcon className="size-4 text-foreground" />
-          <h3 className="text-sm font-semibold text-foreground">
-            Corpus Grounding
-          </h3>
+          <ShieldCheck className="size-4 text-foreground" />
+          <h3 className="text-sm font-semibold text-foreground">Verifier</h3>
         </div>
         <span
           className={cn(
             'inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium',
-            spansOk
-              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+            TONE_STYLES[tone].badge
           )}
         >
-          {spansOk ? (
+          {flagged.length === 0 ? (
             <>
               <Check className="size-3" />
               All verified
@@ -1096,94 +1836,137 @@ export function DiligenceGroundingPanel({
           ) : (
             <>
               <TriangleAlert className="size-3" />
-              {flaggedSpanCount} flagged
+              {flagged.length} flagged
             </>
           )}
         </span>
       </div>
 
-      <div className="mt-3 space-y-2">
-        {spanFindings.map((finding) => {
-          const isOk = finding.status === 'verified';
-          const isDrifted = finding.status === 'drifted';
-          const isNeutral = finding.status === 'unpinned';
-          const canFix =
-            !isOk &&
-            Boolean(onFixFinding) &&
-            (!canFixFinding || canFixFinding(finding));
-          const statusLabel = isOk
-            ? 'Verified'
-            : isDrifted
-              ? 'Drifted'
-              : finding.status === 'numeric-mismatch'
-                ? 'Number mismatch'
-                : finding.status === 'quote-mismatch'
-                  ? 'Quote mismatch'
-                  : finding.status === 'unpinned'
-                    ? 'Unpinned'
-                    : finding.status === 'unverified'
-                      ? 'Unverified'
-                      : finding.status === 'unavailable'
-                        ? 'Unavailable'
-                        : 'Unlisted source';
+      <div className="space-y-2">
+        {[
+          ...flagged,
+          ...findings.filter((finding) => !isFlaggedFinding(finding)),
+        ].map((finding) => {
+          const key = getFindingKey(finding);
+          const inspected = key === inspectedKey;
+
           return (
             <div
-              className="rounded-md border border-border/70 bg-muted/30 p-2.5"
-              key={`${finding.root}-${finding.targetRef}-${finding.path.join('-')}-${finding.blockId ?? 'doc'}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-foreground">
-                  {finding.targetRef}
-                  {finding.blockId ? `#${finding.blockId}` : ''}
-                </span>
-                <span
-                  className={cn(
-                    'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
-                    isOk
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : isDrifted || isNeutral
-                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                  )}
-                >
-                  {statusLabel}
-                </span>
-              </div>
-              {(finding.detail ?? finding.reason) && (
-                <p className="mt-1 text-muted-foreground">
-                  {finding.detail ?? finding.reason}
-                </p>
+              className={cn(
+                'rounded-md border p-2.5 transition-colors',
+                key === resolvedKey
+                  ? 'border-emerald-500/40 bg-emerald-500/10'
+                  : isFlaggedFinding(finding)
+                    ? 'border-rose-300 bg-rose-500/5 dark:border-rose-500/30'
+                    : 'border-border/70 bg-muted/30'
               )}
-              <div className="mt-2 flex items-center gap-2">
-                {onSelectSource && (
-                  <Button
-                    className="h-6 px-2 text-xs"
-                    onClick={() => onSelectSource(finding)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <ExternalLink className="mr-1 size-3" />
-                    Inspect span
-                  </Button>
-                )}
-                {canFix && onFixFinding && (
-                  <Button
-                    className="h-6 px-2 text-xs"
-                    onClick={() => onFixFinding(finding)}
-                    size="sm"
-                    type="button"
-                    variant="secondary"
-                  >
-                    Align to source
-                  </Button>
-                )}
-              </div>
+              data-state={inspected ? 'inspected' : 'idle'}
+              key={key}
+            >
+              <GroundingFindingBody expanded={inspected} finding={finding}>
+                <Button
+                  aria-expanded={inspected}
+                  aria-pressed={inspected}
+                  className="h-7 px-2 text-xs max-lg:h-9"
+                  onClick={() =>
+                    inspected ? dismissInspection() : inspectFinding(finding)
+                  }
+                  size="sm"
+                  type="button"
+                  variant={inspected ? 'secondary' : 'outline'}
+                >
+                  <FileText className="size-3" />
+                  {inspected ? 'Hide source' : 'Inspect'}
+                </Button>
+              </GroundingFindingBody>
             </div>
           );
         })}
       </div>
     </section>
+  );
+}
+
+/**
+ * Grounding status bar for layouts with no panel beside the document.
+ * `Inspect` opens the first flagged finding at its claim.
+ */
+export function DiligenceGroundingAlert({ className }: { className?: string }) {
+  const { describeFinding, fixFinding, grounding, inspectFinding } =
+    useCitationWorkspace();
+  const readOnly = useEditorReadOnly();
+
+  if (!grounding) return null;
+
+  const findings = grounding.findings.filter((f) => f.kind === 'reference');
+  const flagged = findings.filter(isFlaggedFinding);
+
+  if (findings.length === 0) return null;
+  if (flagged.length === 0) {
+    return (
+      <div
+        className={cn(
+          'flex min-h-14 items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs',
+          className
+        )}
+        data-slot="diligence-grounding-alert"
+        role="status"
+      >
+        <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+        <p className="font-medium text-foreground">
+          All {findings.length} claims match their sources
+        </p>
+      </div>
+    );
+  }
+
+  const [first] = flagged;
+  const corrections = resolveCorrections(first);
+
+  return (
+    <div
+      className={cn(
+        'flex min-h-14 items-center gap-2 rounded-lg border border-rose-300 bg-rose-500/5 px-3 py-2 text-xs dark:border-rose-500/30',
+        className
+      )}
+      data-slot="diligence-grounding-alert"
+      role="status"
+    >
+      <span className="size-2 shrink-0 rounded-full bg-rose-500" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium text-foreground">
+          {describeFinding(first).title}
+          {flagged.length > 1 && ` +${flagged.length - 1}`}
+        </p>
+        <p className="truncate text-muted-foreground">
+          {corrections
+            ? `Draft ${corrections.map(({ from }) => from).join(', ')} · Source ${corrections.map(({ to }) => to).join(', ')}`
+            : (STATUS_COPY[first.status].message ??
+              'The draft does not match its source.')}
+        </p>
+      </div>
+      <Button
+        className="h-9 shrink-0 px-3 text-xs"
+        onClick={() => inspectFinding(first)}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        <FileText className="size-3" />
+        Inspect
+      </Button>
+      {corrections && !readOnly && (
+        <Button
+          className="h-9 shrink-0 px-3 text-xs"
+          onClick={() => fixFinding(first)}
+          size="sm"
+          type="button"
+          variant="default"
+        >
+          Fix
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -1193,4 +1976,5 @@ export const CitationKit = [
     component: CitationElement,
     slots: { afterEditable: CitationCombobox },
   }),
+  CitationGroundingPlugin,
 ];

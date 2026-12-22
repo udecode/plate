@@ -30,7 +30,7 @@ export function FootnoteReferenceElementStatic(
         href={anchor?.target ? `#${anchor.target}` : undefined}
         id={anchor?.id}
       >
-        [{label}]
+        {label}
       </a>
     </EditorElement>
   );

@@ -3,6 +3,7 @@ import {
   type TextNode,
   PathApi,
   TextApi,
+  defineIndex,
   definePlugin,
   locateAt,
   property,
@@ -11,8 +12,10 @@ import {
   txLocate,
 } from 'platejs';
 import {
+  type CitationDocumentLike,
   type CitationForm,
   type CitationTarget,
+  indexDocumentCitations,
   isCitationTarget,
   isValidCitationKey,
   isValidCitationKeys,
@@ -87,6 +90,11 @@ const CITATION_TARGET_EXCLUDED_TYPES = new Set([
   'tableRow',
 ]);
 
+const citationTargetsIndex = defineIndex('citation.targets', {
+  compute: (ctx) =>
+    indexDocumentCitations(ctx.value() as CitationDocumentLike, []).targets,
+});
+
 /**
  * Server-safe copied plugin declaring the `citationTarget` block property
  * (`{ label: 'fig-...' | 'tbl-...' | 'eq-...' | 'sec-...', caption?: string }`)
@@ -102,15 +110,34 @@ export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
     isBlock: true,
     nodeProps: {
       nodeKey: CITATION_TARGET_KEY,
-      transformProps: ({ element, nodeValue }) =>
-        element &&
-        !CITATION_TARGET_EXCLUDED_TYPES.has(element.type) &&
-        isCitationTarget(nodeValue)
-          ? {
-              'data-citation-target': nodeValue.label,
-              id: nodeValue.label,
-            }
-          : {},
+      transformProps: ({ editor, element, nodeValue }) => {
+        if (
+          !element ||
+          CITATION_TARGET_EXCLUDED_TYPES.has(element.type) ||
+          !isCitationTarget(nodeValue)
+        ) {
+          return {};
+        }
+
+        const resolved = editor
+          ? editor.read.index(citationTargetsIndex).get(nodeValue.label)
+          : undefined;
+
+        return {
+          ...(resolved?.kind === 'eq'
+            ? { 'data-citation-eq-number': `(${resolved.number})` }
+            : {}),
+          ...(resolved && (resolved.kind === 'tbl' || resolved.kind === 'fig')
+            ? {
+                'data-citation-caption': resolved.caption
+                  ? `${resolved.displayLabel}. ${resolved.caption}`
+                  : resolved.displayLabel,
+              }
+            : {}),
+          'data-citation-target': nodeValue.label,
+          id: nodeValue.label,
+        };
+      },
     },
   },
   render: {

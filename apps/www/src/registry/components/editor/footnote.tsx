@@ -418,7 +418,7 @@ export function FootnoteReferenceElement(
               onPointerEnter={onHoverStart}
               onPointerLeave={onHoverEnd}
             >
-              [{label}]
+              {label}
             </button>
           }
         />

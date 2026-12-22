@@ -194,10 +194,17 @@ export type FormatCitationOptions = Readonly<{
   style?: CitationStyleId;
 }>;
 
+/** Inline text segment inside a formatted citation or bibliography entry with optional italic styling. */
+export type FormattedBibliographyPart = Readonly<{
+  italic?: boolean;
+  text: string;
+}>;
+
 /** Resolution outcome and formatted text for an individual key inside a citation cluster. */
 export type FormattedCitationKey = Readonly<{
   key: string;
   kind: 'bibliography' | 'collision' | 'cross-ref' | 'unresolved';
+  parts?: readonly FormattedBibliographyPart[];
   text: string;
 }>;
 
@@ -206,6 +213,7 @@ export type FormattedCitationCluster = Readonly<{
   hasCollision: boolean;
   hasUnresolved: boolean;
   items: readonly FormattedCitationKey[];
+  parts?: readonly FormattedBibliographyPart[];
   text: string;
 }>;
 
@@ -214,6 +222,7 @@ export type FormattedBibliographyEntry = Readonly<{
   citationNumber: number;
   entry: BibliographyEntry;
   id: string;
+  parts?: readonly FormattedBibliographyPart[];
   text: string;
 }>;
 
