@@ -238,6 +238,10 @@ export const examples: Registry['items'] = [
         path: 'examples/controlled-demo.tsx',
         type: 'registry:example',
       },
+      {
+        path: 'examples/values/controlled-value.tsx',
+        type: 'registry:example',
+      },
     ],
     name: 'controlled-demo',
     type: 'registry:example',

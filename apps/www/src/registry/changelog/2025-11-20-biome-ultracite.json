@@ -577,7 +577,10 @@
     },
     {
       "name": "controlled-demo",
-      "files": ["apps/www/src/registry/examples/controlled-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/controlled-demo.tsx",
+        "apps/www/src/registry/examples/values/controlled-value.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

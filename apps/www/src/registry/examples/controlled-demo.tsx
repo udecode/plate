@@ -1,110 +1,131 @@
 'use client';
 
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { cn } from 'cn';
+import { Loader2Icon } from 'lucide-react';
+import { EditorRoot, useCreateEditor, useDocumentStats } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { CalloutKit } from '@/registry/components/editor/callout';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
+import { LinkKit } from '@/registry/components/editor/link';
+import { ListKit } from '@/registry/components/editor/list';
 
-const initialValue = [
-  {
-    children: [{ text: 'Initial Value' }],
-    type: 'paragraph',
-  },
-];
+import { draftValue, publishedValue } from './values/controlled-value';
 
-const replacedValue = [
-  {
-    children: [{ text: 'Replaced Value' }],
-    type: 'paragraph',
-  },
-];
-
-export default function ControlledEditorDemo() {
-  const editor = useCreateEditor({
-    initialValue,
-  });
+function WordCount() {
+  const { words } = useDocumentStats();
 
   return (
-    <div className="p-4">
-      <EditorRoot editor={editor}>
-        <EditorContainer>
-          <Editor className="px-0" />
-        </EditorContainer>
-      </EditorRoot>
-
-      <div className="mt-4 flex flex-col gap-2">
-        <Button
-          onClick={() => {
-            editor.update((tx) => {
-              tx.value.replace({ children: replacedValue });
-              const end = tx.points.end([]);
-
-              if (end) tx.selection.set(end);
-            });
-
-            editor.api.dom.focus();
-          }}
-        >
-          Replace Value
-        </Button>
-
-        <Button
-          onClick={() => {
-            editor.update.value.replace({ children: initialValue });
-            editor.api.dom.focus();
-          }}
-        >
-          Reset Editor
-        </Button>
-      </div>
-
-      <hr className="my-8" />
-      <h2 className="mb-2 text-lg font-semibold">Async Controlled Editor</h2>
-      <AsyncControlledEditorDemo />
-    </div>
+    <span className="shrink-0 text-muted-foreground tabular-nums @max-lg:hidden">
+      {words} words
+    </span>
   );
 }
 
-function AsyncControlledEditorDemo() {
-  const [innerInitialValue, setInitialValue] = React.useState<
-    Array<{ children: Array<{ text: string }>; type: string }> | undefined
-  >(undefined);
-  const [loading, setLoading] = React.useState(true);
-  const editor = useCreateEditor();
+export default function ControlledDemo() {
+  const [published, setPublished] = React.useState(false);
+  const [edited, setEdited] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const editor = useCreateEditor({
+    initialValue: draftValue,
+    plugins: [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...ListKit,
+      ...CalloutKit,
+      ...LinkKit,
+    ],
+  });
 
   React.useEffect(() => {
-    const timeout = setTimeout(() => {
-      setInitialValue([
-        {
-          children: [{ text: 'Loaded async value!' }],
-          type: 'paragraph',
-        },
-      ]);
-      setLoading(false);
-    }, 1000);
+    if (!loading) return undefined;
 
-    return () => clearTimeout(timeout);
-  }, []);
-
-  React.useEffect(() => {
-    if (!loading && innerInitialValue) {
+    const timer = setTimeout(() => {
       editor.update((tx) => {
-        tx.value.replace({ children: innerInitialValue });
-        const end = tx.points.end([]);
-
-        if (end) tx.selection.set(end);
+        tx.value.replace({ children: publishedValue });
       });
-    }
-  }, [loading, innerInitialValue, editor]);
+      setPublished(true);
+      setEdited(false);
+      setLoading(false);
+    }, 400);
 
-  if (loading) return <div>Loading…</div>;
+    return () => clearTimeout(timer);
+  }, [editor, loading]);
+
+  const reset = () => {
+    editor.update((tx) => {
+      tx.value.replace({ children: draftValue });
+    });
+    setPublished(false);
+    setEdited(false);
+    setLoading(false);
+  };
 
   return (
-    <EditorRoot editor={editor}>
-      <EditorContainer>
-        <Editor className="px-0" />
-      </EditorContainer>
+    <EditorRoot editor={editor} onValueChange={() => setEdited(true)}>
+      <EditorFrame className="h-[560px]">
+        <div
+          className="@container shrink-0 border-b bg-muted/30"
+          data-slot="controlled-demo-bar"
+        >
+          <div className="flex items-center justify-between gap-x-3 gap-y-1 px-3 py-1.5 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] @max-sm:flex-col @max-sm:items-stretch max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <span
+                aria-hidden
+                className={cn(
+                  'size-2 shrink-0 rounded-full border border-muted-foreground',
+                  published && 'border-primary bg-primary'
+                )}
+              />
+              <span className="truncate font-medium" role="status">
+                {published ? 'Published' : 'Draft'}
+                {edited ? ' · Edited' : published && ' · v2.4'}
+              </span>
+              <WordCount />
+            </div>
+            <div className="flex shrink-0 items-center gap-1 @max-sm:grid @max-sm:grid-cols-2">
+              <Button
+                className="h-11 sm:h-8"
+                disabled={!published && !edited}
+                size="sm"
+                variant="ghost"
+                onClick={reset}
+              >
+                Reset
+              </Button>
+              <Button
+                aria-busy={loading}
+                className="h-11 min-w-32 sm:h-8"
+                disabled={loading || (published && !edited)}
+                size="sm"
+                onClick={() => setLoading(true)}
+              >
+                {loading ? (
+                  <>
+                    <Loader2Icon className="animate-spin" />
+                    Loading…
+                  </>
+                ) : (
+                  'Load published'
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+        <EditorContainer>
+          <Editor
+            aria-label="Release notes"
+            className="[&_h1]:mt-3 sm:[&_h1]:mt-6"
+          />
+        </EditorContainer>
+      </EditorFrame>
     </EditorRoot>
   );
 }
