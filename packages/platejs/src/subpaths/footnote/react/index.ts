@@ -180,10 +180,37 @@ type ExitingFootnoteBandState = {
 
 const EXITING_FOOTNOTE_BAND = new WeakMap<Editor, ExitingFootnoteBandState>();
 const EXITING_FOOTNOTE_BAND_MS = 120;
+const ACTIVE_PROJECTED_FOCUS_CLEANUPS = new WeakMap<Editor, Set<() => void>>();
 
 function resolveFootnoteExitKey(editor: Editor): Editor {
   const host = getPagedFootnoteHostEditor(editor);
   return unwrapModelEditorSafe(host) ?? host;
+}
+
+function registerProjectedFocusCleanup(
+  editor: Editor,
+  cleanup: () => void
+): () => void {
+  const key = resolveFootnoteExitKey(editor);
+  let set = ACTIVE_PROJECTED_FOCUS_CLEANUPS.get(key);
+  if (!set) {
+    set = new Set();
+    ACTIVE_PROJECTED_FOCUS_CLEANUPS.set(key, set);
+  }
+  set.add(cleanup);
+  return () => {
+    set.delete(cleanup);
+    if (set.size === 0) ACTIVE_PROJECTED_FOCUS_CLEANUPS.delete(key);
+  };
+}
+
+function cancelActiveProjectedFocusCleanups(editor: Editor): void {
+  const key = resolveFootnoteExitKey(editor);
+  const set = ACTIVE_PROJECTED_FOCUS_CLEANUPS.get(key);
+  if (!set) return;
+  for (const cleanup of [...set]) {
+    cleanup();
+  }
 }
 
 function isExitingFootnoteBand(editor: Editor): boolean {
@@ -201,6 +228,7 @@ function clearExitingFootnoteBand(editor: Editor): void {
 
 function markExitingFootnoteBand(editor: Editor): void {
   const key = resolveFootnoteExitKey(editor);
+  cancelActiveProjectedFocusCleanups(key);
   clearExitingFootnoteBand(key);
   const state: ExitingFootnoteBandState = { timer: null };
   EXITING_FOOTNOTE_BAND.set(key, state);
@@ -527,26 +555,43 @@ const focusProjectedDefinition = (
         (hostEditor.api?.dom?.editable?.() as HTMLElement | null | undefined) ??
         hostEditor.api?.dom?.root?.() ??
         null;
-      let cleanedUp = false;
+      let disarmed = false;
+      let cancelled = false;
       let releaseFallbackTimer: ReturnType<
         typeof globalThis.setTimeout
       > | null = null;
-      const cleanup = (releaseNow = true) => {
-        if (cleanedUp) return;
-        cleanedUp = true;
+      let unregisterCleanup: (() => void) | null = null;
+      const finishSuppression = () => {
+        unregisterCleanup?.();
+        unregisterCleanup = null;
+        if (releaseFallbackTimer !== null) {
+          globalThis.clearTimeout(releaseFallbackTimer);
+          releaseFallbackTimer = null;
+        }
+        releaseSuppression();
+      };
+      const disarmListeners = () => {
+        if (disarmed) return;
+        disarmed = true;
+        ownerWin.removeEventListener('mousedown', onNewPointer, true);
         ownerWin.removeEventListener('mouseup', onPointerDone, true);
         ownerWin.removeEventListener('click', onPointerDone, true);
         globalThis.clearTimeout(cleanupTimer);
+      };
+      const cleanup = (releaseNow = true) => {
+        disarmListeners();
         if (releaseNow) {
-          if (releaseFallbackTimer !== null) {
-            globalThis.clearTimeout(releaseFallbackTimer);
-            releaseFallbackTimer = null;
-          }
-          releaseSuppression();
+          cancelled = true;
+          finishSuppression();
         }
       };
+      const onNewPointer = () => cleanup(true);
       const refocusIfStolen = () => {
-        if (!lensEditable.isConnected || isExitingFootnoteBand(hostEditor)) {
+        if (
+          cancelled ||
+          !lensEditable.isConnected ||
+          isExitingFootnoteBand(hostEditor)
+        ) {
           cleanup(true);
           return;
         }
@@ -566,20 +611,23 @@ const focusProjectedDefinition = (
         cleanup(false);
         releaseFallbackTimer = globalThis.setTimeout(() => {
           releaseFallbackTimer = null;
-          releaseSuppression();
+          finishSuppression();
         }, 100);
         queueMicrotask(() => {
           refocusIfStolen();
           ownerWin.requestAnimationFrame(() => {
-            if (releaseFallbackTimer !== null) {
-              globalThis.clearTimeout(releaseFallbackTimer);
-              releaseFallbackTimer = null;
-            }
-            releaseSuppression();
+            finishSuppression();
           });
         });
       };
       const cleanupTimer = globalThis.setTimeout(() => cleanup(true), 400);
+      unregisterCleanup = registerProjectedFocusCleanup(hostEditor, () =>
+        cleanup(true)
+      );
+      ownerWin.addEventListener('mousedown', onNewPointer, {
+        capture: true,
+        once: true,
+      });
       ownerWin.addEventListener('mouseup', onPointerDone, {
         capture: true,
         once: true,

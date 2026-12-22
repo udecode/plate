@@ -285,6 +285,34 @@ const iconButton =
 
 const EMPTY_PAGES: readonly PageLayoutPage[] = [];
 
+type BookDocumentStructure = {
+  blockKeys: ReadonlyArray<string | null>;
+  liveChapters: readonly BookChapterMeta[];
+};
+
+function sameDocumentStructure(
+  a: BookDocumentStructure,
+  b: BookDocumentStructure
+) {
+  if (
+    a.blockKeys.length !== b.blockKeys.length ||
+    a.liveChapters.length !== b.liveChapters.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.blockKeys.length; i += 1) {
+    if (a.blockKeys[i] !== b.blockKeys[i]) return false;
+  }
+  for (let i = 0; i < a.liveChapters.length; i += 1) {
+    const ca = a.liveChapters[i];
+    const cb = b.liveChapters[i];
+
+    if (ca.blockIndex !== cb.blockIndex || ca.title !== cb.title) return false;
+  }
+
+  return true;
+}
+
 function BookReader({
   asset,
   loadError,
@@ -350,7 +378,7 @@ function BookReader({
   );
   const { blockKeys, liveChapters } = useEditorSelector(
     selectDocumentStructure,
-    { dependsOn: 'document' }
+    { dependsOn: 'document', equalityFn: sameDocumentStructure }
   );
   const blockCount = blockKeys.length;
   const pending = useEditorSelector(
@@ -773,25 +801,59 @@ function BookReader({
     : 0;
 
   React.useLayoutEffect(() => {
+    const marked = new Set<HTMLElement>();
     const syncAuthoredParagraphAttrs = () => {
+      const hasChange = Boolean(
+        editor.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID)
+      );
+
+      if (!hasChange && marked.size === 0) return;
       const editable = editor.api.dom.editable();
+
       if (!editable) return;
-      for (const p of editable.querySelectorAll<HTMLElement>('p')) {
-        const hasAuthored =
-          p.querySelector('[data-editor-authored-kind]') !== null;
-        if (hasAuthored) p.setAttribute('data-book-has-authored', 'true');
-        else p.removeAttribute('data-book-has-authored');
-        const firstText = p.querySelector<HTMLElement>(
-          '[data-editor-node="text"]'
-        );
-        const firstKind = firstText?.getAttribute('data-editor-authored-kind');
-        if (firstKind) p.setAttribute('data-book-first-authored', firstKind);
-        else p.removeAttribute('data-book-first-authored');
+      const next = new Set<HTMLElement>();
+
+      if (hasChange) {
+        for (const mark of editable.querySelectorAll<HTMLElement>(
+          '[data-editor-authored-kind]'
+        )) {
+          const p = mark.closest<HTMLElement>('p');
+
+          if (!p || !editable.contains(p) || next.has(p)) continue;
+          next.add(p);
+          if (p.getAttribute('data-book-has-authored') !== 'true') {
+            p.setAttribute('data-book-has-authored', 'true');
+          }
+          const firstText = p.querySelector<HTMLElement>(
+            '[data-editor-node="text"]'
+          );
+          const firstKind = firstText?.getAttribute(
+            'data-editor-authored-kind'
+          );
+
+          if (firstKind) {
+            if (p.getAttribute('data-book-first-authored') !== firstKind) {
+              p.setAttribute('data-book-first-authored', firstKind);
+            }
+          } else {
+            p.removeAttribute('data-book-first-authored');
+          }
+        }
       }
+      for (const p of marked) {
+        if (next.has(p)) continue;
+        p.removeAttribute('data-book-has-authored');
+        p.removeAttribute('data-book-first-authored');
+      }
+      marked.clear();
+      for (const p of next) marked.add(p);
     };
     syncAuthoredParagraphAttrs();
-    return editor.subscribe(() => {
-      syncAuthoredParagraphAttrs();
+
+    return editor.subscribeCommit(({ changed }) => {
+      if (changed.has('document') || marked.size > 0) {
+        syncAuthoredParagraphAttrs();
+      }
     });
   }, [editor]);
 
