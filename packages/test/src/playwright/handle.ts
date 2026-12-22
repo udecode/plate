@@ -13,6 +13,8 @@ type BrowserHarnessHandle = {
   insertBreak: () => void;
   insertText: (text: string) => void;
   redo: () => void;
+  releaseRangeAnchor: (id: string) => SelectionSnapshot | null;
+  resolveRangeAnchor: (id: string) => SelectionSnapshot | null;
   undo: () => void;
 };
 

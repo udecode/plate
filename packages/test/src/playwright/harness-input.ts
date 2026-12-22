@@ -59,7 +59,7 @@ export const readProjectClipboardTransport = ():
   return value;
 };
 
-const PASTE_REACHED_ROOT_KEY = '__editorHarnessPasteReachedRoot';
+const PASTE_TRACKER_KEY = '__editorHarnessPasteTracker';
 const PASTE_LOCK_POLL_INTERVALS = [2, 5, 10, 20, 40];
 
 const preparePasteTracking = async (root: Locator, watchRoot: boolean) =>
@@ -68,11 +68,12 @@ const preparePasteTracking = async (root: Locator, watchRoot: boolean) =>
       element: HTMLElement,
       {
         handleKey,
-        reachedKey,
+        trackerKey,
         watch,
-      }: { handleKey: string; reachedKey: string; watch: boolean }
+      }: { handleKey: string; trackerKey: string; watch: boolean }
     ) => {
-      const handle = (element as Record<string, any>)[handleKey];
+      const store = element as Record<string, any>;
+      const handle = store[handleKey];
 
       if (!handle?.clearKernelTrace) {
         throw new Error('This editor surface does not expose clearKernelTrace');
@@ -81,25 +82,59 @@ const preparePasteTracking = async (root: Locator, watchRoot: boolean) =>
       handle.clearKernelTrace();
       const before = handle.getLastPasteVersion?.();
 
-      if (watch) {
-        Reflect.set(window, reachedKey, false);
-        element.addEventListener(
-          'paste',
-          () => {
-            Reflect.set(window, reachedKey, true);
+      if (watch && before !== undefined) {
+        const previous = store[trackerKey] as
+          | { onPaste?: EventListener }
+          | undefined;
+        if (previous?.onPaste) {
+          element.removeEventListener('paste', previous.onPaste, {
+            capture: true,
+          });
+        }
+
+        const state = {
+          onPaste: () => {
+            state.reached = true;
           },
-          { capture: true, once: true }
-        );
+          reached: false,
+        };
+        store[trackerKey] = state;
+        element.addEventListener('paste', state.onPaste, {
+          capture: true,
+          once: true,
+        });
       }
 
       return before as number | undefined;
     },
     {
       handleKey: BROWSER_HANDLE_KEY,
-      reachedKey: PASTE_REACHED_ROOT_KEY,
+      trackerKey: PASTE_TRACKER_KEY,
       watch: watchRoot,
     }
   );
+
+const cleanupPasteTracking = async (root: Locator) => {
+  await root
+    .evaluate(
+      (element: HTMLElement, { trackerKey }: { trackerKey: string }) => {
+        const store = element as Record<string, any>;
+        const state = store[trackerKey] as
+          | { onPaste?: EventListener }
+          | undefined;
+
+        if (state?.onPaste) {
+          element.removeEventListener('paste', state.onPaste, {
+            capture: true,
+          });
+        }
+        delete store[trackerKey];
+      },
+      { trackerKey: PASTE_TRACKER_KEY },
+      { timeout: 500 }
+    )
+    .catch(() => {});
+};
 
 const readPasteStatus = async (
   root: Locator,
@@ -113,18 +148,19 @@ const readPasteStatus = async (
         beforeVersion,
         checkRoot,
         handleKey,
-        reachedKey,
+        trackerKey,
       }: {
         beforeVersion: number;
         checkRoot: boolean;
         handleKey: string;
-        reachedKey: string;
+        trackerKey: string;
       }
     ) => {
-      const handle = (element as Record<string, any>)[handleKey];
+      const store = element as Record<string, any>;
+      const handle = store[handleKey];
       const after = handle?.getLastPasteVersion?.();
       const applied = typeof after === 'number' && after !== beforeVersion;
-      const reached = !checkRoot || Reflect.get(window, reachedKey) === true;
+      const reached = !checkRoot || store[trackerKey]?.reached === true;
 
       return { applied, reached };
     },
@@ -132,7 +168,7 @@ const readPasteStatus = async (
       beforeVersion: before,
       checkRoot: checkReached,
       handleKey: BROWSER_HANDLE_KEY,
-      reachedKey: PASTE_REACHED_ROOT_KEY,
+      trackerKey: PASTE_TRACKER_KEY,
     }
   );
 
@@ -159,10 +195,14 @@ const pasteThroughTransport = async ({
     );
   }
 
-  test.info().annotations.push({
-    description: transport === 'handle' ? 'handle (stand-in)' : transport,
-    type: 'clipboard-transport',
-  });
+  try {
+    test.info().annotations.push({
+      description: transport === 'handle' ? 'handle (stand-in)' : transport,
+      type: 'clipboard-transport',
+    });
+  } catch {
+    // Allow driving clipboard paste helpers directly outside a Playwright worker.
+  }
 
   const harness = getHarness();
   await harness.focus();
@@ -240,6 +280,9 @@ const pasteThroughTransport = async ({
     }
   } finally {
     page.off('pageerror', onPageError);
+    if (checkReached) {
+      await cleanupPasteTracking(root);
+    }
   }
 
   if (pageErrors.length > 0) {

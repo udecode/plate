@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import { evaluateBrowserOp } from './browser-ops';
 import { withExclusiveClipboardAccess } from './clipboard';
 import { BROWSER_HANDLE_KEY } from './constants';
 import { takeDisplayedSelectionSnapshotForRoot } from './displayed-selection';
@@ -46,9 +47,9 @@ import {
 import {
   captureSelectionAnchorHandle,
   handleSelectionMatches,
+  releaseSelectionAnchorHandle,
   resolveSelectionAnchorHandle,
   restoreSelectionAnchorHandle,
-  releaseSelectionAnchorHandle,
   waitForHandleSelection,
 } from './selection-anchors';
 import { getSelectionRect } from './selection-geometry';
@@ -69,16 +70,19 @@ import {
 } from './selection-snapshots';
 import type { SurfaceTarget } from './surface';
 import type {
+  BrowserDoubleClickDragTextRangeOptions,
+  BrowserDragTextRangeOptions,
+  BrowserEditorHarness,
   EditorSurfaceOptions,
   ReadyOptions,
   SelectionAnchorHandle,
   SelectionCaptureOptions,
   SelectionPoint,
   SelectionSnapshot,
-  BrowserDoubleClickDragTextRangeOptions,
-  BrowserDragTextRangeOptions,
-  BrowserEditorHarness,
 } from './types';
+
+const dispatchSelectionChange = (root: Locator) =>
+  evaluateBrowserOp(root, { op: 'dispatchSelectionChange' });
 
 export const createEditorHarness = (
   page: Page,
@@ -122,162 +126,29 @@ export const createEditorHarness = (
 
   const clipboardTransport = readProjectClipboardTransport();
   const get = createEditorGet(root);
+  const readHandleSelection = () =>
+    root.evaluate(
+      (element: HTMLElement, { key }: { key: string }) => {
+        const handle = (element as Record<string, any>)[key];
+        return handle?.getSelection ? handle.getSelection() : null;
+      },
+      { key: BROWSER_HANDLE_KEY }
+    );
   const focusAndReadState = async (): Promise<RootInteractionState | null> => {
-    const readHandleSelection = () =>
-      root.evaluate(
-        (element: HTMLElement, { key }: { key: string }) => {
-          const handle = (element as Record<string, any>)[key];
-          return handle?.getSelection ? handle.getSelection() : null;
-        },
-        { key: BROWSER_HANDLE_KEY }
-      );
+    const fastFocus = await evaluateBrowserOp(root, { op: 'focus' }).catch(
+      () => null
+    );
 
-    const fastFocus = await root
-      .evaluate(
-        (element: HTMLElement, { key }: { key: string }) => {
-          const handle = (element as Record<string, any>)[key];
-          const selectionBeforeFocus = handle?.getSelection
-            ? handle.getSelection()
-            : null;
-
-          if (!handle?.selectRange || !handle?.focus) {
-            return {
-              done: false,
-              focused: false,
-              interactionState: null,
-              selectionBeforeFocus,
-            };
-          }
-
-          handle.focus();
-
-          const rootNode = element.getRootNode() as Document | ShadowRoot;
-          const activeElement =
-            'activeElement' in rootNode
-              ? rootNode.activeElement
-              : element.ownerDocument.activeElement;
-          const hasFocus =
-            activeElement === element ||
-            (!!activeElement && element.contains(activeElement));
-          const handleSelection = handle.getSelection?.() ?? null;
-          const isEmptyRoot = handle.getBlockTexts?.().length === 0;
-
-          if (!hasFocus || (!handleSelection && !isEmptyRoot)) {
-            return {
-              done: false,
-              focused: true,
-              interactionState: null,
-              selectionBeforeFocus,
-            };
-          }
-
-          const domSelection =
-            'getSelection' in rootNode
-              ? rootNode.getSelection()
-              : element.ownerDocument.getSelection();
-          const hasDOMSelection = Boolean(
-            domSelection?.rangeCount &&
-            domSelection.anchorNode &&
-            domSelection.focusNode &&
-            element.contains(domSelection.anchorNode) &&
-            element.contains(domSelection.focusNode)
-          );
-          const hasUsableKeyboardFocus =
-            activeElement === element ||
-            (Boolean(activeElement) &&
-              element.contains(activeElement) &&
-              activeElement instanceof HTMLElement &&
-              activeElement.isContentEditable);
-          const interactionState = {
-            hasDOMSelection,
-            hasSelectionHandle: true,
-            hasUsableKeyboardFocus,
-          };
-
-          if (!hasDOMSelection) {
-            return {
-              done: true,
-              focused: true,
-              interactionState,
-              selectionBeforeFocus,
-            };
-          }
-
-          const pointsEqual = (
-            left: SelectionPoint | null | undefined,
-            right: SelectionPoint | null | undefined
-          ) =>
-            !!left &&
-            !!right &&
-            left.offset === right.offset &&
-            left.path.length === right.path.length &&
-            left.path.every((part, index) => part === right.path[index]);
-          const selectionsEqual = (
-            left: SelectionSnapshot | null | undefined,
-            right: SelectionSnapshot | null | undefined
-          ) =>
-            !!left &&
-            !!right &&
-            pointsEqual(left.anchor, right.anchor) &&
-            pointsEqual(left.focus, right.focus);
-          const hasProjectedSelectionMarkers = !!element.querySelector(
-            '[data-editor-view-selection="true"]'
-          );
-          const modelBackedSelection =
-            element.getAttribute('data-editor-viewport-selection') ===
-              'viewport-backed' ||
-            hasProjectedSelectionMarkers ||
-            handle.getInputState?.()?.modelOwnedDOMCoverageSelection === true;
-          const viewSelection = handle.getViewSelection?.();
-          const toViewPoint = (pointLike: any) => {
-            const point = pointLike?.point ?? pointLike;
-
-            return Array.isArray(point?.path) && Number.isInteger(point?.offset)
-              ? { offset: point.offset, path: [...point.path] }
-              : null;
-          };
-          const viewAnchor = toViewPoint(viewSelection?.anchor);
-          const viewFocus = toViewPoint(viewSelection?.focus);
-          const projectedSelection =
-            viewAnchor && viewFocus
-              ? { anchor: viewAnchor, focus: viewFocus }
-              : null;
-          const nativeSelection =
-            typeof handle.getDOMSelection === 'function'
-              ? handle.getDOMSelection()
-              : null;
-          const projectedMatches =
-            !hasProjectedSelectionMarkers ||
-            selectionsEqual(projectedSelection, handleSelection);
-          const synced = modelBackedSelection
-            ? !!handleSelection && projectedMatches
-            : nativeSelection
-              ? selectionsEqual(handleSelection, nativeSelection)
-              : false;
-
-          return {
-            done: synced,
-            focused: true,
-            interactionState: synced ? interactionState : null,
-            selectionBeforeFocus,
-          };
-        },
-        { key: BROWSER_HANDLE_KEY }
-      )
-      .catch(() => null);
-
-    if (fastFocus && typeof fastFocus === 'object' && fastFocus.done) {
+    if (fastFocus?.done) {
       return fastFocus.interactionState;
     }
 
-    const selectionBeforeFocus =
-      fastFocus && typeof fastFocus === 'object'
-        ? fastFocus.selectionBeforeFocus
-        : await readHandleSelection();
+    const selectionBeforeFocus = fastFocus
+      ? fastFocus.selectionBeforeFocus
+      : await readHandleSelection();
     const focusedWithHandle =
-      fastFocus && typeof fastFocus === 'object' && fastFocus.focused
-        ? true
-        : (await waitForSelectionHandle(root)) && (await focusWithHandle(root));
+      fastFocus?.focused ||
+      ((await waitForSelectionHandle(root)) && (await focusWithHandle(root)));
 
     if (focusedWithHandle) {
       const handleFocusSucceeded = await waitForHandleFocus(root).then(
@@ -323,351 +194,103 @@ export const createEditorHarness = (
     get,
     selection: {
       select: async (selection: SelectionSnapshot) => {
-        const fastSelect = await root
-          .evaluate(
-            (
-              element: HTMLElement,
-              {
-                key,
-                nextSelection,
-              }: { key: string; nextSelection: SelectionSnapshot }
-            ) => {
-              const pointsEqual = (
-                left: SelectionPoint | null | undefined,
-                right: SelectionPoint | null | undefined
-              ) =>
-                !!left &&
-                !!right &&
-                left.offset === right.offset &&
-                left.path.length === right.path.length &&
-                left.path.every((part, index) => part === right.path[index]);
-              const selectionsEqual = (
-                left: SelectionSnapshot | null | undefined,
-                right: SelectionSnapshot | null | undefined
-              ) =>
-                !!left &&
-                !!right &&
-                pointsEqual(left.anchor, right.anchor) &&
-                pointsEqual(left.focus, right.focus);
-              const handle = (element as Record<string, any>)[key];
-              const rootNode = element.getRootNode() as Document | ShadowRoot;
-              const supportsRootScoped =
-                !(rootNode instanceof ShadowRoot) ||
-                typeof (rootNode as { getSelection?: unknown }).getSelection ===
-                  'function';
+        const fastSelect = await evaluateBrowserOp(root, {
+          op: 'select',
+          selection,
+        }).catch(() => null);
 
-              if (!handle?.selectRange) {
-                return { done: false, selected: false, supportsRootScoped };
-              }
-
-              handle.selectRange(nextSelection);
-              const initialSelection = handle.getSelection?.() ?? null;
-
-              if (!selectionsEqual(initialSelection, nextSelection)) {
-                return { done: false, selected: true, supportsRootScoped };
-              }
-
-              if (!supportsRootScoped) {
-                return { done: true, selected: true, supportsRootScoped };
-              }
-
-              let domSet = false;
-              try {
-                domSet = Boolean(handle.setNativeDOMSelection?.(nextSelection));
-              } catch {
-                domSet = false;
-              }
-
-              if (!domSet) {
-                return { done: false, selected: true, supportsRootScoped };
-              }
-
-              element.ownerDocument.dispatchEvent(
-                new Event('selectionchange', { bubbles: true })
-              );
-              if (rootNode instanceof ShadowRoot) {
-                rootNode.dispatchEvent(
-                  new Event('selectionchange', { bubbles: true })
-                );
-              }
-
-              const afterSelection = handle.getSelection?.() ?? null;
-              if (!selectionsEqual(afterSelection, nextSelection)) {
-                return { done: false, selected: true, supportsRootScoped };
-              }
-
-              const domSelection =
-                'getSelection' in rootNode
-                  ? rootNode.getSelection()
-                  : element.ownerDocument.getSelection();
-              const hasNativeInRoot = Boolean(
-                domSelection?.rangeCount &&
-                domSelection.anchorNode &&
-                domSelection.focusNode &&
-                element.contains(domSelection.anchorNode) &&
-                element.contains(domSelection.focusNode)
-              );
-
-              if (!hasNativeInRoot) {
-                return { done: true, selected: true, supportsRootScoped };
-              }
-
-              const hasProjectedSelectionMarkers = !!element.querySelector(
-                '[data-editor-view-selection="true"]'
-              );
-              const modelBackedSelection =
-                element.getAttribute('data-editor-viewport-selection') ===
-                  'viewport-backed' ||
-                hasProjectedSelectionMarkers ||
-                handle.getInputState?.()?.modelOwnedDOMCoverageSelection ===
-                  true;
-              const viewSelection = handle.getViewSelection?.();
-              const toViewPoint = (pointLike: any) => {
-                const point = pointLike?.point ?? pointLike;
-
-                return Array.isArray(point?.path) &&
-                  Number.isInteger(point?.offset)
-                  ? { offset: point.offset, path: [...point.path] }
-                  : null;
-              };
-              const viewAnchor = toViewPoint(viewSelection?.anchor);
-              const viewFocus = toViewPoint(viewSelection?.focus);
-              const projectedSelection =
-                viewAnchor && viewFocus
-                  ? { anchor: viewAnchor, focus: viewFocus }
-                  : null;
-              const projectedMatches =
-                !hasProjectedSelectionMarkers ||
-                selectionsEqual(projectedSelection, afterSelection);
-              const nativeSelection =
-                typeof handle.getDOMSelection === 'function'
-                  ? handle.getDOMSelection()
-                  : null;
-              const synced = modelBackedSelection
-                ? projectedMatches
-                : nativeSelection
-                  ? selectionsEqual(afterSelection, nativeSelection)
-                  : false;
-
-              return { done: synced, selected: true, supportsRootScoped };
-            },
-            { key: BROWSER_HANDLE_KEY, nextSelection: selection }
-          )
-          .catch(() => null);
-
-        if (fastSelect && typeof fastSelect === 'object' && fastSelect.done) {
+        if (fastSelect?.done) {
           return;
         }
 
         const selectedWithHandle =
-          fastSelect && typeof fastSelect === 'object' && fastSelect.selected
-            ? true
-            : (await waitForSelectionHandle(root)) &&
-              (await setSelectionWithHandle(root, selection));
+          fastSelect?.selected ||
+          ((await waitForSelectionHandle(root)) &&
+            (await setSelectionWithHandle(root, selection)));
 
         if (!selectedWithHandle) {
           await setSelection(root, selection);
-          await root.evaluate((element: HTMLElement) => {
-            const rootNode = element.getRootNode() as Document | ShadowRoot;
+          await dispatchSelectionChange(root);
+          await waitForSelectionRange(root);
+          await harness.assert.selection(selection);
+          return;
+        }
 
-            element.ownerDocument.dispatchEvent(
-              new Event('selectionchange', { bubbles: true })
-            );
+        await waitForHandleSelection(root, selection);
 
-            if (rootNode instanceof ShadowRoot) {
-              rootNode.dispatchEvent(
-                new Event('selectionchange', { bubbles: true })
-              );
-            }
+        const supportsRootScoped =
+          fastSelect?.supportsRootScoped ??
+          (await supportsRootScopedSelection(root));
+
+        if (supportsRootScoped) {
+          try {
+            await setDOMSelection(root, selection);
+            await dispatchSelectionChange(root);
+          } catch {
+            // Some semantic selections intentionally do not resolve to a DOM
+            // range, for example shell-backed rendering-strategy rows.
+          }
+
+          await waitForSelectionSync(root, selection, {
+            allowMissingNativeSelection: true,
           });
         }
 
-        if (selectedWithHandle) {
-          await waitForHandleSelection(root, selection);
-
-          const supportsRootScoped =
-            fastSelect?.supportsRootScoped ??
-            (await supportsRootScopedSelection(root));
-
-          if (supportsRootScoped) {
-            try {
-              await setDOMSelection(root, selection);
-              await root.evaluate((element: HTMLElement) => {
-                const rootNode = element.getRootNode() as Document | ShadowRoot;
-
-                element.ownerDocument.dispatchEvent(
-                  new Event('selectionchange', { bubbles: true })
-                );
-
-                if (rootNode instanceof ShadowRoot) {
-                  rootNode.dispatchEvent(
-                    new Event('selectionchange', { bubbles: true })
-                  );
-                }
-              });
-            } catch {
-              // Some semantic selections intentionally do not resolve to a DOM
-              // range, for example shell-backed rendering-strategy rows.
-            }
-
-            await waitForSelectionIfPresent(root);
-          }
-        } else {
-          await waitForSelectionRange(root);
-        }
         await harness.assert.selection(selection);
       },
       selectDOM: async (selection: SelectionSnapshot) => {
-        const fastSelectDOM = await root
-          .evaluate(
-            (
-              element: HTMLElement,
-              {
-                key,
-                nextSelection,
-              }: { key: string; nextSelection: SelectionSnapshot }
-            ) => {
-              if (element.closest('[data-editor-content-root-slot]')) {
-                return false;
-              }
+        const fastDOMSet = await evaluateBrowserOp(root, {
+          op: 'selectDOM',
+          selection,
+        }).catch(() => false);
 
-              const handle = (element as Record<string, any>)[key];
-
-              if (
-                !handle?.setNativeDOMSelection ||
-                !handle?.importDOMSelection ||
-                !handle?.getSelection
-              ) {
-                return false;
-              }
-
-              let domSet = false;
-              try {
-                domSet = Boolean(handle.setNativeDOMSelection(nextSelection));
-              } catch {
-                return false;
-              }
-
-              if (!domSet) {
-                return false;
-              }
-
-              const rootNode = element.getRootNode() as Document | ShadowRoot;
-
-              element.ownerDocument.dispatchEvent(
-                new Event('selectionchange', { bubbles: true })
-              );
-
-              if (rootNode instanceof ShadowRoot) {
-                rootNode.dispatchEvent(
-                  new Event('selectionchange', { bubbles: true })
-                );
-              }
-
-              const domSelection =
-                'getSelection' in rootNode
-                  ? rootNode.getSelection()
-                  : element.ownerDocument.getSelection();
-
-              if (!domSelection?.rangeCount) {
-                return false;
-              }
-
-              handle.importDOMSelection();
-
-              const current = handle.getSelection();
-              const pointsEqual = (
-                left: SelectionPoint | null | undefined,
-                right: SelectionPoint | null | undefined
-              ) =>
-                !!left &&
-                !!right &&
-                left.offset === right.offset &&
-                left.path.length === right.path.length &&
-                left.path.every((part, index) => part === right.path[index]);
-
-              return (
-                !!current &&
-                pointsEqual(current.anchor, nextSelection.anchor) &&
-                pointsEqual(current.focus, nextSelection.focus)
-              );
-            },
-            { key: BROWSER_HANDLE_KEY, nextSelection: selection }
-          )
-          .catch(() => false);
-
-        if (fastSelectDOM) {
-          return;
+        if (fastDOMSet) {
+          // Yield on Node's clock (not in-page setTimeout) so paused page.clock
+          // or sandboxed iframes without allow-scripts never stall.
+          await page.waitForTimeout(0);
+          const fastMatched = await evaluateBrowserOp(root, {
+            op: 'importAndMatchSelection',
+            selection,
+          }).catch(() => false);
+          if (fastMatched) {
+            return;
+          }
         }
 
         await page.waitForTimeout(0);
         await activateNestedContentRootForDOMSelection();
-        if (!(await setDOMSelection(root, selection))) {
-          throw new Error(
-            `Missing DOM text node for ${selection.anchor.path.join('.')} or ${selection.focus.path.join('.')}`
-          );
-        }
-        await root.evaluate((element: HTMLElement) => {
-          const rootNode = element.getRootNode() as Document | ShadowRoot;
 
-          element.ownerDocument.dispatchEvent(
-            new Event('selectionchange', { bubbles: true })
-          );
-
-          if (rootNode instanceof ShadowRoot) {
-            rootNode.dispatchEvent(
-              new Event('selectionchange', { bubbles: true })
+        const applyDOMSelection = async () => {
+          if (!(await setDOMSelection(root, selection))) {
+            throw new Error(
+              `Missing DOM text node for ${selection.anchor.path.join('.')} or ${selection.focus.path.join('.')}`
             );
           }
-        });
+        };
+        const importDOMSelection = () =>
+          root.evaluate(
+            (element: HTMLElement, { key }: { key: string }) => {
+              (element as Record<string, any>)[key]?.importDOMSelection?.();
+            },
+            { key: BROWSER_HANDLE_KEY }
+          );
+
+        await applyDOMSelection();
+        await dispatchSelectionChange(root);
         await waitForSelectionRange(root);
+
         if (await waitForSelectionHandle(root)) {
-          await root.evaluate(
-            (element: HTMLElement, { key }: { key: string }) => {
-              const handle = (element as Record<string, any>)[key];
-
-              if (!handle?.importDOMSelection) {
-                return;
-              }
-
-              handle.importDOMSelection();
-            },
-            { key: BROWSER_HANDLE_KEY }
-          );
+          await importDOMSelection();
           await page.waitForTimeout(0);
-          await root.evaluate(
-            (element: HTMLElement, { key }: { key: string }) => {
-              const handle = (element as Record<string, any>)[key];
+          await importDOMSelection();
 
-              if (!handle?.importDOMSelection) {
-                return;
-              }
-
-              handle.importDOMSelection();
-            },
-            { key: BROWSER_HANDLE_KEY }
-          );
           if (!(await handleSelectionMatches(root, selection))) {
             await setSelectionWithHandle(root, selection);
             await page.waitForTimeout(0);
-            if (!(await setDOMSelection(root, selection))) {
-              throw new Error(
-                `Missing DOM text node for ${selection.anchor.path.join('.')} or ${selection.focus.path.join('.')}`
-              );
-            }
-            await root.evaluate(
-              (element: HTMLElement, { key }: { key: string }) => {
-                const handle = (element as Record<string, any>)[key];
-
-                if (!handle?.importDOMSelection) {
-                  return;
-                }
-
-                handle.importDOMSelection();
-              },
-              { key: BROWSER_HANDLE_KEY }
-            );
+            await applyDOMSelection();
+            await importDOMSelection();
           }
+
           await waitForHandleSelection(root, selection);
         }
       },
@@ -696,108 +319,23 @@ export const createEditorHarness = (
       release: async (handle: SelectionAnchorHandle) =>
         releaseSelectionAnchorHandle(root, handle),
       selectAll: async () => {
-        const fastSelectAll = await root
-          .evaluate(
-            (element: HTMLElement, { key }: { key: string }) => {
-              const handle = (element as Record<string, any>)[key];
+        const fastSelectAll = await evaluateBrowserOp(root, {
+          op: 'selectAll',
+        }).catch(() => null);
 
-              if (!handle?.selectRange || !handle?.selectAll) {
-                return {
-                  done: false,
-                  expectedSelection: null,
-                  selected: false,
-                };
-              }
-
-              handle.selectAll();
-              const expectedSelection = handle.getSelection?.() ?? null;
-
-              if (!expectedSelection) {
-                return { done: false, expectedSelection: null, selected: true };
-              }
-
-              const pointsEqual = (
-                left: SelectionPoint | null | undefined,
-                right: SelectionPoint | null | undefined
-              ) =>
-                !!left &&
-                !!right &&
-                left.offset === right.offset &&
-                left.path.length === right.path.length &&
-                left.path.every((part, index) => part === right.path[index]);
-              const selectionsEqual = (
-                left: SelectionSnapshot | null | undefined,
-                right: SelectionSnapshot | null | undefined
-              ) =>
-                !!left &&
-                !!right &&
-                pointsEqual(left.anchor, right.anchor) &&
-                pointsEqual(left.focus, right.focus);
-              const hasProjectedSelectionMarkers = !!element.querySelector(
-                '[data-editor-view-selection="true"]'
-              );
-              const modelBackedSelection =
-                element.getAttribute('data-editor-viewport-selection') ===
-                  'viewport-backed' ||
-                hasProjectedSelectionMarkers ||
-                handle.getInputState?.()?.modelOwnedDOMCoverageSelection ===
-                  true;
-              const viewSelection = handle.getViewSelection?.();
-              const toViewPoint = (pointLike: any) => {
-                const point = pointLike?.point ?? pointLike;
-
-                return Array.isArray(point?.path) &&
-                  Number.isInteger(point?.offset)
-                  ? { offset: point.offset, path: [...point.path] }
-                  : null;
-              };
-              const viewAnchor = toViewPoint(viewSelection?.anchor);
-              const viewFocus = toViewPoint(viewSelection?.focus);
-              const projectedSelection =
-                viewAnchor && viewFocus
-                  ? { anchor: viewAnchor, focus: viewFocus }
-                  : null;
-              const projectedMatches =
-                !hasProjectedSelectionMarkers ||
-                selectionsEqual(projectedSelection, expectedSelection);
-              const nativeSelection =
-                typeof handle.getDOMSelection === 'function'
-                  ? handle.getDOMSelection()
-                  : null;
-              const synced =
-                (modelBackedSelection ||
-                  selectionsEqual(nativeSelection, expectedSelection)) &&
-                (!modelBackedSelection || projectedMatches);
-
-              return { done: synced, expectedSelection, selected: true };
-            },
-            { key: BROWSER_HANDLE_KEY }
-          )
-          .catch(() => null);
-
-        if (
-          fastSelectAll &&
-          typeof fastSelectAll === 'object' &&
-          fastSelectAll.done
-        ) {
+        if (fastSelectAll?.done) {
           return;
         }
 
         const selectedWithHandle =
-          fastSelectAll &&
-          typeof fastSelectAll === 'object' &&
-          fastSelectAll.selected
-            ? true
-            : (await waitForSelectionHandle(root)) &&
-              (await selectAllWithHandle(root));
-        const expectedSelection =
-          fastSelectAll &&
-          typeof fastSelectAll === 'object' &&
-          fastSelectAll.selected
-            ? fastSelectAll.expectedSelection
-            : selectedWithHandle
-              ? await takeSelectionSnapshotForRoot(root)
-              : null;
+          fastSelectAll?.selected ||
+          ((await waitForSelectionHandle(root)) &&
+            (await selectAllWithHandle(root)));
+        const expectedSelection = fastSelectAll?.selected
+          ? fastSelectAll.expectedSelection
+          : selectedWithHandle
+            ? await takeSelectionSnapshotForRoot(root)
+            : null;
 
         if (!selectedWithHandle) {
           await harness.focus();

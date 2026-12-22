@@ -1,52 +1,13 @@
+import { evaluateBrowserOp } from './browser-ops';
 import { toPlainText } from './clipboard';
 import type { SurfaceTarget } from './surface';
 import type { EditorRoot, HtmlNormalizationOptions } from './types';
 
-export const getBlockTexts = async (root: EditorRoot): Promise<string[]> =>
-  root.evaluate((element: HTMLElement) => {
-    const isTopLevelBlock = (block: Element) => {
-      for (
-        let node = block.parentElement;
-        node && node !== element;
-        node = node.parentElement
-      ) {
-        if (node.matches('[data-editor-node="element"]')) return false;
-      }
-      return true;
-    };
+export const getBlockTexts = (root: EditorRoot): Promise<string[]> =>
+  evaluateBrowserOp(root, { op: 'blockTexts' });
 
-    return Array.from(element.querySelectorAll('[data-editor-node="element"]'))
-      .filter(isTopLevelBlock)
-      .map((block) => {
-        const logicalBlock = block.cloneNode(true) as Element;
-
-        logicalBlock
-          .querySelectorAll('[data-editor-string][data-editor-length]')
-          .forEach((string) => {
-            const length = Number.parseInt(
-              string.getAttribute('data-editor-length') ?? '',
-              10
-            );
-
-            if (Number.isFinite(length)) {
-              string.textContent = (string.textContent ?? '').slice(0, length);
-            }
-          });
-
-        return (logicalBlock.textContent ?? '').replace(/\uFEFF/g, '');
-      });
-  });
-
-export const getSelectedText = async (root: EditorRoot): Promise<string> =>
-  root.evaluate((element: HTMLElement) => {
-    const rootNode = element.getRootNode() as Document | ShadowRoot;
-    const selection =
-      'getSelection' in rootNode
-        ? rootNode.getSelection()
-        : element.ownerDocument.getSelection();
-
-    return (selection?.toString() ?? '').replace(/\uFEFF/g, '');
-  });
+export const getSelectedText = (root: EditorRoot): Promise<string> =>
+  evaluateBrowserOp(root, { op: 'selectedText' });
 
 export const dropHtml = async (
   surface: SurfaceTarget,

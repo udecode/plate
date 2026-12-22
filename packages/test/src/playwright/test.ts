@@ -8,7 +8,6 @@ import {
   type BrowserContext,
   type BrowserContextOptions,
   type Frame,
-  type Page,
   type PlaywrightTestArgs,
   type PlaywrightTestOptions,
   type PlaywrightWorkerArgs,
@@ -18,6 +17,15 @@ import {
 } from '@playwright/test';
 
 import { type FrameRead, readFrame, readOptions } from './read-frame';
+import {
+  acquireWarmPageEntry,
+  canReuseWarmPage,
+  createWarmPagePool,
+  releaseWarmPageEntry,
+  serializeWarmPoolKey,
+  type WarmPageEntry,
+  type WarmPagePool,
+} from './warm-pool';
 
 const READ_DEADLINE_MS = 4000;
 const WRITE_DEADLINE_MS = 1000;
@@ -377,248 +385,34 @@ const saveEditorState = async (context: BrowserContext, testInfo: TestInfo) => {
   await saveWithin(text, testInfo);
 };
 
-type ListenerCallback = (...args: never[]) => unknown;
+// Playwright's internal context fixtures preserve video recording,
+// _setupArtifacts, and full option merging when warm reuse is inactive.
+type ContextFactoryResult =
+  | BrowserContext
+  | { close: () => Promise<void>; context: BrowserContext };
 
-type EmitterLike = {
-  eventNames(): Array<string | symbol>;
-  listeners(event: string | symbol): ListenerCallback[];
-  off(event: string | symbol, listener: ListenerCallback): unknown;
+type PlaywrightInternalTestFixtures = {
+  _combinedContextOptions: BrowserContextOptions;
+  _contextFactory: (
+    options?: BrowserContextOptions
+  ) => Promise<ContextFactoryResult>;
 };
 
-const asEmitter = (target: unknown): EmitterLike | null => {
-  if (!target || typeof target !== 'object') return null;
-  const candidate = target as Partial<EmitterLike>;
-  return typeof candidate.eventNames === 'function' &&
-    typeof candidate.listeners === 'function' &&
-    typeof candidate.off === 'function'
-    ? (candidate as EmitterLike)
-    : null;
+type PlaywrightInternalWorkerFixtures = {
+  _reuseContext: boolean;
 };
 
-const snapshotListeners = (target: unknown) => {
-  const snapshot = new Map<string | symbol, Set<ListenerCallback>>();
-  const emitter = asEmitter(target);
-  if (!emitter) return snapshot;
-  for (const event of emitter.eventNames()) {
-    snapshot.set(event, new Set(emitter.listeners(event)));
-  }
-  return snapshot;
+type ReusableBrowser = {
+  _disconnectFromReusedContext?: (reason: string) => Promise<void>;
+  _newContextForReuse?: () => Promise<BrowserContext>;
 };
 
-const restoreListeners = (
-  target: unknown,
-  snapshot: Map<string | symbol, Set<ListenerCallback>>
-) => {
-  const emitter = asEmitter(target);
-  if (!emitter) return;
-  for (const event of emitter.eventNames()) {
-    const baseline = snapshot.get(event);
-    for (const listener of emitter.listeners(event)) {
-      if (!baseline?.has(listener)) {
-        emitter.off(event, listener);
-      }
-    }
-  }
-};
-
-type WarmPageEntry = {
-  context: BrowserContext;
-  contextListeners: Map<string | symbol, Set<ListenerCallback>>;
-  defaultViewport: { height: number; width: number } | null;
-  hasPageRoutes: boolean;
-  heldKeys: number;
-  heldMouseButtons: number;
-  key: string;
-  page: Page;
-  pageListeners: Map<string | symbol, Set<ListenerCallback>>;
-  tainted: boolean;
-  viewportDirty: boolean;
-};
-
-type WarmPagePool = {
-  discard: () => Promise<void>;
-  entry: WarmPageEntry | null;
-};
-
-const markOnCall = <T extends object>(
-  target: T,
-  methods: ReadonlyArray<keyof T>,
-  onCall: () => void
-) => {
-  for (const method of methods) {
-    const original = target[method];
-    if (typeof original !== 'function') continue;
-    (target as Record<PropertyKey, unknown>)[method] = function markAndInvoke(
-      this: unknown,
-      ...args: unknown[]
-    ) {
-      onCall();
-      return (original as (...inner: unknown[]) => unknown).apply(this, args);
-    };
-  }
-};
-
-const instrumentWarmEntry = (entry: WarmPageEntry) => {
-  const taint = () => {
-    entry.tainted = true;
-  };
-  markOnCall(
-    entry.context,
-    [
-      'addCookies',
-      'addInitScript',
-      'clearPermissions',
-      'exposeBinding',
-      'exposeFunction',
-      'grantPermissions',
-      'newCDPSession',
-      'newPage',
-      'route',
-      'routeFromHAR',
-      'setExtraHTTPHeaders',
-      'setGeolocation',
-      'setOffline',
-    ],
-    taint
-  );
-  markOnCall(
-    entry.page,
-    [
-      'addInitScript',
-      'emulateMedia',
-      'exposeBinding',
-      'exposeFunction',
-      'routeFromHAR',
-      'setExtraHTTPHeaders',
-    ],
-    taint
-  );
-  markOnCall(entry.page, ['setViewportSize'], () => {
-    entry.viewportDirty = true;
-  });
-  markOnCall(entry.page.clock, ['install'], taint);
-  markOnCall(entry.page, ['route'], () => {
-    entry.hasPageRoutes = true;
-  });
-
-  const origKeyDown = entry.page.keyboard.down.bind(entry.page.keyboard);
-  const origKeyUp = entry.page.keyboard.up.bind(entry.page.keyboard);
-  entry.page.keyboard.down = async (key: string) => {
-    entry.heldKeys += 1;
-    return origKeyDown(key);
-  };
-  entry.page.keyboard.up = async (key: string) => {
-    entry.heldKeys = Math.max(0, entry.heldKeys - 1);
-    return origKeyUp(key);
-  };
-
-  const origMouseDown = entry.page.mouse.down.bind(entry.page.mouse);
-  const origMouseUp = entry.page.mouse.up.bind(entry.page.mouse);
-  entry.page.mouse.down = async (options?: {
-    button?: 'left' | 'middle' | 'right';
-    clickCount?: number;
-  }) => {
-    entry.heldMouseButtons += 1;
-    return origMouseDown(options);
-  };
-  entry.page.mouse.up = async (options?: {
-    button?: 'left' | 'middle' | 'right';
-    clickCount?: number;
-  }) => {
-    entry.heldMouseButtons = Math.max(0, entry.heldMouseButtons - 1);
-    return origMouseUp(options);
-  };
-};
-
-const buildContextOptions = (options: {
-  acceptDownloads: boolean;
-  baseURL?: string;
-  bypassCSP: boolean;
-  colorScheme?: 'dark' | 'light' | 'no-preference' | null;
-  contextOptions: BrowserContextOptions;
-  deviceScaleFactor?: number;
-  extraHTTPHeaders?: Record<string, string>;
-  geolocation?: BrowserContextOptions['geolocation'];
-  hasTouch: boolean;
-  ignoreHTTPSErrors: boolean;
-  isMobile: boolean;
-  javaScriptEnabled: boolean;
-  locale?: string;
-  offline: boolean;
-  permissions?: string[];
-  serviceWorkers?: 'allow' | 'block';
-  storageState?: BrowserContextOptions['storageState'];
-  timezoneId?: string;
-  userAgent?: string;
-  viewport: { height: number; width: number } | null;
-}): BrowserContextOptions => {
-  const merged: BrowserContextOptions = {
-    ...options.contextOptions,
-    acceptDownloads: options.acceptDownloads,
-    bypassCSP: options.bypassCSP,
-    hasTouch: options.hasTouch,
-    ignoreHTTPSErrors: options.ignoreHTTPSErrors,
-    isMobile: options.isMobile,
-    javaScriptEnabled: options.javaScriptEnabled,
-    offline: options.offline,
-    viewport: options.viewport,
-  };
-  if (options.baseURL !== undefined) merged.baseURL = options.baseURL;
-  if (options.colorScheme !== undefined) {
-    merged.colorScheme = options.colorScheme;
-  }
-  if (options.deviceScaleFactor !== undefined) {
-    merged.deviceScaleFactor = options.deviceScaleFactor;
-  }
-  if (options.extraHTTPHeaders !== undefined) {
-    merged.extraHTTPHeaders = options.extraHTTPHeaders;
-  }
-  if (options.geolocation !== undefined) {
-    merged.geolocation = options.geolocation;
-  }
-  if (options.locale !== undefined) merged.locale = options.locale;
-  if (options.permissions !== undefined) {
-    merged.permissions = options.permissions;
-  }
-  if (options.serviceWorkers !== undefined) {
-    merged.serviceWorkers = options.serviceWorkers;
-  }
-  if (options.storageState !== undefined) {
-    merged.storageState = options.storageState;
-  }
-  if (options.timezoneId !== undefined) merged.timezoneId = options.timezoneId;
-  if (options.userAgent !== undefined) merged.userAgent = options.userAgent;
-  return merged;
-};
-
-const canReuseWarmPage = ({
-  annotations,
-  browserName,
-  screenshot,
-  storageState,
-  trace,
-  video,
-}: {
-  annotations: ReadonlyArray<{ description?: string; type: string }>;
-  browserName: string;
-  screenshot: unknown;
-  storageState: unknown;
-  trace: unknown;
-  video: unknown;
-}) =>
-  process.env.PLATE_BROWSER_REUSE_PAGE !== '0' &&
-  browserName === 'chromium' &&
-  storageState === undefined &&
-  (trace === 'off' || trace === undefined) &&
-  (video === 'off' || video === undefined) &&
-  screenshot !== 'on' &&
-  !annotations.some(
-    (annotation) =>
-      annotation.type.endsWith('-browser-profile') &&
-      (annotation.description === 'heavy' ||
-        annotation.description === 'serial' ||
-        annotation.description === 'context-heavy')
-  );
+const baseWithInternals = base as TestType<
+  PlaywrightTestArgs & PlaywrightTestOptions & PlaywrightInternalTestFixtures,
+  PlaywrightWorkerArgs &
+    PlaywrightWorkerOptions &
+    PlaywrightInternalWorkerFixtures
+>;
 
 /**
  * Playwright's `test` for editor specs. Reuses one warm Chromium renderer per
@@ -634,22 +428,13 @@ const canReuseWarmPage = ({
 export const test: TestType<
   PlaywrightTestArgs & PlaywrightTestOptions,
   PlaywrightWorkerArgs & PlaywrightWorkerOptions
-> = base.extend<
+> = baseWithInternals.extend<
   { _editorState: void; _warmContextLease: WarmPageEntry | null },
   { _warmPagePool: WarmPagePool }
 >({
   _warmPagePool: [
     async ({ browserName: _browserName }, provide) => {
-      const pool: WarmPagePool = {
-        entry: null,
-        discard: async () => {
-          const current = pool.entry;
-          pool.entry = null;
-          if (current) {
-            await current.context.close().catch(() => {});
-          }
-        },
-      };
+      const pool = createWarmPagePool();
       try {
         await provide(pool);
       } finally {
@@ -660,34 +445,17 @@ export const test: TestType<
   ],
   _warmContextLease: async (
     {
+      _combinedContextOptions,
+      _reuseContext,
       _warmPagePool,
-      acceptDownloads,
       actionTimeout,
-      baseURL,
       browser,
       browserName,
-      bypassCSP,
-      colorScheme,
-      contextOptions,
-      deviceScaleFactor,
-      extraHTTPHeaders,
-      geolocation,
-      hasTouch,
-      ignoreHTTPSErrors,
-      isMobile,
-      javaScriptEnabled,
-      locale,
       navigationTimeout,
-      offline,
-      permissions,
       screenshot,
-      serviceWorkers,
       storageState,
-      timezoneId,
       trace,
-      userAgent,
       video,
-      viewport,
     },
     provide,
     testInfo
@@ -696,182 +464,52 @@ export const test: TestType<
       !canReuseWarmPage({
         annotations: testInfo.annotations,
         browserName,
+        contextOptions: _combinedContextOptions,
+        reuseContext: _reuseContext,
         screenshot,
         storageState,
         trace,
         video,
       })
     ) {
+      await _warmPagePool.discard({ closePagesFirst: true });
       await provide(null);
       return;
     }
 
-    const effectiveOptions = buildContextOptions({
-      acceptDownloads,
-      baseURL,
-      bypassCSP,
-      colorScheme,
-      contextOptions,
-      deviceScaleFactor,
-      extraHTTPHeaders,
-      geolocation,
-      hasTouch,
-      ignoreHTTPSErrors,
-      isMobile,
-      javaScriptEnabled,
-      locale,
-      offline,
-      permissions,
-      serviceWorkers,
-      timezoneId,
-      userAgent,
-      viewport,
-    });
-    const key = JSON.stringify({
+    const key = serializeWarmPoolKey({
       actionTimeout,
       navigationTimeout,
-      options: effectiveOptions,
+      options: _combinedContextOptions,
     });
 
-    if (
-      _warmPagePool.entry &&
-      (_warmPagePool.entry.key !== key ||
-        _warmPagePool.entry.tainted ||
-        _warmPagePool.entry.page.isClosed())
-    ) {
-      await _warmPagePool.discard();
+    if (key === null) {
+      await _warmPagePool.discard({ closePagesFirst: true });
+      await provide(null);
+      return;
     }
 
-    if (!_warmPagePool.entry) {
-      const context = await browser.newContext(effectiveOptions);
-      if (actionTimeout) context.setDefaultTimeout(actionTimeout);
-      if (navigationTimeout) {
-        context.setDefaultNavigationTimeout(navigationTimeout);
-      }
-      const page = await context.newPage();
-      const entry: WarmPageEntry = {
-        context,
-        contextListeners: snapshotListeners(context),
-        defaultViewport: effectiveOptions.viewport ?? null,
-        hasPageRoutes: false,
-        heldKeys: 0,
-        heldMouseButtons: 0,
-        key,
-        page,
-        pageListeners: snapshotListeners(page),
-        tainted: false,
-        viewportDirty: false,
-      };
-      instrumentWarmEntry(entry);
-      _warmPagePool.entry = entry;
-    }
-
-    const { entry } = _warmPagePool;
-    entry.hasPageRoutes = false;
-    entry.heldKeys = 0;
-    entry.heldMouseButtons = 0;
-    entry.tainted = false;
-    entry.viewportDirty = false;
+    const entry = await acquireWarmPageEntry({
+      actionTimeout,
+      browser,
+      key,
+      navigationTimeout,
+      options: _combinedContextOptions,
+      pool: _warmPagePool,
+    });
 
     try {
       await provide(entry);
     } finally {
-      const failed =
-        testInfo.status !== testInfo.expectedStatus &&
-        (testInfo.status === 'failed' || testInfo.status === 'timedOut');
-
-      if (
-        failed &&
-        screenshot === 'only-on-failure' &&
-        !entry.page.isClosed()
-      ) {
-        await entry.page
-          .screenshot({
-            path: testInfo.outputPath('test-failed-1.png'),
-            timeout: 5000,
-          })
-          .catch(() => {});
-      }
-
-      const reusable =
-        !failed &&
-        testInfo.status === 'passed' &&
-        !entry.tainted &&
-        (!entry.viewportDirty || entry.defaultViewport !== null) &&
-        entry.heldKeys === 0 &&
-        entry.heldMouseButtons === 0 &&
-        !entry.page.isClosed() &&
-        entry.context.pages().length === 1;
-
-      if (!reusable) {
-        await _warmPagePool.discard();
-      } else {
-        try {
-          restoreListeners(entry.page, entry.pageListeners);
-          restoreListeners(entry.context, entry.contextListeners);
-          await Promise.all([
-            entry.viewportDirty && entry.defaultViewport
-              ? entry.page.setViewportSize(entry.defaultViewport)
-              : Promise.resolve(),
-            entry.hasPageRoutes
-              ? entry.page.unrouteAll({ behavior: 'ignoreErrors' })
-              : Promise.resolve(),
-            entry.page
-              .evaluate(() => {
-                try {
-                  if (window.localStorage.length > 0) {
-                    window.localStorage.clear();
-                  }
-                } catch {
-                  // Opaque origins disallow storage access.
-                }
-                try {
-                  if (window.sessionStorage.length > 0) {
-                    window.sessionStorage.clear();
-                  }
-                } catch {
-                  // Opaque origins disallow storage access.
-                }
-              })
-              .catch(() => {}),
-            entry.context.clearCookies(),
-            entry.page.mouse.move(0, 0),
-          ]);
-          await entry.page.goto('about:blank', { waitUntil: 'commit' });
-        } catch {
-          await _warmPagePool.discard();
-        }
-      }
+      await releaseWarmPageEntry({
+        entry,
+        pool: _warmPagePool,
+        testInfo,
+      });
     }
   },
   context: async (
-    {
-      _warmContextLease,
-      acceptDownloads,
-      actionTimeout,
-      baseURL,
-      browser,
-      bypassCSP,
-      colorScheme,
-      contextOptions,
-      deviceScaleFactor,
-      extraHTTPHeaders,
-      geolocation,
-      hasTouch,
-      ignoreHTTPSErrors,
-      isMobile,
-      javaScriptEnabled,
-      locale,
-      navigationTimeout,
-      offline,
-      permissions,
-      screenshot,
-      serviceWorkers,
-      storageState,
-      timezoneId,
-      userAgent,
-      viewport,
-    },
+    { _contextFactory, _reuseContext, _warmContextLease, browser },
     provide,
     testInfo
   ) => {
@@ -879,61 +517,49 @@ export const test: TestType<
       await provide(_warmContextLease.context);
       return;
     }
-    const effectiveOptions = buildContextOptions({
-      acceptDownloads,
-      baseURL,
-      bypassCSP,
-      colorScheme,
-      contextOptions,
-      deviceScaleFactor,
-      extraHTTPHeaders,
-      geolocation,
-      hasTouch,
-      ignoreHTTPSErrors,
-      isMobile,
-      javaScriptEnabled,
-      locale,
-      offline,
-      permissions,
-      serviceWorkers,
-      storageState,
-      timezoneId,
-      userAgent,
-      viewport,
-    });
-    const context = await browser.newContext(effectiveOptions);
-    if (actionTimeout) context.setDefaultTimeout(actionTimeout);
-    if (navigationTimeout) {
-      context.setDefaultNavigationTimeout(navigationTimeout);
+    const reusableBrowser = browser as unknown as ReusableBrowser;
+    if (
+      _reuseContext &&
+      typeof reusableBrowser._newContextForReuse === 'function' &&
+      typeof reusableBrowser._disconnectFromReusedContext === 'function'
+    ) {
+      const context = await reusableBrowser._newContextForReuse();
+      try {
+        await provide(context);
+      } finally {
+        const reason =
+          testInfo.status === 'timedOut'
+            ? `Test timeout of ${testInfo.timeout}ms exceeded.`
+            : 'Test ended.';
+        await reusableBrowser._disconnectFromReusedContext(reason);
+      }
+      return;
     }
+    const created = await _contextFactory();
+    const context = 'context' in created ? created.context : created;
+    const close =
+      'close' in created && typeof created.close === 'function'
+        ? created.close
+        : async () => {
+            await context.close().catch(() => {});
+          };
     try {
       await provide(context);
     } finally {
-      if (
-        screenshot === 'only-on-failure' &&
-        testInfo.status !== testInfo.expectedStatus &&
-        (testInfo.status === 'failed' || testInfo.status === 'timedOut')
-      ) {
-        const firstPage = context.pages()[0];
-        if (firstPage && !firstPage.isClosed()) {
-          await firstPage
-            .screenshot({
-              path: testInfo.outputPath('test-failed-1.png'),
-              timeout: 5000,
-            })
-            .catch(() => {});
-        }
-      }
-      await context.close().catch(() => {});
+      await close();
     }
   },
-  page: async ({ _warmContextLease, context }, provide) => {
+  page: async ({ _reuseContext, _warmContextLease, context }, provide) => {
     if (_warmContextLease) {
       await provide(_warmContextLease.page);
       return;
     }
-    const page = await context.newPage();
-    await provide(page);
+    if (_reuseContext) {
+      const existing = context.pages()[0];
+      await provide(existing ?? (await context.newPage()));
+      return;
+    }
+    await provide(await context.newPage());
   },
   _editorState: [
     async ({ context }, provide, testInfo) => {

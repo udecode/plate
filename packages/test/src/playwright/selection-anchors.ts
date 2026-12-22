@@ -1,6 +1,8 @@
 import { expect, type Locator } from '@playwright/test';
 
+import { evaluateBrowserOp } from './browser-ops';
 import { BROWSER_HANDLE_KEY, FAST_POLL_OPTIONS } from './constants';
+import { evaluateHarnessHandle } from './handle';
 import type {
   RangeAnchorAssociation,
   SelectionAnchorHandle,
@@ -8,7 +10,10 @@ import type {
   SelectionSnapshot,
 } from './types';
 
-export const captureSelectionAnchorHandle = async (
+const MISSING_HANDLE_MESSAGE =
+  'This editor surface does not expose a editor browser handle';
+
+export const captureSelectionAnchorHandle = (
   root: Locator,
   options: SelectionCaptureOptions = {}
 ): Promise<SelectionAnchorHandle> =>
@@ -16,54 +21,36 @@ export const captureSelectionAnchorHandle = async (
     (
       element: HTMLElement,
       {
-        key,
         association,
-      }: { key: string; association: RangeAnchorAssociation | undefined }
+        key,
+      }: { association: RangeAnchorAssociation | undefined; key: string }
     ) => {
       const handle = (element as Record<string, any>)[key];
-
       if (!handle) {
         throw new Error(
           'This editor surface does not expose a editor browser handle'
         );
       }
-
       const selection = handle.getSelection();
-
       if (!selection) {
         throw new Error('Cannot capture a anchor without an editor selection');
       }
-
       return {
         id: handle.createRangeAnchor(selection, association ?? 'inward'),
       };
     },
-    {
-      key: BROWSER_HANDLE_KEY,
-      association: options.association,
-    }
+    { association: options.association, key: BROWSER_HANDLE_KEY }
   );
 
-export const resolveSelectionAnchorHandle = async (
+export const resolveSelectionAnchorHandle = (
   root: Locator,
   anchor: SelectionAnchorHandle
 ): Promise<SelectionSnapshot | null> =>
-  root.evaluate(
-    (element: HTMLElement, { key, id }: { key: string; id: string }) => {
-      const handle = (element as Record<string, any>)[key];
-
-      if (!handle) {
-        throw new Error(
-          'This editor surface does not expose a editor browser handle'
-        );
-      }
-
-      return handle.resolveRangeAnchor(id);
-    },
-    {
-      key: BROWSER_HANDLE_KEY,
-      id: anchor.id,
-    }
+  evaluateHarnessHandle(
+    root,
+    'resolveRangeAnchor',
+    [anchor.id],
+    MISSING_HANDLE_MESSAGE
   );
 
 export const restoreSelectionAnchorHandle = async (
@@ -71,95 +58,48 @@ export const restoreSelectionAnchorHandle = async (
   anchor: SelectionAnchorHandle
 ) => {
   await root.evaluate(
-    (element: HTMLElement, { key, id }: { key: string; id: string }) => {
+    (element: HTMLElement, { id, key }: { id: string; key: string }) => {
       const handle = (element as Record<string, any>)[key];
-
       if (!handle) {
         throw new Error(
           'This editor surface does not expose a editor browser handle'
         );
       }
-
       const range = handle.resolveRangeAnchor(id);
-
       if (!range) {
         throw new Error('Cannot restore a cleared anchor');
       }
-
       handle.selectRange(range);
     },
-    {
-      key: BROWSER_HANDLE_KEY,
-      id: anchor.id,
-    }
+    { id: anchor.id, key: BROWSER_HANDLE_KEY }
   );
 };
 
-export const releaseSelectionAnchorHandle = async (
+export const releaseSelectionAnchorHandle = (
   root: Locator,
   anchor: SelectionAnchorHandle
 ): Promise<SelectionSnapshot | null> =>
-  root.evaluate(
-    (element: HTMLElement, { key, id }: { key: string; id: string }) => {
-      const handle = (element as Record<string, any>)[key];
-
-      if (!handle) {
-        throw new Error(
-          'This editor surface does not expose a editor browser handle'
-        );
-      }
-
-      return handle.releaseRangeAnchor(id);
-    },
-    {
-      key: BROWSER_HANDLE_KEY,
-      id: anchor.id,
-    }
+  evaluateHarnessHandle(
+    root,
+    'releaseRangeAnchor',
+    [anchor.id],
+    MISSING_HANDLE_MESSAGE
   );
 
-export const handleSelectionMatches = async (
+export const handleSelectionMatches = (
   root: Locator,
   expected: SelectionSnapshot
 ): Promise<boolean> =>
-  root.evaluate(
-    (
-      element: HTMLElement,
-      { key, selection }: { key: string; selection: SelectionSnapshot }
-    ) => {
-      const handle = (element as Record<string, any>)[key];
-
-      if (!handle) {
-        return false;
-      }
-
-      const current = handle.getSelection();
-
-      if (!current) {
-        return false;
-      }
-
-      const samePath = (left: number[], right: number[]) =>
-        left.length === right.length &&
-        left.every((segment, index) => segment === right[index]);
-
-      return (
-        samePath(current.anchor.path, selection.anchor.path) &&
-        samePath(current.focus.path, selection.focus.path) &&
-        current.anchor.offset === selection.anchor.offset &&
-        current.focus.offset === selection.focus.offset
-      );
-    },
-    {
-      key: BROWSER_HANDLE_KEY,
-      selection: expected,
-    }
-  );
+  evaluateBrowserOp(root, {
+    op: 'handleSelectionMatches',
+    selection: expected,
+  });
 
 export const waitForHandleSelection = async (
   root: Locator,
   expected: SelectionSnapshot
 ) => {
   await expect
-    .poll(async () => handleSelectionMatches(root, expected), FAST_POLL_OPTIONS)
+    .poll(() => handleSelectionMatches(root, expected), FAST_POLL_OPTIONS)
     .toBe(true);
 };

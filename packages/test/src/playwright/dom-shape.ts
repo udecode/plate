@@ -1,9 +1,10 @@
 import { expect } from '@playwright/test';
 
+import { evaluateBrowserOp } from './browser-ops';
 import { FAST_POLL_OPTIONS } from './constants';
 import type {
-  EditorRoot,
   DOMSelectionLocationSnapshot,
+  EditorRoot,
   RenderedBlockDOMShapeSnapshot,
   RenderedDOMShapeExpectation,
 } from './types';
@@ -12,75 +13,10 @@ type DOMSelectionLocationReader = (
   root: EditorRoot
 ) => Promise<DOMSelectionLocationSnapshot | null>;
 
-export const getRenderedBlockDOMShapes = async (
+export const getRenderedBlockDOMShapes = (
   root: EditorRoot
 ): Promise<RenderedBlockDOMShapeSnapshot[]> =>
-  root.evaluate((element: HTMLElement) => {
-    const normalizeText = (text: string) => text.replace(/\uFEFF/g, '');
-    const countLineBoxes = (block: Element) => {
-      const { ownerDocument } = block;
-      const range = ownerDocument.createRange();
-
-      range.selectNodeContents(block);
-
-      const tops = new Set<number>();
-
-      for (const rect of Array.from(range.getClientRects())) {
-        if (rect.width === 0 && rect.height === 0) {
-          continue;
-        }
-
-        tops.add(Math.round(rect.top));
-      }
-
-      return tops.size;
-    };
-
-    return Array.from(element.querySelectorAll('[data-editor-node="element"]'))
-      .filter((block) => {
-        if (block.closest('[data-editor-node="value"]') !== element) {
-          return false;
-        }
-        const parentElement = block.parentElement?.closest(
-          '[data-editor-node="element"]'
-        );
-
-        return (
-          !parentElement ||
-          parentElement.closest('[data-editor-node="value"]') !== element
-        );
-      })
-      .map((block, index) => {
-        const textContent = normalizeText(block.textContent ?? '');
-        const innerText = normalizeText(
-          block instanceof HTMLElement
-            ? (block.innerText ?? block.textContent ?? '')
-            : (block.textContent ?? '')
-        );
-        const zeroWidthNodes = Array.from(
-          block.querySelectorAll('[data-editor-zero-width]')
-        ).map((zeroWidth, zeroWidthIndex) => ({
-          hasBr: !!zeroWidth.querySelector('br'),
-          hasFEFF: zeroWidth.textContent?.includes('\uFEFF') ?? false,
-          html: zeroWidth.innerHTML,
-          index: zeroWidthIndex,
-          kind: zeroWidth.getAttribute('data-editor-zero-width'),
-          length: zeroWidth.getAttribute('data-editor-length'),
-          textContent: zeroWidth.textContent ?? '',
-        }));
-
-        return {
-          index,
-          innerText,
-          lineBoxCount: countLineBoxes(block),
-          textContent,
-          unexpectedZeroWidthBreaks: zeroWidthNodes.filter(
-            (zeroWidth) => textContent !== '' && zeroWidth.hasBr
-          ),
-          zeroWidthNodes,
-        };
-      });
-  });
+  evaluateBrowserOp(root, { op: 'renderedBlocks' });
 
 const getRenderedBlockDOMShape = async (
   root: EditorRoot,

@@ -32,6 +32,10 @@ const readEditorReadyState = async (
         }: { checkVisible: boolean; key: string }
       ): ReadyState => {
         if (verifyVisible) {
+          const rect = element.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) {
+            return 'not-visible';
+          }
           if (typeof element.checkVisibility === 'function') {
             if (!element.checkVisibility({ checkVisibilityCSS: true })) {
               return 'not-visible';
@@ -39,13 +43,10 @@ const readEditorReadyState = async (
           } else {
             const style =
               element.ownerDocument.defaultView?.getComputedStyle(element);
-            const rect = element.getBoundingClientRect();
             if (
               !style ||
               style.display === 'none' ||
-              style.visibility === 'hidden' ||
-              rect.width <= 0 ||
-              rect.height <= 0
+              style.visibility === 'hidden'
             ) {
               return 'not-visible';
             }

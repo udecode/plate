@@ -1,14 +1,34 @@
 import { expect, type Locator } from '@playwright/test';
 
 import { BROWSER_HANDLE_KEY, FAST_POLL_INTERVALS } from './constants';
+import { hasDOMSelectionInRoot } from './root-focus';
 import { waitForSelectionSync } from './selection-snapshots';
 import type { EditorRoot, SelectionSnapshot } from './types';
+
+const callOptionalHandleMethod = (
+  root: Locator,
+  method: string,
+  args: unknown[] = []
+) =>
+  root.evaluate(
+    (
+      element: HTMLElement,
+      payload: { args: unknown[]; key: string; method: string }
+    ) => {
+      const handle = (element as Record<string, any>)[payload.key];
+      const fn = handle?.[payload.method];
+      if (typeof fn !== 'function') return false;
+      fn.apply(handle, payload.args);
+      return true;
+    },
+    { args, key: BROWSER_HANDLE_KEY, method }
+  );
 
 export const hasSelectionHandle = async (root: EditorRoot) =>
   root
     .evaluate(
       (element: HTMLElement, { key }: { key: string }) =>
-        !!(element as Record<string, any>)[key]?.selectRange,
+        Boolean((element as Record<string, any>)[key]?.selectRange),
       { key: BROWSER_HANDLE_KEY }
     )
     .catch(() => false);
@@ -37,17 +57,17 @@ export const waitForHandleFocus = async (root: Locator, timeout = 2000) => {
           (element: HTMLElement, { key }: { key: string }) => {
             const handle = (element as Record<string, any>)[key];
             const rootNode = element.getRootNode() as Document | ShadowRoot;
-            const activeElement =
+            const active =
               'activeElement' in rootNode
                 ? rootNode.activeElement
                 : element.ownerDocument.activeElement;
-
             const hasFocus =
-              activeElement === element ||
-              (!!activeElement && element.contains(activeElement));
+              active === element ||
+              (Boolean(active) && element.contains(active));
             const isEmptyRoot = handle?.getBlockTexts?.().length === 0;
-
-            return hasFocus && (!!handle?.getSelection?.() || isEmptyRoot);
+            return (
+              hasFocus && (Boolean(handle?.getSelection?.()) || isEmptyRoot)
+            );
           },
           { key: BROWSER_HANDLE_KEY }
         ),
@@ -67,14 +87,15 @@ export const waitForSelectionRange = async (root: Locator) => {
               ? rootNode.getSelection()
               : element.ownerDocument.getSelection();
           const documentSelection = element.ownerDocument.getSelection();
-          const isInsideRoot = (selection: Selection | null) =>
-            !!selection?.rangeCount &&
-            !!selection.anchorNode &&
-            !!selection.focusNode &&
-            element.contains(selection.anchorNode) &&
-            element.contains(selection.focusNode);
-
-          return isInsideRoot(rootSelection) || isInsideRoot(documentSelection);
+          const inside = (sel: Selection | null) =>
+            Boolean(
+              sel?.rangeCount &&
+              sel.anchorNode &&
+              sel.focusNode &&
+              element.contains(sel.anchorNode) &&
+              element.contains(sel.focusNode)
+            );
+          return inside(rootSelection) || inside(documentSelection);
         }),
       { intervals: FAST_POLL_INTERVALS }
     )
@@ -89,92 +110,26 @@ export const waitForSelectionRange = async (root: Locator) => {
 };
 
 export const waitForSelectionIfPresent = async (root: Locator) => {
-  const hasSelection = await root.evaluate((element: HTMLElement) => {
-    const rootNode = element.getRootNode() as Document | ShadowRoot;
-    const selection =
-      'getSelection' in rootNode
-        ? rootNode.getSelection()
-        : element.ownerDocument.getSelection();
-
-    if (
-      !selection ||
-      selection.rangeCount === 0 ||
-      !selection.anchorNode ||
-      !selection.focusNode
-    ) {
-      return false;
-    }
-
-    return (
-      element.contains(selection.anchorNode) &&
-      element.contains(selection.focusNode)
-    );
-  });
-
-  if (!hasSelection) {
-    return;
-  }
-
+  if (!(await hasDOMSelectionInRoot(root))) return;
   await waitForSelectionSync(root, undefined, {
     allowMissingNativeSelection: true,
   });
 };
 
-export const setSelectionWithHandle = async (
+export const setSelectionWithHandle = (
   root: Locator,
   selection: SelectionSnapshot
-) =>
-  root.evaluate(
-    (
-      element: HTMLElement,
-      { key, nextSelection }: { key: string; nextSelection: SelectionSnapshot }
-    ) => {
-      const handle = (element as Record<string, any>)[key];
+) => callOptionalHandleMethod(root, 'selectRange', [selection]);
 
-      if (!handle?.selectRange) {
-        return false;
-      }
+export const selectAllWithHandle = (root: Locator) =>
+  callOptionalHandleMethod(root, 'selectAll');
 
-      handle.selectRange(nextSelection);
-      return true;
-    },
-    {
-      key: BROWSER_HANDLE_KEY,
-      nextSelection: selection,
-    }
-  );
-
-export const selectAllWithHandle = async (root: Locator) =>
-  root.evaluate(
-    (element: HTMLElement, { key }: { key: string }) => {
-      const handle = (element as Record<string, any>)[key];
-
-      if (!handle?.selectAll) {
-        return false;
-      }
-
-      handle.selectAll();
-      return true;
-    },
-    { key: BROWSER_HANDLE_KEY }
-  );
-
-export const focusWithHandle = async (root: Locator) =>
-  root.evaluate(
-    (element: HTMLElement, { key }: { key: string }) => {
-      const handle = (element as Record<string, any>)[key];
-
-      if (!handle?.focus) {
-        return false;
-      }
-
-      handle.focus();
-      return true;
-    },
-    { key: BROWSER_HANDLE_KEY }
-  );
+export const focusWithHandle = (root: Locator) =>
+  callOptionalHandleMethod(root, 'focus');
 
 export const hasExpandedSelection = (selection: SelectionSnapshot | null) =>
-  !!selection &&
-  (selection.anchor.offset !== selection.focus.offset ||
-    selection.anchor.path.join(',') !== selection.focus.path.join(','));
+  Boolean(
+    selection &&
+    (selection.anchor.offset !== selection.focus.offset ||
+      selection.anchor.path.join(',') !== selection.focus.path.join(','))
+  );

@@ -1,3 +1,4 @@
+import { evaluateBrowserOp } from './browser-ops';
 import type {
   EditorRoot,
   FocusOwnerSnapshot,
@@ -114,54 +115,6 @@ export const getSelectionRect = async (
     };
   });
 
-export const getFocusOwnerSnapshot = async (
+export const getFocusOwnerSnapshot = (
   root: EditorRoot
-): Promise<FocusOwnerSnapshot> =>
-  root.evaluate((element: HTMLElement) => {
-    const rootNode = element.getRootNode() as Document | ShadowRoot;
-    const activeElement =
-      'activeElement' in rootNode
-        ? rootNode.activeElement
-        : element.ownerDocument.activeElement;
-
-    if (!activeElement) {
-      return {
-        isContentEditable: false,
-        kind: 'none',
-        role: null,
-        tagName: null,
-        testId: null,
-      };
-    }
-
-    const htmlActive =
-      activeElement instanceof HTMLElement ? activeElement : null;
-    const isContentEditable = htmlActive?.isContentEditable ?? false;
-    const base = {
-      isContentEditable,
-      role: htmlActive?.getAttribute('role') ?? null,
-      tagName: activeElement.tagName?.toLowerCase() ?? null,
-      testId: htmlActive?.getAttribute('data-testid') ?? null,
-    };
-
-    if (activeElement === element) {
-      return {
-        ...base,
-        kind: 'editor' as const,
-      };
-    }
-
-    if (!element.contains(activeElement)) {
-      return {
-        ...base,
-        kind: 'outside' as const,
-      };
-    }
-
-    return {
-      ...base,
-      kind: isContentEditable
-        ? ('contenteditable' as const)
-        : ('internal-control' as const),
-    };
-  });
+): Promise<FocusOwnerSnapshot> => evaluateBrowserOp(root, { op: 'focusOwner' });
