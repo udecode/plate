@@ -1468,24 +1468,7 @@ export const htmlExportValue: EditorDocumentValue = {
       level: 2,
       children: [
         {
-          text: 'Alignment',
-        },
-      ],
-    },
-    {
-      type: 'paragraph',
-      children: [
-        {
-          text: 'This paragraph has no alignment, so it follows the text direction. Pick Default in the toolbar to clear an alignment.',
-        },
-      ],
-    },
-    {
-      type: 'paragraph',
-      textAlign: 'center',
-      children: [
-        {
-          text: 'This paragraph is centered.',
+          text: 'The Autumn Print Edition',
         },
       ],
     },
@@ -1494,7 +1477,16 @@ export const htmlExportValue: EditorDocumentValue = {
       textAlign: 'right',
       children: [
         {
-          text: 'This paragraph is aligned right.',
+          text: 'Zurich, October 14, 2026',
+          italic: true,
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Before the autumn issue leaves the bindery, we wanted to share why these pages feel calmer than our spring edition. Most of the work happened in the margins rather than the headlines.',
         },
       ],
     },
@@ -1503,7 +1495,39 @@ export const htmlExportValue: EditorDocumentValue = {
       textAlign: 'justify',
       children: [
         {
-          text: 'This paragraph is justified, so its lines stretch to fill the full width of the block, giving long passages clean edges on both sides.',
+          text: 'For six months our editors tested narrower columns, taller leading, and quieter rules across three uncoated paper stocks. Long essays hold attention best when each line settles into a steady horizontal measure, guiding the eye smoothly from one margin to the next across dense passages. We kept headings brisk, pared back decorative dividers, and gave every spread generous breathing room so arguments can unfold without visual noise.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      textAlign: 'center',
+      children: [
+        {
+          text: '"A well-set page is felt before the first sentence is read."',
+          italic: true,
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      textAlign: 'justify',
+      children: [
+        {
+          text: "The full catalog ships next Monday to subscribers in both print and digital editions, along with type specimens from the studio archive. If you spot a heading that needs more air or a margin that sits too close to the spine, write back to the desk. Every revision in our print room begins with a careful reader's note.",
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      textAlign: 'right',
+      children: [
+        {
+          text: 'Clara Lindqvist',
+          bold: true,
+        },
+        {
+          text: ' · Managing Editor',
         },
       ],
     },
