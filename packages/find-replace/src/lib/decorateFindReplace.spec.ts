@@ -154,6 +154,74 @@ describe('decorateFindReplace', () => {
     ).toEqual(expected);
   });
 
+  it('keeps offsets aligned when lowercasing expands a character such as İ', () => {
+    const match = (
+      path: number[],
+      anchor: number,
+      focus: number,
+      search: string
+    ) => ({
+      [FindReplacePlugin.key]: true,
+      anchor: { offset: anchor, path },
+      focus: { offset: focus, path },
+      search,
+    });
+
+    expect(
+      decorate({
+        children: [{ text: 'İİ ' }, { text: 'test' }],
+        search: 'test',
+      })
+    ).toEqual([match([0, 1], 0, 4, 'test')]);
+
+    expect(
+      decorate({
+        children: [{ text: 'İstanbul test' }],
+        search: 'test',
+      })
+    ).toEqual([match([0, 0], 9, 13, 'test')]);
+
+    expect(
+      decorate({
+        children: [{ text: 'İstanbul test' }],
+        search: 'istanbul',
+      })
+    ).toEqual([match([0, 0], 0, 8, 'istanbul')]);
+
+    expect(
+      decorate({
+        children: [{ text: 'İstanbul test' }],
+        search: 'İ',
+      })
+    ).toEqual([match([0, 0], 0, 1, 'İ')]);
+  });
+
+  it('preserves Greek final-sigma case-insensitive matching', () => {
+    const match = (
+      path: number[],
+      anchor: number,
+      focus: number,
+      search: string
+    ) => ({
+      [FindReplacePlugin.key]: true,
+      anchor: { offset: anchor, path },
+      focus: { offset: focus, path },
+      search,
+    });
+
+    expect(decorate({ children: [{ text: 'ΟΣ' }], search: 'ος' })).toEqual([
+      match([0, 0], 0, 2, 'ος'),
+    ]);
+
+    expect(decorate({ children: [{ text: 'ος' }], search: 'ΟΣ' })).toEqual([
+      match([0, 0], 0, 2, 'ΟΣ'),
+    ]);
+
+    expect(
+      decorate({ children: [{ text: 'İstanbul ΛΌΓΟΣ' }], search: 'λόγος' })
+    ).toEqual([match([0, 0], 9, 14, 'λόγος')]);
+  });
+
   it('is wired into FindReplacePlugin.decorate', () => {
     const editor = createSlateEditor({
       plugins: [FindReplacePlugin],

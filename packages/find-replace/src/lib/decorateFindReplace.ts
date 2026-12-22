@@ -4,6 +4,19 @@ import { ElementApi, TextApi } from 'platejs';
 
 import type { FindReplaceConfig } from './FindReplacePlugin';
 
+const toSearchText = (text: string) => {
+  const normalized = text.replaceAll('\u0130', 'i');
+  const lower = normalized.toLowerCase();
+
+  if (lower.length === text.length) return lower;
+
+  return Array.from(normalized, (char) => {
+    const lowerChar = char.toLowerCase();
+
+    return lowerChar.length === char.length ? lowerChar : char;
+  }).join('');
+};
+
 export const decorateFindReplace: Decorate<FindReplaceConfig> = ({
   entry: [node, path],
   getOptions,
@@ -22,8 +35,8 @@ export const decorateFindReplace: Decorate<FindReplaceConfig> = ({
   }
 
   const texts = node.children.map((it) => it.text);
-  const str = texts.join('').toLowerCase();
-  const searchLower = search.toLowerCase();
+  const str = toSearchText(texts.join(''));
+  const searchLower = toSearchText(search);
 
   let start = 0;
   const matches: number[] = [];
