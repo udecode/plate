@@ -9,6 +9,7 @@ import type {
   ReadyOptions,
   BrowserEditorHarness,
 } from './types';
+import { isWarmPageTainted } from './warm-pool';
 
 export {
   attachPageScreenshot,
@@ -244,34 +245,56 @@ export const openExample = async (
 
   let remountedInPage = false;
   let readyVerifiedInline = false;
-  if (!query && currentPath === examplePath) {
-    const exampleSlug = examplePath.replace(/^\/examples\/plite\//, '');
+  const exampleDir = examplePath.slice(0, examplePath.lastIndexOf('/') + 1);
+  const sameExampleDirectory = Boolean(
+    currentPath && exampleDir.length > 1 && currentPath.startsWith(exampleDir)
+  );
+  if (
+    !isWarmPageTainted(page) &&
+    (sameExampleDirectory || (!query && currentPath === examplePath))
+  ) {
+    const exampleSlug = examplePath.slice(exampleDir.length);
     const remountResult = await page
       .evaluate(
         async ({
           checkReady,
           handleKey,
+          hasQuery,
           selector,
           slug,
+          url,
         }: {
           checkReady: boolean;
           handleKey: string;
+          hasQuery: boolean;
           selector: string;
           slug: string;
+          url: string;
         }) => {
           const controller = (
             window as {
               __EDITOR_EXAMPLE_RESET__?: {
                 exampleId: string;
-                mount: () => void;
+                mount: (options?: {
+                  exampleId?: string;
+                  url?: string;
+                }) => Promise<void> | void;
+                supportsExample?: (id: string) => boolean;
               };
             }
           ).__EDITOR_EXAMPLE_RESET__;
-          if (!controller || controller.exampleId !== slug) {
+          if (!controller) {
+            return { ready: false, remounted: false };
+          }
+          const supportsTarget =
+            typeof controller.supportsExample === 'function'
+              ? controller.supportsExample(slug)
+              : !hasQuery && controller.exampleId === slug;
+          if (!supportsTarget) {
             return { ready: false, remounted: false };
           }
           window.getSelection()?.removeAllRanges();
-          controller.mount();
+          await controller.mount({ exampleId: slug, url });
           if (!checkReady) {
             return { ready: false, remounted: true };
           }
@@ -324,8 +347,10 @@ export const openExample = async (
         {
           checkReady: canVerifyReadyInline,
           handleKey: BROWSER_HANDLE_KEY,
+          hasQuery: Boolean(query),
           selector: rootSelector,
           slug: exampleSlug,
+          url: exampleUrl,
         }
       )
       .catch(() => ({ ready: false, remounted: false }));

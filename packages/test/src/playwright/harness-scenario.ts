@@ -122,20 +122,21 @@ export const createEditorHarnessScenario = ({
       options.runtimeErrors === false
         ? null
         : recordBrowserRuntimeErrors(page, options.runtimeErrors);
+    let cachedUndoHotkey: string | null = null;
     const undoWithScenarioTransport = async () => {
       if (options.metadata?.platform === 'mobile') {
         await getHarness().undo();
         return;
       }
 
-      const hotkey = await page.evaluate(() =>
+      cachedUndoHotkey ??= await page.evaluate(() =>
         /Mac|iPad|iPhone|iPod/.test(navigator.platform) ||
         navigator.userAgent.includes('Mac OS X')
           ? 'Meta+Z'
           : 'Control+Z'
       );
 
-      await getHarness().press(hotkey);
+      await getHarness().press(cachedUndoHotkey);
     };
 
     try {

@@ -1,46 +1,58 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { type ComponentType, useEffect, useState } from 'react';
+import { type ComponentType, createElement, useSyncExternalStore } from 'react';
+
+type PliteExampleLoaderComponent = ComponentType & {
+  preload: () => Promise<void>;
+};
 
 const createPliteExampleLoader = (
   loader: () => Promise<{ default: ComponentType }>
-): ComponentType => {
+): PliteExampleLoaderComponent => {
   let resolved: ComponentType | null = null;
   let pending: Promise<ComponentType> | null = null;
+  const listeners = new Set<() => void>();
 
   const load = () => {
     pending ??= loader().then((mod) => {
       resolved = mod.default;
+      for (const listener of listeners) {
+        listener();
+      }
       return resolved;
     });
     return pending;
   };
 
-  return function PliteExampleLazy() {
-    const [Component, setComponent] = useState<ComponentType | null>(() => {
-      if (typeof window !== 'undefined' && !resolved) {
-        void load();
-      }
-      return resolved;
-    });
-
-    useEffect(() => {
-      if (resolved) {
-        setComponent(() => resolved);
-        return undefined;
-      }
-      let active = true;
-      void load().then((Loaded) => {
-        if (active) setComponent(() => Loaded);
-      });
-      return () => {
-        active = false;
-      };
-    }, []);
-
-    return Component ? <Component /> : null;
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    if (!resolved) {
+      void load();
+    }
+    return () => {
+      listeners.delete(listener);
+    };
   };
+
+  const getSnapshot = () => resolved !== null;
+  const getServerSnapshot = () => false;
+
+  function PliteExampleLazy() {
+    const ready = useSyncExternalStore(
+      subscribe,
+      getSnapshot,
+      getServerSnapshot
+    );
+
+    return ready && resolved ? createElement(resolved) : null;
+  }
+
+  PliteExampleLazy.preload = async () => {
+    await load();
+  };
+
+  return PliteExampleLazy;
 };
 
 export const pliteExampleComponents = {
@@ -165,3 +177,12 @@ export const pliteExampleComponents = {
 } satisfies Record<string, ComponentType>;
 
 export type PliteExampleId = keyof typeof pliteExampleComponents;
+
+export const preloadPliteExample = async (exampleId: PliteExampleId) => {
+  const component = pliteExampleComponents[
+    exampleId
+  ] as Partial<PliteExampleLoaderComponent>;
+  if (typeof component.preload === 'function') {
+    await component.preload();
+  }
+};

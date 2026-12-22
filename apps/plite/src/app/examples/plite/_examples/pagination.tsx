@@ -681,8 +681,13 @@ const useLayoutSize = <T extends HTMLElement>(): [
 
 const usePaginationLayoutProbe = (layout: PageLayoutSnapshot | null) => {
   useEffect(() => {
-    (globalThis as Record<string, unknown>).__PLITE_PAGINATION_LAYOUT__ =
-      layout;
+    const target = globalThis as Record<string, unknown>;
+    target.__PLITE_PAGINATION_LAYOUT__ = layout;
+    return () => {
+      if (target.__PLITE_PAGINATION_LAYOUT__ === layout) {
+        delete target.__PLITE_PAGINATION_LAYOUT__;
+      }
+    };
   }, [layout]);
 };
 

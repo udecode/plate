@@ -1,11 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
-import type { PliteExampleId } from '../plite-example-loaders';
-import { pliteExampleComponents } from '../plite-example-loaders';
+import {
+  type PliteExampleId,
+  pliteExampleComponents,
+  preloadPliteExample,
+} from '../plite-example-loaders';
 import {
   EXAMPLE_NAMES_AND_PATHS,
   getPliteExampleStatus,
@@ -18,21 +22,61 @@ const exampleLabels = new Map(
 
 const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'authored-changes',
+  'check-lists',
+  'code-highlighting',
   'comment-mode',
+  'editable-voids',
+  'embeds',
+  'forced-layout',
+  'hidden-content-blocks',
+  'hovering-toolbar',
+  'huge-document',
+  'images',
+  'inlines',
+  'linting',
+  'markdown-shortcuts',
+  'mentions',
   'multi-root-document',
+  'pagination',
+  'paste-html',
   'persistent-annotation-anchors',
+  'plaintext',
+  'richtext',
+  'search-highlighting',
   'sync-collaboration',
   'synced-blocks',
+  'tables',
 ]);
+
+type ExampleResetMountOptions = {
+  exampleId?: string;
+  url?: string;
+};
 
 declare global {
   interface Window {
     __EDITOR_EXAMPLE_RESET__?: {
       exampleId: string;
-      mount: (query?: string) => Promise<void> | void;
+      mount: (options?: ExampleResetMountOptions) => Promise<void> | void;
+      supportsExample?: (exampleId: string) => boolean;
       unmount: () => Promise<void> | void;
     };
   }
+}
+
+function SearchParamsMirror({
+  onSearchChange,
+}: {
+  onSearchChange: (search: string) => void;
+}) {
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
+
+  useEffect(() => {
+    onSearchChange(search);
+  }, [onSearchChange, search]);
+
+  return null;
 }
 
 export function PliteExampleClient({
@@ -40,9 +84,34 @@ export function PliteExampleClient({
 }: {
   exampleId: PliteExampleId;
 }) {
-  const Example = pliteExampleComponents[exampleId];
-  const title = exampleLabels.get(exampleId) ?? exampleId;
-  const [instance, setInstance] = useState({ epoch: 0, mounted: true });
+  const [instance, setInstance] = useState<{
+    epoch: number;
+    exampleId: PliteExampleId;
+    mounted: boolean;
+  }>({ epoch: 0, exampleId, mounted: true });
+  const observedSearchRef = useRef('');
+  const pendingSearchWaiterRef = useRef<{
+    resolve: () => void;
+    target: string;
+  } | null>(null);
+  const instanceRef = useRef(instance);
+
+  useEffect(() => {
+    instanceRef.current = instance;
+  }, [instance]);
+
+  const handleSearchChange = useCallback((search: string) => {
+    observedSearchRef.current = search;
+    const waiter = pendingSearchWaiterRef.current;
+    if (waiter && waiter.target === search) {
+      pendingSearchWaiterRef.current = null;
+      waiter.resolve();
+    }
+  }, []);
+
+  const activeExampleId = instance.exampleId;
+  const Example = pliteExampleComponents[activeExampleId];
+  const title = exampleLabels.get(activeExampleId) ?? activeExampleId;
 
   useEffect(() => {
     if (!IN_PAGE_RESET_EXAMPLES.has(exampleId)) {
@@ -51,20 +120,82 @@ export function PliteExampleClient({
 
     const controller = {
       exampleId,
-      mount: () => {
+      supportsExample: (targetId: string) =>
+        IN_PAGE_RESET_EXAMPLES.has(targetId as PliteExampleId),
+      mount: async (options?: ExampleResetMountOptions) => {
+        const nextExampleId = (options?.exampleId ??
+          instanceRef.current.exampleId) as PliteExampleId;
+        if (!IN_PAGE_RESET_EXAMPLES.has(nextExampleId)) {
+          throw new Error(`Example "${nextExampleId}" does not support reset`);
+        }
+
+        const preloadPromise = preloadPliteExample(nextExampleId);
+
+        if (instanceRef.current.mounted) {
+          flushSync(() => {
+            setInstance((current) => {
+              const next = { ...current, mounted: false };
+              instanceRef.current = next;
+              return next;
+            });
+          });
+        }
+
+        if (typeof options?.url === 'string') {
+          const parsed = new URL(options.url, window.location.origin);
+          const nextRelative = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+          const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+          const targetSearch = parsed.searchParams.toString();
+
+          if (currentRelative !== nextRelative) {
+            window.history.replaceState(null, '', nextRelative);
+          }
+          window.dispatchEvent(new PopStateEvent('popstate'));
+
+          if (observedSearchRef.current !== targetSearch) {
+            await new Promise<void>((resolve) => {
+              const timer = window.setTimeout(() => {
+                if (pendingSearchWaiterRef.current?.target === targetSearch) {
+                  pendingSearchWaiterRef.current = null;
+                }
+                resolve();
+              }, 250);
+              pendingSearchWaiterRef.current = {
+                resolve: () => {
+                  window.clearTimeout(timer);
+                  resolve();
+                },
+                target: targetSearch,
+              };
+            });
+          }
+        }
+
+        await preloadPromise;
+
+        const nextTitle = exampleLabels.get(nextExampleId) ?? nextExampleId;
+        document.title = `${nextTitle} - Plite`;
+        controller.exampleId = nextExampleId;
+
         flushSync(() => {
-          setInstance((current) => ({
-            epoch: current.epoch + 1,
-            mounted: true,
-          }));
+          setInstance((current) => {
+            const next = {
+              epoch: current.epoch + 1,
+              exampleId: nextExampleId,
+              mounted: true,
+            };
+            instanceRef.current = next;
+            return next;
+          });
         });
       },
       unmount: () => {
         flushSync(() => {
-          setInstance((current) => ({
-            epoch: current.epoch,
-            mounted: false,
-          }));
+          setInstance((current) => {
+            const next = { ...current, mounted: false };
+            instanceRef.current = next;
+            return next;
+          });
         });
       },
     };
@@ -80,14 +211,19 @@ export function PliteExampleClient({
   return (
     <main
       className="mx-auto flex max-w-5xl min-w-0 flex-col gap-6 px-6 py-8"
-      data-editor-example={exampleId}
+      data-editor-example={activeExampleId}
       data-editor-scope="proof-route"
     >
+      <Suspense fallback={null}>
+        <SearchParamsMirror onSearchChange={handleSearchChange} />
+      </Suspense>
       <h1 className="example-page-title text-3xl font-semibold tracking-tight">
         {title}
       </h1>
-      {instance.mounted ? <Example key={instance.epoch} /> : null}
-      <PliteExampleNavigation activeExample={exampleId} />
+      {instance.mounted ? (
+        <Example key={`${activeExampleId}:${instance.epoch}`} />
+      ) : null}
+      <PliteExampleNavigation activeExample={activeExampleId} />
     </main>
   );
 }

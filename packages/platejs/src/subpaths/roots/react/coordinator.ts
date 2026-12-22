@@ -1843,7 +1843,12 @@ export function attachCrossRootController(
       return;
     }
     if (!ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey) {
-      if (rProj(ed)) wProj(ed, null);
+      if (getSaRoot(ed)) {
+        setSaRoot(ed, null);
+        wProj(ed, null);
+      } else if (rProj(ed)) {
+        wProj(ed, null);
+      }
       drag = {
         anchor: hit,
         pending: null,

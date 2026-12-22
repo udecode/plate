@@ -127,6 +127,7 @@ type BrowserHandleLike = {
   focus?: () => void;
   getBlockTexts?: () => string[];
   getDOMSelection?: () => SelectionSnapshot | null;
+  getElementByPath?: (path: number[]) => HTMLElement | null;
   getHistory?: () => unknown;
   getInputState?: () => { modelOwnedDOMCoverageSelection?: boolean } | null;
   getKernelTrace?: () => BrowserKernelTraceEntry[];
@@ -324,13 +325,32 @@ export function runEditorBrowserOp(
     path: number[],
     { fallbackByIndex = false, ownRootOnly = true } = {}
   ): Element | null => {
+    const direct = handle?.getElementByPath?.(path);
+    if (
+      direct &&
+      direct.getAttribute('data-editor-node') === 'text' &&
+      element.contains(direct) &&
+      (!ownRootOnly || direct.closest('[data-editor="true"]') === element)
+    ) {
+      return direct;
+    }
+    const nodeKey = handle?.getNodeKey?.(path);
+    if (nodeKey) {
+      const selector = `[data-editor-node="text"][data-editor-node-key="${CSS.escape(nodeKey)}"]`;
+      const byKey = element.querySelector(selector);
+      if (
+        byKey &&
+        (!ownRootOnly || byKey.closest('[data-editor="true"]') === element)
+      ) {
+        return byKey;
+      }
+    }
     const all = Array.from(
       element.querySelectorAll('[data-editor-node="text"]')
     );
     const candidates = ownRootOnly
       ? all.filter((node) => node.closest('[data-editor="true"]') === element)
       : all;
-    const nodeKey = handle?.getNodeKey?.(path);
     return (
       (nodeKey
         ? candidates.find(

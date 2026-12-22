@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test';
 
+import { registerWarmNewDocumentScript } from './warm-pool';
+
 /** Render-profiler event categories emitted by editor React. */
 export type ReactRenderKind =
   | 'core-time'
@@ -74,9 +76,17 @@ const installRenderProfilerScript = () => {
   target.__EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__ = snapshot;
 };
 
+const renderProfilerInitSource = `(${installRenderProfilerScript.toString()})();`;
+
 /** Install the editor React render profiler bridge in a Playwright page. */
 export const installReactRenderProfiler = async (page: Page) => {
-  await page.addInitScript(installRenderProfilerScript);
+  const registered = await registerWarmNewDocumentScript(
+    page,
+    renderProfilerInitSource
+  );
+  if (!registered) {
+    await page.addInitScript(installRenderProfilerScript);
+  }
   await page.evaluate(installRenderProfilerScript).catch(() => {});
 };
 

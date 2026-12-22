@@ -10,7 +10,15 @@ import {
   useCreateEditor,
   useRootEditor,
 } from 'platejs/react';
-import { type PointerEvent, useId, useState } from 'react';
+import {
+  type PointerEvent,
+  createContext,
+  useCallback,
+  useContext,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
 import { Button, Icon, Toolbar } from './components';
 import type {
@@ -19,18 +27,14 @@ import type {
   ParagraphElement as ParagraphElementType,
 } from './custom-types.d';
 
-let editableVoidId = 0;
+const EditableVoidIdContext = createContext<() => string>(
+  () => 'editable-void:0:body'
+);
 
 const paragraph = (text: string): ParagraphElementType => ({
   type: 'paragraph',
   children: [{ text }],
 });
-
-const nextEditableVoidRoot = () => {
-  editableVoidId += 1;
-
-  return `editable-void:${editableVoidId}:body`;
-};
 
 const createEditableVoid = (bodyRoot: string): EditableVoidElement => ({
   type: 'editable-void',
@@ -61,6 +65,12 @@ const createEditableVoidBody = (): CustomValue => [
 const createEmptyEditableVoidBody = (): CustomValue => [paragraph('')];
 
 const EditableVoidsExample = () => {
+  const editableVoidIdRef = useRef(0);
+  const nextEditableVoidRoot = useCallback(() => {
+    editableVoidIdRef.current += 1;
+
+    return `editable-void:${editableVoidIdRef.current}:body`;
+  }, []);
   const editor = useCreateEditor({
     plugins: [HtmlPlugin, history(), PointerPlugin, editableVoid()],
     initialValue: {
@@ -90,28 +100,30 @@ const EditableVoidsExample = () => {
   });
 
   return (
-    <EditorRoot editor={editor}>
-      <Toolbar>
-        <InsertEditableVoidButton />
-      </Toolbar>
+    <EditableVoidIdContext.Provider value={nextEditableVoidRoot}>
+      <EditorRoot editor={editor}>
+        <Toolbar>
+          <InsertEditableVoidButton />
+        </Toolbar>
 
-      <EditorContent
-        placeholder="Enter some text..."
-        domSpec={{
-          element: ({ type }) =>
-            type === 'editable-void'
-              ? null
-              : {
-                  tag: type === 'block-quote' ? 'blockquote' : 'p',
-                },
-        }}
-        stages={[
-          registryWidgetAdapter({
-            components: { 'editable-void': EditableVoid },
-          }),
-        ]}
-      />
-    </EditorRoot>
+        <EditorContent
+          placeholder="Enter some text..."
+          domSpec={{
+            element: ({ type }) =>
+              type === 'editable-void'
+                ? null
+                : {
+                    tag: type === 'block-quote' ? 'blockquote' : 'p',
+                  },
+          }}
+          stages={[
+            registryWidgetAdapter({
+              components: { 'editable-void': EditableVoid },
+            }),
+          ]}
+        />
+      </EditorRoot>
+    </EditableVoidIdContext.Provider>
   );
 };
 
@@ -192,6 +204,7 @@ const EditableVoid = ({
 
 const InsertEditableVoidButton = () => {
   const editor = useRootEditor();
+  const nextEditableVoidRoot = useContext(EditableVoidIdContext);
   return (
     <Button
       aria-label="Insert editable void"

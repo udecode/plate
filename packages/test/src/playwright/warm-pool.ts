@@ -28,8 +28,35 @@ export type WarmPageEntry = {
   pageListeners: Map<string | symbol, Set<ListenerCallback>>;
   resetViewportSize: Page['setViewportSize'];
   tainted: boolean;
+  transientNewDocumentScriptIds: string[];
   viewportDirty: boolean;
   visitedOrigins: Set<string>;
+};
+
+const warmEntriesByPage = new WeakMap<Page, WarmPageEntry>();
+
+export const isWarmPageTainted = (page: Page): boolean =>
+  Boolean(warmEntriesByPage.get(page)?.tainted);
+
+export const registerWarmNewDocumentScript = async (
+  page: Page,
+  source: string
+): Promise<boolean> => {
+  const entry = warmEntriesByPage.get(page);
+  if (!entry?.cdpSession) return false;
+  try {
+    const result = (await entry.cdpSession.send(
+      'Page.addScriptToEvaluateOnNewDocument',
+      { source }
+    )) as { identifier?: string };
+    if (typeof result?.identifier === 'string') {
+      entry.transientNewDocumentScriptIds.push(result.identifier);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 };
 
 export type WarmPagePool = {
@@ -143,6 +170,8 @@ const CONTEXT_TAINT_METHODS: readonly string[] = [
 const PAGE_TAINT_METHODS: ReadonlyArray<keyof Page> = [
   'addInitScript',
   'addLocatorHandler',
+  'addScriptTag',
+  'addStyleTag',
   'emulateMedia',
   'exposeBinding',
   'exposeFunction',
@@ -323,6 +352,7 @@ export const createWarmPagePool = (): WarmPagePool => {
       const current = pool.entry;
       pool.entry = null;
       if (!current) return;
+      warmEntriesByPage.delete(current.page);
       await Promise.all([
         current.cdpSession?.detach().catch(() => {}),
         ...[...current.openedCdpSessions].map((s) =>
@@ -409,9 +439,11 @@ export const acquireWarmPageEntry = async ({
       pageListeners: new Map(),
       resetViewportSize: page.setViewportSize.bind(page),
       tainted: false,
+      transientNewDocumentScriptIds: [],
       viewportDirty: false,
       visitedOrigins: new Set(),
     };
+    warmEntriesByPage.set(page, entry);
     context.on('serviceworker', () => {
       entry.tainted = true;
     });
@@ -474,9 +506,18 @@ const clearCurrentOriginStorage = (page: Page) =>
     const win = window as {
       __EDITOR_EXAMPLE_RESET__?: { unmount?: () => Promise<void> | void };
       __EDITOR_POINTER_DIRTY__?: boolean;
+      __EDITOR_REACT_RENDER_PROFILER__?: unknown;
+      __EDITOR_REACT_RENDER_PROFILER_RESET__?: unknown;
+      __EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__?: unknown;
+      __HUGE_DOCUMENT_KEYDOWN_PROFILER__?: unknown;
     };
     const pointerDirty = Boolean(win.__EDITOR_POINTER_DIRTY__);
     win.__EDITOR_POINTER_DIRTY__ = false;
+    delete win.__EDITOR_REACT_RENDER_PROFILER__;
+    delete win.__EDITOR_REACT_RENDER_PROFILER_RESET__;
+    delete win.__EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__;
+    delete win.__HUGE_DOCUMENT_KEYDOWN_PROFILER__;
+    document.getElementById('huge-document-refocus-sentinel')?.remove();
     const resetter = win.__EDITOR_EXAMPLE_RESET__;
     let reset = false;
     if (typeof resetter?.unmount === 'function') {
@@ -585,10 +626,16 @@ export const releaseWarmPageEntry = async ({
     restoreListeners(entry.context, entry.contextListeners);
     const lingeringSessions = [...entry.openedCdpSessions];
     entry.openedCdpSessions.clear();
+    const transientScripts = entry.transientNewDocumentScriptIds.splice(0);
     const [clearResult] = await Promise.all([
       soleOrigin
         ? clearCurrentOriginStorage(entry.page)
         : Promise.resolve(null),
+      ...transientScripts.map((identifier) =>
+        entry.cdpSession
+          ?.send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+          .catch(() => {})
+      ),
       ...lingeringSessions.map((session) => session.detach().catch(() => {})),
       entry.viewportDirty && entry.defaultViewport
         ? entry.resetViewportSize(entry.defaultViewport)
