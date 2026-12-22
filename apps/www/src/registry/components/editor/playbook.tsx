@@ -8,9 +8,11 @@ import {
   ChevronRightIcon,
   FlagIcon,
   LockIcon,
+  LockOpenIcon,
   MapPinIcon,
   MessageSquareTextIcon,
 } from 'lucide-react';
+import { ElementApi, TextApi } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { BaseCommentsPlugin } from 'platejs/comments';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -22,18 +24,20 @@ import {
   type ClausePosition,
   type FieldTransferRecord,
   type PlaybookClauseRule,
+  type PlaybookDocumentInput,
+  type PlaybookElementNode,
   buildClauseContainer,
   computeWordBlackline,
   evaluatePlaybook,
-  getPositionCanonicalText,
+  extractPlaybookNodeText,
   matchDocumentClauses,
-  normalizeClauseText,
   planFallbackSwap,
 } from 'platejs/playbook';
 import {
   type Editor,
   type EditorElementProps,
   EditorElement,
+  type RenderNodeWrapperProps,
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
@@ -44,48 +48,462 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import { LockKit } from './lock';
 import { BaseClausePlugin, CLAUSE_TYPE } from './playbook-plugin';
 
+type SeverityBucket = 'compliant' | 'dealbreaker' | 'negotiable';
+
+type AppliedProposal = Readonly<{
+  changeId: string;
+  clauseOccurrenceId: string;
+  commentThreadId?: string;
+  positionLabel: string;
+  /** Severity before the proposal, so an applied card keeps its place. */
+  severity: SeverityBucket;
+}>;
+
+type ClauseReview = Readonly<{
+  applied?: AppliedProposal;
+  body: string;
+  result: ClauseEvaluationResult;
+  rule: PlaybookClauseRule;
+  sectionBadge: string | null;
+  severity: SeverityBucket;
+}>;
+
+type ReanchoredBlock = Readonly<{
+  clauseId: string;
+  first: boolean;
+  last: boolean;
+}>;
+
+type PlaybookContextValue = Readonly<{
+  activeClauseId: string | null;
+  applyProposal: (
+    review: ClauseReview,
+    position: ClausePosition
+  ) => Promise<boolean>;
+  applyingClauseId: string | null;
+  dismissClause: (clauseId: string) => void;
+  dismissedIds: ReadonlySet<string>;
+  evaluationByClauseId: ReadonlyMap<string, ClauseReview>;
+  notice: string | null;
+  onSelectClause: (clauseId: string | null) => void;
+  playbook: ClausePlaybook;
+  /** Blocks of clauses that lost their container, by block id. */
+  reanchoredBlocks: ReadonlyMap<string, ReanchoredBlock>;
+  restoreDismissed: () => void;
+  /** `false` while the document cannot be projected for review. */
+  reviewable: boolean;
+  unmatchedRedFlags: readonly string[];
+}>;
+
+const PlaybookContext = React.createContext<PlaybookContextValue | null>(null);
+
+/** Review state shared by clause rails, the panel, and the toolbar. */
+export function usePlaybookContext() {
+  const context = React.useContext(PlaybookContext);
+
+  if (!context) {
+    throw new Error('Render playbook review UI inside <PlaybookProvider>.');
+  }
+
+  return context;
+}
+
 export const ClausePlugin = toReactPlugin(BaseClausePlugin);
 
+// Hang the rail in the editor's left gutter so clause text shares a left edge
+// with unmanaged headings; drop heading top margin because the rail pads it.
+const CLAUSE_RAIL =
+  '-ms-2.5 border-s-2 ps-2 pe-2 transition-colors sm:-ms-4.5 sm:ps-4 sm:pe-3 [&_:is(h1,h2,h3,h4,h5,h6)]:mt-0';
+
+const RAIL_TONE: Readonly<
+  Record<SeverityBucket, Readonly<{ active: string; rest: string }>>
+> = {
+  compliant: {
+    active: 'border-emerald-500 bg-emerald-500/[0.06]',
+    rest: 'border-emerald-500/50',
+  },
+  dealbreaker: {
+    active: 'border-destructive bg-destructive/[0.04]',
+    rest: 'border-destructive/75',
+  },
+  negotiable: {
+    active: 'border-amber-500 bg-amber-500/[0.07]',
+    rest: 'border-amber-500/75',
+  },
+};
+
+const railTone = (severity: SeverityBucket, active: boolean) =>
+  RAIL_TONE[severity][active ? 'active' : 'rest'];
+
+function ClauseLockButton({
+  element,
+  locked,
+}: {
+  element: EditorElementProps<typeof ClausePlugin>['element'];
+  locked: boolean;
+}) {
+  const editor = useEditor();
+  const label = locked ? 'Unlock clause' : 'Lock clause';
+
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            aria-label={label}
+            aria-pressed={locked}
+            className={cn(
+              'extend-touch-target absolute end-1.5 top-1.5 z-10 inline-flex h-6 items-center gap-1 rounded-full text-xs text-muted-foreground transition-[color,background-color,opacity] outline-none select-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+              locked
+                ? 'bg-muted px-2'
+                : 'w-6 justify-center opacity-0 group-hover/clause:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-70'
+            )}
+            contentEditable={false}
+            data-clause-lock={locked ? 'locked' : 'unlocked'}
+            data-editor-root-chrome-ignore="true"
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              editor.update((tx) => {
+                const at = editor.key(element);
+                if (!at) return;
+                const lock = tx.plugin(BaseLockPlugin);
+                if (locked) lock.unlock({ at });
+                else lock.lock({ at });
+              });
+            }}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {locked ? (
+              <LockIcon aria-hidden="true" className="size-3" />
+            ) : (
+              <LockOpenIcon aria-hidden="true" className="size-3" />
+            )}
+            {locked && 'Locked'}
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
 export function ClauseElement(props: EditorElementProps<typeof ClausePlugin>) {
-  const { clauseId } = props.element;
+  const clauseId =
+    typeof props.element.clauseId === 'string'
+      ? props.element.clauseId
+      : undefined;
   const path = usePath();
   const ownLocked = useIsOwnLocked(path ?? undefined);
+  const readOnly = useEditorReadOnly();
+  const playbook = React.useContext(PlaybookContext);
+  const review = clauseId
+    ? playbook?.evaluationByClauseId.get(clauseId)
+    : undefined;
+  const active = review !== undefined && playbook?.activeClauseId === clauseId;
 
   return (
     <EditorElement
       {...props}
-      className="relative my-3 border-s-2 border-border ps-4 data-[locked=true]:border-primary/40"
+      className={cn(
+        'group/clause relative my-2.5 rounded-e-md py-1.5',
+        CLAUSE_RAIL,
+        review
+          ? railTone(review.severity, active)
+          : 'border-border data-[locked=true]:border-primary/40'
+      )}
+      data-active={active || undefined}
       data-clause-id={clauseId}
       data-locked={ownLocked || undefined}
+      data-severity={review?.severity}
       data-slot="clause"
+      onClick={review && (() => playbook?.onSelectClause(clauseId ?? null))}
     >
-      {ownLocked && (
-        <span
-          className="absolute end-0 top-1 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground select-none"
-          contentEditable={false}
-          data-editor-root-chrome-ignore="true"
-        >
-          <LockIcon aria-hidden="true" className="size-3" />
-          Locked
-        </span>
-      )}
+      {(ownLocked || !readOnly) &&
+        (readOnly ? (
+          <span
+            className="absolute end-1.5 top-1.5 z-10 inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2 text-xs text-muted-foreground select-none"
+            contentEditable={false}
+            data-editor-root-chrome-ignore="true"
+          >
+            <LockIcon aria-hidden="true" className="size-3" />
+            Locked
+          </span>
+        ) : (
+          <ClauseLockButton element={props.element} locked={ownLocked} />
+        ))}
       {props.children}
     </EditorElement>
   );
 }
 
+/**
+ * Draws the clause rail around blocks that match a rule but lost their `clause`
+ * container, for example after a Word round trip.
+ */
+function ReanchoredClauseBlock({ children, element }: RenderNodeWrapperProps) {
+  const playbook = React.useContext(PlaybookContext);
+
+  if (!playbook) return children;
+
+  const block = element.id
+    ? playbook.reanchoredBlocks.get(element.id)
+    : undefined;
+  const review = block && playbook.evaluationByClauseId.get(block.clauseId);
+  const active =
+    block !== undefined && playbook.activeClauseId === block.clauseId;
+
+  // Typing can match or unmatch a block, so the wrapper always stays mounted.
+  return (
+    <div
+      className={cn(
+        review && ['flow-root', CLAUSE_RAIL, railTone(review.severity, active)],
+        block?.first && 'mt-2.5 rounded-se-md pt-1.5',
+        block?.last && 'mb-2.5 rounded-ee-md pb-1.5'
+      )}
+      data-active={active || undefined}
+      data-reanchored-clause={block?.clauseId}
+      data-severity={review?.severity}
+      // It only catches clicks from the blocks inside; the panel is the control.
+      role="presentation"
+      onClick={block && (() => playbook.onSelectClause(block.clauseId))}
+    >
+      {children}
+    </div>
+  );
+}
+
+// The redline reads the same in the document as in the proposal card, whoever
+// wrote it. A changed clause shows its rail instead of one bar per block.
+const REDLINE_COLORS = [
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-700)]!',
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-bg:color-mix(in_oklab,var(--color-emerald-500)_15%,transparent)]!',
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-hover:color-mix(in_oklab,var(--color-emerald-500)_24%,transparent)]!',
+  'dark:[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-400)]!',
+  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--destructive)]!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-destructive/15!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-destructive!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-destructive/75!',
+  '[&_[data-slot=clause][data-editor-authored-kind~=insert]]:border-emerald-500!',
+  '[&_[data-slot=clause][data-editor-authored-kind~=delete]]:border-destructive/75!',
+  '[&_[data-slot=clause][data-editor-authored-kind~=delete]]:bg-transparent!',
+  '[&_[data-slot=clause][data-editor-authored-change]]:after:content-none!',
+  '[&_[data-slot=clause][data-editor-authored-change]_[data-editor-node=element]]:after:content-none!',
+].join(' ');
+
 export const PlaybookKit = [
-  ClausePlugin.configure({ component: ClauseElement }),
+  ClausePlugin.configure({
+    component: ClauseElement,
+    render: { contentAttributes: { className: REDLINE_COLORS } },
+    slots: {
+      wrapNode: {
+        component: ReanchoredClauseBlock,
+        match: ({ element, renderPath }) =>
+          renderPath.length === 1 && element.type !== CLAUSE_TYPE,
+      },
+    },
+  }),
   ...LockKit,
 ];
+
+type DraftWord = Readonly<{ from: number; text: string; to: number }>;
+
+/** `start` is the index of the first draft word the hunk covers or precedes. */
+type RedlineHunk =
+  | Readonly<{ kind: 'equal'; start: number; words: DraftWord[] }>
+  | Readonly<{
+      added: string[];
+      kind: 'change';
+      removed: DraftWord[];
+      start: number;
+    }>;
+
+/**
+ * Word-level redline from a clause's current text to a playbook position. The
+ * proposal card renders it and `applyFallbackSwap` commits it, so the preview
+ * and the tracked change cannot disagree.
+ */
+const buildClauseRedline = (
+  draft: string,
+  target: string
+): readonly RedlineHunk[] => {
+  const draftWords = [...draft.matchAll(/\S+/gu)].map((match) => ({
+    from: match.index,
+    text: match[0],
+    to: match.index + match[0].length,
+  }));
+  const targetWords = target.match(/\S+/gu) ?? [];
+  const blackline = computeWordBlackline(draft, target);
+  // A truncated diff omits words, so it cannot be replayed on the document.
+  const tokens = blackline.diffTruncated
+    ? [
+        { kind: 'delete', text: draft },
+        { kind: 'insert', text: target },
+      ]
+    : blackline.tokens;
+  const hunks: RedlineHunk[] = [];
+  let draftIndex = 0;
+  let targetIndex = 0;
+
+  for (const token of tokens) {
+    for (const _word of token.text.match(/\S+/gu) ?? []) {
+      const start = draftIndex;
+      const before = draftWords[draftIndex];
+      const after = targetWords[targetIndex];
+      if (token.kind !== 'insert') draftIndex += 1;
+      if (token.kind !== 'delete') targetIndex += 1;
+
+      const last = hunks.at(-1);
+      // The blackline ignores case and quote style; a redline must not.
+      if (token.kind === 'equal' && before.text === after) {
+        if (last?.kind === 'equal') last.words.push(before);
+        else hunks.push({ kind: 'equal', start, words: [before] });
+        continue;
+      }
+
+      const change =
+        last?.kind === 'change'
+          ? last
+          : { added: [], kind: 'change' as const, removed: [], start };
+      if (change !== last) hunks.push(change);
+      if (token.kind !== 'insert') change.removed.push(before);
+      if (token.kind !== 'delete') change.added.push(after);
+    }
+  }
+
+  return hunks;
+};
+
+type TextEdit = Readonly<{ from: number; insert: string; to: number }>;
+
+/** Offsets into the draft text, in document order. */
+const toTextEdits = (hunks: readonly RedlineHunk[]): readonly TextEdit[] =>
+  hunks.flatMap((hunk, index) => {
+    if (hunk.kind === 'equal') return [];
+
+    const previous = hunks[index - 1];
+    const next = hunks[index + 1];
+    const previousEnd =
+      previous?.kind === 'equal' ? previous.words.at(-1)?.to : undefined;
+    const nextStart = next?.kind === 'equal' ? next.words[0]?.from : undefined;
+    const added = hunk.added.join(' ');
+    const first = hunk.removed[0];
+    const last = hunk.removed.at(-1);
+
+    if (first && last) {
+      if (added) return [{ from: first.from, insert: added, to: last.to }];
+
+      // A pure deletion takes one neighboring space with it.
+      return [
+        nextStart === undefined
+          ? { from: previousEnd ?? first.from, insert: '', to: last.to }
+          : { from: first.from, insert: '', to: nextStart },
+      ];
+    }
+    if (nextStart !== undefined) {
+      return [{ from: nextStart, insert: `${added} `, to: nextStart }];
+    }
+
+    const at = previousEnd ?? 0;
+
+    return [
+      {
+        from: at,
+        insert: previousEnd === undefined ? added : ` ${added}`,
+        to: at,
+      },
+    ];
+  });
+
+const isHeading = (node: Readonly<{ type?: unknown }>) =>
+  node.type === 'heading';
+
+/** The text a position puts under its heading. */
+const getPositionBody = (position: ClausePosition) =>
+  position.blocks && position.blocks.length > 0
+    ? position.blocks
+        .filter((block) => !isHeading(block))
+        .map((block) => extractPlaybookNodeText(block))
+        .join('\n')
+    : (position.text ?? '').trim();
+
+const getClauseHeading = (
+  document: PlaybookDocumentInput,
+  { startIndex }: Readonly<{ startIndex: number }>
+): PlaybookElementNode | null => {
+  const block = document.children[startIndex];
+  if (!block) return null;
+
+  const candidate = block.type === CLAUSE_TYPE ? block.children[0] : block;
+
+  return ElementApi.isElement(candidate) && isHeading(candidate)
+    ? candidate
+    : null;
+};
+
+const SECTION_NUMBER_RE =
+  /^\s*(?:(?:section|article|clause)\s+)?(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)[.):]?\s+/i;
+
+/**
+ * Gives a replacement clause the section number the document already uses. The
+ * template's own number is a placeholder.
+ */
+const keepSectionNumber = (
+  replacement: PlaybookElementNode,
+  heading: PlaybookElementNode | null
+): PlaybookElementNode => {
+  const number =
+    heading && SECTION_NUMBER_RE.exec(extractPlaybookNodeText(heading))?.[0];
+  const [title, ...body] = replacement.children;
+  if (!number || !ElementApi.isElement(title) || !isHeading(title)) {
+    return replacement;
+  }
+
+  const [text, ...rest] = title.children;
+  if (!TextApi.isText(text)) return replacement;
+
+  return {
+    ...replacement,
+    children: [
+      {
+        ...title,
+        children: [
+          {
+            ...text,
+            text: `${number}${text.text.replace(SECTION_NUMBER_RE, '')}`,
+          },
+          ...rest,
+        ],
+      },
+      ...body,
+    ],
+  };
+};
 
 const createOccurrenceId = (clauseId: string) =>
   `occ_${clauseId}_${crypto.randomUUID().slice(0, 8)}`;
@@ -280,7 +698,41 @@ const collectOwnLockedKeys = (editor: Editor, blockIds: readonly string[]) => {
 };
 
 /**
- * Replaces a matched clause with a playbook position as one tracked change.
+ * The body of a clause that is one untouched plain-text paragraph, the only
+ * shape a redline can edit in place without losing inline nodes or marks.
+ */
+const readPlainBody = (blocks: readonly unknown[]) => {
+  const first = blocks[0];
+  const index = ElementApi.isElement(first) && isHeading(first) ? 1 : 0;
+  const body = blocks[index];
+
+  if (
+    blocks.length !== index + 1 ||
+    !ElementApi.isElement(body) ||
+    body.type !== 'paragraph' ||
+    body.authored
+  ) {
+    return null;
+  }
+
+  const leaves = body.children.filter(
+    (child) => TextApi.isText(child) && !child.authored
+  );
+
+  return leaves.length === body.children.length
+    ? { index, leaves: leaves.map((leaf) => String(leaf.text)) }
+    : null;
+};
+
+const isSingleParagraph = (position: ClausePosition) =>
+  !position.blocks?.length &&
+  !!position.text?.trim() &&
+  !/\n\s*\n/u.test(position.text.trim());
+
+/**
+ * Moves a matched clause to a playbook position as one tracked change. A
+ * plain-text clause is redlined word by word where it stands; any other clause
+ * is replaced as a whole and keeps its section number.
  * The proposal stores opaque ids only. A locked clause (or a clause with locked
  * descendants) is refused unless `unlockLocked` is set; then only the exact
  * own-locked nodes are unlocked first and restored if the proposal fails or
@@ -331,6 +783,10 @@ export function applyFallbackSwap(
     rule,
     targetPosition,
     playbook.version
+  );
+  const replacementNode = keepSectionNumber(
+    plan.replacementNode,
+    getClauseHeading(projected.document, fresh)
   );
 
   if (lockedKeys.length > 0) {
@@ -383,6 +839,26 @@ export function applyFallbackSwap(
         if (paths[i] !== paths[i - 1] + 1) return false;
       }
 
+      const blocks = paths.map((index) => tx.value().children[index]);
+      const [first] = blocks;
+      const container =
+        ElementApi.isElement(first) &&
+        first.type === CLAUSE_TYPE &&
+        !first.authored
+          ? first
+          : null;
+      const body = isSingleParagraph(targetPosition)
+        ? readPlainBody(container ? container.children : blocks)
+        : null;
+      const edits = body
+        ? toTextEdits(
+            buildClauseRedline(
+              body.leaves.join(''),
+              getPositionBody(targetPosition)
+            )
+          )
+        : [];
+
       changeId = tx.plugin(AuthoredPlugin).propose({
         data: {
           clauseId: plan.clauseId,
@@ -392,6 +868,35 @@ export function applyFallbackSwap(
           positionId: plan.positionId,
         },
       });
+
+      if (body && edits.length > 0) {
+        const bodyPath = container
+          ? [paths[0], body.index]
+          : [paths[body.index]];
+        const ends = body.leaves.map(
+          (_, index) => body.leaves.slice(0, index + 1).join('').length
+        );
+        const toPoint = (offset: number) => {
+          const leaf = ends.findIndex((end) => offset <= end);
+
+          return {
+            offset: offset - (ends[leaf - 1] ?? 0),
+            path: [...bodyPath, leaf],
+          };
+        };
+
+        // Last edit first, so earlier offsets stay valid.
+        for (const { from, insert, to } of [...edits].reverse()) {
+          if (insert) tx.text.insert(insert, { at: toPoint(to) });
+          if (to > from) {
+            tx.text.delete({
+              at: { anchor: toPoint(from), focus: toPoint(to) },
+            });
+          }
+        }
+
+        return true;
+      }
 
       for (const index of [...paths].sort((a, b) => b - a)) {
         tx.nodes.remove({ at: [index] });
@@ -407,7 +912,7 @@ export function applyFallbackSwap(
       const at =
         surviving.length > 0 ? Math.max(...surviving) + 1 : Math.min(...paths);
 
-      tx.nodes.insert(plan.replacementNode, { at: [at] });
+      tx.nodes.insert(replacementNode, { at: [at] });
 
       return true;
     });
@@ -608,7 +1113,7 @@ export async function applyClauseProposal(
   };
 }
 
-function usePlaybookReview(playbook: ClausePlaybook) {
+function useDocumentReview(playbook: ClausePlaybook) {
   const editor = useEditor();
   const document = useEditorSelector(
     (innerEditor) => innerEditor.read((state) => state.value()),
@@ -620,37 +1125,18 @@ function usePlaybookReview(playbook: ClausePlaybook) {
       editor,
       projection: 'proposed',
     });
-    const accepted = projectAuthoredDocument(document, {
-      editor,
-      projection: 'accepted',
-    });
 
-    if (!proposed.ok || !accepted.ok) return null;
+    if (!proposed.ok) return null;
 
     return {
-      accepted: evaluatePlaybook(accepted.document, playbook, {
+      document: proposed.document,
+      evaluation: evaluatePlaybook(proposed.document, playbook, {
         includeBlackline: false,
       }),
       matches: matchDocumentClauses(proposed.document, playbook).matches,
-      proposed: evaluatePlaybook(proposed.document, playbook),
     };
   }, [document, editor, playbook]);
 }
-
-const SECTION_PREFIX_RE =
-  /^(?:(?:section|article|clause)\s+)?(\d+(?:\.\d+)*(?:\([a-z0-9]+\))?)/i;
-
-const extractSectionBadge = (
-  result: ClauseEvaluationResult,
-  fallbackIndex: number
-) => {
-  const firstLine = result.rawText.split('\n')[0]?.trim() ?? '';
-  const match = SECTION_PREFIX_RE.exec(firstLine);
-
-  return match ? `§${match[1]}` : `§${fallbackIndex + 1}`;
-};
-
-type SeverityBucket = 'compliant' | 'dealbreaker' | 'negotiable';
 
 const classifySeverity = (result: ClauseEvaluationResult): SeverityBucket => {
   if (result.status === 'preferred' || result.status === 'fallback') {
@@ -661,64 +1147,6 @@ const classifySeverity = (result: ClauseEvaluationResult): SeverityBucket => {
   }
 
   return 'negotiable';
-};
-
-type ProposalDiffToken = Readonly<{
-  kind: 'add' | 'equal' | 'remove';
-  text: string;
-}>;
-
-const stripHeadingLine = (text: string, rule: PlaybookClauseRule) => {
-  const lines = text.split('\n');
-  if (lines.length <= 1) return text.trim();
-
-  const first = normalizeClauseText(lines[0] ?? '', 256)
-    .replace(SECTION_PREFIX_RE, '')
-    .replace(/^[.:;\-\s]+|[.:;\-\s]+$/g, '');
-  const titles = new Set(
-    [rule.title, ...(rule.aliases ?? [])].map((title) =>
-      normalizeClauseText(title, 256)
-    )
-  );
-
-  return titles.has(first) ? lines.slice(1).join('\n').trim() : text.trim();
-};
-
-const buildProposalDiffTokens = (
-  result: ClauseEvaluationResult,
-  rule: PlaybookClauseRule,
-  selected: ClausePosition
-): readonly ProposalDiffToken[] => {
-  const targetBody = stripHeadingLine(getPositionCanonicalText(selected), rule);
-
-  if (result.status === 'missing') {
-    return targetBody ? [{ kind: 'add', text: targetBody }] : [];
-  }
-
-  if (selected.id === rule.preferred.id && result.wordDiff.length > 0) {
-    return result.wordDiff.map((token) => ({
-      kind:
-        token.kind === 'insert'
-          ? 'remove'
-          : token.kind === 'delete'
-            ? 'add'
-            : 'equal',
-      text: token.text,
-    }));
-  }
-
-  const draftBody = stripHeadingLine(result.rawText, rule);
-  if (!draftBody || !targetBody) return [];
-
-  return computeWordBlackline(draftBody, targetBody).tokens.map((token) => ({
-    kind:
-      token.kind === 'delete'
-        ? 'remove'
-        : token.kind === 'insert'
-          ? 'add'
-          : 'equal',
-    text: token.text,
-  }));
 };
 
 const jumpToClauseBlock = (
@@ -759,6 +1187,293 @@ const jumpToClauseBlock = (
   return true;
 };
 
+const isOpen = (review: ClauseReview, dismissedIds: ReadonlySet<string>) =>
+  !review.applied &&
+  review.severity !== 'compliant' &&
+  !dismissedIds.has(review.result.clauseId);
+
+const SEVERITY_RANK: Readonly<Record<SeverityBucket, number>> = {
+  dealbreaker: 0,
+  negotiable: 1,
+  compliant: 2,
+};
+
+const cardRank = (review: ClauseReview) =>
+  SEVERITY_RANK[review.applied?.severity ?? review.severity];
+
+const groupReviews = (
+  reviews: Iterable<ClauseReview>,
+  dismissedIds: ReadonlySet<string>
+) => {
+  const all = [...reviews];
+  const open = all.filter((review) => isOpen(review, dismissedIds));
+  const compliant = all.filter(
+    (review) => !review.applied && review.severity === 'compliant'
+  );
+
+  return {
+    // Applied cards stay where they were, so applying never reorders the list.
+    cards: all
+      .filter((review) => review.applied || isOpen(review, dismissedIds))
+      .sort((left, right) => cardRank(left) - cardRank(right)),
+    compliant,
+    counts: {
+      compliant: compliant.length,
+      dealbreaker: open.filter(
+        (review) =>
+          review.severity === 'dealbreaker' &&
+          review.result.status !== 'missing'
+      ).length,
+      missing: open.filter((review) => review.result.status === 'missing')
+        .length,
+      negotiable: open.filter(
+        (review) =>
+          review.severity === 'negotiable' && review.result.status !== 'missing'
+      ).length,
+    },
+    openCount: open.length,
+  };
+};
+
+const describeFailure = (
+  reason: Extract<ClauseProposalApplyResult, { ok: false }>['reason']
+) => {
+  if (reason === 'stale-match') {
+    return 'The clause changed since the review ran. Try again.';
+  }
+  if (reason === 'clause-locked') return 'This clause is locked.';
+  if (reason === 'comment-refused') {
+    return 'Could not attach the margin comment, so the proposed edit was rolled back.';
+  }
+
+  return 'The change could not be applied.';
+};
+
+/**
+ * Evaluates the document against a playbook and shares the result, the active
+ * clause, and the review actions with the clauses and the review UI.
+ */
+export function PlaybookProvider({
+  children,
+  playbook,
+}: {
+  children: React.ReactNode;
+  playbook: ClausePlaybook;
+}) {
+  const editor = useEditor();
+  const documentReview = useDocumentReview(playbook);
+  const pendingChangeKey = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+      if (!authored.installed) return '';
+
+      return authored.read
+        .changes()
+        .items.map((item) => item.id)
+        .join('\0');
+    },
+    { dependsOn: ['authored'] }
+  );
+  // `undefined` follows the first open clause; `null` keeps every card closed.
+  const [selectedClauseId, setSelectedClauseId] = React.useState<
+    string | null | undefined
+  >();
+  const [dismissedIds, setDismissedIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [applyingClauseId, setApplyingClauseId] = React.useState<string | null>(
+    null
+  );
+  const [appliedByClause, setAppliedByClause] = React.useState<
+    Readonly<Record<string, AppliedProposal>>
+  >({});
+  const [notice, setNotice] = React.useState<string | null>(null);
+
+  const evaluationByClauseId = React.useMemo(() => {
+    const reviews = new Map<string, ClauseReview>();
+    if (!documentReview) return reviews;
+
+    const pendingChangeIds = new Set(pendingChangeKey.split('\0'));
+    const rulesById = new Map(
+      playbook.clauses.map((rule) => [rule.clauseId, rule])
+    );
+
+    for (const result of documentReview.evaluation.results) {
+      const rule = rulesById.get(result.clauseId);
+      if (!rule) continue;
+
+      const severity = classifySeverity(result);
+      const applied = appliedByClause[result.clauseId];
+      const heading = getClauseHeading(documentReview.document, result);
+      const headingText = heading ? extractPlaybookNodeText(heading) : '';
+      const sectionNumber = SECTION_NUMBER_RE.exec(headingText)?.[1];
+
+      reviews.set(result.clauseId, {
+        applied:
+          applied &&
+          (pendingChangeIds.has(applied.changeId) || severity === 'compliant')
+            ? applied
+            : undefined,
+        body:
+          headingText && result.rawText.startsWith(headingText)
+            ? result.rawText.slice(headingText.length).trim()
+            : result.rawText,
+        result,
+        rule,
+        sectionBadge: sectionNumber ? `§${sectionNumber}` : null,
+        severity,
+      });
+    }
+
+    return reviews;
+  }, [appliedByClause, documentReview, pendingChangeKey, playbook]);
+
+  const reanchoredBlocks = React.useMemo(() => {
+    const blocks = new Map<string, ReanchoredBlock>();
+
+    for (const { result } of evaluationByClauseId.values()) {
+      if (result.isClauseContainer) continue;
+      for (const id of result.blockIds) {
+        blocks.set(id, {
+          clauseId: result.clauseId,
+          first: id === result.blockIds[0],
+          last: id === result.blockIds.at(-1),
+        });
+      }
+    }
+
+    return blocks;
+  }, [evaluationByClauseId]);
+
+  const firstOpen = groupReviews(
+    evaluationByClauseId.values(),
+    dismissedIds
+  ).cards.find((review) => !review.applied);
+  const activeClauseId =
+    selectedClauseId === undefined
+      ? (firstOpen?.result.clauseId ?? null)
+      : selectedClauseId;
+
+  const applyProposal = React.useCallback(
+    async (
+      { result, rule, severity }: ClauseReview,
+      position: ClausePosition
+    ) => {
+      if (applyingClauseId) return false;
+
+      const match = documentReview?.matches.find(
+        (candidate) =>
+          candidate.clauseId === result.clauseId &&
+          sameIds(candidate.blockIds, result.blockIds)
+      );
+      if (result.status !== 'missing' && !match) {
+        setNotice(describeFailure('stale-match'));
+        return false;
+      }
+
+      setApplyingClauseId(result.clauseId);
+      setNotice(null);
+
+      const applied = await applyClauseProposal(
+        editor,
+        match && result.status !== 'missing'
+          ? {
+              kind: 'swap',
+              match,
+              playbook,
+              position,
+              rule,
+              unlockLocked: match.locked,
+            }
+          : { kind: 'insert', playbook, position, rule }
+      );
+
+      setApplyingClauseId(null);
+
+      if (!applied.ok) {
+        setNotice(describeFailure(applied.reason));
+        return false;
+      }
+
+      setAppliedByClause((previous) => ({
+        ...previous,
+        [result.clauseId]: {
+          changeId: applied.changeId,
+          clauseOccurrenceId: applied.clauseOccurrenceId,
+          ...(applied.commentThreadId
+            ? { commentThreadId: applied.commentThreadId }
+            : {}),
+          positionLabel: position.label,
+          severity,
+        },
+      }));
+      setSelectedClauseId(result.clauseId);
+      jumpToClauseBlock(editor, result.blockIds, applied.clauseOccurrenceId);
+
+      return true;
+    },
+    [applyingClauseId, documentReview, editor, playbook]
+  );
+
+  const value = React.useMemo<PlaybookContextValue>(
+    () => ({
+      activeClauseId,
+      applyProposal,
+      applyingClauseId,
+      dismissClause: (clauseId) => {
+        setDismissedIds((previous) => new Set(previous).add(clauseId));
+        setSelectedClauseId(undefined);
+      },
+      dismissedIds,
+      evaluationByClauseId,
+      notice,
+      onSelectClause: (clauseId) => {
+        setSelectedClauseId(clauseId);
+        if (clauseId && dismissedIds.has(clauseId)) {
+          setDismissedIds(
+            new Set([...dismissedIds].filter((id) => id !== clauseId))
+          );
+        }
+      },
+      playbook,
+      reanchoredBlocks,
+      restoreDismissed: () => setDismissedIds(new Set()),
+      reviewable: documentReview !== null,
+      unmatchedRedFlags: [
+        ...new Set(
+          documentReview?.evaluation.unmatchedRedFlagHits.map((hit) => hit.term)
+        ),
+      ],
+    }),
+    [
+      activeClauseId,
+      applyProposal,
+      applyingClauseId,
+      dismissedIds,
+      documentReview,
+      evaluationByClauseId,
+      notice,
+      playbook,
+      reanchoredBlocks,
+    ]
+  );
+
+  return (
+    <PlaybookContext.Provider value={value}>
+      {children}
+    </PlaybookContext.Provider>
+  );
+}
+
+function usePlaybookGroups() {
+  const { dismissedIds, evaluationByClauseId } = usePlaybookContext();
+
+  return React.useMemo(
+    () => groupReviews(evaluationByClauseId.values(), dismissedIds),
+    [dismissedIds, evaluationByClauseId]
+  );
+}
+
 const TONE = {
   danger: 'bg-destructive/10 text-destructive',
   ok: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
@@ -766,23 +1481,8 @@ const TONE = {
 } as const;
 
 const describeClause = (
-  result: ClauseEvaluationResult,
-  rule: PlaybookClauseRule
-): Readonly<{ detail?: string; label: string; tone: keyof typeof TONE }> => {
-  if (result.status === 'preferred') {
-    return { label: 'On playbook', tone: 'ok' };
-  }
-  if (result.status === 'fallback') {
-    const position = rule.fallbacks.find(
-      (item) => item.id === result.matchedPositionId
-    );
-
-    return {
-      detail: position ? `Fallback: ${position.label}` : undefined,
-      label: 'On playbook',
-      tone: 'ok',
-    };
-  }
+  result: ClauseEvaluationResult
+): Readonly<{ detail: string; label: string; tone: keyof typeof TONE }> => {
   if (result.status === 'missing') {
     return {
       detail: 'Required clause not found',
@@ -830,114 +1530,153 @@ function PositionSelect({
   value: string;
 }) {
   return (
-    <NativeSelect
-      aria-label={`${rule.title} position`}
-      className="h-7 text-xs"
-      size="sm"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      {positions.map((position) => (
-        <NativeSelectOption key={position.id} value={position.id}>
-          {position.id === rule.preferred.id
-            ? `Standard: ${position.label}`
-            : position.label}
-        </NativeSelectOption>
-      ))}
-    </NativeSelect>
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger
+        aria-label={`${rule.title} position`}
+        className="w-full min-w-0 px-2 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate pointer-coarse:data-[size=sm]:h-10"
+        size="sm"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {positions.map((position) => (
+          <SelectItem key={position.id} className="text-xs" value={position.id}>
+            {position.id === rule.preferred.id
+              ? `Standard: ${position.label}`
+              : position.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
-type AppliedProposalRecord = Readonly<{
-  changeId: string;
-  clauseOccurrenceId: string;
-  commentThreadId?: string;
-  positionLabel: string;
-}>;
+function RedlinePreview({
+  review: { body },
+  position,
+}: {
+  position: ClausePosition;
+  review: ClauseReview;
+}) {
+  const target = getPositionBody(position);
+  const hunks = React.useMemo(
+    () => buildClauseRedline(body, target),
+    [body, target]
+  );
+
+  return (
+    <p
+      className="rounded-md border border-border/70 bg-muted/35 p-2 text-xs leading-relaxed text-foreground/90"
+      data-slot="playbook-diff-preview"
+    >
+      {hunks.map((hunk, index) => (
+        <React.Fragment key={`${hunk.kind}-${hunk.start}`}>
+          {index > 0 && ' '}
+          {hunk.kind === 'equal' ? (
+            hunk.words.map((word) => word.text).join(' ')
+          ) : (
+            <>
+              {hunk.removed.length > 0 && (
+                <del className="rounded-xs bg-destructive/15 px-0.5 text-destructive line-through decoration-destructive/75">
+                  {hunk.removed.map((word) => word.text).join(' ')}
+                </del>
+              )}
+              {hunk.removed.length > 0 && hunk.added.length > 0 && ' '}
+              {hunk.added.length > 0 && (
+                <ins className="rounded-xs bg-emerald-500/15 px-0.5 text-emerald-700 underline underline-offset-2 dark:text-emerald-400">
+                  {hunk.added.join(' ')}
+                </ins>
+              )}
+            </>
+          )}
+        </React.Fragment>
+      ))}
+    </p>
+  );
+}
 
 function ProposalCard({
-  active,
-  applied,
-  applying,
-  disabled,
-  expanded,
-  onApply,
-  onDismiss,
-  onJump,
-  onToggleExpand,
-  onViewComment,
-  result,
-  rule,
-  sectionBadge,
+  onReveal,
+  review,
 }: {
-  active: boolean;
-  applied?: AppliedProposalRecord;
-  applying: boolean;
-  disabled: boolean;
-  expanded: boolean;
-  onApply: (position: ClausePosition) => void;
-  onDismiss: () => void;
-  onJump: () => void;
-  onToggleExpand: () => void;
-  onViewComment: (threadId: string) => void;
-  result: ClauseEvaluationResult;
-  rule: PlaybookClauseRule;
-  sectionBadge: string;
+  onReveal?: () => void;
+  review: ClauseReview;
 }) {
-  const { detail, label, tone } = describeClause(result, rule);
-  const positions = [rule.preferred, ...rule.fallbacks].filter(
-    (position) => position.id !== result.matchedPositionId
-  );
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const {
+    activeClauseId,
+    applyProposal,
+    applyingClauseId,
+    dismissClause,
+    onSelectClause,
+  } = usePlaybookContext();
   const [positionId, setPositionId] = React.useState<string | null>(null);
   const [showReasoning, setShowReasoning] = React.useState(false);
 
+  const { applied, result, rule, sectionBadge } = review;
+  const { clauseId } = result;
+  const { detail, label, tone } = describeClause(result);
+  const expanded = activeClauseId === clauseId;
+  const applying = applyingClauseId === clauseId;
+  const positions = [rule.preferred, ...rule.fallbacks];
   const selected =
-    positions.find((position) => position.id === positionId) ?? positions[0];
-
-  const diffTokens = React.useMemo(
-    () =>
-      selected && !applied
-        ? buildProposalDiffTokens(result, rule, selected)
-        : [],
-    [applied, result, rule, selected]
-  );
-
-  const canJump =
-    result.blockIds.length > 0 || Boolean(applied?.clauseOccurrenceId);
+    positions.find((position) => position.id === positionId) ?? rule.preferred;
   const canApply =
-    !applied &&
-    selected !== undefined &&
-    (result.status === 'deviated' ||
-      result.status === 'missing' ||
-      result.status === 'prohibited');
+    result.status === 'deviated' ||
+    result.status === 'missing' ||
+    result.status === 'prohibited';
+  const jumpLabel = `Jump to ${[sectionBadge, result.title].filter(Boolean).join(' ')}`;
+  const jump = () => {
+    onSelectClause(clauseId);
+    onReveal?.();
+    jumpToClauseBlock(editor, result.blockIds, applied?.clauseOccurrenceId);
+  };
 
   return (
     <li
       className={cn(
         'flex flex-col rounded-lg border bg-background transition-colors',
-        active ? 'border-blue-500/60 ring-1 ring-blue-500/20' : 'border-border'
+        expanded ? 'border-foreground/25 shadow-2xs' : 'border-border'
       )}
-      data-clause-review={result.clauseId}
+      data-clause-review={clauseId}
       data-risk={result.risk}
       data-slot="playbook-proposal-card"
       data-state={applied ? 'applied' : expanded ? 'open' : 'closed'}
       data-status={applied ? 'applied' : result.status}
     >
-      <div className="flex items-center gap-1.5 px-2.5 py-2">
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5">
         <button
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
+          className="flex h-6 min-w-0 flex-1 items-center gap-1.5 text-start pointer-coarse:h-9"
           type="button"
-          onClick={onToggleExpand}
+          onClick={() => {
+            if (expanded) {
+              onSelectClause(null);
+              return;
+            }
+            onSelectClause(clauseId);
+            if (result.blockIds.length > 0 || applied) {
+              jumpToClauseBlock(
+                editor,
+                result.blockIds,
+                applied?.clauseOccurrenceId
+              );
+            }
+          }}
         >
-          {expanded ? (
-            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronRightIcon
+            aria-hidden="true"
+            className={cn(
+              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+              expanded && 'rotate-90'
+            )}
+          />
+          {sectionBadge && (
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+              {sectionBadge}
+            </span>
           )}
-          <span className="shrink-0 rounded-xs bg-blue-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 dark:text-blue-300">
-            {sectionBadge}
-          </span>
           <span className="truncate text-xs font-medium text-foreground">
             {result.title}
           </span>
@@ -945,10 +1684,13 @@ function ProposalCard({
 
         {applied ? (
           <span
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
-            data-playbook-applied={result.clauseId}
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+              TONE.ok
+            )}
+            data-playbook-applied={clauseId}
           >
-            <CheckIcon className="size-3" />
+            <CheckIcon aria-hidden="true" className="size-3" />
             Applied
           </span>
         ) : (
@@ -958,21 +1700,20 @@ function ProposalCard({
               TONE[tone]
             )}
           >
-            {tone === 'danger' && <FlagIcon className="size-2.5" />}
             {label}
           </span>
         )}
 
-        {canJump && (
+        {(result.blockIds.length > 0 || applied) && (
           <Button
-            aria-label={`Jump to ${sectionBadge} ${result.title}`}
-            className="size-6 shrink-0 p-0 text-muted-foreground hover:text-foreground"
-            data-playbook-jump={result.clauseId}
+            aria-label={jumpLabel}
+            className="extend-touch-target size-6 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+            data-playbook-jump={clauseId}
             size="sm"
-            title={`Jump to ${sectionBadge} ${result.title}`}
+            title={jumpLabel}
             type="button"
             variant="ghost"
-            onClick={onJump}
+            onClick={jump}
           >
             <MapPinIcon className="size-3.5" />
           </Button>
@@ -980,10 +1721,10 @@ function ProposalCard({
       </div>
 
       {expanded && (
-        <div className="flex flex-col gap-2.5 border-t border-border/60 px-2.5 py-2.5">
+        <div className="flex flex-col gap-2 border-t border-border/60 p-2.5">
           {applied ? (
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="truncate">
+              <span className="min-w-0">
                 Proposed{' '}
                 <strong className="font-medium text-foreground">
                   {applied.positionLabel}
@@ -991,14 +1732,16 @@ function ProposalCard({
               </span>
               {applied.commentThreadId && (
                 <Button
-                  className="h-6 shrink-0 gap-1 px-2 text-xs"
-                  data-playbook-view-comment={result.clauseId}
+                  className="h-6 shrink-0 gap-1 px-2 text-xs pointer-coarse:h-10"
+                  data-playbook-view-comment={clauseId}
                   size="sm"
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    if (applied.commentThreadId) {
-                      onViewComment(applied.commentThreadId);
+                    jump();
+                    const comments = editor.plugin(BaseCommentsPlugin);
+                    if (comments.installed && applied.commentThreadId) {
+                      comments.api.setActive([applied.commentThreadId]);
                     }
                   }}
                 >
@@ -1009,16 +1752,9 @@ function ProposalCard({
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="min-w-0 truncate">
-                  {detail ?? 'Proposed playbook edit'}
-                </span>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground/80">
-                  1 edit
-                </span>
-              </div>
+              <p className="text-xs text-muted-foreground">{detail}</p>
 
-              {positions.length > 1 && selected && (
+              {positions.length > 1 && (
                 <PositionSelect
                   positions={positions}
                   rule={rule}
@@ -1027,92 +1763,67 @@ function ProposalCard({
                 />
               )}
 
-              {diffTokens.length > 0 && (
-                <div
-                  className="rounded-md border border-border/70 bg-muted/35 p-2 text-xs leading-relaxed text-foreground/90"
-                  data-slot="playbook-diff-preview"
-                >
-                  {diffTokens.map((token, index) => (
-                    <React.Fragment key={`${token.kind}-${index}`}>
-                      {index > 0 ? ' ' : null}
-                      {token.kind === 'remove' ? (
-                        <del className="rounded-xs bg-destructive/15 px-0.5 text-destructive line-through decoration-destructive/75">
-                          {token.text}
-                        </del>
-                      ) : token.kind === 'add' ? (
-                        <ins className="rounded-xs bg-blue-500/15 px-0.5 text-blue-700 underline decoration-blue-500/75 underline-offset-2 dark:text-blue-300">
-                          {token.text}
-                        </ins>
-                      ) : (
-                        <span>{token.text}</span>
-                      )}
-                    </React.Fragment>
-                  ))}
-                </div>
-              )}
+              <RedlinePreview position={selected} review={review} />
 
-              {selected && (
-                <div className="flex flex-col gap-1.5">
-                  <button
-                    aria-expanded={showReasoning}
-                    className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    data-playbook-reasoning-toggle={result.clauseId}
-                    type="button"
-                    onClick={() => setShowReasoning((open) => !open)}
-                  >
-                    {showReasoning ? (
-                      <ChevronDownIcon className="size-3" />
-                    ) : (
-                      <ChevronRightIcon className="size-3" />
-                    )}
-                    {showReasoning ? 'Hide reasoning' : 'Show reasoning'}
-                  </button>
-                  {showReasoning && (
-                    <div
-                      className="rounded-md bg-muted/50 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground"
-                      data-slot="playbook-reasoning"
-                    >
-                      <p>
-                        {selected.rationale ??
-                          `Aligns ${result.title} with the ${selected.label} position.`}
-                      </p>
-                      {(selected.approvalRole || result.escalationRole) && (
-                        <p className="mt-1 text-[11px] font-medium text-foreground/80">
-                          {selected.approvalRole
-                            ? `Approval: ${selected.approvalRole}`
-                            : `Escalation: ${result.escalationRole}`}
-                        </p>
-                      )}
-                    </div>
+              {showReasoning && (
+                <div
+                  className="rounded-md bg-muted/50 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground"
+                  data-slot="playbook-reasoning"
+                >
+                  <p>
+                    {selected.rationale ??
+                      `Aligns ${result.title} with the ${selected.label} position.`}
+                  </p>
+                  {(selected.approvalRole || result.escalationRole) && (
+                    <p className="mt-1 text-[11px] font-medium text-foreground/80">
+                      {selected.approvalRole
+                        ? `Approval: ${selected.approvalRole}`
+                        : `Escalation: ${result.escalationRole}`}
+                    </p>
                   )}
                 </div>
               )}
 
-              {canApply && selected && (
-                <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                  <Button
-                    className="h-7 px-2.5 text-xs"
-                    data-playbook-dismiss={result.clauseId}
-                    disabled={disabled || applying}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                    onClick={onDismiss}
-                  >
-                    Dismiss
-                  </Button>
-                  <Button
-                    className="h-7 px-2.5 text-xs"
-                    data-playbook-apply={result.clauseId}
-                    disabled={disabled || applying}
-                    size="sm"
-                    type="button"
-                    onClick={() => onApply(selected)}
-                  >
-                    {applying ? 'Applying…' : 'Apply'}
-                  </Button>
-                </div>
-              )}
+              <div className="flex items-center gap-1.5">
+                <button
+                  aria-expanded={showReasoning}
+                  className="me-auto inline-flex h-7 items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground pointer-coarse:h-10"
+                  data-playbook-reasoning-toggle={clauseId}
+                  type="button"
+                  onClick={() => setShowReasoning((open) => !open)}
+                >
+                  {showReasoning ? 'Hide reasoning' : 'Show reasoning'}
+                </button>
+                {canApply && (
+                  <>
+                    <Button
+                      className="h-7 px-2.5 text-xs pointer-coarse:h-10"
+                      data-playbook-dismiss={clauseId}
+                      disabled={readOnly || applying}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => dismissClause(clauseId)}
+                    >
+                      Dismiss
+                    </Button>
+                    <Button
+                      className="h-7 px-3 text-xs pointer-coarse:h-10"
+                      data-playbook-apply={clauseId}
+                      disabled={readOnly || applying}
+                      size="sm"
+                      type="button"
+                      onClick={() => {
+                        void applyProposal(review, selected).then((ok) => {
+                          if (ok) onReveal?.();
+                        });
+                      }}
+                    >
+                      {applying ? 'Applying…' : 'Apply'}
+                    </Button>
+                  </>
+                )}
+              </div>
             </>
           )}
         </div>
@@ -1121,298 +1832,242 @@ function ProposalCard({
   );
 }
 
-function LibraryCard({
-  disabled,
-  onInsert,
-  rule,
+type SummaryBucket = SeverityBucket | 'missing';
+
+const SUMMARY_TONE: Readonly<Record<SummaryBucket, string>> = {
+  compliant: 'text-emerald-700 dark:text-emerald-400',
+  dealbreaker: 'text-destructive',
+  missing: 'text-destructive',
+  negotiable: 'text-amber-700 dark:text-amber-400',
+};
+
+function SeveritySummary({
+  buckets,
+  className,
 }: {
-  disabled: boolean;
-  onInsert: (position: ClausePosition) => void;
-  rule: PlaybookClauseRule;
+  buckets: readonly SummaryBucket[];
+  className?: string;
 }) {
-  const positions = [rule.preferred, ...rule.fallbacks];
-  const [positionId, setPositionId] = React.useState<string | null>(null);
-  const selected =
-    positions.find((position) => position.id === positionId) ?? rule.preferred;
+  const { counts } = usePlaybookGroups();
+  const labels: Readonly<Record<SummaryBucket, string>> = {
+    compliant: 'on playbook',
+    dealbreaker: counts.dealbreaker === 1 ? 'dealbreaker' : 'dealbreakers',
+    missing: 'missing',
+    negotiable: 'negotiable',
+  };
+  const shown = buckets.filter((bucket) => counts[bucket] > 0);
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-sm font-medium">{rule.title}</span>
-        {rule.lockMode === 'locked' && (
-          <LockIcon
-            aria-label="Inserted locked"
-            className="size-3.5 shrink-0 text-muted-foreground"
-          />
-        )}
-      </div>
-      {selected.rationale && (
-        <p className="text-xs text-muted-foreground">{selected.rationale}</p>
+    <p
+      className={cn(
+        'truncate text-xs font-medium text-muted-foreground tabular-nums',
+        className
       )}
-      {positions.length > 1 && (
-        <PositionSelect
-          positions={positions}
-          rule={rule}
-          value={selected.id}
-          onChange={setPositionId}
-        />
-      )}
-      <Button
-        className="h-7 self-start text-xs"
-        disabled={disabled}
-        size="sm"
-        type="button"
-        variant="outline"
-        onClick={() => onInsert(selected)}
-      >
-        Insert clause
-      </Button>
-    </li>
+      data-slot="playbook-severity-summary"
+    >
+      {shown.map((bucket, index) => (
+        <React.Fragment key={bucket}>
+          {index > 0 && ' · '}
+          <span className={SUMMARY_TONE[bucket]}>
+            {counts[bucket]} {labels[bucket]}
+          </span>
+        </React.Fragment>
+      ))}
+    </p>
   );
 }
 
-const describeFailure = (
-  result: ClauseInsertionResult | ClauseProposalApplyResult | FallbackSwapResult
-): string | null => {
-  if (result.ok) return null;
-  if (result.reason === 'stale-match') {
-    return 'The clause changed since the review ran. Try again.';
-  }
-  if (result.reason === 'clause-locked') return 'This clause is locked.';
-  if (result.reason === 'comment-refused') {
-    return 'Could not attach the margin comment, so the proposed edit was rolled back.';
-  }
-
-  return 'The change could not be applied.';
-};
-
-export function PlaybookPanel({
-  className,
-  playbook,
+function CompliantClauses({
+  onReveal,
+  reviews,
 }: {
-  className?: string;
-  playbook: ClausePlaybook;
+  onReveal?: () => void;
+  reviews: readonly ClauseReview[];
 }) {
   const editor = useEditor();
-  const readOnly = useEditorReadOnly();
-  const review = usePlaybookReview(playbook);
-  const pendingChangeKey = useEditorSelector(
-    (innerEditor) => {
-      const authored = innerEditor.plugin(AuthoredPlugin);
-      if (!authored.installed) return '';
-
-      return authored.read
-        .changes()
-        .items.map((item) => item.id)
-        .join('\0');
-    },
-    { dependsOn: ['authored'] }
+  const { activeClauseId, onSelectClause } = usePlaybookContext();
+  const [listOpen, setListOpen] = React.useState(false);
+  const holdsActive = reviews.some(
+    ({ result }) => result.clauseId === activeClauseId
   );
-  const pendingChangeIds = React.useMemo(
-    () => new Set(pendingChangeKey ? pendingChangeKey.split('\0') : []),
-    [pendingChangeKey]
+  const open = listOpen || holdsActive;
+
+  if (reviews.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        aria-expanded={open}
+        className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground pointer-coarse:h-9"
+        type="button"
+        onClick={() => {
+          setListOpen(!open);
+          if (holdsActive) onSelectClause(null);
+        }}
+      >
+        {open ? (
+          <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+        ) : (
+          <ChevronRightIcon aria-hidden="true" className="size-3.5" />
+        )}
+        On playbook ({reviews.length})
+      </button>
+      {open && (
+        <ul className="flex flex-col gap-1.5">
+          {reviews.map(({ result, rule, sectionBadge }) => {
+            const fallback = rule.fallbacks.find(
+              (position) => position.id === result.matchedPositionId
+            );
+
+            return (
+              <li
+                key={result.clauseId}
+                data-clause-review={result.clauseId}
+                data-status={result.status}
+              >
+                <button
+                  className={cn(
+                    'flex h-8 w-full items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs transition-colors hover:bg-muted/40 pointer-coarse:h-10',
+                    result.clauseId === activeClauseId
+                      ? 'border-emerald-500/60'
+                      : 'border-border/60'
+                  )}
+                  type="button"
+                  onClick={() => {
+                    onSelectClause(result.clauseId);
+                    onReveal?.();
+                    jumpToClauseBlock(editor, result.blockIds);
+                  }}
+                >
+                  <CheckIcon
+                    aria-hidden="true"
+                    className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400"
+                  />
+                  {sectionBadge && (
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                      {sectionBadge}
+                    </span>
+                  )}
+                  <span className="truncate font-medium">{result.title}</span>
+                  {fallback && (
+                    <span className="ms-auto truncate text-muted-foreground">
+                      {fallback.label}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
+}
 
-  const [tab, setTab] = React.useState<'library' | 'review'>('review');
-  const [notice, setNotice] = React.useState<string | null>(null);
-  const [activeClauseId, setActiveClauseId] = React.useState<string | null>(
-    null
-  );
-  const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(
-    () => new Set()
-  );
-  const [userToggledIds, setUserToggledIds] = React.useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const [dismissedIds, setDismissedIds] = React.useState<ReadonlySet<string>>(
-    () => new Set()
-  );
-  const [applyingClauseId, setApplyingClauseId] = React.useState<string | null>(
-    null
-  );
-  const [appliedByClause, setAppliedByClause] = React.useState<
-    Readonly<Record<string, AppliedProposalRecord>>
-  >({});
-  const [compliantOpen, setCompliantOpen] = React.useState(false);
+function PlaybookReviewList({ onReveal }: { onReveal?: () => void }) {
+  const {
+    activeClauseId,
+    dismissedIds,
+    notice,
+    restoreDismissed,
+    reviewable,
+    unmatchedRedFlags,
+  } = usePlaybookContext();
+  const { cards, compliant } = usePlaybookGroups();
+  const viewportRef = React.useRef<HTMLDivElement>(null);
 
-  const rulesById = React.useMemo(
-    () => new Map(playbook.clauses.map((rule) => [rule.clauseId, rule])),
-    [playbook]
-  );
-
-  const evaluatedEntries = React.useMemo(() => {
-    if (!review) return [];
-
-    return review.proposed.results
-      .map((result, index) => {
-        const rule = rulesById.get(result.clauseId);
-        if (!rule) return null;
-
-        const appliedRecord = appliedByClause[result.clauseId];
-        const isApplied =
-          appliedRecord !== undefined &&
-          (pendingChangeIds.has(appliedRecord.changeId) ||
-            result.status === 'preferred' ||
-            result.status === 'fallback');
-
-        return {
-          applied: isApplied ? appliedRecord : undefined,
-          result,
-          rule,
-          sectionBadge: extractSectionBadge(result, index),
-          severity: classifySeverity(result),
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  }, [appliedByClause, pendingChangeIds, review, rulesById]);
-
-  const dealbreakers = evaluatedEntries.filter(
-    (entry) =>
-      !entry.applied &&
-      !dismissedIds.has(entry.result.clauseId) &&
-      entry.severity === 'dealbreaker'
-  );
-  const negotiable = evaluatedEntries.filter(
-    (entry) =>
-      !entry.applied &&
-      !dismissedIds.has(entry.result.clauseId) &&
-      entry.severity === 'negotiable'
-  );
-  const appliedEntries = evaluatedEntries.filter((entry) =>
-    Boolean(entry.applied)
-  );
-  const compliantEntries = evaluatedEntries.filter(
-    (entry) => !entry.applied && entry.severity === 'compliant'
-  );
-  const proposalEntries = [...dealbreakers, ...negotiable, ...appliedEntries];
-  const defaultExpandedId = proposalEntries[0]?.result.clauseId ?? null;
-
-  const isCardExpanded = (clauseId: string) =>
-    userToggledIds.has(clauseId)
-      ? expandedIds.has(clauseId)
-      : clauseId === activeClauseId || clauseId === defaultExpandedId;
-
-  const toggleCardExpanded = (clauseId: string) => {
-    const currentlyExpanded = isCardExpanded(clauseId);
-    setUserToggledIds((prev) => new Set(prev).add(clauseId));
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (currentlyExpanded) next.delete(clauseId);
-      else next.add(clauseId);
-      return next;
-    });
-  };
-
-  const focusClause = (
-    clauseId: string,
-    blockIds: readonly string[],
-    occurrenceId?: string
-  ) => {
-    setActiveClauseId(clauseId);
-    setDismissedIds((prev) => {
-      if (!prev.has(clauseId)) return prev;
-      const next = new Set(prev);
-      next.delete(clauseId);
-      return next;
-    });
-    setUserToggledIds((prev) => new Set(prev).add(clauseId));
-    setExpandedIds((prev) => new Set(prev).add(clauseId));
-    jumpToClauseBlock(editor, blockIds, occurrenceId);
-  };
-
-  const applyProposal = async (
-    result: ClauseEvaluationResult,
-    rule: PlaybookClauseRule,
-    position: ClausePosition
-  ) => {
-    if (applyingClauseId) return;
-
-    setApplyingClauseId(result.clauseId);
-    setNotice(null);
-
-    let applyResult: ClauseProposalApplyResult | null = null;
-
-    if (result.status === 'missing') {
-      applyResult = await applyClauseProposal(editor, {
-        kind: 'insert',
-        playbook,
-        position,
-        rule,
-      });
-    } else {
-      const match = review?.matches.find(
-        (candidate) =>
-          candidate.clauseId === result.clauseId &&
-          sameIds(candidate.blockIds, result.blockIds)
+  // Selecting a clause in the document brings its card into the panel's view.
+  React.useEffect(() => {
+    const viewport = viewportRef.current;
+    const card =
+      activeClauseId &&
+      viewport?.querySelector(
+        `[data-clause-review="${CSS.escape(activeClauseId)}"]`
       );
-      if (!match) {
-        setNotice('The clause changed since the review ran. Try again.');
-      } else {
-        applyResult = await applyClauseProposal(editor, {
-          kind: 'swap',
-          match,
-          playbook,
-          position,
-          rule,
-          unlockLocked: match.locked,
-        });
-      }
-    }
+    if (!viewport || !card) return;
 
-    setApplyingClauseId(null);
+    const bounds = viewport.getBoundingClientRect();
+    const { bottom, top } = card.getBoundingClientRect();
+    const above = top - bounds.top - 12;
+    const below = bottom - bounds.bottom + 12;
+    if (above < 0) viewport.scrollTop += above;
+    else if (below > 0) viewport.scrollTop += Math.min(above, below);
+  }, [activeClauseId]);
 
-    if (!applyResult) return;
-    if (!applyResult.ok) {
-      setNotice(describeFailure(applyResult));
-      return;
-    }
-
-    setAppliedByClause((prev) => ({
-      ...prev,
-      [result.clauseId]: {
-        changeId: applyResult.changeId,
-        clauseOccurrenceId: applyResult.clauseOccurrenceId,
-        ...(applyResult.commentThreadId
-          ? { commentThreadId: applyResult.commentThreadId }
-          : {}),
-        positionLabel: position.label,
-      },
-    }));
-    setActiveClauseId(result.clauseId);
-    jumpToClauseBlock(editor, result.blockIds, applyResult.clauseOccurrenceId);
-  };
-
-  const insertFromLibrary = (
-    rule: PlaybookClauseRule,
-    position: ClausePosition,
-    options: Readonly<{ locked?: boolean; tracked?: boolean }>
-  ) => {
-    setNotice(
-      describeFailure(
-        applyClauseInsertion(editor, rule, position, {
-          ...options,
-          playbookId: playbook.id,
-          playbookVersion: playbook.version,
-        })
-      )
+  if (!reviewable) {
+    return (
+      <p className="p-3 text-xs text-muted-foreground">
+        This document cannot be reviewed right now.
+      </p>
     );
-  };
+  }
 
-  const viewComment = (
-    threadId: string,
-    blockIds: readonly string[],
-    occurrenceId?: string
-  ) => {
-    jumpToClauseBlock(editor, blockIds, occurrenceId);
-    const comments = editor.plugin(BaseCommentsPlugin);
-    if (comments.installed) {
-      comments.api.setActive([threadId]);
-    }
-  };
+  return (
+    <div
+      ref={viewportRef}
+      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain p-3 *:shrink-0"
+    >
+      <SeveritySummary
+        buckets={['dealbreaker', 'missing', 'negotiable', 'compliant']}
+      />
 
-  const unmatchedRedFlags = review
-    ? [...new Set(review.proposed.unmatchedRedFlagHits.map((hit) => hit.term))]
-    : [];
+      {notice && (
+        <p className="rounded-md bg-muted px-2 py-1.5 text-xs" role="status">
+          {notice}
+        </p>
+      )}
+
+      {cards.length > 0 && (
+        <ul
+          className="flex flex-col gap-1.5"
+          data-slot="playbook-proposal-list"
+        >
+          {cards.map((review) => (
+            <ProposalCard
+              key={review.result.clauseId}
+              review={review}
+              onReveal={onReveal}
+            />
+          ))}
+        </ul>
+      )}
+
+      {dismissedIds.size > 0 && (
+        <div className="flex items-center justify-between rounded-md bg-muted/50 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <span>
+            {dismissedIds.size}{' '}
+            {dismissedIds.size === 1
+              ? 'proposal dismissed'
+              : 'proposals dismissed'}
+          </span>
+          <button
+            className="font-medium text-foreground underline-offset-2 hover:underline"
+            type="button"
+            onClick={restoreDismissed}
+          >
+            Restore
+          </button>
+        </div>
+      )}
+
+      <CompliantClauses reviews={compliant} onReveal={onReveal} />
+
+      {unmatchedRedFlags.length > 0 && (
+        <p
+          className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+          role="alert"
+        >
+          <FlagIcon className="mt-0.5 size-3.5 shrink-0" />
+          Also mentions{' '}
+          {unmatchedRedFlags.map((term) => `“${term}”`).join(', ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function PlaybookPanel({ className }: { className?: string }) {
+  const { playbook } = usePlaybookContext();
 
   return (
     <aside
@@ -1423,364 +2078,110 @@ export function PlaybookPanel({
       )}
       data-slot="playbook-panel"
     >
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <BookOpenCheck className="size-4 shrink-0" />
-        <span className="truncate text-sm font-semibold">{playbook.name}</span>
-        <div
-          aria-label="Playbook views"
-          className="ms-auto flex shrink-0 gap-0.5"
-          role="tablist"
-        >
-          {(['review', 'library'] as const).map((key) => (
-            <Button
-              key={key}
-              aria-selected={tab === key}
-              className="h-6 px-2 text-xs"
-              role="tab"
-              size="sm"
-              type="button"
-              variant={tab === key ? 'secondary' : 'ghost'}
-              onClick={() => setTab(key)}
-            >
-              {key === 'review' ? 'Review' : 'Library'}
-            </Button>
-          ))}
-        </div>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <BookOpenCheck aria-hidden="true" className="size-4 shrink-0" />
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {playbook.name}
+        </h2>
       </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto p-3" role="tabpanel">
-        {notice && (
-          <p
-            className="mb-3 rounded-md bg-muted px-2 py-1.5 text-xs"
-            role="status"
-          >
-            {notice}
-          </p>
-        )}
-
-        {tab === 'review' &&
-          (review ? (
-            <div className="flex flex-col gap-3">
-              <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums"
-                data-slot="playbook-severity-summary"
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
-                  <span className="size-1.5 rounded-full bg-destructive" />
-                  {dealbreakers.length}{' '}
-                  {dealbreakers.length === 1 ? 'dealbreaker' : 'dealbreakers'}
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
-                  <span className="size-1.5 rounded-full bg-amber-500" />
-                  {negotiable.length} negotiable
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
-                  {compliantEntries.length + appliedEntries.length} on playbook
-                </span>
-              </div>
-
-              <section
-                aria-label="Summary of Edits"
-                className="overflow-hidden rounded-lg border border-border bg-background"
-                data-slot="playbook-summary-table"
-              >
-                <div className="border-b border-border/70 bg-muted/40 px-2.5 py-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                  Summary of Edits
-                </div>
-                <div className="grid grid-cols-[8.5rem_1fr] gap-2 border-b border-border/60 px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
-                  <span>Section</span>
-                  <span>What Changed</span>
-                </div>
-                <ul className="divide-y divide-border/50 text-xs">
-                  {evaluatedEntries.map(
-                    ({ applied, result, rule, sectionBadge }) => {
-                      const summary = applied
-                        ? `Applied · ${applied.positionLabel}`
-                        : (describeClause(result, rule).detail ??
-                          'Matches playbook');
-
-                      return (
-                        <li
-                          key={result.clauseId}
-                          className={cn(
-                            'grid grid-cols-[8.5rem_1fr] items-start gap-2 px-2 py-1.5 transition-colors hover:bg-muted/30',
-                            activeClauseId === result.clauseId &&
-                              'bg-blue-500/5'
-                          )}
-                        >
-                          <button
-                            className="inline-flex w-fit max-w-full items-center gap-1 rounded-sm bg-blue-500/10 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-blue-700 transition-colors hover:bg-blue-500/20 dark:text-blue-300"
-                            data-playbook-section-pill={result.clauseId}
-                            type="button"
-                            onClick={() =>
-                              focusClause(
-                                result.clauseId,
-                                result.blockIds,
-                                applied?.clauseOccurrenceId
-                              )
-                            }
-                          >
-                            <span className="font-mono">{sectionBadge}</span>
-                            <span className="truncate">{result.title}</span>
-                          </button>
-                          <span className="min-w-0 leading-snug text-muted-foreground">
-                            {summary}
-                          </span>
-                        </li>
-                      );
-                    }
-                  )}
-                </ul>
-              </section>
-
-              {(dealbreakers.length > 0 || negotiable.length > 0) && (
-                <section
-                  aria-label="Items Worth Pushing Back On"
-                  className="flex flex-col gap-2 rounded-lg border border-border bg-background p-2.5"
-                  data-slot="playbook-pushback-section"
-                >
-                  <div className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                    Items Worth Pushing Back On
-                  </div>
-                  {dealbreakers.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-destructive">
-                        Dealbreakers
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {dealbreakers.map(({ result, sectionBadge }) => (
-                          <button
-                            key={result.clauseId}
-                            className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/20"
-                            data-playbook-pushback-pill={result.clauseId}
-                            type="button"
-                            onClick={() =>
-                              focusClause(result.clauseId, result.blockIds)
-                            }
-                          >
-                            <span className="font-mono">{sectionBadge}</span>
-                            <span className="truncate">{result.title}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {negotiable.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                        Negotiable
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {negotiable.map(({ result, sectionBadge }) => (
-                          <button
-                            key={result.clauseId}
-                            className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
-                            data-playbook-pushback-pill={result.clauseId}
-                            type="button"
-                            onClick={() =>
-                              focusClause(result.clauseId, result.blockIds)
-                            }
-                          >
-                            <span className="font-mono">{sectionBadge}</span>
-                            <span className="truncate">{result.title}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              )}
-
-              {proposalEntries.length > 0 && (
-                <ul
-                  className="flex flex-col gap-2"
-                  data-slot="playbook-proposal-list"
-                >
-                  {proposalEntries.map(
-                    ({ applied, result, rule, sectionBadge }) => (
-                      <ProposalCard
-                        key={result.clauseId}
-                        active={activeClauseId === result.clauseId}
-                        applied={applied}
-                        applying={applyingClauseId === result.clauseId}
-                        disabled={readOnly}
-                        expanded={isCardExpanded(result.clauseId)}
-                        result={result}
-                        rule={rule}
-                        sectionBadge={sectionBadge}
-                        onApply={(position) =>
-                          void applyProposal(result, rule, position)
-                        }
-                        onDismiss={() =>
-                          setDismissedIds((prev) =>
-                            new Set(prev).add(result.clauseId)
-                          )
-                        }
-                        onJump={() =>
-                          focusClause(
-                            result.clauseId,
-                            result.blockIds,
-                            applied?.clauseOccurrenceId
-                          )
-                        }
-                        onToggleExpand={() =>
-                          toggleCardExpanded(result.clauseId)
-                        }
-                        onViewComment={(threadId) =>
-                          viewComment(
-                            threadId,
-                            result.blockIds,
-                            applied?.clauseOccurrenceId
-                          )
-                        }
-                      />
-                    )
-                  )}
-                </ul>
-              )}
-
-              {dismissedIds.size > 0 && (
-                <div className="flex items-center justify-between rounded-md bg-muted/50 px-2.5 py-1.5 text-xs text-muted-foreground">
-                  <span>
-                    {dismissedIds.size}{' '}
-                    {dismissedIds.size === 1
-                      ? 'proposal dismissed'
-                      : 'proposals dismissed'}
-                  </span>
-                  <button
-                    className="font-medium text-foreground underline-offset-2 hover:underline"
-                    type="button"
-                    onClick={() => setDismissedIds(new Set())}
-                  >
-                    Restore
-                  </button>
-                </div>
-              )}
-
-              {compliantEntries.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <button
-                    aria-expanded={compliantOpen}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    type="button"
-                    onClick={() => setCompliantOpen((open) => !open)}
-                  >
-                    {compliantOpen ? (
-                      <ChevronDownIcon className="size-3.5" />
-                    ) : (
-                      <ChevronRightIcon className="size-3.5" />
-                    )}
-                    On playbook ({compliantEntries.length})
-                  </button>
-                  {compliantOpen && (
-                    <ul className="flex flex-col gap-1.5">
-                      {compliantEntries.map(({ result, sectionBadge }) => (
-                        <li
-                          key={result.clauseId}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs"
-                          data-clause-review={result.clauseId}
-                          data-status={result.status}
-                        >
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              {sectionBadge}
-                            </span>
-                            <span className="truncate font-medium">
-                              {result.title}
-                            </span>
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                              On playbook
-                            </span>
-                            {result.blockIds.length > 0 && (
-                              <Button
-                                aria-label={`Jump to ${sectionBadge} ${result.title}`}
-                                className="size-6 p-0 text-muted-foreground hover:text-foreground"
-                                size="sm"
-                                type="button"
-                                variant="ghost"
-                                onClick={() =>
-                                  jumpToClauseBlock(editor, result.blockIds)
-                                }
-                              >
-                                <MapPinIcon className="size-3" />
-                              </Button>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              {unmatchedRedFlags.length > 0 && (
-                <p
-                  className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
-                  role="alert"
-                >
-                  <FlagIcon className="mt-0.5 size-3.5 shrink-0" />
-                  Also mentions{' '}
-                  {unmatchedRedFlags.map((term) => `“${term}”`).join(', ')}
-                </p>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              This document cannot be reviewed right now.
-            </p>
-          ))}
-
-        {tab === 'library' && (
-          <ul className="flex flex-col gap-2">
-            {playbook.clauses.map((rule) => (
-              <LibraryCard
-                key={rule.clauseId}
-                disabled={readOnly}
-                rule={rule}
-                onInsert={(position) =>
-                  insertFromLibrary(rule, position, {
-                    locked: rule.lockMode === 'locked',
-                  })
-                }
-              />
-            ))}
-          </ul>
-        )}
-      </div>
+      <PlaybookReviewList />
     </aside>
   );
 }
 
+/**
+ * Small-screen review: a bar that stays in view with the findings, and the
+ * proposals in a bottom sheet that steps aside to show each result.
+ */
+export function PlaybookReviewBar({
+  className,
+  onOpenChange,
+  open,
+}: {
+  className?: string;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+}) {
+  const { playbook } = usePlaybookContext();
+  const { openCount } = usePlaybookGroups();
+
+  return (
+    <>
+      <div
+        className={cn(
+          'sticky bottom-2 z-20 flex shrink-0 items-center gap-2 rounded-lg border border-border bg-background p-1.5 ps-2.5 shadow-lg',
+          className
+        )}
+        data-slot="playbook-review-bar"
+      >
+        {openCount > 0 ? (
+          <SeveritySummary
+            buckets={['dealbreaker', 'missing', 'negotiable']}
+            className="min-w-0 flex-1"
+          />
+        ) : (
+          <p className="min-w-0 flex-1 truncate text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            Every clause is on playbook
+          </p>
+        )}
+        <Button
+          className="h-10 shrink-0 px-4"
+          type="button"
+          variant={openCount > 0 ? 'default' : 'outline'}
+          onClick={() => onOpenChange(true)}
+        >
+          Review
+        </Button>
+      </div>
+
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent
+          className="h-[85dvh] gap-0 rounded-t-xl pb-[env(safe-area-inset-bottom)]"
+          data-slot="playbook-review-sheet"
+          side="bottom"
+        >
+          <SheetHeader className="shrink-0 flex-row items-center gap-2 border-b border-border py-3 ps-3 pe-12">
+            <SheetTitle className="min-w-0 flex-1 truncate text-sm">
+              {playbook.name}
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              Proposed edits for the clauses that differ from the playbook.
+            </SheetDescription>
+          </SheetHeader>
+          <PlaybookReviewList onReveal={() => onOpenChange(false)} />
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}
+
 export function PlaybookToolbarButton({
+  className,
   onClick,
-  playbook,
   pressed,
 }: {
+  className?: string;
   onClick?: () => void;
-  playbook: ClausePlaybook;
   pressed?: boolean;
 }) {
-  const review = usePlaybookReview(playbook);
-  const issues = review?.proposed.deviations.length ?? 0;
+  const { openCount } = usePlaybookGroups();
 
   return (
     <ToolbarButton
       aria-label="Playbook review"
+      className={className}
       pressed={pressed}
       tooltip="Toggle playbook review"
       onClick={onClick}
     >
       <BookOpenCheck className="size-4" />
       <span>Playbook</span>
-      {issues > 0 && (
+      {!pressed && openCount > 0 && (
         <span
-          className="rounded-full bg-destructive/15 px-1.5 text-xs font-medium text-destructive"
-          data-playbook-issues={issues}
+          className="rounded-full bg-destructive/15 px-1.5 text-xs font-medium text-destructive tabular-nums"
+          data-playbook-issues={openCount}
         >
-          {issues}
+          {openCount}
         </span>
       )}
     </ToolbarButton>

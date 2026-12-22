@@ -1,4 +1,6 @@
 import type { Value } from 'platejs';
+import type { AuthoredMark } from 'platejs/authored';
+import type { SavedComments } from 'platejs/comments';
 import type { ClausePlaybook } from 'platejs/playbook';
 
 const PLAYBOOK_VERSION = '2.4.0';
@@ -487,8 +489,9 @@ const NDA_DEFINITION_PREFERRED =
 const NDA_OBLIGATIONS_PREFERRED =
   'Receiving Party shall protect Confidential Information using at least the same degree of care it uses for its own similar information, and in no event less than reasonable care, and shall restrict access to personnel with a need to know.';
 
-const NDA_EXCEPTIONS_PREFERRED =
-  'Confidential Information excludes information that becomes publicly available without breach, was rightfully known before disclosure, or is independently developed without reference to Confidential Information.';
+const NDA_EXCEPTIONS_BODY_BEFORE =
+  'Confidential Information excludes information that becomes public without breach, was rightfully known before disclosure, or is independently developed. A party compelled by law to disclose shall first give ';
+const NDA_EXCEPTIONS_BODY_AFTER = ' days’ written notice.';
 
 const NDA_TERM_PREFERRED =
   'This agreement remains in effect for two (2) years, and confidentiality obligations survive for five (5) years after termination, or indefinitely for trade secrets.';
@@ -498,6 +501,35 @@ const NDA_LIABILITY_PREFERRED =
 
 const NDA_EQUITABLE_PREFERRED =
   'Each party acknowledges that an unauthorized disclosure of Confidential Information may cause irreparable harm for which monetary damages are inadequate, entitling the Disclosing Party to seek injunctive relief.';
+
+function disclosureNoticeField(fieldId: string, value: number) {
+  return {
+    children: [{ text: '' }],
+    fieldId,
+    kind: 'number',
+    label: 'Notice Days',
+    name: 'compelledDisclosureNoticeDays',
+    role: 'counterparty',
+    type: 'field',
+    value,
+  };
+}
+
+const ndaExceptionsBlocks = (fieldId: string) => [
+  {
+    children: [{ text: '3. Exceptions' }],
+    level: 3,
+    type: 'heading',
+  },
+  {
+    children: [
+      { text: NDA_EXCEPTIONS_BODY_BEFORE },
+      disclosureNoticeField(fieldId, 10),
+      { text: NDA_EXCEPTIONS_BODY_AFTER },
+    ],
+    type: 'paragraph',
+  },
+];
 
 export const NDA_REVIEW_PLAYBOOK: ClausePlaybook = {
   clauses: [
@@ -560,11 +592,11 @@ export const NDA_REVIEW_PLAYBOOK: ClausePlaybook = {
       fallbacks: [],
       lockMode: 'locked',
       preferred: {
+        blocks: ndaExceptionsBlocks('tpl-disclosure-notice-days'),
         id: 'pos-nda-exc-1',
         label: 'Standard carve-outs',
         rationale:
-          'Standard mutual exceptions avoid inadvertently restricting independently developed products.',
-        text: NDA_EXCEPTIONS_PREFERRED,
+          'Standard mutual exceptions. Counterparty may only set the notice period for compelled disclosure.',
       },
       presence: 'required',
       requiredTerms: ['independently developed'],
@@ -648,6 +680,28 @@ export const NDA_REVIEW_PLAYBOOK: ClausePlaybook = {
   version: NDA_VERSION,
 };
 
+const NDA_SHARING_CHANGE_ID = 'nda-obligations-sharing';
+const NDA_SHARING_PROPOSED_AT = '2026-12-15T15:20:00.000Z';
+
+const counterpartyEdit = (
+  kind: AuthoredMark['kind']
+): { authored: AuthoredMark[] } => ({
+  authored: [
+    {
+      at: Date.parse(NDA_SHARING_PROPOSED_AT),
+      author: 'counterparty',
+      change: NDA_SHARING_CHANGE_ID,
+      kind,
+    },
+  ],
+});
+
+/**
+ * Counterparty NDA turn: a narrowed definition, a live tracked change that
+ * widens sharing, a locked exceptions clause with a fillable notice period, a
+ * shortened survival term, a red-flag liability rewrite, and no equitable
+ * relief clause.
+ */
 export const playbookNdaValue: Value = [
   {
     children: [{ text: 'Mutual Non-Disclosure Agreement' }],
@@ -669,44 +723,51 @@ export const playbookNdaValue: Value = [
     'Confidential Information means only written documents stamped "CONFIDENTIAL" by the Disclosing Party prior to delivery; oral disclosures are excluded unless confirmed in writing within five (5) days.',
     NDA_VERSION
   ),
-  clauseContainer(
-    'nda-obligations',
-    'occ-nda-obl-cp',
-    '2. Obligations',
-    'Receiving Party shall use reasonable care to protect Confidential Information and may share it freely with any affiliate, investor, or advisor without prior notice.',
-    NDA_VERSION
-  ),
   {
     children: [
       {
-        children: [{ text: '3. Exceptions' }],
+        children: [{ text: '2. Obligations' }],
         level: 3,
         type: 'heading',
       },
       {
-        children: [{ text: NDA_EXCEPTIONS_PREFERRED }],
+        children: [
+          {
+            text: 'Receiving Party shall use reasonable care to protect Confidential Information and may share it ',
+          },
+          {
+            text: 'only with personnel who have a need to know',
+            ...counterpartyEdit('delete'),
+          },
+          {
+            text: 'freely with any affiliate, investor, or advisor without prior notice',
+            ...counterpartyEdit('insert'),
+          },
+          { text: '.' },
+        ],
         type: 'paragraph',
       },
     ],
+    clauseId: 'nda-obligations',
+    clauseOccurrenceId: 'occ-nda-obl-cp',
+    clauseVersion: NDA_VERSION,
+    type: 'clause',
+  },
+  {
+    children: ndaExceptionsBlocks('occ-nda-exc-cp-disclosure-notice-days'),
     clauseId: 'nda-exceptions',
     clauseOccurrenceId: 'occ-nda-exc-cp',
     clauseVersion: NDA_VERSION,
     locked: true,
     type: 'clause',
   },
-  {
-    children: [{ text: '4. Term & Survival' }],
-    level: 3,
-    type: 'heading',
-  },
-  {
-    children: [
-      {
-        text: 'This agreement remains in effect for one (1) year, and all confidentiality obligations expire twelve (12) months after termination with no further survival.',
-      },
-    ],
-    type: 'paragraph',
-  },
+  clauseContainer(
+    'nda-term',
+    'occ-nda-term-cp',
+    '4. Term & Survival',
+    'This agreement remains in effect for one (1) year, and all confidentiality obligations expire twelve (12) months after termination with no further survival.',
+    NDA_VERSION
+  ),
   clauseContainer(
     'nda-liability',
     'occ-nda-liab-cp',
@@ -715,6 +776,37 @@ export const playbookNdaValue: Value = [
     NDA_VERSION
   ),
 ];
+
+const playbookNdaComments: SavedComments = {
+  anchors: {},
+  threads: [
+    {
+      createdAt: '2026-12-15T15:22:00.000Z',
+      excerpt: 'only with personnel who have a need to know',
+      id: 'nda-obligations-pushback',
+      messages: [
+        {
+          body: [
+            {
+              children: [
+                {
+                  text: 'Our investors and outside advisors need this for diligence, so need-to-know is too narrow for us.',
+                },
+              ],
+              type: 'paragraph',
+            },
+          ],
+          createdAt: '2026-12-15T15:22:00.000Z',
+          id: 'nda-obligations-pushback-1',
+          userId: 'counterparty',
+        },
+      ],
+      resolution: null,
+      target: { id: NDA_SHARING_CHANGE_ID, type: 'change' },
+      userId: 'counterparty',
+    },
+  ],
+};
 
 const QA_VERSION = '1.8.0';
 
@@ -922,8 +1014,7 @@ export type PlaybookTemplateId =
   | 'saas-dpa';
 
 export type PlaybookSectorPreset = Readonly<{
-  badge: string;
-  description: string;
+  comments?: SavedComments;
   documentTitle: string;
   id: PlaybookTemplateId;
   label: string;
@@ -933,9 +1024,7 @@ export type PlaybookSectorPreset = Readonly<{
 
 export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [
   {
-    badge: 'Mutual NDA',
-    description:
-      'Definition scope, survival cap, residuals, and liability carve-outs',
+    comments: playbookNdaComments,
     documentTitle: 'Acme_Vertex_MutualNDA_v4_Redline.docx',
     id: 'nda-review',
     label: 'NDA Review',
@@ -943,8 +1032,6 @@ export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [
     value: playbookNdaValue,
   },
   {
-    badge: 'SaaS MSA',
-    description: 'Locked confidentiality, liability red flag, and missing DPA',
     documentTitle: 'Northwind_MSA_Counterparty_v3.docx',
     id: 'legal-msa',
     label: 'MSA Redline',
@@ -952,9 +1039,6 @@ export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [
     value: playbookCounterpartyValue,
   },
   {
-    badge: 'GDPR DPA',
-    description:
-      'Sub-processor notice, SCC transfers, and 72-hour breach notice',
     documentTitle: 'Acme_Cloud_DPA_Vendor_Draft.docx',
     id: 'saas-dpa',
     label: 'SaaS DPA',
@@ -962,9 +1046,6 @@ export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [
     value: playbookDpaValue,
   },
   {
-    badge: 'Clause QA',
-    description:
-      'Order precedence, uncapped IP indemnity, and venue drift check',
     documentTitle: 'Enterprise_Order_Form_PreSend.docx',
     id: 'clause-cite-qa',
     label: 'Clause & Cite QA',

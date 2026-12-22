@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-playbook-review-one-clause-at-a-time",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-playbook-review-one-clause-at-a-time.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Playbook review opens one clause at a time, colors clauses by severity in the document, and applies the previewed redline word by word.",
+  "targets": [
+    {
+      "name": "playbook",
+      "files": [
+        "apps/www/src/registry/components/editor/playbook-plugin.ts",
+        "apps/www/src/registry/components/editor/playbook.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playbook-demo",
+      "files": [
+        "apps/www/src/registry/examples/playbook-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/playbook-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-playbook-review-opens-one-clause-75013cbb",
+      "kind": "behavior",
+      "summary": "`Apply` redlines a plain-text clause word by word where it stands, exactly as the card previews it. Any other clause is still replaced as a whole and keeps its section number.",
+      "details": [],
+      "migrationNotes": [
+        "Wrap the editor and the playbook UI in `<PlaybookProvider playbook={playbook}>`. `PlaybookPanel` and `PlaybookToolbarButton` read the playbook from it and no longer take a `playbook` prop."
+      ],
+      "targets": ["playbook"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-playbook-review-one-clause-at-a-time",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-22-playbook-review-one-clause-at-a-time-2",
+      "kind": "behavior",
+      "summary": "Clauses show their severity on a colored rail in the document, including clauses that lost their container. Click a clause to open its card. Each clause has its own lock button.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["playbook"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-playbook-review-one-clause-at-a-time",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-22-playbook-review-one-clause-at-a-time-3",
+      "kind": "behavior",
+      "summary": "`PlaybookPanel` is one list with one open card, so the edits table, the pushback list and the Library tab are gone. Add `PlaybookReviewBar` for a pinned summary and a bottom review sheet on small screens.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["playbook"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-playbook-review-one-clause-at-a-time",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-22-playbook-demo-independent-scrolling-3b8f0c52",
+      "kind": "behavior",
+      "summary": "The document and the review panel scroll on their own, and the NDA opens with a counterparty redline and its comment.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["playbook-demo"],
+      "source": {
+        "line": 20,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-playbook-review-one-clause-at-a-time",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
