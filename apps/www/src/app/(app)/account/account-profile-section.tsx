@@ -5,7 +5,11 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { AccountResponse } from '@/lib/account-session';
-import { getTierCheckoutHref, PRICING_CHECKOUT_FLAGS } from '@/lib/pricing';
+import {
+  getCheckoutDisclosure,
+  getTierCheckoutHref,
+  PRICING_CHECKOUT_FLAGS,
+} from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -154,7 +158,7 @@ export function AccountProfileSection({
 
       {showEmailUpgradeNote && (
         <p className="-mt-2 px-5 pb-4 text-xs text-muted-foreground lg:text-right">
-          {t.emailCheckoutNote}
+          {getCheckoutDisclosure('contact', locale, 'full')}
         </p>
       )}
 

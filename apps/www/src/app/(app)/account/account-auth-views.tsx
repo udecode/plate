@@ -88,6 +88,7 @@ function SignInConsentNotice({
 export function CheckoutBanner({
   isConfirming = false,
   isPlanActive,
+  isPrimaryAction = true,
   isRefreshing = false,
   isSetupOpen = false,
   locale,
@@ -100,6 +101,7 @@ export function CheckoutBanner({
   locale: AccountLocale;
   progress: SetupProgress;
   isConfirming?: boolean;
+  isPrimaryAction?: boolean;
   isRefreshing?: boolean;
   isSetupOpen?: boolean;
   onAction?: (step: SetupStep) => void;
@@ -214,7 +216,12 @@ export function CheckoutBanner({
           </ol>
         </div>
         {activeStep && onAction && !(activeStep === 'setup' && isSetupOpen) && (
-          <Button onClick={() => onAction(activeStep)} size="sm" type="button">
+          <Button
+            onClick={() => onAction(activeStep)}
+            size="sm"
+            type="button"
+            variant={isPrimaryAction ? 'default' : 'outline'}
+          >
             {t.stepActions[activeStep]}
           </Button>
         )}

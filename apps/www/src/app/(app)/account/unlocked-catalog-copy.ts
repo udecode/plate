@@ -1,7 +1,6 @@
-import { PRICING_CHECKOUT_FLAGS } from '@/lib/pricing';
+import { getCheckoutDisclosure } from '@/lib/pricing';
 
 import {
-  type AccountLocale,
   BUSINESS_CANARY_COUNT,
   BUSINESS_MODULES,
   BUSINESS_SKILLS,
@@ -29,27 +28,12 @@ export const CATALOG_TOTAL =
   BUSINESS_SKILLS.length +
   1;
 
-export const PRO_CTA_LABEL: Record<AccountLocale, string> = {
-  cn: PRICING_CHECKOUT_FLAGS.proStripeHandoff ? '开通 Pro' : '获取 Pro',
-  en: PRICING_CHECKOUT_FLAGS.proStripeHandoff ? 'Start Pro' : 'Get Pro',
-};
-
-export const BUSINESS_CTA_LABEL: Record<AccountLocale, string> = {
-  cn: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
-    ? '开通 Business'
-    : '获取 Business',
-  en: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
-    ? 'Start Business'
-    : 'Get Business',
-};
-
 export const COPY = {
   cn: {
     billingNote: (monthly: number, isEmailCheckout: boolean) =>
-      `约 $${monthly}/月 · 按年计费，不含税${isEmailCheckout ? ' · 邮件下单' : ''}`,
+      `约 $${monthly}/月 · 按年计费，不含税${isEmailCheckout ? ` · ${getCheckoutDisclosure('contact', 'cn', 'short')}` : ''}`,
     businessDocs: 'Business 文档',
     businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全包、${BUSINESS_CANARY_COUNT} 项可用安全检查与 plate verify CI。`,
-    ciVerified: 'CI 验证',
     clearFilter: '清除筛选',
     compare: '比较方案',
     copied: '已复制',
@@ -64,7 +48,6 @@ export const COPY = {
     needsKey: '需要密钥',
     noMatches: '没有匹配项。',
     ofLabel: '项已解锁，共',
-    popular: '推荐',
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
@@ -97,10 +80,9 @@ export const COPY = {
   },
   en: {
     billingNote: (monthly: number, isEmailCheckout: boolean) =>
-      `~$${monthly}/mo equiv · Annual, excl. VAT${isEmailCheckout ? ' · Email checkout' : ''}`,
+      `~$${monthly}/mo equiv · Annual, excl. VAT${isEmailCheckout ? ` · ${getCheckoutDisclosure('contact', 'en', 'short')}` : ''}`,
     businessDocs: 'Business docs',
     businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security packs, ${BUSINESS_CANARY_COUNT} available security checks, and plate verify CI.`,
-    ciVerified: 'CI verified',
     clearFilter: 'Clear filter',
     compare: 'Compare plans',
     copied: 'Copied',
@@ -115,7 +97,6 @@ export const COPY = {
     needsKey: 'Needs a key',
     noMatches: 'Nothing matches that filter.',
     ofLabel: 'unlocked of',
-    popular: 'Popular',
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:

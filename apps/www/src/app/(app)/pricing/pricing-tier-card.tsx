@@ -97,7 +97,7 @@ export function TierCard({
 }) {
   const t = COPY[locale];
   const copy = getTierCopy(tier, locale);
-  const price = formatPrice(tier, t);
+  const price = formatPrice(tier, t, locale);
   const isPro = tier.id === 'pro';
   const highlights = copy.cardPreviewHighlight
     ? [...copy.cardHighlights, copy.cardPreviewHighlight]

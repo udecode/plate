@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { getTierCtaLabel } from '@/lib/pricing';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import {
@@ -27,12 +28,7 @@ import {
 } from './catalog-items';
 import { CatalogRow, matches } from './catalog-primitives';
 import { CatalogTemplateRows } from './catalog-template-rows';
-import {
-  BUSINESS_CTA_LABEL,
-  CATALOG_TOTAL,
-  type CatalogItem,
-  COPY,
-} from './unlocked-catalog-copy';
+import { CATALOG_TOTAL, type CatalogItem, COPY } from './unlocked-catalog-copy';
 
 const TAB_TOTALS = {
   business: BUSINESS_MODULES.length + BUSINESS_SKILLS.length + 1,
@@ -251,7 +247,7 @@ export function UnlockedCatalog({
                 className="shrink-0 font-medium hover:underline"
                 href={hrefWithLocale('/pricing#business-deliverables', locale)}
               >
-                {BUSINESS_CTA_LABEL[locale]} →
+                {getTierCtaLabel('business', locale)} →
               </Link>
             </div>
           )}

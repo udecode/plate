@@ -5,39 +5,43 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   getDocsTier,
+  getTierBadge,
   getTierCheckoutHref,
+  getTierCtaLabel,
   PRICING_CHECKOUT_FLAGS,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { AccountLocale } from './account-catalog';
-import {
-  BUSINESS_CTA_LABEL,
-  COPY,
-  PRO_CTA_LABEL,
-} from './unlocked-catalog-copy';
+import { COPY } from './unlocked-catalog-copy';
 
-export function UpgradeCard({ locale }: { locale: AccountLocale }) {
+export function UpgradeCard({
+  isPrimaryAction = true,
+  locale,
+}: {
+  locale: AccountLocale;
+  isPrimaryAction?: boolean;
+}) {
   const t = COPY[locale];
   const plans = [
     {
       bullets: t.upgradePro,
-      cta: PRO_CTA_LABEL[locale],
+      cta: getTierCtaLabel('pro', locale),
       href: getTierCheckoutHref('pro'),
       isEmailCheckout: !PRICING_CHECKOUT_FLAGS.proStripeHandoff,
       name: 'Pro',
-      pill: t.popular,
+      pill: getTierBadge('pro', locale),
       primary: true,
       tier: getDocsTier('pro'),
     },
     {
       bullets: t.upgradeBusiness,
-      cta: BUSINESS_CTA_LABEL[locale],
+      cta: getTierCtaLabel('business', locale),
       href: getTierCheckoutHref('business'),
       isEmailCheckout: !PRICING_CHECKOUT_FLAGS.businessStripeHandoff,
       name: 'Business',
-      pill: t.ciVerified,
+      pill: getTierBadge('business', locale),
       primary: false,
       tier: getDocsTier('business'),
     },
@@ -46,7 +50,7 @@ export function UpgradeCard({ locale }: { locale: AccountLocale }) {
   return (
     <section
       className="overflow-hidden rounded-xl border bg-card"
-      data-slot="unlocked-catalog"
+      data-slot="account-upgrade-card"
       id="upgrade"
     >
       <div className="p-5">
@@ -94,7 +98,7 @@ export function UpgradeCard({ locale }: { locale: AccountLocale }) {
             <Button
               asChild
               className="mt-5"
-              variant={plan.primary ? 'default' : 'outline'}
+              variant={plan.primary && isPrimaryAction ? 'default' : 'outline'}
             >
               <a href={plan.href}>
                 {plan.cta}

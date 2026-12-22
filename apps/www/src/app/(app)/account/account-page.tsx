@@ -33,6 +33,7 @@ import {
   COPY,
   formatAuthCallbackError,
   PLAN_LABELS,
+  resolveAccountPrimaryAction,
   SETUP_STEPS,
   type SetupProgress,
   type SetupStep,
@@ -657,8 +658,9 @@ function AccountPageContent({
     effectiveCheckoutProgress && checkoutTargetActive
       ? SETUP_STEPS.find((step) => !effectiveCheckoutProgress[step])
       : undefined;
+  const isSetupVisible = isSetupOpen || Boolean(visibleCreatedToken);
   const showBannerStepAction = Boolean(
-    activeCheckoutStep && !(activeCheckoutStep === 'setup' && isSetupOpen)
+    activeCheckoutStep && !(activeCheckoutStep === 'setup' && isSetupVisible)
   );
   const showStripeBillingPortal = Boolean(
     account?.hasStripeCustomer && account.stripeEnabled
@@ -673,6 +675,15 @@ function AccountPageContent({
   const isGoogleOrgManager = Boolean(
     account && !account.user.githubUsername && entitlement?.unlimitedOrgDevs
   );
+  const primaryAction = resolveAccountPrimaryAction({
+    hasCreatedToken: Boolean(visibleCreatedToken),
+    hasExistingKeys: Boolean(account && account.apiKeys.length > 0),
+    hasProBlueprints: Boolean(entitlement?.hasProBlueprints),
+    isConfirmingCheckout,
+    isGoogleOrgManager,
+    isSetupOpen,
+    showBannerStepAction,
+  });
 
   return (
     <div className="container-wrapper">
@@ -753,8 +764,9 @@ function AccountPageContent({
               <CheckoutBanner
                 isConfirming={isConfirmingCheckout}
                 isPlanActive={checkoutTargetActive}
+                isPrimaryAction={primaryAction === 'banner-step'}
                 isRefreshing={isRefreshingCheckout}
-                isSetupOpen={isSetupOpen}
+                isSetupOpen={isSetupVisible}
                 locale={locale}
                 onAction={
                   checkoutTargetActive
@@ -789,12 +801,6 @@ function AccountPageContent({
                 <div className="flex flex-col gap-4">
                   <AccountApiKeysSection
                     account={account}
-                    demotePrimary={
-                      showBannerStepAction ||
-                      Boolean(visibleCreatedToken) ||
-                      (isSetupOpen && account.apiKeys.length > 0) ||
-                      (isGoogleOrgManager && !isSetupOpen)
-                    }
                     isCreatingKey={isCreatingKey}
                     isSetupOpen={isSetupOpen}
                     keyError={keyError}
@@ -811,20 +817,17 @@ function AccountPageContent({
                     onRevokeKey={(id) => void handleRevokeKey(id)}
                     onSetupCopied={() => onSetupStep('setup')}
                     onToggleSetup={() => setIsSetupOpen((open) => !open)}
+                    primaryAction={primaryAction}
                     revokingKeyId={revokingKeyId}
                     visibleCreatedToken={visibleCreatedToken}
                   />
 
                   <AccountOrgSeatsSection
                     account={account}
-                    demotePrimary={
-                      showBannerStepAction ||
-                      isSetupOpen ||
-                      Boolean(visibleCreatedToken)
-                    }
                     inviteError={inviteError}
                     inviteUsername={inviteUsername}
                     isInviting={isInviting}
+                    isPrimaryAction={primaryAction === 'invite-seat'}
                     locale={locale}
                     onInviteMember={(username) => void inviteMember(username)}
                     onInviteUsernameChange={setInviteUsername}
@@ -843,7 +846,10 @@ function AccountPageContent({
                 />
               </>
             ) : (
-              <UpgradeCard locale={locale} />
+              <UpgradeCard
+                isPrimaryAction={primaryAction === 'upgrade-pro'}
+                locale={locale}
+              />
             )}
           </>
         )}

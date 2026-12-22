@@ -1,6 +1,7 @@
 import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_MODULE_COUNT,
+  getTierBadge,
   PRICING_FAQ,
   type PricingTier,
   type PricingTierId,
@@ -21,7 +22,7 @@ export type TierCopy = Pick<
 
 export const CN_TIERS: Record<PricingTierId, TierCopy> = {
   business: {
-    badge: 'CI 验证',
+    badge: getTierBadge('business', 'cn'),
     cardDescription: '服务端安全包、合规 PDF 与越权探针 CI。',
     cardHighlights: [
       `${BUSINESS_MODULE_COUNT} 个 @plate-business/* 安全包`,
@@ -56,7 +57,7 @@ export const CN_TIERS: Record<PricingTierId, TierCopy> = {
     cardHighlightsIntro: '包含：',
   },
   pro: {
-    badge: '推荐',
+    badge: getTierBadge('pro', 'cn'),
     cardDescription: `3 个 Web 应用模板、${PRO_SLICE_COUNT} 个源码包与部署技能。`,
     cardHighlights: [
       'Space、Paper 与 Agent 网页版',
@@ -74,17 +75,7 @@ export function getTierCopy(
   tier: PricingTier,
   locale: PricingLocale
 ): TierCopy {
-  if (locale === 'cn') return CN_TIERS[tier.id];
-  if (tier.id !== 'business') return tier;
-
-  return {
-    ...tier,
-    cardHighlights: tier.cardHighlights.map((highlight) =>
-      highlight === `${BUSINESS_CANARY_COUNT} available breach checks`
-        ? `${BUSINESS_CANARY_COUNT} available security checks`
-        : highlight
-    ),
-  };
+  return locale === 'cn' ? CN_TIERS[tier.id] : tier;
 }
 
 export const COPY = {
@@ -123,7 +114,6 @@ export const COPY = {
     deliverables: { business: '安全证明', pro: '包含内容' },
     docs: { business: 'Business 文档', pro: 'Pro 文档' },
     earlyPreview: '早期预览',
-    emailCheckout: '邮件下单',
     enterpriseNote: '异步书面报价 · 无销售电话',
     faq: [
       {
@@ -224,7 +214,6 @@ export const COPY = {
     deliverables: { business: 'Security proof', pro: "What's included" },
     docs: { business: 'Business docs', pro: 'Pro docs' },
     earlyPreview: 'Early preview',
-    emailCheckout: 'Email checkout',
     enterpriseNote: 'Async written quote · no sales calls',
     faq: PRICING_FAQ,
     faqHeading: 'Questions',

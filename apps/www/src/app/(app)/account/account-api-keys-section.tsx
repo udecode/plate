@@ -18,13 +18,17 @@ import {
   type AccountLocale,
   getComponentsJsonSnippet,
 } from './account-catalog';
-import { type ApiKeyScopePreset, COPY, formatDate } from './account-page-copy';
+import {
+  type AccountPrimaryAction,
+  type ApiKeyScopePreset,
+  COPY,
+  formatDate,
+} from './account-page-copy';
 import { InlineRevokeConfirm } from './account-section-primitives';
 import { SetupPanel } from './account-setup-panel';
 
 export function AccountApiKeysSection({
   account,
-  demotePrimary,
   isCreatingKey,
   isSetupOpen,
   keyError,
@@ -38,6 +42,7 @@ export function AccountApiKeysSection({
   onRevokeKey,
   onSetupCopied,
   onToggleSetup,
+  primaryAction,
   revokingKeyId,
   visibleCreatedToken,
 }: {
@@ -48,9 +53,9 @@ export function AccountApiKeysSection({
   keyName: string;
   keyScopePreset: ApiKeyScopePreset;
   locale: AccountLocale;
+  primaryAction: AccountPrimaryAction;
   revokingKeyId: string | null;
   visibleCreatedToken: string | null;
-  demotePrimary?: boolean;
   onCloseSetup: () => void;
   onCreateKey: (event: React.SubmitEvent<HTMLFormElement>) => void;
   onKeyNameChange: (value: string) => void;
@@ -133,7 +138,7 @@ export function AccountApiKeysSection({
           className="shrink-0"
           disabled={isCreatingKey}
           type="submit"
-          variant={demotePrimary ? 'outline' : 'default'}
+          variant={primaryAction === 'create-api-key' ? 'default' : 'outline'}
         >
           {isCreatingKey ? t.creatingKey : t.createKey}
         </Button>
@@ -146,10 +151,16 @@ export function AccountApiKeysSection({
             PLATE_API_URL,
             entitlement.hasBusinessModules
           )}
-          hasExistingKeys={account.apiKeys.length > 0}
           locale={locale}
           onCopied={onSetupCopied}
           onDone={onCloseSetup}
+          primaryCopyTarget={
+            primaryAction === 'setup-copy-env'
+              ? 'env'
+              : primaryAction === 'setup-copy-components'
+                ? 'components'
+                : 'none'
+          }
           token={visibleCreatedToken}
         />
       )}

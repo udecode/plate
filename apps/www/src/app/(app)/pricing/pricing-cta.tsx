@@ -7,26 +7,21 @@ import type * as React from 'react';
 import { Button } from '@/components/ui/button';
 import {
   getTierCheckoutHref,
+  getTierCtaLabel,
   PRICING_TIERS,
   type PricingAttributionSource,
+  type PricingLocale,
   type PricingTier,
   type PricingTierId,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
-export type PricingLocale = 'cn' | 'en';
+export type { PricingLocale };
 
 const TIERS = Object.fromEntries(
   PRICING_TIERS.map((tier) => [tier.id, tier])
 ) as Record<PricingTierId, PricingTier>;
-
-const CN_CTA_LABELS: Record<PricingTierId, readonly [string, string]> = {
-  business: ['获取 Business', '开通 Business'],
-  enterprise: ['申请书面报价', '申请书面报价'],
-  free: ['免费开始', '免费开始'],
-  pro: ['获取 Pro', '开通 Pro'],
-};
 
 const yearUnit = (locale: PricingLocale) => (locale === 'cn' ? '/年' : '/yr');
 
@@ -55,10 +50,7 @@ export function TierCta({
   variant?: React.ComponentProps<typeof Button>['variant'];
 }) {
   const tier = TIERS[tierId];
-  const label =
-    locale === 'cn'
-      ? CN_CTA_LABELS[tierId][tier.checkoutMode === 'stripe-handoff' ? 1 : 0]
-      : tier.ctaLabel;
+  const label = getTierCtaLabel(tierId, locale);
   const rawHref =
     tierId === 'pro' || tierId === 'business'
       ? getTierCheckoutHref(tierId, from)

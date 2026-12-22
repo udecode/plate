@@ -28,6 +28,35 @@ export type SetupStep = 'install' | 'key' | 'setup';
 
 export type SetupProgress = Record<SetupStep, boolean>;
 
+export type AccountPrimaryAction =
+  | 'banner-step'
+  | 'create-api-key'
+  | 'invite-seat'
+  | 'none'
+  | 'setup-copy-components'
+  | 'setup-copy-env'
+  | 'upgrade-pro';
+
+export function resolveAccountPrimaryAction(input: {
+  hasCreatedToken: boolean;
+  hasExistingKeys: boolean;
+  hasProBlueprints: boolean;
+  isConfirmingCheckout: boolean;
+  isGoogleOrgManager: boolean;
+  isSetupOpen: boolean;
+  showBannerStepAction: boolean;
+}): AccountPrimaryAction {
+  if (input.isConfirmingCheckout) return 'none';
+  if (!input.hasProBlueprints) return 'upgrade-pro';
+  if (input.hasCreatedToken) return 'setup-copy-env';
+  if (input.showBannerStepAction) return 'banner-step';
+  if (input.isSetupOpen && input.hasExistingKeys) {
+    return 'setup-copy-components';
+  }
+  if (input.isGoogleOrgManager && !input.isSetupOpen) return 'invite-seat';
+  return 'create-api-key';
+}
+
 export const SETUP_STEPS: readonly SetupStep[] = ['key', 'setup', 'install'];
 
 export const PLATE_GITHUB_ORG = 'plate-plus';
@@ -73,7 +102,6 @@ export const COPY = {
     creatingKey: '创建中...',
     dismiss: '关闭',
     done: '完成',
-    emailCheckoutNote: '邮件下单 · 无销售电话',
     errApiReach: '无法连接 api.platejs.org，请重试。',
     errCreateKey: '无法创建 API 密钥。',
     errEnterGithub: '请输入 GitHub 用户名。',
@@ -194,7 +222,6 @@ export const COPY = {
     creatingKey: 'Creating...',
     dismiss: 'Dismiss',
     done: 'Done',
-    emailCheckoutNote: 'Email checkout · no sales calls',
     errApiReach: 'Could not reach api.platejs.org. Please retry.',
     errCreateKey: 'Could not create API key.',
     errEnterGithub: 'Enter a GitHub username.',

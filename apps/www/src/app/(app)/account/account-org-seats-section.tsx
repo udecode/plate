@@ -15,10 +15,10 @@ import { InlineRevokeConfirm } from './account-section-primitives';
 
 export function AccountOrgSeatsSection({
   account,
-  demotePrimary,
   inviteError,
   inviteUsername,
   isInviting,
+  isPrimaryAction = false,
   locale,
   onInviteMember,
   onInviteUsernameChange,
@@ -33,7 +33,7 @@ export function AccountOrgSeatsSection({
   locale: AccountLocale;
   revokingLicenseId: string | null;
   seatCap: number;
-  demotePrimary?: boolean;
+  isPrimaryAction?: boolean;
   onInviteMember: (username: string) => void;
   onInviteUsernameChange: (value: string) => void;
   onRevokeLicense: (id: string) => void;
@@ -90,7 +90,7 @@ export function AccountOrgSeatsSection({
               className="shrink-0"
               disabled={isInviting}
               type="submit"
-              variant={githubUsername || demotePrimary ? 'outline' : 'default'}
+              variant={isPrimaryAction ? 'default' : 'outline'}
             >
               {isInviting ? t.inviting : t.invite}
             </Button>

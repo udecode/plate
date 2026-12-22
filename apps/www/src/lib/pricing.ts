@@ -31,6 +31,8 @@ export {
 
 export type DeliverableAvailability = 'available' | 'early-preview';
 
+export type PricingLocale = 'cn' | 'en';
+
 export type TierCheckoutMode = 'contact' | 'free' | 'stripe-handoff';
 
 export type PricingTierId = 'business' | 'enterprise' | 'free' | 'pro';
@@ -140,6 +142,80 @@ export const PRICING_CHECKOUT_FLAGS = {
   proStripeHandoff: false,
 } as const;
 
+const TIER_BADGES: Partial<Record<PricingTierId, PricingLocalizedText>> = {
+  business: { cn: 'CI 验证', en: 'CI verified' },
+  pro: { cn: '推荐', en: 'Popular' },
+};
+
+const TIER_CTA_LABELS: Record<
+  PricingTierId,
+  Record<'contact' | 'stripe', PricingLocalizedText>
+> = {
+  business: {
+    contact: { cn: '获取 Business', en: 'Get Business' },
+    stripe: { cn: '开通 Business', en: 'Start Business' },
+  },
+  enterprise: {
+    contact: { cn: '申请书面报价', en: 'Request written quote' },
+    stripe: { cn: '申请书面报价', en: 'Request written quote' },
+  },
+  free: {
+    contact: { cn: '免费开始', en: 'Get started free' },
+    stripe: { cn: '免费开始', en: 'Get started free' },
+  },
+  pro: {
+    contact: { cn: '获取 Pro', en: 'Get Pro' },
+    stripe: { cn: '开通 Pro', en: 'Start Pro' },
+  },
+};
+
+const CHECKOUT_DISCLOSURES: Record<
+  TierCheckoutMode,
+  Record<'full' | 'short', PricingLocalizedText>
+> = {
+  contact: {
+    full: {
+      cn: '邮件下单 · 无销售电话',
+      en: 'Email checkout · no sales calls',
+    },
+    short: { cn: '邮件下单', en: 'Email checkout' },
+  },
+  free: {
+    full: { cn: '无需结账', en: 'No checkout' },
+    short: { cn: '无需结账', en: 'No checkout' },
+  },
+  'stripe-handoff': {
+    full: { cn: '自助银行卡结账', en: 'Self-serve card checkout' },
+    short: { cn: '自助银行卡结账', en: 'Self-serve card checkout' },
+  },
+};
+
+export function getTierBadge(
+  tierId: PricingTierId,
+  locale: PricingLocale = 'en'
+): string | undefined {
+  return TIER_BADGES[tierId]?.[locale];
+}
+
+export function getTierCtaLabel(
+  tierId: PricingTierId,
+  locale: PricingLocale = 'en'
+): string {
+  const isStripe =
+    (tierId === 'pro' && PRICING_CHECKOUT_FLAGS.proStripeHandoff) ||
+    (tierId === 'business' && PRICING_CHECKOUT_FLAGS.businessStripeHandoff);
+
+  return TIER_CTA_LABELS[tierId][isStripe ? 'stripe' : 'contact'][locale];
+}
+
+export function getCheckoutDisclosure(
+  mode: TierCheckoutMode,
+  locale: PricingLocale = 'en',
+  style: 'full' | 'short' = 'short'
+): string {
+  return CHECKOUT_DISCLOSURES[mode][style][locale];
+}
+
 export const PRICING_ATTRIBUTION_SOURCES = [
   'space',
   'paper',
@@ -231,7 +307,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardHighlightsIntro: 'Includes:',
     checkoutMode: 'free',
     ctaHref: '/docs',
-    ctaLabel: 'Get started free',
+    ctaLabel: getTierCtaLabel('free', 'en'),
     delivery: 'Public MIT repo & npm',
     deliverables: [
       {
@@ -270,7 +346,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: 1490,
-    badge: 'Popular',
+    badge: getTierBadge('pro', 'en'),
     cardDescription: `Three web app templates, ${PRO_SLICE_COUNT} source packs, and deploy skills.`,
     cardHighlights: [
       'Space, Paper & Agent (web)',
@@ -285,7 +361,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       ? 'stripe-handoff'
       : 'contact',
     ctaHref: getTierCheckoutHref('pro'),
-    ctaLabel: PRICING_CHECKOUT_FLAGS.proStripeHandoff ? 'Start Pro' : 'Get Pro',
+    ctaLabel: getTierCtaLabel('pro', 'en'),
     delivery: 'Private template & skill registry (zero hosting)',
     deliverables: [
       {
@@ -304,8 +380,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label:
-          '4 self-host deploy and upgrade skills: plate-deploy-cloudflare (18 pack-aligned Worker scripts), plate-deploy-vercel, plate-deploy-expo (wires @plate-pro/mobile-sync into your own Expo app with buyer-owned EAS credentials and signing), and plate-upgrade (3-way sync upgrades)',
+        label: `${PRO_SKILL_COUNT} self-host deploy and upgrade skills: plate-deploy-cloudflare (18 pack-aligned Worker scripts), plate-deploy-vercel, plate-deploy-expo (wires @plate-pro/mobile-sync into your own Expo app with buyer-owned EAS credentials and signing), and plate-upgrade (3-way sync upgrades)`,
       },
       {
         availability: 'available',
@@ -330,7 +405,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: 4990,
-    badge: 'CI verified',
+    badge: getTierBadge('business', 'en'),
     cardDescription:
       'Security packs, Compliance PDF, and breach-probe CI on your infra.',
     cardHighlights: [
@@ -339,16 +414,14 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       'Zero-network Compliance PDF',
       'Prepaid annual invoice & PO',
       'Hardening skill & security updates',
-      `${BUSINESS_CANARY_COUNT} available breach checks`,
+      `${BUSINESS_CANARY_COUNT} available security checks`,
     ],
     cardHighlightsIntro: 'Everything in Pro, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'stripe-handoff'
       : 'contact',
     ctaHref: getTierCheckoutHref('business'),
-    ctaLabel: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
-      ? 'Start Business'
-      : 'Get Business',
+    ctaLabel: getTierCtaLabel('business', 'en'),
     delivery: 'Self-hosted TS packs via skills, plate verify CI & prepaid PO',
     deliverables: [
       {
@@ -381,7 +454,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: `${BUSINESS_CANARY_COUNT} available security checks across 4 packs (plate verify reports exact executed vs skipped suites and probes on every run; zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs (plate verify reports exact executed vs skipped suites and probes on every run; zero customer PII)`,
       },
       {
         availability: 'available',
@@ -408,7 +481,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardHighlightsIntro: 'Everything in Business, plus:',
     checkoutMode: 'contact',
     ctaHref: `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent('Plate Enterprise / OEM inquiry')}`,
-    ctaLabel: 'Request written quote',
+    ctaLabel: getTierCtaLabel('enterprise', 'en'),
     delivery: 'Async written quote, OEM addendum & Net-30/wire billing',
     deliverables: [
       {
@@ -439,12 +512,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
 ];
 
-const DOCS_CHECKOUT_LABELS: Record<TierCheckoutMode, string> = {
-  contact: 'Email checkout · no sales calls',
-  free: 'No checkout',
-  'stripe-handoff': 'Self-serve card checkout',
-};
-
 export function getDocsTier(id: 'business' | 'free' | 'pro') {
   const tier = PRICING_TIERS.find((item) => item.id === id);
   if (!tier || tier.annualPriceUsd === null) {
@@ -453,7 +520,7 @@ export function getDocsTier(id: 'business' | 'free' | 'pro') {
 
   return {
     badge: tier.badge,
-    checkout: DOCS_CHECKOUT_LABELS[tier.checkoutMode],
+    checkout: getCheckoutDisclosure(tier.checkoutMode, 'en', 'full'),
     monthly: Math.round(tier.annualPriceUsd / 12),
     name: id === 'free' ? 'Free (MIT)' : `Plate ${tier.name}`,
     price: tier.priceLabel,
@@ -914,7 +981,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent — with baseline template security wired in), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs (security-kernel, agent-security, compliance-pdf, records-security), the plate-security-hardening skill, prepaid annual invoice & PO billing at $4,990/yr, and plate verify CI with ${BUSINESS_CANARY_COUNT} available security checks across 4 packs (printing exact executed vs skipped checks on every run). Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
+    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent — with baseline template security wired in), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs (security-kernel, agent-security, compliance-pdf, records-security), the plate-security-hardening skill, prepaid annual invoice & PO billing at $4,990/yr, and plate verify CI with ${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs (printing exact executed vs skipped checks on every run). Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
@@ -927,7 +994,7 @@ export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
     '',
     '- 授权范围：1 个单一法人组织，不限内部开发者与不限内部或自有 SaaS 应用（客户项目或 OEM 再分发需 Enterprise）。',
     '- 计费与回退：按年计费（无月付方案；一经开通不予退款）。正常取消后保留已安装源码的永久使用权。',
-    '- 交付内容：Plate Space、Paper 与 Plate Agent 三款 Web 应用模板（Space 含早期预览版桌面端与移动端）、20 个自有源码 @plate-pro/* 领域包、4 个部署与升级技能（Cloudflare、Vercel、Expo 与三路 plate-upgrade），以及 16 套 Playwright 测试套件。',
+    `- 交付内容：Plate Space、Paper 与 Plate Agent 三款 Web 应用模板（Space 含早期预览版桌面端与移动端）、${PRO_SLICE_COUNT} 个自有源码 @plate-pro/* 领域包、${PRO_SKILL_COUNT} 个部署与升级技能（Cloudflare、Vercel、Expo 与三路 plate-upgrade），以及 16 套 Playwright 测试套件。`,
     '- 安全与托管：100% 自托管于自有基础设施（Cloudflare Workers/D1/DO、Vercel 或 VPC）。Plate 零托管、零客户 PII，LLM 密钥与应用签名均由买方自管。',
     `- 管理者便捷采购：仅使用 Google 账号的管理者或财务负责人可直接在 ${PLATE_SITE_URL}/cn/account 完成订阅并按 GitHub 用户名邀请开发者，无需个人 GitHub 账号。`,
     `- 参考链接：定价 ${PLATE_SITE_URL}/cn/pricing · 在线演示 https://space.platejs.org / https://paper.platejs.org / https://agent.platejs.org · 商业许可 ${PLATE_SITE_URL}/docs/license · 安全架构 ${PLATE_SITE_URL}/security`,
@@ -937,7 +1004,7 @@ export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
     '',
     '- Scope: 1 organization (single legal entity), unlimited internal developers, and unlimited internal or own SaaS apps (OEM or client redistribution requires Enterprise).',
     '- Billing & fallback: Annual license (no monthly plan; non-refundable once provisioned). Perpetual fallback rights on installed source code if we cancel.',
-    '- Included: Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile in Early preview), 20 copy-owned @plate-pro/* domain packs, 4 deploy and upgrade skills (Cloudflare, Vercel, Expo, and 3-way plate-upgrade), and 16 Playwright suites.',
+    `- Included: Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile in Early preview), ${PRO_SLICE_COUNT} copy-owned @plate-pro/* domain packs, ${PRO_SKILL_COUNT} deploy and upgrade skills (Cloudflare, Vercel, Expo, and 3-way plate-upgrade), and 16 Playwright suites.`,
     '- Security & hosting: 100% self-hosted on our own infrastructure (Cloudflare Workers/D1/DO, Vercel, or VPC). Zero Plate hosting, zero customer PII, and buyer-owned LLM keys and app signing.',
     `- Manager checkout: A Google-only manager or finance lead can subscribe in ${PLATE_SITE_URL}/account and invite developers by GitHub username without needing a personal GitHub account.`,
     `- Links: Pricing ${PLATE_SITE_URL}/pricing | Live demos https://space.platejs.org, https://paper.platejs.org, https://agent.platejs.org | License ${PLATE_SITE_URL}/docs/license | Security ${PLATE_SITE_URL}/security`,

@@ -33,17 +33,17 @@ function SetupItem({
 
 export function SetupPanel({
   componentsJson,
-  hasExistingKeys = false,
   locale,
   onCopied,
   onDone,
+  primaryCopyTarget = 'none',
   token,
 }: {
   componentsJson: string;
   locale: AccountLocale;
   /** The one-time token of a key minted just now, or null for placeholders. */
   token: string | null;
-  hasExistingKeys?: boolean;
+  primaryCopyTarget?: 'components' | 'env' | 'none';
   onCopied: () => void;
   onDone: () => void;
 }) {
@@ -104,7 +104,7 @@ export function SetupPanel({
               label={t.copyEnv}
               onCopied={onCopied}
               text={envLine}
-              variant={token ? 'default' : 'outline'}
+              variant={primaryCopyTarget === 'env' ? 'default' : 'outline'}
             />
           </div>
         </SetupItem>
@@ -116,7 +116,9 @@ export function SetupPanel({
               label={t.copyComponents}
               onCopied={onCopied}
               text={componentsJson}
-              variant={!token && hasExistingKeys ? 'default' : 'outline'}
+              variant={
+                primaryCopyTarget === 'components' ? 'default' : 'outline'
+              }
             />
             <Button
               aria-expanded={showJson}

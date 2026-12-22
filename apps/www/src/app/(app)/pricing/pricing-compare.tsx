@@ -113,7 +113,7 @@ export function ComparePlans({
                 {t.capability}
               </th>
               {PRICING_TIERS.map((tier) => {
-                const price = formatPrice(tier, t);
+                const price = formatPrice(tier, t, locale);
 
                 return (
                   <th

@@ -13,6 +13,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
+  getCheckoutDisclosure,
   parsePricingAttributionSource,
   PRICING_TIERS,
   type PricingAttributionSource,
@@ -27,7 +28,11 @@ import type { PricingLocale } from './pricing-cta';
 
 type CheckoutStatus = 'canceled' | 'success';
 
-export function formatPrice(tier: PricingTier, t: PricingCopy) {
+export function formatPrice(
+  tier: PricingTier,
+  t: PricingCopy,
+  locale: PricingLocale
+) {
   if (tier.annualPriceUsd === null) {
     return { note: t.enterpriseNote, primary: t.custom, unit: '' };
   }
@@ -40,7 +45,7 @@ export function formatPrice(tier: PricingTier, t: PricingCopy) {
   return {
     note:
       tier.checkoutMode === 'contact'
-        ? `${monthlyNote} · ${t.emailCheckout}`
+        ? `${monthlyNote} · ${getCheckoutDisclosure('contact', locale, 'short')}`
         : monthlyNote,
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
     unit: t.yearUnit,
