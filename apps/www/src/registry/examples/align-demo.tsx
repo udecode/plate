@@ -26,9 +26,15 @@ export default function AlignDemo() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[420px]">
-        <Toolbar className="border-b p-1" data-slot="fixed-toolbar">
-          <AlignToolbarButton />
+      <EditorFrame className="h-[480px]">
+        <Toolbar
+          className="border-b px-3 py-1 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]"
+          data-editor-keep-selection-visible=""
+          data-slot="fixed-toolbar"
+        >
+          <div className="-ms-2 flex items-center">
+            <AlignToolbarButton />
+          </div>
         </Toolbar>
         <EditorContainer>
           <Editor />

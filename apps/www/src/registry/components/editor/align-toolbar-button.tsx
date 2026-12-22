@@ -38,15 +38,24 @@ export function AlignToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { installed } = editor.plugin(TextAlignPlugin);
-  const value = useSelectionFragmentProp({
+  const hasSelection = useEditorSelector(
+    (current) => current.read.selection() !== null,
+    { dependsOn: ['selection'] }
+  );
+  const selectedValue = useSelectionFragmentProp({
     getProp: (node) =>
       ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
   });
   const block = useEditorSelector(
-    (current) =>
-      current.read.selection()
-        ? (current.read.nodes.blocks({ mode: 'lowest' })[0]?.[0] ?? null)
-        : null,
+    (current) => {
+      const blocks = current.read.nodes.blocks(
+        current.read.selection()
+          ? { mode: 'lowest' }
+          : { at: [0], mode: 'lowest' }
+      );
+
+      return blocks[0]?.[0] ?? null;
+    },
     { dependsOn: ['document', 'selection'] }
   );
   const triggerRef = React.useRef<HTMLButtonElement>(null);
@@ -66,14 +75,36 @@ export function AlignToolbarButton() {
 
   if (!installed) return null;
 
+  const value = hasSelection
+    ? selectedValue
+    : block && ElementApi.isElement(block)
+      ? (block.textAlign ?? 'default')
+      : undefined;
   const explicit = items.find((item) => item.value === value)?.value;
   const physical =
     explicit ??
     (value === 'end' ? (rtl ? 'left' : 'right') : rtl ? 'right' : 'left');
   const icon = items.find((item) => item.value === physical)?.icon;
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && !editor.read.selection()) {
+      const firstBlock = editor.read.nodes.blocks({
+        at: [0],
+        mode: 'lowest',
+      })[0];
+      const point = firstBlock && editor.read.points.end(firstBlock[1]);
+
+      if (point) {
+        editor.update.selection.set(point);
+        editor.api.dom.focus({ preventScroll: true });
+      }
+    }
+
+    setOpen(nextOpen);
+  };
+
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+    <DropdownMenu open={open} onOpenChange={handleOpenChange} modal={false}>
       <DropdownMenuTrigger ref={triggerRef} disabled={readOnly}>
         <ToolbarButton
           data-align={physical}
@@ -89,6 +120,7 @@ export function AlignToolbarButton() {
       <DropdownMenuContent
         className="min-w-0"
         align="start"
+        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
@@ -115,6 +147,7 @@ export function AlignToolbarButton() {
           }}
         >
           <DropdownMenuRadioItem className="min-w-[160px]" value="default">
+            <span aria-hidden="true" className="size-4 shrink-0" />
             Default
           </DropdownMenuRadioItem>
           {items.map((item) => (
