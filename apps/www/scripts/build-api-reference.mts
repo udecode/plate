@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -185,17 +186,90 @@ export const readFreshApiReferenceCache = ({
   }
 };
 
+export const computeApiReferenceStatSignature = ({
+  manifestPath = outputPath,
+  packageDir = packageDirectory,
+  scriptFile = scriptPath,
+}: {
+  manifestPath?: string;
+  packageDir?: string;
+  scriptFile?: string;
+} = {}) => {
+  if (!existsSync(manifestPath) || !existsSync(scriptFile)) return null;
+  const pkgJsonPath = join(packageDir, 'package.json');
+  if (!existsSync(pkgJsonPath)) return null;
+
+  const hash = createHash('sha256').update(
+    `api-reference-stat:v${API_REFERENCE_CACHE_SCHEMA_VERSION}\0`
+  );
+  const addStat = (label: string, filePath: string) => {
+    const st = statSync(filePath);
+    hash.update(`${label}\0${st.size}\0${st.mtimeMs}\n`);
+  };
+  addStat('script', scriptFile);
+  addStat('package.json', pkgJsonPath);
+  addStat('manifest', manifestPath);
+  const distDir = join(packageDir, 'dist');
+  for (const relPath of walkDistFiles(distDir)) {
+    addStat(relPath, join(distDir, relPath));
+  }
+  return hash.digest('hex');
+};
+
+export const readFreshApiReferenceCacheByStat = ({
+  cachePath = defaultCachePath,
+  manifestPath = outputPath,
+  packageDir = packageDirectory,
+  scriptFile = scriptPath,
+}: {
+  cachePath?: string;
+  manifestPath?: string;
+  packageDir?: string;
+  scriptFile?: string;
+} = {}) => {
+  if (!existsSync(manifestPath) || !existsSync(cachePath)) return false;
+  try {
+    const stamp = JSON.parse(readFileSync(cachePath, 'utf-8')) as {
+      schemaVersion?: number;
+      statSignature?: string;
+    };
+    if (
+      stamp.schemaVersion !== API_REFERENCE_CACHE_SCHEMA_VERSION ||
+      typeof stamp.statSignature !== 'string'
+    ) {
+      return false;
+    }
+    const statSignature = computeApiReferenceStatSignature({
+      manifestPath,
+      packageDir,
+      scriptFile,
+    });
+    return statSignature !== null && stamp.statSignature === statSignature;
+  } catch {
+    return false;
+  }
+};
+
 export const writeApiReferenceCache = ({
   cachePath = defaultCachePath,
   inputSha256,
   manifestPath = outputPath,
+  packageDir = packageDirectory,
+  scriptFile = scriptPath,
 }: {
   cachePath?: string;
   inputSha256: string;
   manifestPath?: string;
+  packageDir?: string;
+  scriptFile?: string;
 }) => {
   if (!existsSync(manifestPath)) return;
   mkdirSync(dirname(cachePath), { recursive: true });
+  const statSignature = computeApiReferenceStatSignature({
+    manifestPath,
+    packageDir,
+    scriptFile,
+  });
   const tempPath = `${cachePath}.${process.pid}.tmp`;
   writeFileSync(
     tempPath,
@@ -203,6 +277,7 @@ export const writeApiReferenceCache = ({
       inputSha256,
       outputSha256: sha256Buffer(readFileSync(manifestPath)),
       schemaVersion: API_REFERENCE_CACHE_SCHEMA_VERSION,
+      ...(statSignature ? { statSignature } : {}),
     })}\n`
   );
   renameSync(tempPath, cachePath);
@@ -506,8 +581,20 @@ const main = async (argv = process.argv.slice(2)) => {
     );
   }
 
-  const inputSha256 = computeApiReferenceManifestInputHash();
-  if (!force && readFreshApiReferenceCache({ inputSha256 })) {
+  let inputSha256: string | null = null;
+  let isCacheFresh = false;
+  if (!force) {
+    if (readFreshApiReferenceCacheByStat()) {
+      isCacheFresh = true;
+    } else {
+      inputSha256 = computeApiReferenceManifestInputHash();
+      if (readFreshApiReferenceCache({ inputSha256 })) {
+        writeApiReferenceCache({ inputSha256 });
+        isCacheFresh = true;
+      }
+    }
+  }
+  if (isCacheFresh) {
     if (manifestOnly) return;
     if (args.has('--check')) {
       const cachedManifest = JSON.parse(readFileSync(outputPath, 'utf-8')) as {
@@ -520,6 +607,8 @@ const main = async (argv = process.argv.slice(2)) => {
       }
     }
   }
+
+  inputSha256 ??= computeApiReferenceManifestInputHash();
 
   await ensureTs();
 

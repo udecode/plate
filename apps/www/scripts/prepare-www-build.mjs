@@ -13,6 +13,16 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  computeApiReferenceManifestInputHash,
+  readFreshApiReferenceCache,
+  readFreshApiReferenceCacheByStat,
+  writeApiReferenceCache,
+} from './build-api-reference.mts';
+import {
+  computeComponentPropsInputHash,
+  readFreshComponentPropsCache,
+} from './build-component-props.mts';
 import { ensureRegistry } from './registry-cache.mjs';
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -92,12 +102,19 @@ export const resolveWwwCacheDir = (
   cacheDir = undefined
 ) => cacheDir ?? path.join(appRoot, WWW_BUILD_CACHE_REL_DIR);
 
+const readDocsFiles = (contentDir) =>
+  walkDocsFiles(contentDir).map((relPath) => ({
+    buf: readFileSync(path.join(contentDir, relPath)),
+    relPath,
+  }));
+
 export const computeDocsSourceInputHash = (
   appRoot = defaultAppRoot,
   {
     asyncDocs = false,
     codeHighlight = false,
     disableCodeHighlight = false,
+    docsFiles,
     dynamicDocs = false,
   } = {}
 ) => {
@@ -117,12 +134,9 @@ export const computeDocsSourceInputHash = (
       hash.update('0\0');
     }
   }
-  for (const relPath of walkDocsFiles(contentDir)) {
-    hash
-      .update(relPath)
-      .update('\0')
-      .update(readFileSync(path.join(contentDir, relPath)))
-      .update('\0');
+  const files = docsFiles ?? readDocsFiles(contentDir);
+  for (const { buf, relPath } of files) {
+    hash.update(relPath).update('\0').update(buf).update('\0');
   }
   return hash.digest('hex');
 };
@@ -167,24 +181,27 @@ export const writeDocsSourceStamp = (cacheDir, outDirName, inputHash) => {
   });
 };
 
-export const computeSearchIndexInputHash = (appRoot = defaultAppRoot) => {
+export const computeSearchIndexInputHash = (
+  appRoot = defaultAppRoot,
+  { docsFiles } = {}
+) => {
   const contentDir = path.resolve(appRoot, '../../content/docs');
   const hash = createHash('sha256').update(`${SEARCH_INDEX_FORMAT_VERSION}\0`);
   for (const relPath of SEARCH_INDEX_INPUT_FILES) {
     const filePath = path.join(appRoot, relPath);
     hash.update(filePath).update('\0').update(readFileSync(filePath, 'utf-8'));
   }
-  for (const relPath of walkDocsFiles(contentDir)) {
-    hash
-      .update(relPath)
-      .update('\0')
-      .update(readFileSync(path.join(contentDir, relPath), 'utf-8'))
-      .update('\0');
+  const files = docsFiles ?? readDocsFiles(contentDir);
+  for (const { buf, relPath } of files) {
+    hash.update(relPath).update('\0').update(buf).update('\0');
   }
   return hash.digest('hex');
 };
 
-export const isSearchIndexFresh = (appRoot = defaultAppRoot) => {
+export const isSearchIndexFresh = (
+  appRoot = defaultAppRoot,
+  { docsFiles } = {}
+) => {
   const generatedDir = path.join(appRoot, 'src/generated');
   const anchorsPath = path.join(generatedDir, DOCS_SEARCH_API_ANCHORS_FILE);
   const enPath = path.join(generatedDir, DOCS_SEARCH_INDEX_FILES.en);
@@ -204,7 +221,97 @@ export const isSearchIndexFresh = (appRoot = defaultAppRoot) => {
     ) {
       return false;
     }
-    return existing.inputSha256 === computeSearchIndexInputHash(appRoot);
+    return (
+      existing.inputSha256 ===
+      computeSearchIndexInputHash(appRoot, { docsFiles })
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const isApiReferenceFresh = (
+  appRoot = defaultAppRoot,
+  cacheDir = resolveWwwCacheDir(appRoot)
+) => {
+  const repoRoot = path.resolve(appRoot, '../..');
+  const packageDir = path.join(repoRoot, 'packages/platejs');
+  const scriptFile = path.join(appRoot, 'scripts/build-api-reference.mts');
+  const manifestPath = path.join(
+    appRoot,
+    'src/generated/api-reference-manifest.json'
+  );
+  const cachePath = path.join(cacheDir, 'api-reference-manifest.json');
+  if (
+    !existsSync(scriptFile) ||
+    !existsSync(path.join(packageDir, 'package.json')) ||
+    !existsSync(manifestPath) ||
+    !existsSync(cachePath)
+  ) {
+    return false;
+  }
+  try {
+    if (
+      readFreshApiReferenceCacheByStat({
+        cachePath,
+        manifestPath,
+        packageDir,
+        scriptFile,
+      })
+    ) {
+      return true;
+    }
+    const inputSha256 = computeApiReferenceManifestInputHash({
+      packageDir,
+      scriptFile,
+    });
+    if (readFreshApiReferenceCache({ cachePath, inputSha256, manifestPath })) {
+      writeApiReferenceCache({
+        cachePath,
+        inputSha256,
+        manifestPath,
+        packageDir,
+        scriptFile,
+      });
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+export const isComponentPropsFresh = (
+  appRoot = defaultAppRoot,
+  cacheDir = resolveWwwCacheDir(appRoot)
+) => {
+  const metadataFile = path.join(
+    appRoot,
+    'src/__registry__/registry-metadata.json'
+  );
+  const scriptFile = path.join(appRoot, 'scripts/build-component-props.mts');
+  const manifestPath = path.join(
+    appRoot,
+    'src/generated/component-props-manifest.json'
+  );
+  const cachePath = path.join(cacheDir, 'component-props-manifest.json');
+  if (
+    !existsSync(metadataFile) ||
+    !existsSync(scriptFile) ||
+    !existsSync(manifestPath) ||
+    !existsSync(cachePath)
+  ) {
+    return false;
+  }
+  try {
+    const inputSha256 = computeComponentPropsInputHash({
+      appDir: appRoot,
+      metadataFile,
+      scriptFile,
+    });
+    return Boolean(
+      readFreshComponentPropsCache({ cachePath, inputSha256, manifestPath })
+    );
   } catch {
     return false;
   }
@@ -355,6 +462,15 @@ export const prepareWwwBuild = async ({
   const resolvedCacheDir = resolveWwwCacheDir(appRoot, cacheDir);
   const runCmd = runners.runCommand ?? runCommandAsync;
   const runRegistry = runners.ensureRegistry ?? ensureRegistry;
+  let sharedDocsFiles = null;
+  const getDocsFiles = () => {
+    if (!sharedDocsFiles) {
+      sharedDocsFiles = readDocsFiles(
+        path.resolve(appRoot, '../../content/docs')
+      );
+    }
+    return sharedDocsFiles;
+  };
 
   const changelogTask = async () => {
     if (manifestsOnly) return;
@@ -386,11 +502,13 @@ export const prepareWwwBuild = async ({
       { asyncDocs: true, outDirName: '.source-async' },
     ];
     const fumadocsBin = resolveLocalBin(appRoot, 'fumadocs-mdx');
+    const docsFiles = getDocsFiles();
     for (const target of targets) {
       const inputHash = computeDocsSourceInputHash(appRoot, {
         asyncDocs: target.asyncDocs,
         codeHighlight,
         disableCodeHighlight,
+        docsFiles,
         dynamicDocs: false,
       });
       if (
@@ -417,6 +535,9 @@ export const prepareWwwBuild = async ({
   };
 
   const apiReferenceTask = async () => {
+    if (!force && isApiReferenceFresh(appRoot, resolvedCacheDir)) {
+      return;
+    }
     await runCmd(
       process.execPath,
       [
@@ -430,7 +551,7 @@ export const prepareWwwBuild = async ({
   };
 
   const searchIndexTask = async () => {
-    if (!force && isSearchIndexFresh(appRoot)) {
+    if (!force && isSearchIndexFresh(appRoot, { docsFiles: getDocsFiles() })) {
       return;
     }
     const { args, command } = resolveSearchIndexCommand(appRoot, { force });
@@ -443,6 +564,9 @@ export const prepareWwwBuild = async ({
       // synchronous registry hashing runs on the event loop.
       await Promise.resolve();
       await runRegistry(appRoot, { force });
+    }
+    if (!force && isComponentPropsFresh(appRoot, resolvedCacheDir)) {
+      return;
     }
     await runCmd(
       process.execPath,

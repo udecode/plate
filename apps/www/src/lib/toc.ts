@@ -102,11 +102,14 @@ export type TocItem = {
   title?: React.ReactNode;
 };
 
-export async function getTableOfContents(content: string): Promise<TocItem[]> {
+export async function getTableOfContents(
+  content: string,
+  { stripped = false }: { stripped?: boolean } = {}
+): Promise<TocItem[]> {
   const result = await remark()
     .use(remarkHeading, { generateToc: false })
     .use(getToc)
-    .process(matter(content).content);
+    .process(stripped ? content : matter(content).content);
   const nestedResult = result.data as Items;
 
   if (!nestedResult.items) {

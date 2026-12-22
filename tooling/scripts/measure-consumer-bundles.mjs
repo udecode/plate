@@ -169,17 +169,11 @@ async function measureConsumerEntryAsync({
   }
 }
 
-export async function collectConsumerBundleMetrics(
+export function startPackageConsumerBundles(
   root = REPO_ROOT,
-  {
-    fromSource = false,
-    includeCommit = true,
-    packagesOnly = false,
-    precomputedAppHashes = null,
-  } = {}
+  { fromSource = false } = {}
 ) {
   const resolvedRoot = path.resolve(root);
-  const mode = fromSource ? 'source' : 'dist';
   const tsconfig = fromSource
     ? buildSourceTsconfig(resolvedRoot)
     : { compilerOptions: { moduleResolution: 'bundler' } };
@@ -193,13 +187,7 @@ export async function collectConsumerBundleMetrics(
     ? plateConsumerSourceEntries(resolvedRoot)
     : plateConsumerDistEntries(resolvedRoot);
 
-  const staleArtifacts = fromSource
-    ? []
-    : detectStaleDist(resolvedRoot, { packagesOnly, precomputedAppHashes });
-
-  // Launch the four bun build child processes first so parent-process manifest
-  // parsing and single-pass client chunk scanning overlap with bundling.
-  const bunBundlePromise = Promise.all([
+  const promise = Promise.all([
     pliteIndex && existsSync(pliteIndex)
       ? measureConsumerEntryAsync({
           entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
@@ -243,16 +231,84 @@ export async function collectConsumerBundleMetrics(
         })
       : null,
   ]);
-  bunBundlePromise.catch(() => {});
+  promise.catch(() => {});
+  return promise;
+}
+
+export async function measureAppBundleArtifacts(root, appName) {
+  const resolvedRoot = path.resolve(root ?? REPO_ROOT);
+  if (appName === 'agent') {
+    return {
+      agentWorkspace: parseNextRouteInitialJs(
+        templateWebAbs(resolvedRoot, 'agent')
+      ),
+    };
+  }
+  const appRel = templateWebRel(resolvedRoot, appName);
+  const { cycles, topLevelAwaits } = scanClientChunks(
+    path.join(resolvedRoot, appRel, 'dist/client/assets'),
+    { cycleFilter: (chunk) => CRITICAL_VENDOR_CHUNK_RE.test(chunk) }
+  );
+  const doc = await parseTanstackDocumentPreloads(
+    templateWebAbs(resolvedRoot, appName)
+  );
+  return {
+    clientChunkTopLevelAwaits: topLevelAwaits.map((hit) => ({
+      app: `private-apps/${appName}`,
+      ...hit,
+    })),
+    doc,
+    vendorChunkCycles: cycles.map((cycle) => ({
+      app: `private-apps/${appName}`,
+      cycle,
+    })),
+  };
+}
+
+export async function collectConsumerBundleMetrics(
+  root = REPO_ROOT,
+  {
+    fromSource = false,
+    includeCommit = true,
+    packagesOnly = false,
+    precomputedAppHashes = null,
+    precomputedAppResults = null,
+    precomputedPackageBundles = null,
+  } = {}
+) {
+  const resolvedRoot = path.resolve(root);
+  const mode = fromSource ? 'source' : 'dist';
+
+  const staleArtifacts = fromSource
+    ? []
+    : detectStaleDist(resolvedRoot, { packagesOnly, precomputedAppHashes });
+
+  // Launch the four bun build child processes first (or reuse ones already
+  // started before app builds) so parent-process manifest parsing and chunk
+  // scanning overlap with bundling.
+  const bunBundlePromise =
+    precomputedPackageBundles ??
+    startPackageConsumerBundles(resolvedRoot, { fromSource });
 
   const agentWorkspace = packagesOnly
     ? null
-    : parseNextRouteInitialJs(templateWebAbs(resolvedRoot, 'agent'));
+    : precomputedAppResults?.agent
+      ? precomputedAppResults.agent.agentWorkspace
+      : parseNextRouteInitialJs(templateWebAbs(resolvedRoot, 'agent'));
 
   const vendorChunkCycles = [];
   const clientChunkTopLevelAwaits = [];
   if (!packagesOnly) {
     for (const appName of ['space', 'paper']) {
+      if (precomputedAppResults?.[appName]) {
+        vendorChunkCycles.push(
+          ...precomputedAppResults[appName].vendorChunkCycles
+        );
+        clientChunkTopLevelAwaits.push(
+          ...precomputedAppResults[appName].clientChunkTopLevelAwaits
+        );
+        continue;
+      }
       const appRel = templateWebRel(resolvedRoot, appName);
       const { cycles, topLevelAwaits } = scanClientChunks(
         path.join(resolvedRoot, appRel, 'dist/client/assets'),
@@ -278,10 +334,14 @@ export async function collectConsumerBundleMetrics(
     bunBundlePromise,
     packagesOnly
       ? null
-      : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'space')),
+      : precomputedAppResults?.space
+        ? precomputedAppResults.space.doc
+        : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'space')),
     packagesOnly
       ? null
-      : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'paper')),
+      : precomputedAppResults?.paper
+        ? precomputedAppResults.paper.doc
+        : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'paper')),
   ]);
 
   const forbiddenImports = [
@@ -513,6 +573,8 @@ export async function runConsumerBundleCheck({
   fromSource = false,
   packagesOnly = false,
   precomputedAppHashes = null,
+  precomputedAppResults = null,
+  precomputedPackageBundles = null,
   root = REPO_ROOT,
   shouldCheck = false,
   shouldWrite = false,
@@ -541,6 +603,8 @@ export async function runConsumerBundleCheck({
     includeCommit: shouldWrite || asJson,
     packagesOnly,
     precomputedAppHashes,
+    precomputedAppResults,
+    precomputedPackageBundles,
   });
   const metricsPath = path.join(root, METRICS_REL_PATH);
 

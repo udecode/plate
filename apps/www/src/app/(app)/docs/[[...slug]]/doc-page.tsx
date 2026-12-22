@@ -265,7 +265,7 @@ export function generateDocStaticParams(locale: DocsLocale) {
   }
 
   // Interleave contiguous heavy folders and component docs evenly across Next.js export batches.
-  const stride = 17;
+  const stride = 10;
   const balanced: Array<{ slug: string[] }> = [];
   for (let offset = 0; offset < stride; offset += 1) {
     for (let index = offset; index < unique.length; index += stride) {
@@ -385,9 +385,11 @@ async function DocPageContent({
   }
 
   const raw = await doc.data.getText('raw');
-  const { data: frontmatterData } = frontmatter(raw) as {
-    data: PlateDocFrontmatter;
+  const parsedFrontmatter = frontmatter(raw) as {
+    content: string;
+    data: PlateDocFrontmatter & { title?: string };
   };
+  const frontmatterData = parsedFrontmatter.data;
   const localizedDocUrl = localizeDocsUrl(doc.url, locale);
   const description =
     doc.data.description ?? getDocsNavMeta(localizedDocUrl)?.description;
@@ -402,7 +404,9 @@ async function DocPageContent({
     notFound();
   }
 
-  const toc = await getTableOfContents(raw);
+  const toc = await getTableOfContents(parsedFrontmatter.content, {
+    stripped: true,
+  });
   const neighbours = getPagerForDoc({ slug: doc.url }, locale);
   const docUrl = getAbsoluteUrl(localizedDocUrl);
   const sidebar = getDocsSidebar(locale);
@@ -416,6 +420,8 @@ async function DocPageContent({
           markdown: await getPlateLLMPageMarkdownFromPage({
             docUrl,
             page: doc,
+            rawContent: parsedFrontmatter.content,
+            rawTitle: frontmatterData.title ?? '',
             textKind: 'raw',
           }),
           product:

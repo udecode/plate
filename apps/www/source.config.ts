@@ -1,3 +1,13 @@
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+
 import { getHighlighter } from '@shikijs/compat';
 import {
   remarkHeading,
@@ -27,6 +37,111 @@ import 'dotenv/config';
 
 const typeTableGenerator = createGenerator();
 const codeHtmlSerializer = rehype().data('settings', { fragment: true });
+
+const MDX_PRETTY_CODE_CACHE_VERSION =
+  'mdx-pretty-code-v1:rehype-pretty-code@0.6.0:shiki@1.10.1:github-light:github-dark';
+const PRETTY_CODE_PLACEHOLDER_TAG = '__plate_cached_pretty_code__';
+let mdxPrettyCodeCacheDir: string | null | undefined;
+
+function resolveMdxPrettyCodeCacheDir(): string | null {
+  if (mdxPrettyCodeCacheDir !== undefined) return mdxPrettyCodeCacheDir;
+  if (
+    process.env.VERCEL ||
+    process.env.VERCEL_ENV ||
+    process.env.PLATE_WWW_SHIKI_DISK_CACHE === '0'
+  ) {
+    mdxPrettyCodeCacheDir = null;
+    return null;
+  }
+  try {
+    const cwd = process.cwd();
+    const appDir = existsSync(path.join(cwd, 'source.config.ts'))
+      ? cwd
+      : existsSync(path.join(cwd, 'apps/www/source.config.ts'))
+        ? path.join(cwd, 'apps/www')
+        : cwd;
+    const dir = path.join(
+      appDir,
+      'node_modules/.cache/plate-www/mdx-pretty-code-v1'
+    );
+    mkdirSync(dir, { recursive: true });
+    mdxPrettyCodeCacheDir = dir;
+    return dir;
+  } catch {
+    mdxPrettyCodeCacheDir = null;
+    return null;
+  }
+}
+
+type CachedPrettyCodeNode = {
+  children?: unknown[];
+  properties?: Record<string, unknown>;
+  tagName?: string;
+  type: string;
+};
+
+function readCachedPrettyCodeNode(
+  cacheKey: string
+): CachedPrettyCodeNode | null {
+  const dir = resolveMdxPrettyCodeCacheDir();
+  if (!dir) return null;
+  const filePath = path.join(dir, `${cacheKey}.json`);
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf-8'));
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as { type?: unknown }).type === 'string'
+    ) {
+      return parsed as CachedPrettyCodeNode;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedPrettyCodeNode(cacheKey: string, node: unknown) {
+  const dir = resolveMdxPrettyCodeCacheDir();
+  if (!dir) return;
+  try {
+    const filePath = path.join(dir, `${cacheKey}.json`);
+    const tmpPath = `${filePath}.${process.pid}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(node), 'utf-8');
+    renameSync(tmpPath, filePath);
+  } catch {
+    // Ignore read-only filesystem or cross-worker rename races.
+  }
+}
+
+function computePrettyCodeBlockKey(preNode: any, codeEl: any): string {
+  const className = Array.isArray(codeEl.properties?.className)
+    ? codeEl.properties.className.join(' ')
+    : String(codeEl.properties?.className ?? '');
+  const meta = getCodeMeta(codeEl) ?? '';
+  return createHash('sha256')
+    .update(MDX_PRETTY_CODE_CACHE_VERSION)
+    .update('\0')
+    .update(className)
+    .update('\0')
+    .update(meta)
+    .update('\0')
+    .update(String(preNode.__rawString__ ?? ''))
+    .update('\0')
+    .update(
+      JSON.stringify({
+        collapsible: Boolean(preNode.__collapsible__),
+        event: preNode.__event__ ?? null,
+        prompt: Boolean(preNode.__prompt__),
+        showLineNumbers: Boolean(preNode.__showLineNumbers__),
+        src: preNode.__src__ ?? null,
+        style: preNode.__style__ ?? null,
+      })
+    )
+    .digest('hex');
+}
 
 const EVENT_META_REGEX = /event="([^"]*)"/;
 const COMMAND_CODE_REGEX = /^(bun|npm|npx|pnpm|yarn)\s/;
@@ -157,6 +272,25 @@ export default defineConfig({
                 codeEl.properties ??= {};
                 codeEl.properties['data-line-numbers'] = '';
               }
+
+              if (
+                shouldHighlightCode &&
+                node.children?.length === 1 &&
+                codeEl.children?.length === 1 &&
+                codeEl.children[0]?.type === 'text' &&
+                resolveMdxPrettyCodeCacheDir()
+              ) {
+                const cacheKey = computePrettyCodeBlockKey(node, codeEl);
+                const cached = readCachedPrettyCodeNode(cacheKey);
+                if (cached) {
+                  node.tagName = PRETTY_CODE_PLACEHOLDER_TAG;
+                  node.properties = {};
+                  node.children = [];
+                  node.__cachedFragment__ = cached;
+                } else {
+                  node.__prettyCodeCacheKey__ = cacheKey;
+                }
+              }
             }
           });
         },
@@ -187,6 +321,19 @@ export default defineConfig({
               ],
               () => (tree: any) => {
                 visit(tree, (node: any) => {
+                  if (
+                    node?.type === 'element' &&
+                    node?.tagName === PRETTY_CODE_PLACEHOLDER_TAG &&
+                    node.__cachedFragment__
+                  ) {
+                    const cached = node.__cachedFragment__;
+                    delete node.__cachedFragment__;
+                    node.tagName = cached.tagName;
+                    node.properties = cached.properties;
+                    node.children = cached.children;
+                    return;
+                  }
+
                   if (node?.type === 'element' && node?.tagName === 'div') {
                     if (
                       !('data-rehype-pretty-code-fragment' in node.properties)
@@ -283,6 +430,15 @@ export default defineConfig({
                       if (node.__collapsible__) {
                         preElement.properties['data-collapsible'] = '';
                       }
+                    }
+
+                    if (typeof node.__prettyCodeCacheKey__ === 'string') {
+                      writeCachedPrettyCodeNode(node.__prettyCodeCacheKey__, {
+                        children: node.children,
+                        properties: node.properties,
+                        tagName: node.tagName,
+                        type: node.type,
+                      });
                     }
                   }
                 });

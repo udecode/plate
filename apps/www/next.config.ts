@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { createMDX } from 'fumadocs-mdx/next';
@@ -221,6 +222,7 @@ const nextConfig = (_phase: string) => {
   const config: NextConfig = {
     cacheComponents: true,
     distDir: process.env.PLATE_WWW_DIST_DIR ?? devDistDir,
+    enablePrerenderSourceMaps: false,
     allowedDevOrigins: ['127.0.0.1', 'udecodes-mac-studio.tail49dee1.ts.net'],
     env: {
       NEXT_PUBLIC_PLATE_BROWSER_HANDLE:
@@ -247,13 +249,18 @@ const nextConfig = (_phase: string) => {
       ...(process.env.PLATE_WWW_WEBPACK
         ? {}
         : { turbopackRustReactCompiler: true }),
+      ...(!isDev
+        ? {
+            cpus: Math.min(10, Math.max(4, os.availableParallelism() - 1)),
+            turbopackSourceMaps: false,
+          }
+        : {}),
       ...(!isDev && (isLocalBrowserProd || !basicBuild)
         ? { turbopackFileSystemCacheForBuild: true }
         : {}),
       ...(!isDev && isLocalBrowserProd
         ? {
             turbopackMinify: false,
-            turbopackSourceMaps: false,
           }
         : {}),
       webpackBuildWorker: true,

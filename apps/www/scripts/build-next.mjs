@@ -1,9 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   promises as fs,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
 } from 'node:fs';
@@ -18,42 +20,67 @@ const NEXT_CLEAN_PRESERVED_ENTRIES = new Set([
   'trace',
 ]);
 
-const PARALLEL_CLEAN_STAGES = [
-  ['server/chunks/ssr', 'server/app/docs/components', 'static/chunks'],
-  ['server/chunks', 'server/app/docs', 'static'],
-  ['server/app', 'server', 'types', 'build', 'node_modules'],
-];
+const NEXT_TRASH_PREFIX = 'next-trash-';
 
-async function preCleanDistDir(distDir) {
-  if (!existsSync(distDir)) return;
+function stageDistClean(distDir, trashParentDir) {
+  if (!existsSync(distDir)) return [];
 
-  for (const stage of PARALLEL_CLEAN_STAGES) {
-    const targets = stage
-      .map((rel) => path.join(distDir, rel))
-      .filter((target) => existsSync(target));
-    if (targets.length > 0) {
-      await Promise.all(
-        targets.map((target) => fs.rm(target, { force: true, recursive: true }))
-      );
-    }
-  }
-
-  let remaining = [];
+  let entries = [];
   try {
-    remaining = readdirSync(distDir).filter(
+    entries = readdirSync(distDir).filter(
       (entry) => !NEXT_CLEAN_PRESERVED_ENTRIES.has(entry)
     );
   } catch {
-    return;
+    return [];
   }
 
-  if (remaining.length > 0) {
-    await Promise.all(
-      remaining.map((entry) =>
-        fs.rm(path.join(distDir, entry), { force: true, recursive: true })
-      )
-    );
+  const cleanupTargets = [];
+  if (existsSync(trashParentDir)) {
+    try {
+      for (const entry of readdirSync(trashParentDir)) {
+        if (entry.startsWith(NEXT_TRASH_PREFIX)) {
+          cleanupTargets.push(path.join(trashParentDir, entry));
+        }
+      }
+    } catch {
+      // Ignore stale trash enumeration failures.
+    }
   }
+
+  if (entries.length === 0) return cleanupTargets;
+
+  const trashDir = path.join(
+    trashParentDir,
+    `${NEXT_TRASH_PREFIX}${process.pid}-${Math.random().toString(16).slice(2, 8)}`
+  );
+  mkdirSync(trashDir, { recursive: true });
+  let movedAny = false;
+
+  for (const entry of entries) {
+    const src = path.join(distDir, entry);
+    const dest = path.join(trashDir, entry);
+    try {
+      renameSync(src, dest);
+      movedAny = true;
+    } catch {
+      rmSync(src, { force: true, recursive: true });
+    }
+  }
+
+  if (movedAny) {
+    cleanupTargets.push(trashDir);
+  } else {
+    rmSync(trashDir, { force: true, recursive: true });
+  }
+
+  return cleanupTargets;
+}
+
+async function deleteTrashTargets(targets) {
+  if (targets.length === 0) return;
+  await Promise.all(
+    targets.map((target) => fs.rm(target, { force: true, recursive: true }))
+  );
 }
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -137,12 +164,18 @@ if (isMain()) {
     rmSync(path.join(distDir, 'page-load-report.json'), { force: true });
   }
 
-  if (!cliArgs.includes('--experimental-build-mode')) {
-    await preCleanDistDir(distDir);
-  }
+  const wwwCacheDir = path.join(appRoot, 'node_modules/.cache/plate-www');
+  const trashTargets = cliArgs.includes('--experimental-build-mode')
+    ? []
+    : stageDistClean(distDir, wwwCacheDir);
 
+  const compileCacheDir = path.join(wwwCacheDir, 'v8-compile-cache');
   const nextEnv = {
     ...process.env,
+    ...(process.env.NODE_COMPILE_CACHE === undefined &&
+    process.env.PLATE_WWW_COMPILE_CACHE !== '0'
+      ? { NODE_COMPILE_CACHE: compileCacheDir }
+      : {}),
     ...(shouldSkipFumadocsInit(appRoot, process.env)
       ? { _FUMADOCS_MDX: '1' }
       : {}),
@@ -151,21 +184,28 @@ if (isMain()) {
   };
 
   console.log(`Next.js build heap limit: ${heapLimit} MiB`);
-  const result = spawnSync(
-    process.execPath,
-    [
-      fileURLToPath(import.meta.resolve('next/dist/bin/next')),
-      'build',
-      ...bundlerArgs,
-      ...analyzeArgs,
-      ...cliArgs,
-    ],
-    {
-      env: nextEnv,
-      stdio: 'inherit',
-    }
-  );
+  const cleanupPromise = deleteTrashTargets(trashTargets);
+  const nextExit = await new Promise((resolveExit, rejectExit) => {
+    const child = spawn(
+      process.execPath,
+      [
+        fileURLToPath(import.meta.resolve('next/dist/bin/next')),
+        'build',
+        ...bundlerArgs,
+        ...analyzeArgs,
+        ...cliArgs,
+      ],
+      {
+        env: nextEnv,
+        stdio: 'inherit',
+      }
+    );
+    child.once('error', rejectExit);
+    child.once('close', (code, signal) => {
+      resolveExit(signal ? 1 : (code ?? 1));
+    });
+  });
 
-  if (result.error) throw result.error;
-  process.exit(result.status ?? 1);
+  await cleanupPromise;
+  process.exit(nextExit);
 }

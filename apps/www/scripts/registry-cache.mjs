@@ -161,6 +161,70 @@ export function computeRegistryCacheHash(appRoot) {
   return hash.digest('hex');
 }
 
+export function computeRegistryStatSignature(appRoot) {
+  const hash = createHash('sha256');
+  hash.update(`registry-stat:v${REGISTRY_CACHE_SCHEMA_VERSION}\0`);
+
+  for (const { absPath, key } of listRegistryCacheInputs(appRoot)) {
+    const st = statSync(absPath);
+    hash.update(`${key}\0${st.size}\0${st.mtimeMs}\n`);
+  }
+  for (const relPath of REQUIRED_OUTPUT_FILES) {
+    const absPath = path.join(appRoot, relPath);
+    if (!existsSync(absPath)) return null;
+    const st = statSync(absPath);
+    hash.update(`out:${relPath}\0${st.size}\0${st.mtimeMs}\n`);
+  }
+
+  return hash.digest('hex');
+}
+
+const registryStatStampPath = (appRoot) =>
+  path.join(appRoot, 'node_modules/.cache/plate-www/registry-stat.json');
+
+function readFreshRegistryStatStamp(appRoot) {
+  const stampPath = registryStatStampPath(appRoot);
+  if (!existsSync(stampPath)) return null;
+  try {
+    const stamp = JSON.parse(readFileSync(stampPath, 'utf-8'));
+    if (
+      stamp?.schemaVersion !== REGISTRY_CACHE_SCHEMA_VERSION ||
+      typeof stamp.generation !== 'string' ||
+      typeof stamp.cacheHash !== 'string' ||
+      typeof stamp.statSignature !== 'string'
+    ) {
+      return null;
+    }
+    const current = computeRegistryStatSignature(appRoot);
+    if (!current || current !== stamp.statSignature) return null;
+    return { cacheHash: stamp.cacheHash, generation: stamp.generation };
+  } catch {
+    return null;
+  }
+}
+
+function writeRegistryStatStamp(appRoot, { cacheHash, generation }) {
+  try {
+    const statSignature = computeRegistryStatSignature(appRoot);
+    if (!statSignature || !generation) return;
+    const stampPath = registryStatStampPath(appRoot);
+    mkdirSync(path.dirname(stampPath), { recursive: true });
+    const tmpPath = `${stampPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(
+      tmpPath,
+      `${JSON.stringify({
+        cacheHash,
+        generation,
+        schemaVersion: REGISTRY_CACHE_SCHEMA_VERSION,
+        statSignature,
+      })}\n`
+    );
+    renameSync(tmpPath, stampPath);
+  } catch {
+    // Best-effort stat stamp write.
+  }
+}
+
 export function resolveRegistryCacheDir(appRoot, { cacheDir } = {}) {
   if (cacheDir) return cacheDir;
   if (process.env.PLATE_REGISTRY_CACHE === '0') return null;
@@ -691,11 +755,29 @@ export function ensureRegistry(
     return { status: 'present' };
   }
 
+  if (!force && !hasAnyLock && hasRegistryOutputs(appRoot)) {
+    const statHit = readFreshRegistryStatStamp(appRoot);
+    if (statHit) {
+      if (!quiet) {
+        console.info(`Registry generation ${statHit.generation} is fresh.`);
+      }
+      return {
+        cacheHash: statHit.cacheHash,
+        generation: statHit.generation,
+        status: 'fresh',
+      };
+    }
+  }
+
   const cacheHash = computeRegistryCacheHash(appRoot);
 
   if (!force && !hasAnyLock) {
     const freshGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
     if (freshGeneration) {
+      writeRegistryStatStamp(appRoot, {
+        cacheHash,
+        generation: freshGeneration,
+      });
       if (!quiet) {
         console.info(`Registry generation ${freshGeneration} is fresh.`);
       }
@@ -714,6 +796,10 @@ export function ensureRegistry(
     if (!force) {
       const freshGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
       if (freshGeneration) {
+        writeRegistryStatStamp(appRoot, {
+          cacheHash,
+          generation: freshGeneration,
+        });
         if (!quiet) {
           console.info(`Registry generation ${freshGeneration} is fresh.`);
         }
@@ -721,6 +807,13 @@ export function ensureRegistry(
       }
 
       if (restoreRegistryFromCache(appRoot, cacheHash, { cacheDir })) {
+        const restoredGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
+        if (restoredGeneration) {
+          writeRegistryStatStamp(appRoot, {
+            cacheHash,
+            generation: restoredGeneration,
+          });
+        }
         if (!quiet) {
           console.info(
             `Restored registry outputs from cache (${cacheHash.slice(0, 12)}).`
@@ -783,6 +876,13 @@ export function ensureRegistry(
       );
     }
 
+    const rebuiltGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
+    if (rebuiltGeneration) {
+      writeRegistryStatStamp(appRoot, {
+        cacheHash,
+        generation: rebuiltGeneration,
+      });
+    }
     return { cacheHash, status: 'rebuilt' };
   } finally {
     releaseEnsureLock(ensureLock);

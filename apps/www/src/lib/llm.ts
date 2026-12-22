@@ -77,41 +77,57 @@ export const getPlateLLMPageMarkdownFromPage = async ({
   docUrl,
   includeRegistryUrls,
   page,
+  rawContent,
+  rawTitle,
   textKind = 'processed',
 }: {
   docUrl?: string;
   includeRegistryUrls?: boolean;
   page: PlateLLMPage;
+  rawContent?: string;
+  rawTitle?: string;
   textKind?: 'processed' | 'raw';
 }) => {
   let content: string;
   let isRaw = textKind === 'raw';
 
-  try {
-    content = await page.data.getText(textKind);
-  } catch (error) {
-    if (
-      textKind !== 'processed' ||
-      !(error instanceof Error) ||
-      !error.message.includes('includeProcessedMarkdown')
-    ) {
-      throw error;
+  if (rawContent !== undefined && isRaw) {
+    content = rawContent.trimStart();
+  } else {
+    try {
+      content = await page.data.getText(textKind);
+    } catch (error) {
+      if (
+        textKind !== 'processed' ||
+        !(error instanceof Error) ||
+        !error.message.includes('includeProcessedMarkdown')
+      ) {
+        throw error;
+      }
+
+      content = await page.data.getText('raw');
+      isRaw = true;
     }
 
-    content = await page.data.getText('raw');
-    isRaw = true;
+    if (isRaw) {
+      content = frontmatter(content).content.trimStart();
+    }
   }
 
-  if (isRaw) {
-    content = frontmatter(content).content.trimStart();
-  }
+  const title =
+    rawTitle !== undefined
+      ? rawTitle.trim() ||
+        page.data.title?.trim() ||
+        page.url.split('/').findLast(Boolean) ||
+        'Docs'
+      : await getPageTitle(page);
 
   return getPlateLLMPageMarkdown({
     content: processMdxForLLMs(content),
     docUrl: docUrl ?? getAbsoluteUrl(page.url),
     includeRegistryUrls:
       includeRegistryUrls ?? isMainDocsHref(getDocsSidebar(), page.url),
-    title: await getPageTitle(page),
+    title,
   });
 };
 

@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   appInputStampPath,
@@ -15,7 +15,11 @@ import {
   REPO_ROOT,
 } from './consumer-bundle-parsers.mjs';
 import { needsPlateDistBuild } from './ensure-platejs-dist.mjs';
-import { runConsumerBundleCheck } from './measure-consumer-bundles.mjs';
+import {
+  measureAppBundleArtifacts,
+  runConsumerBundleCheck,
+  startPackageConsumerBundles,
+} from './measure-consumer-bundles.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 
 export { computeAppBuildInputHash };
@@ -114,6 +118,96 @@ export function selectAppsToBuild({
   });
 }
 
+function resolveAppBuildCommand(root, appName, baseEnv) {
+  const appRoot = path.join(root, 'private-apps', appName);
+  const webRoot = templateWebAbs(root, appName);
+  const env =
+    baseEnv.NODE_COMPILE_CACHE === undefined &&
+    baseEnv.PLATE_NODE_COMPILE_CACHE !== '0'
+      ? {
+          ...baseEnv,
+          NODE_COMPILE_CACHE: path.join(
+            appRoot,
+            'node_modules/.cache/node-compile-cache'
+          ),
+        }
+      : baseEnv;
+
+  if (appName === 'space' || appName === 'paper') {
+    const viteBin = [
+      path.join(webRoot, 'node_modules/vite/bin/vite.js'),
+      path.join(appRoot, 'node_modules/vite/bin/vite.js'),
+    ].find((candidate) => existsSync(candidate));
+    if (viteBin) {
+      return {
+        args: [viteBin, 'build'],
+        command: process.execPath,
+        cwd: webRoot,
+        directViteSpace: appName === 'space',
+        env,
+      };
+    }
+  }
+
+  if (appName === 'agent') {
+    const nextBin = path.join(webRoot, 'node_modules/next/dist/bin/next');
+    if (existsSync(nextBin)) {
+      return {
+        args: [nextBin, 'build'],
+        command: process.execPath,
+        cwd: webRoot,
+        directViteSpace: false,
+        env,
+      };
+    }
+  }
+
+  return {
+    args: ['run', 'build'],
+    command: 'bun',
+    cwd: appRoot,
+    directViteSpace: false,
+    env,
+  };
+}
+
+async function prepareSyncEnv(root, baseEnv) {
+  const consumersPath = path.join(
+    root,
+    'private-apps/shared/template-sync/check-consumers.mjs'
+  );
+  if (!existsSync(consumersPath)) return baseEnv;
+  try {
+    const mod = await import(pathToFileURL(consumersPath).href);
+    if (typeof mod.prepareLocalDistEnv === 'function') {
+      return mod.prepareLocalDistEnv(root, APPS, baseEnv);
+    }
+  } catch {
+    // Fall back to per-app dist hashing if helper cannot be imported.
+  }
+  return baseEnv;
+}
+
+async function verifySpaceEagerChunkBudget(root) {
+  const verifyScript = path.join(
+    root,
+    'private-apps/space/apps/web/scripts/verify-eager-chunks.mjs'
+  );
+  if (!existsSync(verifyScript)) return;
+  const { verifyEagerChunks } = await import(pathToFileURL(verifyScript).href);
+  const result = verifyEagerChunks({
+    manifestPath: templateWebAbs(
+      root,
+      'space',
+      'dist/client/.vite/manifest.json'
+    ),
+    skipTopLevelAwait: true,
+  });
+  process.stdout.write(
+    `Space web loads ${result.files.length} chunks at startup (budget ${result.budget}).\n`
+  );
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const cliForce = args.includes('--force');
@@ -134,6 +228,11 @@ async function main() {
     }
   }
 
+  // Start the 4 platejs consumer bundles immediately; they only depend on
+  // packages/platejs/dist and overlap with template sync and app builds.
+  const precomputedPackageBundles = startPackageConsumerBundles(REPO_ROOT);
+
+  const syncEnv = await prepareSyncEnv(REPO_ROOT, env);
   const syncResults = await Promise.all(
     APPS.map((appName) =>
       runBuffered(
@@ -147,7 +246,7 @@ async function main() {
         ],
         {
           cwd: path.join(REPO_ROOT, 'private-apps', appName),
-          env,
+          env: syncEnv,
           label: `sync:${appName}`,
         }
       )
@@ -166,34 +265,82 @@ async function main() {
       .filter((res) => syncMutatedApp(res.output))
       .map((res) => res.label.slice('sync:'.length))
   );
-  const inputHashes = Object.fromEntries(
-    APPS.map((appName) => [
-      appName,
-      computeAppBuildInputHash(REPO_ROOT, appName),
-    ])
+
+  // Only hash apps upfront when we might skip rebuilding them; apps already
+  // forced, mutated by sync, or missing outputs can launch builds first and
+  // hash their inputs while child builds run.
+  const definitelyBuild = new Set(
+    APPS.filter(
+      (appName) =>
+        force ||
+        syncMutated.has(appName) ||
+        !hasBuiltAppOutput(REPO_ROOT, appName)
+    )
   );
-  const appsToBuild = selectAppsToBuild({
-    force,
-    inputHashes,
-    root: REPO_ROOT,
-    staleArtifacts: force
-      ? []
-      : detectStaleDist(REPO_ROOT, { precomputedAppHashes: inputHashes }),
-    syncMutated,
-  });
+  const inputHashes = {};
+  const maybeSkipApps = APPS.filter((appName) => !definitelyBuild.has(appName));
+  for (const appName of maybeSkipApps) {
+    inputHashes[appName] = computeAppBuildInputHash(REPO_ROOT, appName);
+  }
+  const appsToBuild =
+    maybeSkipApps.length === 0
+      ? [...APPS]
+      : selectAppsToBuild({
+          force,
+          inputHashes: {
+            ...Object.fromEntries(APPS.map((a) => [a, null])),
+            ...inputHashes,
+          },
+          root: REPO_ROOT,
+          staleArtifacts: force
+            ? []
+            : detectStaleDist(REPO_ROOT, { precomputedAppHashes: inputHashes }),
+          syncMutated,
+        });
+
+  const buildSet = new Set(appsToBuild);
+  const precomputedAppResults = {};
 
   if (appsToBuild.length > 0) {
     process.stdout.write(
       `[consumer-bundle-budget] building in parallel: ${appsToBuild.join(', ')}\n`
     );
+    const buildTasks = appsToBuild.map((appName) => {
+      const spec = resolveAppBuildCommand(REPO_ROOT, appName, env);
+      const runPromise = runBuffered(spec.command, spec.args, {
+        cwd: spec.cwd,
+        env: spec.env,
+        label: `build:${appName}`,
+      }).then(async (res) => {
+        if (res.code !== 0) return res;
+        if (spec.directViteSpace) {
+          await verifySpaceEagerChunkBudget(REPO_ROOT);
+        }
+        precomputedAppResults[appName] = await measureAppBundleArtifacts(
+          REPO_ROOT,
+          appName
+        );
+        return res;
+      });
+      return { appName, runPromise };
+    });
+
+    // Overlap input hashing for building apps and artifact measurement for
+    // already-fresh apps while the parallel child builds are running.
+    for (const appName of APPS) {
+      if (!(appName in inputHashes)) {
+        inputHashes[appName] = computeAppBuildInputHash(REPO_ROOT, appName);
+      }
+      if (!buildSet.has(appName)) {
+        precomputedAppResults[appName] = await measureAppBundleArtifacts(
+          REPO_ROOT,
+          appName
+        );
+      }
+    }
+
     const buildResults = await Promise.all(
-      appsToBuild.map((appName) =>
-        runBuffered('bun', ['run', 'build'], {
-          cwd: path.join(REPO_ROOT, 'private-apps', appName),
-          env,
-          label: `build:${appName}`,
-        })
-      )
+      buildTasks.map((task) => task.runPromise)
     );
     for (const res of buildResults) {
       if (res.code !== 0 && res.output) {
@@ -215,6 +362,11 @@ async function main() {
 
   const exitCode = await runConsumerBundleCheck({
     precomputedAppHashes: inputHashes,
+    precomputedAppResults:
+      Object.keys(precomputedAppResults).length === APPS.length
+        ? precomputedAppResults
+        : null,
+    precomputedPackageBundles,
     root: REPO_ROOT,
     shouldCheck: true,
   });
