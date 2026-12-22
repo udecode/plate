@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.123
+
+### Patch Changes
+
+- [`5a26ec7`](https://github.com/udecode/plate/commit/5a26ec7221a4fce01157d915b61217f8aead08e9) by [@zbeyens](https://github.com/zbeyens) – Clear cross-root select-all projected overlays on plain pointer clicks so clicking text after Select All updates the selection immediately.
+
+- [`eb61d9b`](https://github.com/udecode/plate/commit/eb61d9bc290e8b381747478c452e95078311b2d4) by [@zbeyens](https://github.com/zbeyens) – Collapse plain text leaves into a single span when registry mark renderers emit no host attributes, and skip redundant `data-index` attribute rewrites on shifted virtualized blocks during block splits.
+
 ## 54.0.0-beta.122
 
 ## 54.0.0-beta.121
