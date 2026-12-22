@@ -12,11 +12,14 @@ import {
   mock,
 } from 'bun:test';
 
+import * as plateReact from 'platejs/react';
+
 let currentFontSize = '16px';
 const addMarkMock = mock();
 const focusMock = mock();
 
 mock.module('platejs/react', () => ({
+  ...plateReact,
   useEditorPlugin: () => ({
     editor: {
       api: {
