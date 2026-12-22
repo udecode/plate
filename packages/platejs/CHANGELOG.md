@@ -1,5 +1,31 @@
 # platejs
 
+## 54.0.0-beta.127
+
+### Patch Changes
+
+- [`10f6fcb`](https://github.com/udecode/plate/commit/10f6fcbc561e21dd2a04ed0fca9c24a727228260) by [@zbeyens](https://github.com/zbeyens) – Keep deleted blocks before inserted replacements on multi-cell Backspace and paste in Suggesting mode, route printable key typing over multi-cell table grid selections through `insertText`, and refuse same-table row moves crossing a vertical `rowSpan` merge in Suggesting mode.
+
+- [`0802a64`](https://github.com/udecode/plate/commit/0802a646dea4ed391bad63828890c32498452205) by [@zbeyens](https://github.com/zbeyens) – Fix `useAnchorGeometryFrame` to resolve node, path, and named anchor targets, project relative to `containerRef`, and deliver zero-re-render geometry callbacks
+
+- [`6f22236`](https://github.com/udecode/plate/commit/6f222367dc3ad58d768234d5a13853739b876b69) by [@zbeyens](https://github.com/zbeyens) – Fix `BaseIndentPlugin` skipping CSS `textIndent` on paragraphs containing inline elements
+
+- [`ca3aa4a`](https://github.com/udecode/plate/commit/ca3aa4a2224296888fa603ec74b6e76e4e8be738) by [@zbeyens](https://github.com/zbeyens) – Fix native Enter skipping `target: 'insertBreak'` input rules such as `$$` block equation and fenced code block autoformat
+
+- [`dacb798`](https://github.com/udecode/plate/commit/dacb798fcb39cdc066f13fdd2fc0bbbe04edaeb5) by [@zbeyens](https://github.com/zbeyens) – Fix accepting suggestions that empty a table row or table and repair orphan table row or cell nodes
+
+- [`ee6c3a9`](https://github.com/udecode/plate/commit/ee6c3a97e7d554f3fe1399641946572ca53c5620) by [@zbeyens](https://github.com/zbeyens) – Fix markdown streaming and document fitting for empty or partial block containers such as `columnGroup` so static previews pass schema validation
+
+- [`72014a0`](https://github.com/udecode/plate/commit/72014a0252e0e04d36c5d57e88e60683c4dcf5f6) by [@zbeyens](https://github.com/zbeyens) – Fix linear history to merge adjacent same-key `setProps` commits within `mergeWindowMs` and preserve programmatic DOM caret placement while table grid selection is active
+
+- [`7232ab1`](https://github.com/udecode/plate/commit/7232ab1dfc03c30d554be9336bbec3f5776e9b1e) by [@zbeyens](https://github.com/zbeyens) – Fix dropped media URLs embedding via `insertData` rules and preserve the autolinked paragraph on undo when pasting space-padded media URLs
+
+- [`3d0ea0c`](https://github.com/udecode/plate/commit/3d0ea0cdf7366345c45f5b6241045cf6d61be750) by [@zbeyens](https://github.com/zbeyens) – Place `data-editor-string="true"` directly on static `code`, `sub`, `sup`, `mark`, and `kbd` leaves instead of wrapping text in an extra `<span>`
+
+- [`a810c33`](https://github.com/udecode/plate/commit/a810c335a0bcfbe8b49fd35959b44b68ae95c5d9) by [@zbeyens](https://github.com/zbeyens) – Fix hoisting a TOC section under `React.StrictMode` triggering a `Maximum update depth exceeded` loop and preserve folded sibling sections across unhoist.
+
+- [`f3b4709`](https://github.com/udecode/plate/commit/f3b47092f608c1db64386297d5f18b0be8dc66c9) by [@zbeyens](https://github.com/zbeyens) – Reuse the root lifecycle record on main-root editor views for function-form `.extend()` plugins without view-local state so commit reconciliation, decorator refreshes, and plugin state stay synchronized across views.
+
 ## 54.0.0-beta.126
 
 ### Patch Changes
