@@ -22,7 +22,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
-    "lucide-react": "1.94.0",
+    "lucide-react": "1.95.0",
     "next": "16.5.3",
     "platejs": "^53.6.1",
     "radix-ui": "^1.9.1",

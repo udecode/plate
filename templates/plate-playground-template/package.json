@@ -75,7 +75,7 @@
     "html2canvas-pro": "^2.6.9",
     "lodash": "^4.18.1",
     "lowlight": "^3.3.0",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.95.0",
     "next": "16.5.3",
     "pdf-lib": "^1.17.1",
     "platejs": "^53.6.1",
