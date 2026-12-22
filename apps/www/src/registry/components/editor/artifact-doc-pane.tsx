@@ -498,22 +498,45 @@ function AuthoredTurnReconciler({
     !hasLiveSync ||
     !syncApi ||
     (syncStatus.connection === 'connected' && syncStatus.version !== null);
-  const pendingAuthoredKey = useEditorSelector(
+  const settledLiveSync = Boolean(
+    hasLiveSync &&
+    syncApi &&
+    syncStatus.connection === 'connected' &&
+    syncStatus.version !== null &&
+    syncStatus.version > 0
+  );
+  const authoredStateKey = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
       if (!authored.installed) return '';
-      return authored.read
+      const pendingIds = authored.read
         .changes()
         .items.map((item) => item.id)
         .join(',');
+      const verdicts = current.read.value().records?.['authored-verdicts'];
+      const verdictKeys =
+        verdicts && typeof verdicts === 'object'
+          ? Object.keys(verdicts).sort().join(',')
+          : '';
+      return `${pendingIds}|${verdictKeys}`;
     },
     { dependsOn: 'document' }
   );
 
   React.useEffect(() => {
     if (!isSyncSettled) return;
-    store.reconcileAuthoredTurns(editor, artifactId);
-  }, [artifactId, editor, isSyncSettled, pendingAuthoredKey, store]);
+    store.reconcileAuthoredTurns(editor, artifactId, {
+      settledSync: settledLiveSync,
+    });
+  }, [
+    artifactId,
+    authoredStateKey,
+    editor,
+    isSyncSettled,
+    settledLiveSync,
+    store,
+    syncStatus.version,
+  ]);
 
   return null;
 }

@@ -431,14 +431,17 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
             saved
           );
         }
-        const hydratedDoc = staleVersion
-          ? null
-          : resolveHydratedWorkspaceDocument(
-              saved,
-              state.docs[artifactId],
-              state.baselines[artifactId] ?? initialDocs[artifactId],
-              state.hydration[artifactId]
-            );
+        const isLiveSynced =
+          state.activeSyncApi !== null && state.activeDocId === artifactId;
+        const hydratedDoc =
+          staleVersion || isLiveSynced
+            ? null
+            : resolveHydratedWorkspaceDocument(
+                saved,
+                state.docs[artifactId],
+                state.baselines[artifactId] ?? initialDocs[artifactId],
+                state.hydration[artifactId]
+              );
         const nextDocs = hydratedDoc
           ? { ...state.docs, [artifactId]: hydratedDoc }
           : state.docs;
@@ -919,7 +922,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       messages: prev.messages.map((item) =>
         item.turn &&
         item.turn.artifactId === active.id &&
-        item.turn.status === 'approval'
+        (item.turn.status === 'approval' || item.turn.status === 'review')
           ? { ...item, turn: { ...item.turn, status: 'rewound' } }
           : item
       ),
@@ -992,23 +995,29 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     });
   };
 
-  const reconcileAuthoredTurns = (editor: Editor, artifactId: string) => {
+  const reconcileAuthoredTurns = (
+    editor: Editor,
+    artifactId: string,
+    options?: Readonly<{ settledSync?: boolean }>
+  ) => {
     const authored = editor.plugin(AuthoredPlugin);
     if (!authored.installed) return;
-    const hasPendingApproval = state.messages.some(
+    const isReconcilableStatus = (status: AgentWorkspaceTurn['status']) =>
+      status === 'approval' || status === 'review';
+    const hasPendingTurn = state.messages.some(
       (item) =>
         item.turn &&
         item.turn.artifactId === artifactId &&
-        item.turn.status === 'approval'
+        isReconcilableStatus(item.turn.status)
     );
-    if (!hasPendingApproval) return;
+    if (!hasPendingTurn) return;
     let changed = false;
     const approvedCheckpointIds: string[] = [];
     const nextMessages = state.messages.map((item) => {
       if (
         !item.turn ||
         item.turn.artifactId !== artifactId ||
-        item.turn.status !== 'approval'
+        !isReconcilableStatus(item.turn.status)
       ) {
         return item;
       }
@@ -1029,11 +1038,17 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         nextStatus = 'rejected';
       } else if (
         outcomes.some(
-          (outcome) => outcome === 'accepted' || outcome === 'rejected'
-        ) ||
+          (outcome) => outcome === 'accepted' || outcome === 'contested'
+        )
+      ) {
+        nextStatus = 'approved';
+      } else if (outcomes.some((outcome) => outcome === 'rejected')) {
+        nextStatus = 'rejected';
+      } else if (
+        options?.settledSync ||
         seenPendingChanges.has(item.turn.changeId)
       ) {
-        nextStatus = 'review';
+        nextStatus = 'approved';
       }
       if (!nextStatus) return item;
       seenPendingChanges.delete(item.turn.changeId);
