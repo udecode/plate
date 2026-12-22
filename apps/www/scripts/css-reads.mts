@@ -131,6 +131,7 @@ const designSystems = new Map<
   string,
   ReturnType<typeof __unstable__loadDesignSystem>
 >();
+const compiledByTheme = new Map<string, Map<string, string[]>>();
 
 function assert(condition: unknown, message: string) {
   if (!condition) throw new Error(message);
@@ -139,28 +140,42 @@ function assert(condition: unknown, message: string) {
 async function compileCandidates(theme: string, candidates: readonly string[]) {
   const unique = [...new Set(candidates.filter(Boolean))];
   if (unique.length === 0) return new Map<string, string[]>();
-  const cached =
-    designSystems.get(theme) ??
-    __unstable__loadDesignSystem(`${theme}\n@tailwind utilities;`, {
-      base: import.meta.dirname,
+
+  let themeCache = compiledByTheme.get(theme);
+  if (!themeCache) {
+    themeCache = new Map<string, string[]>();
+    compiledByTheme.set(theme, themeCache);
+  }
+
+  const missing = unique.filter((candidate) => !themeCache.has(candidate));
+  if (missing.length > 0) {
+    const cached =
+      designSystems.get(theme) ??
+      __unstable__loadDesignSystem(`${theme}\n@tailwind utilities;`, {
+        base: import.meta.dirname,
+      });
+    designSystems.set(theme, cached);
+    const designSystem = await cached;
+
+    designSystem.candidatesToCss(missing).forEach((css, index) => {
+      themeCache.set(
+        missing[index],
+        css
+          ? cssDeclarations(css)
+              .filter(({ scope }) =>
+                scope.some(
+                  (selector) =>
+                    !selector.startsWith('@') && selector.includes('.')
+                )
+              )
+              .map(({ value }) => value)
+          : []
+      );
     });
-  designSystems.set(theme, cached);
-  const designSystem = await cached;
+  }
 
   return new Map(
-    designSystem.candidatesToCss(unique).map((css, index) => [
-      unique[index],
-      css
-        ? cssDeclarations(css)
-            .filter(({ scope }) =>
-              scope.some(
-                (selector) =>
-                  !selector.startsWith('@') && selector.includes('.')
-              )
-            )
-            .map(({ value }) => value)
-        : [],
-    ])
+    unique.map((candidate) => [candidate, themeCache.get(candidate) ?? []])
   );
 }
 

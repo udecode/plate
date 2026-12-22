@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { type Registry, registrySchema } from 'shadcn/schema';
@@ -190,17 +191,24 @@ function getRegistryDependencyTarget(
 
 const importCache = new Map<string, string[]>();
 
+function readRegistrySource(filePath: string) {
+  const resolvedPath = resolve(sourceRoot, filePath);
+  const cached = deriveCache.sourcesByPath.get(resolvedPath);
+  if (cached !== undefined) return cached;
+  const source = readFileSync(resolvedPath, 'utf-8');
+  deriveCache.sourcesByPath.set(resolvedPath, source);
+  return source;
+}
+
 function getRegistryFileImportSources(filePath: string) {
   if (!isImportableRegistrySource(filePath)) return [];
-  const imports =
-    importCache.get(filePath) ??
-    parseModuleImports(
-      readFileSync(
-        new URL(`../src/registry/${filePath}`, import.meta.url),
-        'utf-8'
-      ),
-      { filePath }
-    ).map((entry) => entry.specifier);
+  const cached = importCache.get(filePath);
+  if (cached !== undefined) return cached;
+  const source = readRegistrySource(filePath);
+  const parsed =
+    deriveCache.importsByContent.get(`${filePath}\0${source}`) ??
+    parseModuleImports(source, { filePath });
+  const imports = parsed.map((entry) => entry.specifier);
   importCache.set(filePath, imports);
   return imports;
 }
@@ -357,7 +365,12 @@ assert(
 const installedTargetResolver =
   createRegistryInstalledTargetResolver(normalizedRegistry);
 
+const installedPackagesCache = new Map<string, Set<string>>();
+
 function getInstalledPackages(itemName: string) {
+  const cached = installedPackagesCache.get(itemName);
+  if (cached) return cached;
+
   const packages = new Set(BASELINE_PACKAGES);
   const visitedPlateItems = new Set<string>();
   const visitedShadcnItems = new Set<string>();
@@ -403,6 +416,7 @@ function getInstalledPackages(itemName: string) {
   };
 
   visitPlateItem(itemName);
+  installedPackagesCache.set(itemName, packages);
 
   return packages;
 }
@@ -636,6 +650,8 @@ const BIGINT_LITERAL_RE =
   /(?<![A-Za-z0-9_$.])(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*)n\b/;
 const ES2023_ARRAY_METHOD_RE =
   /\.(toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/g;
+const BUYER_COMPAT_PREFILTER_RE =
+  /onCloseAutoFocus|onOpenAutoFocus|collisionPadding|(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*)n\b|\.(?:toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/;
 const COMMENTS_AND_STRINGS_RE =
   /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g;
 const publicHyperscriptViolations: string[] = [];
@@ -665,10 +681,7 @@ for (const item of normalizedRegistry.items) {
           `${item.name}:${file.path} imports @platejs/test`
         );
       }
-      const source = readFileSync(
-        new URL(`../src/registry/${file.path}`, import.meta.url),
-        'utf-8'
-      );
+      const source = readRegistrySource(file.path);
       if (JSX_PRAGMA_RE.test(source)) {
         publicHyperscriptViolations.push(
           `${item.name}:${file.path} uses a JSX pragma (stripped by shadcn add on install)`
@@ -676,40 +689,45 @@ for (const item of normalizedRegistry.items) {
       }
       if (!checkedBuyerCompatFiles.has(file.path)) {
         checkedBuyerCompatFiles.add(file.path);
-        const codeOnly = source.replace(COMMENTS_AND_STRINGS_RE, ' ');
-        if (!file.path.startsWith('bases/radix/')) {
-          const matchedProps = [
-            ...new Set(
-              Array.from(
-                codeOnly.matchAll(RADIX_ONLY_OVERLAY_PROP_RE),
-                (m) => m[1]
-              )
-            ),
-          ];
-          if (matchedProps.length > 0) {
-            radixOnlyOverlayPropViolations.push(
-              `${item.name}:${file.path} passes Radix-only overlay prop(s) ${matchedProps.join(', ')}`
+        if (BUYER_COMPAT_PREFILTER_RE.test(source)) {
+          const codeOnly = source.replace(COMMENTS_AND_STRINGS_RE, ' ');
+          if (!file.path.startsWith('bases/radix/')) {
+            const matchedProps = [
+              ...new Set(
+                Array.from(
+                  codeOnly.matchAll(RADIX_ONLY_OVERLAY_PROP_RE),
+                  (m) => m[1]
+                )
+              ),
+            ];
+            if (matchedProps.length > 0) {
+              radixOnlyOverlayPropViolations.push(
+                `${item.name}:${file.path} passes Radix-only overlay prop(s) ${matchedProps.join(', ')}`
+              );
+            }
+          }
+          if (
+            (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) &&
+            BIGINT_LITERAL_RE.test(codeOnly)
+          ) {
+            bigintLiteralViolations.push(
+              `${item.name}:${file.path} uses BigInt literal syntax (fails create-next-app default ES2017 target; use BigInt(...) instead)`
             );
           }
-        }
-        if (
-          (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) &&
-          BIGINT_LITERAL_RE.test(codeOnly)
-        ) {
-          bigintLiteralViolations.push(
-            `${item.name}:${file.path} uses BigInt literal syntax (fails create-next-app default ES2017 target; use BigInt(...) instead)`
-          );
-        }
-        if (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) {
-          const es2023Methods = [
-            ...new Set(
-              Array.from(codeOnly.matchAll(ES2023_ARRAY_METHOD_RE), (m) => m[1])
-            ),
-          ];
-          if (es2023Methods.length > 0) {
-            es2023ArrayMethodViolations.push(
-              `${item.name}:${file.path} uses ES2023+ Array method(s) ${es2023Methods.join(', ')} (fails create-vite default ES2022 lib; use ES2022-compatible equivalents instead)`
-            );
+          if (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) {
+            const es2023Methods = [
+              ...new Set(
+                Array.from(
+                  codeOnly.matchAll(ES2023_ARRAY_METHOD_RE),
+                  (m) => m[1]
+                )
+              ),
+            ];
+            if (es2023Methods.length > 0) {
+              es2023ArrayMethodViolations.push(
+                `${item.name}:${file.path} uses ES2023+ Array method(s) ${es2023Methods.join(', ')} (fails create-vite default ES2022 lib; use ES2022-compatible equivalents instead)`
+              );
+            }
           }
         }
       }
@@ -849,13 +867,7 @@ for (const base of PLATE_REGISTRY_BASES) {
     for (const file of item.files ?? []) {
       const pending =
         checkedSources.get(file.path) ??
-        assertSourceColorReads(
-          file.path,
-          readFileSync(
-            new URL(`../src/registry/${file.path}`, import.meta.url),
-            'utf-8'
-          )
-        );
+        assertSourceColorReads(file.path, readRegistrySource(file.path));
       checkedSources.set(file.path, pending);
       const reads = await pending;
       for (const token of reads.themeTokens) usedThemeTokens.add(token);

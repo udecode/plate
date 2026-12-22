@@ -57,6 +57,7 @@ type TransformSource = NonNullable<
 >;
 
 export type DeriveRegistryDependenciesCache = {
+  colorMatchesByPatternKey?: Map<string, Map<string, string[]>>;
   entrypointReachableByDags: WeakMap<EntrypointDags, Map<string, Set<string>>>;
   importsByContent: Map<string, ModuleImport[]>;
   packageRuntimeImportsByPath: Map<string, string[]>;
@@ -66,6 +67,7 @@ export type DeriveRegistryDependenciesCache = {
 
 export function createDeriveRegistryDependenciesCache(): DeriveRegistryDependenciesCache {
   return {
+    colorMatchesByPatternKey: new Map(),
     entrypointReachableByDags: new WeakMap(),
     importsByContent: new Map(),
     packageRuntimeImportsByPath: new Map(),
@@ -507,9 +509,12 @@ function createColorUsePattern(cssVars: RegistryItem['cssVars']) {
     .join('|');
   const cssVariablePrefix = '--(?:color-)?';
 
-  return new RegExp(
-    String.raw`(?<![\w-])(?:${TAILWIND_COLOR_UTILITY_PREFIX}|${cssVariablePrefix})(?:${alternatives})(?![\w-])`
-  );
+  return {
+    pattern: new RegExp(
+      String.raw`(?<![\w-])(?:${TAILWIND_COLOR_UTILITY_PREFIX}|${cssVariablePrefix})(?:${alternatives})(?![\w-])`
+    ),
+    quickPattern: new RegExp(alternatives),
+  };
 }
 
 function getPlateDependencyNames(dependencies: readonly string[]) {
@@ -656,10 +661,26 @@ export function deriveRegistryDependencies(
     ) {
       return [];
     }
-    const pattern = createColorUsePattern(entry.cssVars);
+    const compiled = createColorUsePattern(entry.cssVars);
 
-    return pattern ? [{ name: entry.name, pattern }] : [];
+    return compiled ? [{ name: entry.name, ...compiled }] : [];
   });
+  let colorMatchesCache: Map<string, string[]> | null = null;
+  if (options.cache && colorItemPatterns.length > 0) {
+    options.cache.colorMatchesByPatternKey ??= new Map();
+    const colorPatternsKey = colorItemPatterns
+      .map(({ name, pattern }) => `${name}\0${pattern.source}`)
+      .join('\n');
+    colorMatchesCache =
+      options.cache.colorMatchesByPatternKey.get(colorPatternsKey) ?? null;
+    if (!colorMatchesCache) {
+      colorMatchesCache = new Map();
+      options.cache.colorMatchesByPatternKey.set(
+        colorPatternsKey,
+        colorMatchesCache
+      );
+    }
+  }
 
   for (const item of registry.items) {
     for (const file of item.files ?? []) {
@@ -844,17 +865,28 @@ export function deriveRegistryDependencies(
           served = source;
         }
 
-        for (const { name, pattern } of colorItemPatterns) {
-          if (
-            name !== item.name &&
-            pattern.test(served) &&
-            !directPlateDependencies.has(name) &&
-            !requiredPlate.has(name)
-          ) {
-            requiredPlate.set(
-              name,
-              `${item.name}:${file.path} uses a ${name} color`
-            );
+        if (colorItemPatterns.length > 0) {
+          let matchedColors = colorMatchesCache?.get(served);
+          if (matchedColors === undefined) {
+            matchedColors = [];
+            for (const { name, pattern, quickPattern } of colorItemPatterns) {
+              if (quickPattern.test(served) && pattern.test(served)) {
+                matchedColors.push(name);
+              }
+            }
+            colorMatchesCache?.set(served, matchedColors);
+          }
+          for (const name of matchedColors) {
+            if (
+              name !== item.name &&
+              !directPlateDependencies.has(name) &&
+              !requiredPlate.has(name)
+            ) {
+              requiredPlate.set(
+                name,
+                `${item.name}:${file.path} uses a ${name} color`
+              );
+            }
           }
         }
         if (!isImportableRegistrySource(file.path)) continue;

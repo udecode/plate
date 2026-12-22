@@ -116,7 +116,9 @@ export const steps = [
     name: 'www-registry-source',
     land: true,
     cores: 1,
-    run: 'pnpm --filter www check:registry-source',
+    run: './node_modules/.bin/bun --cwd apps/www scripts/check-registry-source.mts --skip-docs',
+    readsRun:
+      'pnpm --filter www exec tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-registry-source.mts --skip-docs',
     fix: 'Fix registry source definitions, color tokens, or dependency rules and rerun pnpm --filter www check:registry-source',
     invariant:
       'www registry source definitions, color tokens, and dependency rules are valid directly from tracked sources.',
