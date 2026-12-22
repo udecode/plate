@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.128
+
+### Patch Changes
+
+- [`08c878d`](https://github.com/udecode/plate/commit/08c878db7f00045e4062e252cd6eee580fc46f53) by [@zbeyens](https://github.com/zbeyens) –
+  - Default `HistoryPlugin` to linear undo/redo without collaborative rebasing; register `CollabHistoryPlugin` (or `SyncPlugin`) when OT rebasing or custom effect replay is needed.
+  - Export `AuthoredCollabPlugin` from `platejs/authored/collab`.
+
 ## 54.0.0-beta.127
 
 ### Patch Changes
