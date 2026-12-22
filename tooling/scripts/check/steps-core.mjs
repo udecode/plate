@@ -569,7 +569,6 @@ export const steps = [
   },
   {
     name: 'package-tests',
-    land: true,
     partOf: [...PLATEJS_TEST_SHARD_NAMES, 'test-package-test'],
     onlyAffectedFiles: true,
     cores: 2,
