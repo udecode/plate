@@ -531,7 +531,9 @@ export function attachInputController(
     }
     const kind = curSel()?.kind;
     if (
-      (kind === 'grid' || (kind === 'node' && !isPointerPressed())) &&
+      (kind === 'grid' || kind === 'node') &&
+      !isPointerPressed() &&
+      (typeof force !== 'object' || force.isTrusted) &&
       next &&
       isCollapsedSelection(next)
     ) {

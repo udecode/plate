@@ -30,8 +30,12 @@ function structural(step: Step) {
 }
 
 type TextStep = Extract<Step, { kind: 'spliceText' }>;
+type PropsStep = Extract<Step, { kind: 'setProps' }>;
 
-function sameLeaf(a: TextStep, b: TextStep) {
+function sameTarget(
+  a: { readonly path: readonly number[]; readonly root?: string },
+  b: { readonly path: readonly number[]; readonly root?: string }
+) {
   return a.root === b.root && a.path.join(',') === b.path.join(',');
 }
 
@@ -57,7 +61,7 @@ function mapSkippedText(
     const mapped: Step[] = [];
     for (let step of replaySteps) {
       if (structural(step)) break;
-      if (step.kind === 'spliceText' && sameLeaf(step, skipped)) {
+      if (step.kind === 'spliceText' && sameTarget(step, skipped)) {
         if (skipped.offset + skipped.removed.length <= step.offset) {
           step = shift(step, skipped);
         } else if (step.offset + step.removed.length <= skipped.offset) {
@@ -84,7 +88,7 @@ function mapSkippedText(
 
 function mergeText(steps: Step[], current: TextStep) {
   const previous = steps.at(-1);
-  if (previous?.kind !== 'spliceText' || !sameLeaf(previous, current)) {
+  if (previous?.kind !== 'spliceText' || !sameTarget(previous, current)) {
     return false;
   }
   const { offset, insert, removed } = current;
@@ -107,6 +111,29 @@ function mergeText(steps: Step[], current: TextStep) {
           : removed + previous.removed,
     };
   } else return false;
+  return true;
+}
+
+function mergeProps(previous: Step[], current: Step[]) {
+  if (previous.length !== current.length) return false;
+  const keys = (s: PropsStep) =>
+    Object.keys({ ...s.prev, ...s.next })
+      .sort()
+      .join('\0');
+  const merged = previous.map((prev, i) => {
+    const cur = current[i];
+    if (
+      prev.kind !== 'setProps' ||
+      cur.kind !== 'setProps' ||
+      !sameTarget(prev, cur)
+    ) {
+      return null;
+    }
+    const k = keys(prev);
+    return k && k === keys(cur) ? { ...prev, next: { ...cur.next } } : null;
+  });
+  if (merged.includes(null)) return false;
+  previous.splice(0, previous.length, ...(merged as PropsStep[]));
   return true;
 }
 
@@ -279,7 +306,10 @@ function linearHistory(
                   !previous.steps.some(structural) &&
                   previous.steps.push(...steps)
                 )
-              : Boolean(merge && previous.steps.push(...steps)));
+              : (!recorded.length &&
+                  !previous.effects.length &&
+                  mergeProps(previous.steps, steps)) ||
+                Boolean(merge && previous.steps.push(...steps)));
           if (group) {
             previous.effects.push(...recorded);
             previous.view = { ...previous.view, timestamp };
