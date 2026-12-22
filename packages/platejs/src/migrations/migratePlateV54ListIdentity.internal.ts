@@ -1,9 +1,9 @@
 import {
   type Descendant,
   type DocumentValue,
-  ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
+  isElementNode,
 } from '../core';
 import type { DocumentMigrationTarget } from './document-migrations';
 import type { AuthoredMark } from './documentMigrationAuthored.internal';
@@ -95,7 +95,7 @@ const collectListIds = (
   used: Set<string>
 ): void => {
   for (const node of nodes) {
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
     const held = listIdOf(node);
 
     if (held) used.add(held);
@@ -178,7 +178,7 @@ export const assignPlateV54ListIdentity = (
     context: NodeContext
   ): readonly Descendant[] => {
     const elements = children.filter((node): node is ElementNode =>
-      ElementApi.isElement(node)
+      isElementNode(node)
     );
     const baselineViews: ListItemView[] = [];
     const proposedViews: ListItemView[] = [];
@@ -277,7 +277,7 @@ export const assignPlateV54ListIdentity = (
 
     let changed = false;
     const next = children.map((node) => {
-      if (!ElementApi.isElement(node)) return node;
+      if (!isElementNode(node)) return node;
 
       const nested = migrateChildren(node.children, {
         ancestors: [node.type, ...context.ancestors],

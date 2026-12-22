@@ -14,7 +14,12 @@ import {
   RotateCcwIcon,
   XIcon,
 } from 'lucide-react';
-import { NodeApi, type PluginReference, TextApi, type Value } from 'platejs';
+import {
+  type PluginReference,
+  type Value,
+  isTextNode,
+  nodeText,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
 import { compare } from 'platejs/diff';
@@ -1474,7 +1479,7 @@ export const CommentTaskAnchorsPlugin = definePlugin('commentTaskAnchors', {
     observe: ({ refresh, store }) =>
       store.subscribe(() => refresh({ nodeKeys: 'all' })),
     read: ({ entry: [node, path], store }) =>
-      TextApi.isText(node)
+      isTextNode(node)
         ? Object.entries(store.get('anchors')).flatMap(([threadId, quote]) => {
             const start = node.text.indexOf(quote);
             if (start === -1) return [];
@@ -1903,7 +1908,7 @@ export function DocumentExportButton({
   const download = () => {
     const text = editor.read
       .children()
-      .map((node) => NodeApi.string(node))
+      .map((node) => nodeText(node))
       .join('\n\n');
     const href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     Object.assign(document.createElement('a'), {

@@ -1,8 +1,8 @@
 import {
   type Editor,
   type ElementNode,
-  ElementApi,
   type Path,
+  isElementNode,
 } from '../../core';
 import { canonicalJson } from './editorAgentDispatcher.internal';
 import { isPlainRecord } from './editorToolSchema.internal';
@@ -189,7 +189,7 @@ export const collectRecordRefsFromVisibleBlock = (
 
       const child = element.children[index];
 
-      if (child && ElementApi.isElement(child)) {
+      if (child && isElementNode(child)) {
         walk(child, [...path, index], currentBlockId);
       }
     }

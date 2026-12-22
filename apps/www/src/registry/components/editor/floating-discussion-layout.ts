@@ -1,4 +1,8 @@
-import { type Editor, type Range, RangeApi } from 'platejs';
+import {
+  type Editor,
+  type Range,
+  rangeStart as plateRangeStart,
+} from 'platejs';
 import type {
   AuthoredChangeGroup,
   AuthoredPlugin,
@@ -362,7 +366,7 @@ export function measureFloatingDiscussionAnchorTops(
       if (inPreview) continue;
     }
 
-    const start = RangeApi.start(item.range);
+    const start = plateRangeStart(item.range);
     if (start.root === editor.read.view.root()) {
       const key = editor.key([start.path[0]]);
       if (key) fallbackBlockKeys.set(item.id, key);

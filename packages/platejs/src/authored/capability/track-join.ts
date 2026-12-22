@@ -7,7 +7,7 @@ import {
   isTextNode,
   type Path,
   pathEquals,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import { GRID_DELETED_MESSAGE } from '../contracts';
@@ -452,7 +452,7 @@ export const applyInlineJoin = (
   const alreadyRedirectedInPrev =
     ctx.redirectedSelection !== null &&
     ctx.redirectedSelection.kind === 'text' &&
-    normalizeRoot(SelectionApi.root(ctx.redirectedSelection)) === docRoot &&
+    normalizeRoot(selectionRoot(ctx.redirectedSelection)) === docRoot &&
     isPathPrefix(prevPath, ctx.redirectedSelection.anchor.path);
 
   // When prevBlock is struck, jump caret past all contiguous struck blocks to the nearest live block before.

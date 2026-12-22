@@ -2,8 +2,8 @@ import {
   type Descendant,
   type ElementNode,
   type Path,
-  PathApi,
-  TextApi,
+  isTextNode,
+  pathEquals,
 } from '../core';
 import type { DocumentMigrationTarget } from './document-migrations';
 import type { NodeContext } from './migratePlateV54Ownership.internal';
@@ -56,7 +56,7 @@ export const migrateLegacyCalloutElement = ({
   toPath: Path;
 }>): Descendant | null => {
   const isInlineChild = (child: Descendant) =>
-    TextApi.isText(child) ||
+    isTextNode(child) ||
     conversionTarget.schema.element(child.type)?.behavior.inline === true;
   const childContext: NodeContext = {
     ancestors: [input.type, ...context.ancestors],
@@ -150,7 +150,7 @@ export const migrateLegacyCalloutElement = ({
     context
   );
 
-  if (!PathApi.equals(fromPath, toPath)) {
+  if (!pathEquals(fromPath, toPath)) {
     elementTargets.set(pathKey(rootKey, fromPath), toPath);
   }
 

@@ -3,9 +3,9 @@
 import {
   defineEditorSchema,
   definePluginCompartment,
-  ElementApi,
   HtmlPlugin,
   schema,
+  isElementNode,
 } from 'platejs';
 import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
@@ -155,7 +155,7 @@ const SchemaControls = () => {
     const probe = current.read.nodes.get([0])?.[0];
     const guard = current.read.nodes.get([1, 1])?.[0];
 
-    if (!ElementApi.isElement(probe) || !ElementApi.isElement(guard)) {
+    if (!isElementNode(probe) || !isElementNode(guard)) {
       return 'missing';
     }
 

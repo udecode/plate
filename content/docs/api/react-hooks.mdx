@@ -373,7 +373,7 @@ select the caret's root from `useModelEditor()` and pass it to `useRootEditor`
 when an inner component must track the global selection root:
 
 ```tsx
-import { SelectionApi } from "platejs";
+import { selectionRoot } from "platejs";
 import {
   useEditorSelector,
   useModelEditor,
@@ -383,7 +383,7 @@ import {
 const model = useModelEditor();
 const activeRoot = useEditorSelector(
   model,
-  (current) => SelectionApi.root(current.read.selection()),
+  (current) => selectionRoot(current.read.selection()),
   { dependsOn: "selection" }
 );
 const editor = useRootEditor(activeRoot);
@@ -591,7 +591,7 @@ call `editor.read.nodes.path(element)` and return early when it is not mounted.
 const depth = usePath((path) => path.length);
 ```
 
-Without a selector, the hook compares paths with `PathApi.equals`. With one,
+Without a selector, the hook compares paths with `pathEquals`. With one,
 it compares results as [Selector results](/docs/api/react-hooks#selector-results)
 describes, and `options.equalityFn` replaces that comparison.
 

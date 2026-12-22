@@ -22,7 +22,7 @@ import {
   type Step,
   type Transaction,
 } from '../../core';
-import { SelectionApi } from '../../core/tree-api';
+import { selectionRoot } from '../../core/tree-selection';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import {
   decideInterchangeUrl,
@@ -286,7 +286,7 @@ function mediaPasteRule(
       }
       if (!/^[ \t]*https?:\/\/\S+[ \t]*$/i.test(text)) return undefined;
       if (
-        (SelectionApi.root(selection) ?? 'main') !==
+        (selectionRoot(selection) ?? 'main') !==
         (editor.read.view.root() ?? 'main')
       ) {
         return undefined;
@@ -320,7 +320,7 @@ function mediaPasteRule(
         path: data?.getData?.('text/html') ? entry?.[1] : undefined,
         url,
         paragraph,
-        root: SelectionApi.root(selection),
+        root: selectionRoot(selection),
       };
     },
     followUp({ editor, tx }, raw) {
@@ -412,7 +412,7 @@ function mediaPasteRule(
       const moved = (p: Point) =>
         pathIsAncestor(current[1], p.path) ? start : p;
       tx.nodes.replaceChildren([{ text: '' }], { at: current[1], root });
-      if (position?.kind === 'text' && SelectionApi.root(position) === root) {
+      if (position?.kind === 'text' && selectionRoot(position) === root) {
         tx.setSelection({
           ...position,
           anchor: moved(position.anchor),

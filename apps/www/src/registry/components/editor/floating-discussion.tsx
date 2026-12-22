@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { type Range, RangeApi } from 'platejs';
+import { type Range, rangeStart } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { BaseCommentsPlugin } from 'platejs/comments';
@@ -101,7 +101,7 @@ const itemOrderKey = (
         ? new Date(comments.getThread(item.id)?.createdAt ?? 0)
         : new Date();
 
-  return { createdAt, start: RangeApi.start(item.range) };
+  return { createdAt, start: rangeStart(item.range) };
 };
 
 const readItems = (

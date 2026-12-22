@@ -1,5 +1,12 @@
 import {
-  ElementApi,
+  isElementNode,
+  isTextNode,
+  pathEquals,
+  pathIsAncestor,
+  pathNext,
+  pathPrevious,
+} from '../../../core';
+import {
   getInternalEditorRuntimeOwner,
   getRecordSetVersion,
   getValueRecords,
@@ -8,7 +15,6 @@ import {
   readEditorSyncAccess,
   type Descendant,
   type Path,
-  PathApi,
   readRecord,
   type RecordSetVersion,
   type RuntimeAnyEditor,
@@ -16,7 +22,6 @@ import {
   schemaIsObject,
   schemaIsVoid,
   type Step,
-  TextApi,
   type Transaction,
 } from '../headlessCompat.internal';
 import type { InkMark, InkMarkInput } from '../types';
@@ -66,7 +71,7 @@ const collectBlocksById = (
     const node = nodes[i];
     const path = [...prefix, i];
 
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
     if (schemaIsInline(schema, node)) continue;
 
     const id = idOf(node);
@@ -104,7 +109,7 @@ const getNodeAtPath = (
     cur = children[idx];
     if (!cur) return undefined;
     if (i < path.length - 1) {
-      if (!ElementApi.isElement(cur)) return undefined;
+      if (!isElementNode(cur)) return undefined;
       ({ children } = cur);
     }
   }
@@ -259,7 +264,7 @@ export const reconcileRemoteInk = (
           continue;
         }
         const secondId = idOf(
-          getNodeAtPath(doc.children, PathApi.next(first.path))
+          getNodeAtPath(doc.children, pathNext(first.path))
         );
         const second = secondId && blocks.get(secondId);
         if (
@@ -296,16 +301,16 @@ const charOffsetOfChildIndex = (
   childIndex: number,
   schema: InkSchemaLike
 ): number => {
-  if (!ElementApi.isElement(block)) return 0;
+  if (!isElementNode(block)) return 0;
   let offset = 0;
   const limit = Math.min(childIndex, block.children.length);
 
   for (let i = 0; i < limit; i += 1) {
     const child = block.children[i];
 
-    if (TextApi.isText(child)) {
+    if (isTextNode(child)) {
       offset += child.text.length;
-    } else if (ElementApi.isElement(child)) {
+    } else if (isElementNode(child)) {
       offset += schemaIsVoid(schema, child)
         ? 1
         : inkText(schema, child).text.length;
@@ -330,7 +335,7 @@ const charOffsetOfRelativePath = (
   let offset = 0;
 
   for (const idx of relPath) {
-    if (!ElementApi.isElement(cur)) return null;
+    if (!isElementNode(cur)) return null;
 
     if (idx < 0 || idx >= cur.children.length) return null;
     offset += charOffsetOfChildIndex(cur, idx, schema);
@@ -426,7 +431,7 @@ const collectPureTextDeletionEdits = (
     if (step.kind === 'spliceText') {
       if (
         step.path.length > blockPath.length &&
-        PathApi.isAncestor(blockPath, step.path)
+        pathIsAncestor(blockPath, step.path)
       ) {
         if (step.insert.length > 0) return null;
         if (step.removed.length === 0) continue;
@@ -448,8 +453,7 @@ const collectPureTextDeletionEdits = (
       }
     } else if (
       step.kind === 'spliceChildren' &&
-      (PathApi.equals(step.path, blockPath) ||
-        PathApi.isAncestor(blockPath, step.path))
+      (pathEquals(step.path, blockPath) || pathIsAncestor(blockPath, step.path))
     ) {
       return null;
     }
@@ -466,15 +470,14 @@ const hasPureDeletion = (steps: readonly Step[], blockPath: Path): boolean => {
     if (step.kind === 'spliceText') {
       if (
         step.path.length > blockPath.length &&
-        PathApi.isAncestor(blockPath, step.path)
+        pathIsAncestor(blockPath, step.path)
       ) {
         removed += step.removed.length;
         inserted += step.insert.length;
       }
     } else if (
       step.kind === 'spliceChildren' &&
-      (PathApi.equals(step.path, blockPath) ||
-        PathApi.isAncestor(blockPath, step.path))
+      (pathEquals(step.path, blockPath) || pathIsAncestor(blockPath, step.path))
     ) {
       removed += step.removed.length;
       inserted += step.insert.length;
@@ -632,7 +635,7 @@ export const reconcileVnextInkLifecycle = (
     if (step.kind === 'splitNode') {
       const beforeNode = getNodeAtPath(beforeDoc.children, step.path);
       const firstId = idOf(beforeNode);
-      const nextPath = PathApi.next(step.path);
+      const nextPath = pathNext(step.path);
       const afterSecond = getNodeAtPath(afterDoc.children, nextPath);
       const secondId =
         typeof step.props.id === 'string' ? step.props.id : idOf(afterSecond);
@@ -652,7 +655,7 @@ export const reconcileVnextInkLifecycle = (
           (s) =>
             s.kind === 'splitNode' &&
             s.path.length === step.path.length + 1 &&
-            PathApi.isAncestor(step.path, s.path)
+            pathIsAncestor(step.path, s.path)
         );
         const splitAt =
           leafSplit?.kind === 'splitNode' && leafSplit.path.at(-1) === 0
@@ -665,8 +668,8 @@ export const reconcileVnextInkLifecycle = (
           (s) =>
             (s.kind === 'spliceChildren' &&
               s.removed.length > 0 &&
-              PathApi.equals([...s.path, s.index], nextPath)) ||
-            (s.kind === 'joinNodes' && PathApi.equals(s.path, nextPath))
+              pathEquals([...s.path, s.index], nextPath)) ||
+            (s.kind === 'joinNodes' && pathEquals(s.path, nextPath))
         );
         const last =
           consumed?.kind === 'spliceChildren'
@@ -718,11 +721,11 @@ export const reconcileVnextInkLifecycle = (
         });
       }
     } else if (step.kind === 'joinNodes') {
-      const prevPath = PathApi.previous(step.path);
+      const prevPath = pathPrevious(step.path);
       if (
         prevPath &&
         !steps.some(
-          (s) => s.kind === 'splitNode' && PathApi.equals(s.path, prevPath)
+          (s) => s.kind === 'splitNode' && pathEquals(s.path, prevPath)
         )
       ) {
         recordBlockMerge(
@@ -755,7 +758,7 @@ export const reconcileVnextInkLifecycle = (
       const parentPath = step.path.slice(0, -1);
       const beforeParent = getNodeAtPath(beforeDoc.children, parentPath);
       const firstId = idOf(beforeParent);
-      const nextParentPath = PathApi.next(parentPath);
+      const nextParentPath = pathNext(parentPath);
       const afterNextParent = getNodeAtPath(afterDoc.children, nextParentPath);
       const secondId = idOf(afterNextParent);
 

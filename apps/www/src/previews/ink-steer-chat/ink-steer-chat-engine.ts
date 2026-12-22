@@ -2,11 +2,11 @@ import {
   createEditorView,
   definePlugin,
   type Editor,
-  ElementApi,
-  NodeApi,
   type Path,
   property,
   type Value,
+  isElementNode,
+  nodeText,
 } from 'platejs';
 import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -441,7 +441,7 @@ export const buildInkPreviewSvg = (marks: readonly InkMark[]) => {
 export const readInkSteerCard = (editor: Editor) => {
   const e = editor.read.nodes.byId(INK_STEER_CARD_ID);
 
-  return e && ElementApi.isElement(e.node) && isCardData(e.node.card)
+  return e && isElementNode(e.node) && isCardData(e.node.card)
     ? {
         card: e.node.card,
         path: e.path,
@@ -505,7 +505,7 @@ export const applyScopedInkSteer = (
       const hasPending = pendingRoots.has(entry.path[0]);
 
       if (hasPending) pendingPaths.push(entry.path);
-      if (hasPending || NodeApi.string(entry.node) !== nexts[i]) {
+      if (hasPending || nodeText(entry.node) !== nexts[i]) {
         proseTargets.push({ blockId, next: nexts[i], section });
       }
     }
@@ -543,10 +543,7 @@ export const applyScopedInkSteer = (
 
   const edits = proseTargets.flatMap(({ blockId, next, section }) => {
     const entry = editor.read.nodes.byId(blockId);
-    const hunks = diffInkSteerWords(
-      entry ? NodeApi.string(entry.node) : '',
-      next
-    );
+    const hunks = diffInkSteerWords(entry ? nodeText(entry.node) : '', next);
 
     return hunks.length > 0 ? [{ blockId, hunks, section }] : [];
   });
@@ -561,9 +558,7 @@ export const applyScopedInkSteer = (
       const pt = (id: string, o: number) => {
         const e = tx.nodes.byId(id);
         const p =
-          e && ElementApi.isElement(e.node)
-            ? pointAtOffset(e.node, e.path, o)
-            : null;
+          e && isElementNode(e.node) ? pointAtOffset(e.node, e.path, o) : null;
 
         return p ? { offset: p.offset, path: [...p.path] } : null;
       };

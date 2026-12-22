@@ -1,7 +1,7 @@
 'use client';
 
 import { ListCollapseIcon } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -26,8 +26,7 @@ export function DetailsToolbarButton(
         selectedNodes.length > 0
           ? selectedNodes.filter(
               ([node]) =>
-                ElementApi.isElement(node) &&
-                innerEditor.read.schema.isBlock(node)
+                isElementNode(node) && innerEditor.read.schema.isBlock(node)
             )
           : innerEditor.read.nodes.blocks();
       const detailsType = details.schema.type;

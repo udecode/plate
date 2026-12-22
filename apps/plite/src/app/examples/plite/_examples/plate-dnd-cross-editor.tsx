@@ -1,6 +1,6 @@
 'use client';
 
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { dragRuntime } from 'platejs/dnd';
 import {
   definePlugin,
@@ -90,7 +90,7 @@ const EditorModel = ({ id }: { id: string }) => {
 
   return (
     <output className="sr-only" data-test-id={`${id}-model`}>
-      {value.map((node) => NodeApi.string(node)).join('|')}
+      {value.map((node) => nodeText(node)).join('|')}
     </output>
   );
 };

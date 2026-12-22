@@ -5,8 +5,10 @@ import { XIcon } from 'lucide-react';
 import {
   createEditorView,
   type NodeKey,
-  RangeApi,
-  SelectionApi,
+  rangeEnd,
+  rangeEquals,
+  rangeStart,
+  selectionRoot,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
@@ -647,7 +649,7 @@ function DiscussionPopover({
         const attachment = comments.attachment(id);
         if (attachment?.type === 'range' && attachment.status === 'attached') {
           if (
-            threadIndex.areaBlockIndexOf(RangeApi.start(attachment.range)) !==
+            threadIndex.areaBlockIndexOf(rangeStart(attachment.range)) !==
             undefined
           ) {
             return { changeId: null, range: attachment.range };
@@ -661,7 +663,7 @@ function DiscussionPopover({
         ) {
           for (const location of attachment.locations) {
             if (
-              threadIndex.areaBlockIndexOf(RangeApi.start(location.range)) !==
+              threadIndex.areaBlockIndexOf(rangeStart(location.range)) !==
               undefined
             ) {
               return {
@@ -680,8 +682,7 @@ function DiscussionPopover({
             if (
               activeChange?.ranges.some(
                 (range) =>
-                  threadIndex.areaBlockIndexOf(RangeApi.start(range)) !==
-                  undefined
+                  threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined
               )
             ) {
               return {
@@ -724,7 +725,7 @@ function DiscussionPopover({
 
         if (
           !range ||
-          threadIndex.areaBlockIndexOf(RangeApi.start(range)) !== undefined
+          threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined
         ) {
           return [activeGroup];
         }
@@ -750,7 +751,7 @@ function DiscussionPopover({
         : null,
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
-      equalityFn: (a, b) => RangeApi.equals(a, b),
+      equalityFn: (a, b) => rangeEquals(a, b),
     }
   );
   const targetGroups = useEditorSelector(
@@ -865,7 +866,7 @@ function DiscussionPopover({
             ?.ranges[0]
         : undefined;
 
-      return range ? RangeApi.start(range) : null;
+      return range ? rangeStart(range) : null;
     };
 
     const blockComments = blockThreadIds.flatMap(
@@ -913,13 +914,13 @@ function DiscussionPopover({
       const range = comments.pendingRange();
 
       return range &&
-        threadIndex.areaBlockIndexOf(RangeApi.start(range)) !== undefined
+        threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined
         ? range
         : null;
     },
     {
       dependsOn: 'document',
-      equalityFn: (a, b) => RangeApi.equals(a, b),
+      equalityFn: (a, b) => rangeEquals(a, b),
     }
   );
   const pending = pendingRange ? rawPending : null;
@@ -1026,7 +1027,7 @@ function DiscussionPopover({
   const wantsMargin =
     !commentsPanel.open &&
     anchorRange !== null &&
-    RangeApi.start(anchorRange).root === viewRoot &&
+    rangeStart(anchorRange).root === viewRoot &&
     (Boolean(effectivePending) ||
       (Boolean(submitHandoff?.keepMargin) && activeHandoffThreadId !== null));
   const { margin: marginAnchor, reserve: reserveMargin } = useMarginAnchor(
@@ -1035,7 +1036,7 @@ function DiscussionPopover({
   );
   const focusEditor = React.useCallback(() => {
     const selection = model.read.selection();
-    const root = selection ? SelectionApi.root(selection) : undefined;
+    const root = selection ? selectionRoot(selection) : undefined;
 
     if (!selection || root === editor.read.view.root()) {
       if (!editor.api.dom.focus({ preventScroll: true })) {
@@ -1064,7 +1065,7 @@ function DiscussionPopover({
     (current) => {
       if (!anchorRange) return null;
 
-      const index = threadIndex.areaBlockIndexOf(RangeApi.start(anchorRange));
+      const index = threadIndex.areaBlockIndexOf(rangeStart(anchorRange));
 
       return index === undefined ? null : current.key([index]);
     },
@@ -1074,7 +1075,7 @@ function DiscussionPopover({
     (current) => {
       if (!anchorRange) return null;
 
-      const index = threadIndex.areaBlockIndexOf(RangeApi.end(anchorRange));
+      const index = threadIndex.areaBlockIndexOf(rangeEnd(anchorRange));
 
       return index === undefined ? null : current.key([index]);
     },
@@ -1098,7 +1099,7 @@ function DiscussionPopover({
       };
     }
 
-    const { root } = RangeApi.start(range);
+    const { root } = rangeStart(range);
     const fallbackView =
       root === viewRoot
         ? editor
@@ -1110,10 +1111,10 @@ function DiscussionPopover({
           ? editor
           : ((root ? nestedView(root) : null) ?? fallbackView);
       const startBlock = rangeView.read.nodes.block({
-        at: RangeApi.start(range),
+        at: rangeStart(range),
       });
       const endBlock = rangeView.read.nodes.block({
-        at: RangeApi.end(range),
+        at: rangeEnd(range),
       });
 
       if (
@@ -1301,7 +1302,7 @@ function DiscussionPopover({
     scrolledHandoffThreadRef.current = autoFocusThreadId;
 
     if (anchorRange) {
-      const start = RangeApi.start(anchorRange);
+      const start = rangeStart(anchorRange);
       const rangeView =
         start.root === viewRoot
           ? editor

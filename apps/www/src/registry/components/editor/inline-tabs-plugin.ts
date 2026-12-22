@@ -3,21 +3,23 @@ import {
   type Descendant,
   definePlugin,
   type ElementNode,
-  ElementApi,
   type ElementOf,
   type Location,
   type NodeKey,
   type Path,
-  PathApi,
   PLUGINS,
-  PointApi,
   property,
-  RangeApi,
   revealTarget,
   type RootKey,
   schema,
-  SelectionApi,
   txLocate,
+  isElementNode,
+  isElementType,
+  isPoint,
+  isRange,
+  pathIsPath,
+  pathParent,
+  selectionRoot,
 } from 'platejs';
 import {
   canAddInlineTab,
@@ -59,10 +61,10 @@ const createTab = (seed: TabSeed, index: number): ElementNode => ({
 });
 
 const isGroup = (node: unknown): node is ElementNode =>
-  ElementApi.isElementType(node, INLINE_TAB_GROUP_TYPE);
+  isElementType(node, INLINE_TAB_GROUP_TYPE);
 
 const isItem = (node: unknown): node is ElementNode =>
-  ElementApi.isElementType(node, INLINE_TAB_ITEM_TYPE);
+  isElementType(node, INLINE_TAB_ITEM_TYPE);
 
 /**
  * Replaces every tab group found inside `nodes` (at any depth) with the
@@ -73,11 +75,11 @@ export const flattenNestedInlineTabs = (
   nodes: readonly Descendant[]
 ): Descendant[] =>
   nodes.flatMap((node): Descendant[] => {
-    if (!ElementApi.isElement(node)) return [node];
+    if (!isElementNode(node)) return [node];
     if (node.type === INLINE_TAB_GROUP_TYPE) {
       return flattenNestedInlineTabs(
         node.children.flatMap((tab) =>
-          ElementApi.isElement(tab) ? (tab.children as Descendant[]) : []
+          isElementNode(tab) ? (tab.children as Descendant[]) : []
         )
       );
     }
@@ -92,7 +94,7 @@ export const flattenNestedInlineTabs = (
 
 const tabContentOf = (group: ElementNode): Descendant[] =>
   group.children.flatMap((tab) =>
-    ElementApi.isElement(tab) ? (tab.children as Descendant[]) : []
+    isElementNode(tab) ? (tab.children as Descendant[]) : []
   );
 
 /** One tab of an inline tab group. Holds blocks, never another tab group. */
@@ -233,12 +235,12 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
     ): Array<Readonly<{ path: Path; root: RootKey | undefined }>> => {
       const viewRoot = editor.read.view.root();
 
-      if (PathApi.isPath(target)) return [{ path: target, root: viewRoot }];
-      if (PointApi.isPoint(target)) {
+      if (pathIsPath(target)) return [{ path: target, root: viewRoot }];
+      if (isPoint(target)) {
         return [{ path: target.path, root: target.root ?? viewRoot }];
       }
-      if (RangeApi.isRange(target)) {
-        const rangeRoot = SelectionApi.root(target) ?? viewRoot;
+      if (isRange(target)) {
+        const rangeRoot = selectionRoot(target) ?? viewRoot;
 
         return [
           { path: target.anchor.path, root: rangeRoot },
@@ -279,7 +281,7 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
           let current: Descendant | undefined = children[path[0]];
 
           for (let depth = 0; depth < path.length - 1; depth += 1) {
-            if (!current || !ElementApi.isElement(current)) break;
+            if (!current || !isElementNode(current)) break;
 
             const nextIndex = path[depth + 1];
 
@@ -342,7 +344,7 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
 
       if (!entry || !isItem(entry[0])) return undefined;
 
-      const parent = tx.nodes.get(PathApi.parent(entry[1]));
+      const parent = tx.nodes.get(pathParent(entry[1]));
 
       return parent && isGroup(parent[0])
         ? {
@@ -359,7 +361,7 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
     /** Replaces a group with the content of all its tabs. */
     const unwrapGroup = (group: ElementNode, path: Path) => {
       tx.nodes.replaceChildren(tabContentOf(group), {
-        at: PathApi.parent(path),
+        at: pathParent(path),
         count: 1,
         index: path.at(-1) ?? 0,
       });
@@ -488,7 +490,7 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
         if (!tx.nodes.above({ at: path, type: INLINE_TAB_ITEM_TYPE })) return;
 
         tx.nodes.replaceChildren(flattenNestedInlineTabs(tabContentOf(node)), {
-          at: PathApi.parent(path),
+          at: pathParent(path),
           count: 1,
           index: path.at(-1) ?? 0,
         });

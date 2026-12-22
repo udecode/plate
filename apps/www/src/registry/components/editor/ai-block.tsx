@@ -13,11 +13,12 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   openSpeculativeLane,
   PLUGINS,
   type SpeculativeLane,
+  isElementNode,
+  isElementType,
+  nodeText,
 } from 'platejs';
 import {
   AI_BLOCK_DEFAULT_AUTHOR_ID,
@@ -115,7 +116,7 @@ export type AiBlockRefreshOutcome =
   | Readonly<{ reason: string; status: 'refused' }>;
 
 const isAiBlock = (node: unknown): node is ElementNode =>
-  ElementApi.isElementType(node, AI_BLOCK_TYPE);
+  isElementType(node, AI_BLOCK_TYPE);
 
 const findAiBlock = (editor: Editor, blockId: string) =>
   editor.read.nodes
@@ -128,21 +129,21 @@ const findAiBlock = (editor: Editor, blockId: string) =>
 const textOf = (node: Descendant): string => {
   if (isAiBlock(node)) return '';
 
-  return ElementApi.isElement(node) &&
+  return isElementNode(node) &&
     node.children.length > 0 &&
-    node.children.every((child) => ElementApi.isElement(child))
+    node.children.every((child) => isElementNode(child))
     ? node.children.map(textOf).filter(Boolean).join('\n')
-    : NodeApi.string(node);
+    : nodeText(node);
 };
 
 const isHeading = (node: Descendant) =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   (node.type === PLUGINS.heading || typeof node.level === 'number');
 
 /** A heading keeps its node id as its section id, so a stored target survives edits above it. */
 const sectionIdOf = (node: Descendant, index: number) =>
   isHeading(node) &&
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   typeof node.id === 'string' &&
   node.id
     ? node.id
@@ -170,7 +171,7 @@ const splitPageSections = (
         hasBlock: false,
         markdown: '',
         sectionId: sectionIdOf(node, index),
-        title: isHeading(node) ? NodeApi.string(node) : undefined,
+        title: isHeading(node) ? nodeText(node) : undefined,
       };
       sections.push(current);
       if (isHeading(node)) return;
@@ -226,10 +227,7 @@ export const collectAiBlockSections = (
     for (let depth = blockPath.length - 1; depth > 0; depth -= 1) {
       const ancestor = editor.read.nodes.get(blockPath.slice(0, depth));
 
-      if (
-        ancestor &&
-        ElementApi.isElementType(ancestor[0], INLINE_TAB_ITEM_TYPE)
-      ) {
+      if (ancestor && isElementType(ancestor[0], INLINE_TAB_ITEM_TYPE)) {
         const tab = ancestor[0];
 
         return [
@@ -615,7 +613,7 @@ const findSectionTitle = (editor: Editor, sectionId: string) => {
     (node, index) => isHeading(node) && sectionIdOf(node, index) === sectionId
   );
 
-  return heading ? NodeApi.string(heading).trim() : null;
+  return heading ? nodeText(heading).trim() : null;
 };
 
 // Initial AI blocks hold a schema-required empty placeholder paragraph; when
@@ -696,8 +694,8 @@ export function AiBlockElement(
       const first = findAiBlock(current, blockId)?.[0].children[0];
 
       if (
-        !ElementApi.isElementType(first, PLUGINS.paragraph) ||
-        NodeApi.string(first).trim() !== ''
+        !isElementType(first, PLUGINS.paragraph) ||
+        nodeText(first).trim() !== ''
       ) {
         return false;
       }
@@ -751,7 +749,7 @@ export function AiBlockElement(
   const isPreview = authoredView !== null && 'preview' in authoredView;
   const effectiveReadOnly = readOnly || isPreview;
   const hasPrompt = prompt.trim().length > 0;
-  const hasBodyContent = NodeApi.string(element).trim().length > 0;
+  const hasBodyContent = nodeText(element).trim().length > 0;
   const showForm = !effectiveReadOnly && (editing || !hasPrompt);
   const hideEmptyBody =
     !hasBodyContent && !busy && (showForm || effectiveReadOnly);

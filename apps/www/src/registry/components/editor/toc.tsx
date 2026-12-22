@@ -3,7 +3,7 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
@@ -136,7 +136,7 @@ const readHeadingOutlineEntries = (
   return toc.read.headings().map((item) => {
     const entry = editor.read.nodes.get(item.key);
     const raw =
-      entry && ElementApi.isElement(entry[0])
+      entry && isElementNode(entry[0])
         ? (entry[0] as Readonly<{ id?: unknown }>).id
         : undefined;
     const region = toc.api.foldRegion({ key: item.key, kind: 'key' });

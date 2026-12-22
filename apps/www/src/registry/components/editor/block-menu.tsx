@@ -25,8 +25,10 @@ import {
   BaseIndentPlugin,
   BaseListPlugin,
   BaseTextAlignPlugin,
-  ElementApi,
-  SelectionApi,
+  isElementNode,
+  isNodeSelection,
+  isTextSelection,
+  selectionRoot as plateSelectionRoot,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -147,11 +149,11 @@ function useBlockMenuState() {
   const leafValue = useSelectionFragmentProp({
     defaultValue: 'text',
     getProp: (node) =>
-      ElementApi.isElement(node) ? getLeafFormat(editor, node) : undefined,
+      isElementNode(node) ? getLeafFormat(editor, node) : undefined,
   });
   const alignValue = useSelectionFragmentProp({
     getProp: (node) =>
-      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+      isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
   const quoteActive = useEditorSelector((current) =>
     isWrappedInBlockquote(current, readBlocks(current))
@@ -1204,7 +1206,7 @@ function isPathInSelection(
   selection: ReturnType<ReturnType<typeof useEditor>['read']['selection']>,
   path: readonly number[]
 ): boolean {
-  if (selection && SelectionApi.isNode(selection)) {
+  if (selection && isNodeSelection(selection)) {
     return selection.paths.some(
       (selectedPath) =>
         selectedPath.length <= path.length &&
@@ -1298,7 +1300,7 @@ function BlockContextMenuInner({
     );
     const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
 
-    if (!ElementApi.isElement(node) || editor.read.schema.isVoid(node)) {
+    if (!isElementNode(node) || editor.read.schema.isVoid(node)) {
       return false;
     }
 
@@ -1319,14 +1321,14 @@ function BlockContextMenuInner({
 
     if (
       !selection ||
-      !SelectionApi.isText(selection) ||
+      !isTextSelection(selection) ||
       editor.read.selection.nodeMode() !== null
     ) {
       return false;
     }
 
     const viewRoot = editor.read.view.root() ?? 'main';
-    const selectionRoot = SelectionApi.root(selection) ?? 'main';
+    const selectionRoot = plateSelectionRoot(selection) ?? 'main';
 
     if (selectionRoot !== viewRoot) return false;
 
@@ -1380,7 +1382,7 @@ function BlockContextMenuInner({
     );
     const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
 
-    return ElementApi.isElement(node);
+    return isElementNode(node);
   };
 
   const onContainerSecondaryPress = React.useEffectEvent(
@@ -1573,17 +1575,17 @@ function BlockContextMenuInner({
             ? editor.api.dom.resolveNode(selectable)
             : null;
 
-          const path = ElementApi.isElement(node)
+          const path = isElementNode(node)
             ? editor.read.nodes.path(node)
             : null;
           const selection = editor.read.selection();
           const viewRoot = editor.read.view.root() ?? 'main';
           const selectionRoot = selection
-            ? (SelectionApi.root(selection) ?? 'main')
+            ? (plateSelectionRoot(selection) ?? 'main')
             : null;
 
           if (
-            ElementApi.isElement(node) &&
+            isElementNode(node) &&
             (editor.read.selection.nodeMode() === 'object' ||
               !path ||
               selectionRoot !== viewRoot ||
@@ -1760,7 +1762,7 @@ function BlockContextMenuItems() {
           onSelect={() => {
             const block = readBlocks(editor)[0]?.[0];
 
-            if (ElementApi.isElement(block)) {
+            if (isElementNode(block)) {
               void copyBlockLink(editor, block);
             }
           }}

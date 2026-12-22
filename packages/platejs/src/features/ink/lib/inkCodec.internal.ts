@@ -1,7 +1,7 @@
+import { isElementNode, isTextNode } from '../../../core';
 import {
   inkNanoid as nanoid,
   type EditorDocumentValue,
-  ElementApi,
   getRecordSetVersion,
   getValueRecords,
   isProposeOnlyView,
@@ -12,7 +12,6 @@ import {
   readEditorSyncAccess,
   readRecord,
   recordSetChanges,
-  TextApi,
   readEditorAuthor,
 } from '../headlessCompat.internal';
 import type {
@@ -121,19 +120,17 @@ export const isTextBlock = (
   schema: InkBlockSchema,
   node: Descendant
 ): boolean =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   !schema.isInline(node) &&
   !schema.isVoid(node) &&
   !schema.isObject?.(node) &&
-  node.children.every(
-    (child) => TextApi.isText(child) || schema.isInline(child)
-  );
+  node.children.every((child) => isTextNode(child) || schema.isInline(child));
 
 export const isVoidOrObjectBlock = (
   schema: InkBlockSchema,
   node: Descendant
 ): boolean =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   !schema.isInline(node) &&
   (schema.isVoid(node) || Boolean(schema.isObject?.(node)));
 

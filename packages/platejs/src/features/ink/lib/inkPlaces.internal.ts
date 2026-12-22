@@ -1,7 +1,7 @@
+import { isElementNode } from '../../../core';
 import {
   type EditorCommit,
   type EditorCoreStateView,
-  ElementApi,
   getActiveEditorUpdateId,
   getEditorCommitValue,
   getInternalEditorRuntimeOwner,
@@ -42,7 +42,7 @@ const isInkMarkShown = (digitized: RecordSetVersion | undefined, id: string) =>
 export const idOf = (
   node: Descendant | null | undefined
 ): string | undefined =>
-  node && ElementApi.isElement(node) && typeof node.id === 'string'
+  node && isElementNode(node) && typeof node.id === 'string'
     ? node.id
     : undefined;
 

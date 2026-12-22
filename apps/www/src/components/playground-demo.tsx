@@ -1,6 +1,6 @@
 'use client';
 
-import { type Descendant, ElementApi, NodeApi, TextApi } from 'platejs';
+import { type Descendant, isElementNode, isTextNode, nodeAt } from 'platejs';
 import type { AuthoredMark } from 'platejs/authored';
 import {
   type CommentThread,
@@ -62,7 +62,7 @@ const diagramCodeBlockPlugin = createCodeBlockPlugin(
 const marked = <T extends Descendant>(node: T, mark: AuthoredMark): T => ({
   ...node,
   authored: [mark],
-  ...(ElementApi.isElement(node)
+  ...(isElementNode(node)
     ? { children: node.children.map((child) => marked(child, mark)) }
     : {}),
 });
@@ -76,11 +76,11 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
       process.env.NODE_ENV === 'production' ? createBrowserUploadKit() : null;
     const initialValue = structuredClone(value);
     const root = { children: initialValue.children, type: '' };
-    const paragraph = NodeApi.get(root, [3]);
-    const leadingText = NodeApi.get(root, [3, 0]);
-    const suggestion = NodeApi.get(root, [3, 1]);
-    const sentence = NodeApi.get(root, [3, 2]);
-    const discussionTail = NodeApi.get(root, [3, 4]);
+    const paragraph = nodeAt(root, [3]);
+    const leadingText = nodeAt(root, [3, 0]);
+    const suggestion = nodeAt(root, [3, 1]);
+    const sentence = nodeAt(root, [3, 2]);
+    const discussionTail = nodeAt(root, [3, 4]);
     const addedText =
       locale === 'cn' ? ' 像这样添加文本' : ' like this added text';
     const deletedText =
@@ -88,11 +88,11 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
     const overlapText = locale === 'cn' ? '重叠的' : 'overlapping ';
 
     if (
-      !NodeApi.isElement(paragraph) ||
-      !NodeApi.isElement(suggestion) ||
-      !TextApi.isText(leadingText) ||
-      !TextApi.isText(sentence) ||
-      !TextApi.isText(discussionTail)
+      !isElementNode(paragraph) ||
+      !isElementNode(suggestion) ||
+      !isTextNode(leadingText) ||
+      !isTextNode(sentence) ||
+      !isTextNode(discussionTail)
     ) {
       throw new Error('Invalid playground suggestion fixture.');
     }

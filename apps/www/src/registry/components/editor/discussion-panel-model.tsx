@@ -4,11 +4,11 @@ import { cn } from 'cn';
 import {
   createEditorView,
   type Descendant,
-  NodeApi,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
+  nodeText,
+  pointCompare,
+  rangeStart,
 } from 'platejs';
 import { type AuthoredChangeGroup, AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
@@ -80,7 +80,7 @@ export const compareDiscussionOrder = (
   right: DiscussionOrderKey
 ) => {
   if (left.start && right.start) {
-    const order = PointApi.compare(left.start, right.start);
+    const order = pointCompare(left.start, right.start);
 
     if (order !== 0) return order;
   } else if (left.start || right.start) {
@@ -96,13 +96,13 @@ export const commentAttachmentStart = (
 ): Point | null => {
   if (attachment?.type === 'range') {
     return attachment.status === 'attached'
-      ? RangeApi.start(attachment.range)
+      ? rangeStart(attachment.range)
       : null;
   }
 
   const range = attachment?.locations[0]?.range ?? attachment?.ranges[0];
 
-  return range ? RangeApi.start(range) : null;
+  return range ? rangeStart(range) : null;
 };
 
 export type DiscussionStatusFilter = 'all' | 'open' | 'resolved';
@@ -138,13 +138,12 @@ const firstSuggestionStart = (
 ): Point | null => {
   const range = firstSuggestionGroupRange(editor, groupId);
 
-  return range ? RangeApi.start(range) : null;
+  return range ? rangeStart(range) : null;
 };
 
 const contentNodesText = (
   slice: Readonly<{ content: readonly Descendant[] }> | null | undefined
-): string =>
-  (slice?.content ?? []).map((node) => NodeApi.string(node)).join(' ');
+): string => (slice?.content ?? []).map((node) => nodeText(node)).join(' ');
 
 const buildSuggestionSearchText = (
   editor: ReturnType<typeof useEditor>,
@@ -504,9 +503,7 @@ export function PendingCommentComposer({
   const viewRoot = useEditorSelector((current) => current.read.view.root(), {
     dependsOn: 'readOnly',
   });
-  const pendingRoot = pendingRange
-    ? RangeApi.start(pendingRange).root
-    : undefined;
+  const pendingRoot = pendingRange ? rangeStart(pendingRange).root : undefined;
   const submitEditor = React.useMemo(
     () =>
       !pendingRange || pendingRoot === viewRoot

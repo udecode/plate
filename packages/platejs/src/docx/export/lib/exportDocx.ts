@@ -2,13 +2,15 @@ import {
   type AnyPlugin,
   type Descendant,
   type Editor,
-  ElementApi,
   type ElementNode,
   type Path,
   type Point,
   type Range,
-  RangeApi,
   type SchemaIdentity,
+  isElementNode,
+  rangeEdges,
+  rangeIsBackward,
+  selectionRoot,
 } from '../../../core';
 import {
   PAGE_SETTINGS_FIELD_KEY,
@@ -37,7 +39,6 @@ import {
 } from '../../internal/pageLayout';
 import {
   dequal,
-  SelectionApi,
   DocumentChange,
   type EditorApplicationSchema,
   type EditorDocumentValue,
@@ -606,7 +607,7 @@ const remapMovedCommentRange = (
   stored: EditorDocumentValue,
   range: Range
 ): Range | null => {
-  const root = SelectionApi.root(range) ?? 'main';
+  const root = selectionRoot(range) ?? 'main';
   const rootChildren =
     root === 'main'
       ? stored.children
@@ -655,7 +656,7 @@ const remapMovedCommentRange = (
 
   collectLeafSpansInBlock(sourceBlock, [], sourceLeaves);
   const sourceText = sourceLeaves.map((l) => l.text).join('');
-  const [startEdge, endEdge] = RangeApi.edges(range);
+  const [startEdge, endEdge] = rangeEdges(range);
   const startFlat = flatOffsetInBlock(
     sourceLeaves,
     startEdge.path.slice(1),
@@ -744,7 +745,7 @@ const remapMovedCommentRange = (
 
     if (!mappedStart || !mappedEnd) continue;
 
-    return RangeApi.isBackward(range)
+    return rangeIsBackward(range)
       ? { anchor: mappedEnd, focus: mappedStart }
       : { anchor: mappedStart, focus: mappedEnd };
   }
@@ -760,7 +761,7 @@ const safeProjectRange = (
   projection: 'accepted' | 'proposed',
   range: Range
 ): Range | null => {
-  const root = SelectionApi.root(range) ?? 'main';
+  const root = selectionRoot(range) ?? 'main';
 
   try {
     const mapped = locationMap(root).range(range);
@@ -998,7 +999,7 @@ const listDiagnostics = (
     };
     const visit = (items: readonly Descendant[], parentPath: Path) => {
       items.forEach((node, index) => {
-        if (!ElementApi.isElement(node)) return;
+        if (!isElementNode(node)) return;
 
         const path = [...parentPath, index];
 
@@ -1737,7 +1738,7 @@ export async function exportDocx(
         const hasStoryComment = comments.some((comment) => {
           if (!comment.target) return false;
           try {
-            const root = SelectionApi.root(comment.target.range);
+            const root = selectionRoot(comment.target.range);
 
             return (
               typeof root === 'string' &&

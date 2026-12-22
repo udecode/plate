@@ -1,4 +1,4 @@
-import { ElementApi, TextApi, type Descendant } from '../../../core';
+import { type Descendant, isElementNode, isTextNode } from '../../../core';
 import { parseCssColorToHex } from '../../internal/colors';
 import {
   dequal,
@@ -182,7 +182,7 @@ export const createReviewTreeNormalizer = ({
     out: InlineToken[] = []
   ): InlineToken[] => {
     for (const node of nodes) {
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         if (node.text.length === 0) continue;
         const marks = textMarksOf(node);
         const prev = out.at(-1);
@@ -790,7 +790,7 @@ export const createReviewTreeNormalizer = ({
     const out: NormalizedBlock[] = [];
 
     for (const node of nodes) {
-      if (!ElementApi.isElement(node) || editorSchema.isInline(node)) {
+      if (!isElementNode(node) || editorSchema.isInline(node)) {
         continue;
       }
       const record = node as Record<string, unknown>;
@@ -834,7 +834,7 @@ export const createReviewTreeNormalizer = ({
       const hasElementChild =
         !isVoid &&
         node.children.some(
-          (c) => ElementApi.isElement(c) && !editorSchema.isInline(c)
+          (c) => isElementNode(c) && !editorSchema.isInline(c)
         );
       const isLeaf = isVoid || !hasElementChild;
       const inlines = isLeaf && !isVoid ? collectInlines(node.children) : [];

@@ -1,3 +1,4 @@
+import { isTextNode } from '../../../core';
 import type {
   MdxJsxAttribute,
   MdxJsxExpressionAttribute,
@@ -7,7 +8,6 @@ import type {
 } from '../mdast';
 import type { MarkdownConversionContext } from '../types';
 import type { Descendant, ElementNode, TextNode } from './coreCompat';
-import { TextApi } from './coreCompat';
 import {
   getMarkdownParagraphType,
   groupMarkdownInlineRuns,
@@ -130,8 +130,7 @@ export const readPlainMarkdownInlineContent = (
   if (
     !content.every(
       (child): child is TextNode =>
-        TextApi.isText(child) &&
-        Object.keys(child).every((key) => key === 'text')
+        isTextNode(child) && Object.keys(child).every((key) => key === 'text')
     )
   ) {
     return null;

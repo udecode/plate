@@ -6,7 +6,7 @@ import {
   type NodeKey,
   type PluginHandle,
   type Range,
-  RangeApi,
+  rangeEdges,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import {
@@ -142,7 +142,7 @@ const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
   const selection = targetEditor.read.selection();
 
   if (selection) {
-    const [, end] = RangeApi.edges(selection);
+    const [, end] = rangeEdges(selection);
     const endBlock = targetEditor.read.nodes.block({ at: end });
 
     if (endBlock) {

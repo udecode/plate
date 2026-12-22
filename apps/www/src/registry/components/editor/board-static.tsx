@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { ElementApi, type ElementWith, NodeApi } from 'platejs';
+import { type ElementWith, isElementNode, nodeText } from 'platejs';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -351,7 +351,7 @@ export function BoardArrowElementStatic(
           </g>
         </g>
       </svg>
-      {NodeApi.string(element) !== '' && (
+      {nodeText(element) !== '' && (
         <div
           className="absolute min-w-4 -translate-1/2 rounded-sm bg-background px-1 text-center leading-snug whitespace-nowrap"
           data-board-arrow-label=""
@@ -417,9 +417,7 @@ export function BoardImageElementStatic(
   const image = editor.plugin(BaseImagePlugin);
   const [child] = element.children;
   const uploaded =
-    image.installed &&
-    ElementApi.isElement(child) &&
-    child.type === image.schema.type
+    image.installed && isElementNode(child) && child.type === image.schema.type
       ? (child as ImageElement)
       : undefined;
 

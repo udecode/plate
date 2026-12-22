@@ -30,11 +30,14 @@ import {
   type BasePluginInput,
   type Descendant,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   type NodeKey,
-  RangeApi,
-  TextApi,
+  isElementList,
+  isElementNode,
+  isTextNode,
+  nodeLast,
+  nodeText,
+  rangeEdges,
+  rangeIsExpanded,
 } from 'platejs';
 import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
 import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
@@ -241,11 +244,11 @@ export function AIChatEditor({
   const previewPresentation = presentation ?? BaseEditorKit;
   const hasDraft = activeDraftNodes.length > 0;
   const lastEntry = hasDraft
-    ? NodeApi.last({ children: activeDraftNodes, type: '' }, [])
+    ? nodeLast({ children: activeDraftNodes, type: '' }, [])
     : null;
   const lastNode = lastEntry?.[0] ?? null;
   const lastPathKey =
-    lastEntry && TextApi.isText(lastNode) && lastNode.text.length > 0
+    lastEntry && isTextNode(lastNode) && lastNode.text.length > 0
       ? lastEntry[1].join(',')
       : null;
 
@@ -646,7 +649,7 @@ export function AIMenu() {
       table.installed && (table.read.selection()?.cells?.length ?? 0) > 0;
 
     return (
-      (!!selection && RangeApi.isExpanded(selection)) ||
+      (!!selection && rangeIsExpanded(selection)) ||
       current.read.selection.nodes().length > 0 ||
       hasTableCells
     );
@@ -670,7 +673,7 @@ export function AIMenu() {
 
     if (anchorKey) {
       let byKey = current.read.nodes.get(anchorKey, {
-        match: ElementApi.isElement,
+        match: isElementNode,
         ...(selectionRoot ? { root: selectionRoot } : {}),
       });
 
@@ -681,7 +684,7 @@ export function AIMenu() {
           if (entry.root === searchedRoot) continue;
 
           byKey = current.read.nodes.get(anchorKey, {
-            match: ElementApi.isElement,
+            match: isElementNode,
             root: entry.root,
           });
 
@@ -710,7 +713,7 @@ export function AIMenu() {
     if (lastTableCell) return lastTableCell;
 
     if (selection) {
-      const [, end] = RangeApi.edges(selection);
+      const [, end] = rangeEdges(selection);
       const endBlock = current.read.nodes.block({
         at: end,
         mode: 'lowest',
@@ -1145,7 +1148,7 @@ export function AIMenu() {
 
     handoff({
       ...(draft.length > 0
-        ? { answer: draft.map((node) => NodeApi.string(node)).join('\n\n') }
+        ? { answer: draft.map((node) => nodeText(node)).join('\n\n') }
         : {}),
       blockIds: excerpt.blockIds,
       ...(input.trim() ? { prompt: input.trim() } : {}),
@@ -1514,7 +1517,7 @@ function AIAskAnswer({
 
     const parsed = markdown.api.parseSlice(answer, { lossPolicy: 'allow' });
 
-    return parsed.ok && ElementApi.isElementList(parsed.slice.content)
+    return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
       : null;
   });

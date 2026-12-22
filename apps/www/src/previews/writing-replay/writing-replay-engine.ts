@@ -1,11 +1,11 @@
 import {
   cloneValue,
   type Descendant,
-  ElementApi,
   type ElementNode,
-  NodeApi,
-  TextApi,
   type Value,
+  isElementNode,
+  isTextNode,
+  nodeText,
 } from 'platejs';
 import { sha256HexSync } from 'platejs/ai/memory';
 
@@ -116,9 +116,9 @@ const extractLeaves = (
     const n = nodes[i];
     const pk = pre ? `${pre},${i}` : String(i);
 
-    if (TextApi.isText(n)) {
+    if (isTextNode(n)) {
       out.push({ bk: bid ? `${bid}:${i}` : null, pk, text: n.text });
-    } else if (ElementApi.isElement(n)) {
+    } else if (isElementNode(n)) {
       const nextId = typeof n.id === 'string' && n.id ? n.id : bid;
 
       extractLeaves(n.children, pk, nextId, out);
@@ -435,7 +435,7 @@ export const recordLiveCommit = (
   if (prev && prev.documentHash === hashDocumentValue(nextValue)) return null;
 
   const { flag, origin } = classifyLiveEdit({
-    charDelta: NodeApi.string(after).length - NodeApi.string(before).length,
+    charDelta: nodeText(after).length - nodeText(before).length,
     explicitOrigin,
     isPaste: isDomPaste || explicitOrigin === 'pasted',
   });

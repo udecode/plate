@@ -1,4 +1,5 @@
 import type { Descendant } from '../../../core';
+import { isElementNode } from '../../../core';
 import {
   BaseBoardImagePlugin,
   BaseBoardNotePlugin,
@@ -9,7 +10,6 @@ import {
 import {
   type ContentSlice,
   type Editor,
-  ElementApi,
   type ElementNode,
   findUniqueShapeHolder,
   insertClipboardData,
@@ -157,8 +157,7 @@ export const createBoardLanding = ({
         const draftKeys = landed.flatMap((id) => {
           const found = findUniqueShapeHolder(tx, id);
           const shape = found?.[1];
-          const draft =
-            shape && ElementApi.isElement(shape) && shape.children[0];
+          const draft = shape && isElementNode(shape) && shape.children[0];
 
           return (draft && tx.key(draft)) || [];
         });
@@ -244,9 +243,7 @@ export const createBoardLanding = ({
 
         if (parsed?.ok && parsed.slice && parsed.slice.content.length > 0) {
           const blocks = parsed.slice.content.map((item: Descendant) =>
-            ElementApi.isElement(item)
-              ? item
-              : { children: [item], type: 'paragraph' }
+            isElementNode(item) ? item : { children: [item], type: 'paragraph' }
           );
 
           tx.removeNodes(holderPath, 0, 1, root);

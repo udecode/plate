@@ -1,6 +1,6 @@
 import { SearchIcon } from 'lucide-react';
 import { parseAsString, useQueryState } from 'nuqs';
-import { NodeApi } from 'platejs';
+import { isElementNode, isTextNode, nodeFindTextRanges } from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -60,13 +60,13 @@ const SearchHighlightingExample = () => {
       read: ({ entry: [node, path] }) => {
         if (
           !search ||
-          !NodeApi.isElement(node) ||
-          !node.children.every((child) => NodeApi.isText(child))
+          !isElementNode(node) ||
+          !node.children.every((child) => isTextNode(child))
         ) {
           return [];
         }
 
-        return NodeApi.findTextRanges(node, search, {
+        return nodeFindTextRanges(node, search, {
           caseSensitive: false,
         }).map(({ anchor, focus }) => ({
           attributes: {

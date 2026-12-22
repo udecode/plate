@@ -1,9 +1,9 @@
 import {
   isTextNode,
-  NodeApi,
   pathEquals,
   type Point,
   type TextSelection,
+  nodeNodes,
 } from '../../../core';
 import {
   isCollapsedSelection,
@@ -113,7 +113,7 @@ function handleBoundaryKeyDown(
     target = { offset: step(curText, focus.offset), path: focus.path };
   } else {
     let skipped = false;
-    for (const [node, path] of NodeApi.nodes(
+    for (const [node, path] of nodeNodes(
       editor.read.children(normViewRoot),
       fwd ? { from: focus.path } : { reverse: true, to: focus.path }
     )) {

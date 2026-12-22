@@ -17,14 +17,15 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
-  ElementApi,
   getLinkHref,
   isValidBookmarkSlug,
   LinkRules,
-  NodeApi,
   type NodeKey,
   type Path,
-  SelectionApi,
+  isElementNode,
+  nodeText,
+  nodeTexts,
+  selectionRoot,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -360,7 +361,7 @@ export const linkPlugin = LinkPlugin.extend({
               const outcome = editor.update.result((tx): string | null => {
                 const headingEntry = tx.nodes.get(pendingBookmark.key);
 
-                if (!headingEntry || !ElementApi.isElement(headingEntry[0])) {
+                if (!headingEntry || !isElementNode(headingEntry[0])) {
                   return LOCKED_LINK;
                 }
 
@@ -429,9 +430,8 @@ export const linkPlugin = LinkPlugin.extend({
                   const liveHeadingNode = liveHeading?.[0] ?? headingNode;
                   const liveHeadingPath = liveHeading?.[1] ?? headingPath;
                   const firstText =
-                    pendingBookmark.root &&
-                    ElementApi.isElement(liveHeadingNode)
-                      ? NodeApi.texts(liveHeadingNode).next().value
+                    pendingBookmark.root && isElementNode(liveHeadingNode)
+                      ? nodeTexts(liveHeadingNode).next().value
                       : undefined;
                   const headingAt = pendingBookmark.root
                     ? firstText
@@ -562,11 +562,11 @@ export const linkPlugin = LinkPlugin.extend({
         if (!entry) return undefined;
 
         const [link, path] = entry;
-        const linkRoot = SelectionApi.root(selection);
+        const linkRoot = selectionRoot(selection);
 
         if (!api.canEditLink(path, linkRoot)) return false;
 
-        const linkText = NodeApi.string(link);
+        const linkText = nodeText(link);
         const initialText = linkText === link.url ? '' : linkText;
 
         nextFormOpenId += 1;
@@ -623,7 +623,7 @@ export const linkPlugin = LinkPlugin.extend({
         }
 
         const initialText = editor.read.text.string(selection);
-        const linkRoot = SelectionApi.root(selection);
+        const linkRoot = selectionRoot(selection);
 
         nextFormOpenId += 1;
         store.set({
@@ -658,7 +658,7 @@ export const linkPlugin = LinkPlugin.extend({
           return undefined;
         }
 
-        const linkRoot = SelectionApi.root(selection);
+        const linkRoot = selectionRoot(selection);
 
         if (!api.canEditLink(entry[1], linkRoot)) {
           return undefined;
@@ -769,7 +769,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
       return {
         editable: innerEditor
           .plugin(linkPlugin)
-          .api.canEditLink(entry[1], SelectionApi.root(selection)),
+          .api.canEditLink(entry[1], selectionRoot(selection)),
         key: innerEditor.key(entry[0]),
         url: entry[0].url,
       };

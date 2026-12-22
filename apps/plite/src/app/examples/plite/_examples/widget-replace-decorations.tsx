@@ -1,6 +1,6 @@
 'use client';
 
-import { ElementApi, TextApi } from 'platejs';
+import { isElementNode, isTextNode } from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -44,7 +44,7 @@ const WidgetReplaceDecorationsExample = () => {
           };
         },
         read: ({ entry: [node, path] }) => {
-          if (ElementApi.isElement(node) && path.length === 1) {
+          if (isElementNode(node) && path.length === 1) {
             if (path[0] === 0) {
               return [
                 {
@@ -75,7 +75,7 @@ const WidgetReplaceDecorationsExample = () => {
             }
           }
 
-          if (TextApi.isText(node) && path[0] === 0 && path[1] === 0) {
+          if (isTextNode(node) && path[0] === 0 && path[1] === 0) {
             const out: ReactDecoration[] = [
               {
                 at: { offset: node.text.length, path },
@@ -125,7 +125,7 @@ const WidgetReplaceDecorationsExample = () => {
           }
 
           if (
-            TextApi.isText(node) &&
+            isTextNode(node) &&
             imeWidgetEnabledRef.current &&
             path[0] === editor.read.children().length - 1 &&
             path[1] === 0

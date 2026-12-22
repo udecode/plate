@@ -531,9 +531,7 @@ import {
   BaseListPlugin,
   defineInputRule,
   matchBlockStart,
-  PathApi,
-  type InsertTextInputRuleReadContext,
-} from 'platejs';
+  type InsertTextInputRuleReadContext, pathParent } from 'platejs';
 
 export const BulletedListRules = {
   markdown: ({
@@ -552,7 +550,7 @@ export const BulletedListRules = {
       priority,
       resolve: (context) => matchBlockStart(context, { match: variant }),
       apply: ({ decline, tx }, match) => {
-        const blockPath = PathApi.parent(match.range.anchor.path);
+        const blockPath = pathParent(match.range.anchor.path);
         tx.text.delete({ at: match.range });
         if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();
       },
@@ -702,7 +700,7 @@ paste when history saved nothing between the two. `MediaEmbedRules.autoEmbed`
 from `platejs/media` is one; see [Media](/docs/media#mediaembedrulesautoembed).
 
 ```ts
-import { defineInputRule, NodeApi } from 'platejs';
+import { defineInputRule, nodeText } from 'platejs';
 
 const spaceAfterPastedLink = defineInputRule({
   target: 'insertData',
@@ -711,7 +709,7 @@ const spaceAfterPastedLink = defineInputRule({
   followUp: ({ tx }, link) => {
     const block = tx.nodes.block();
 
-    if (!block || !NodeApi.string(block[0]).endsWith(link)) return;
+    if (!block || !nodeText(block[0]).endsWith(link)) return;
 
     tx.text.insert(' ', { at: tx.points.end(block[1]) });
   },

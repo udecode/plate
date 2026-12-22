@@ -11,9 +11,9 @@ import {
   pathEquals,
   type Editor,
   type Selection as CoreSelection,
-  SelectionApi,
   type ElementNode,
   LockPolicyPort,
+  selectionRoot,
 } from '../../core';
 
 function hasSameLeafMarksForMerge(a: TextNode, b: TextNode): boolean {
@@ -181,7 +181,7 @@ export const getSelectionRoot = (
   sel: CoreSelection | null | undefined
 ): string | undefined => {
   if (!sel) return undefined;
-  return SelectionApi.root(sel);
+  return selectionRoot(sel);
 };
 
 export type BlockStyleTarget = {

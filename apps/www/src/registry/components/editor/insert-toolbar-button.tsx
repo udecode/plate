@@ -33,10 +33,10 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
-  PathApi,
   PLUGINS,
   type PluginTransaction,
-  SelectionApi,
+  pathNext,
+  selectionRoot,
 } from 'platejs';
 import { BaseBoardPlugin } from 'platejs/board';
 import { BaseCalloutPlugin } from 'platejs/callout';
@@ -421,12 +421,12 @@ const getRefusedItems = (editor: Editor) => {
 
   if (!selection) return noRefusedItems;
 
-  const activeRoot = SelectionApi.root(selection);
+  const activeRoot = selectionRoot(selection);
   const blockEntry =
     activeRoot && activeRoot !== 'main'
       ? editor.read.nodes.block({ at: selection })
       : undefined;
-  const nextNestedPath = blockEntry ? PathApi.next(blockEntry[1]) : undefined;
+  const nextNestedPath = blockEntry ? pathNext(blockEntry[1]) : undefined;
 
   return getGroups(editor, () => {}).flatMap(({ items }) =>
     items.flatMap(({ blockType, insert, preflight, value }) => {

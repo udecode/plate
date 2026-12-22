@@ -3,11 +3,11 @@
 import { cn } from 'cn';
 import {
   type Editor,
-  ElementApi,
-  NodeApi,
   type PluginReference,
-  TextApi,
   type Value,
+  isElementList,
+  isTextNode,
+  nodeLast,
 } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 import * as React from 'react';
@@ -101,7 +101,7 @@ function StreamingMarkdownStaticBlock({
   const fragment = React.useMemo<Value | undefined>(() => {
     const parsed = markdownApi.parseSlice(block, { lossPolicy: 'allow' });
 
-    return parsed.ok && ElementApi.isElementList(parsed.slice.content)
+    return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
       : undefined;
   }, [block, markdownApi]);
@@ -175,14 +175,14 @@ export function StreamingMarkdown({
     if (stream) {
       const preview = stream.set(tailSource);
 
-      return preview.ok && ElementApi.isElementList(preview.nodes)
+      return preview.ok && isElementList(preview.nodes)
         ? preview.nodes
         : undefined;
     }
 
     const parsed = markdownApi.parseSlice(tailSource, { lossPolicy: 'allow' });
 
-    return parsed.ok && ElementApi.isElementList(parsed.slice.content)
+    return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
       : undefined;
   }, [markdownApi, stream, tailSource]);
@@ -191,12 +191,10 @@ export function StreamingMarkdown({
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const showDot = streaming && streamingDot !== 'none';
   const lastEntry =
-    showDot && fragment
-      ? NodeApi.last({ children: fragment, type: '' }, [])
-      : null;
+    showDot && fragment ? nodeLast({ children: fragment, type: '' }, []) : null;
   const lastNode = lastEntry?.[0] ?? null;
   const lastPathKey =
-    lastEntry && TextApi.isText(lastNode) && lastNode.text.length > 0
+    lastEntry && isTextNode(lastNode) && lastNode.text.length > 0
       ? lastEntry[1].join(',')
       : null;
 

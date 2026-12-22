@@ -383,18 +383,18 @@ Use [Schema](/docs/schema) for validation and fitting, and
 [Editing Behavior](/docs/editing-behavior#normalize-behavior) for semantic
 corrections after schema-valid writes.
 
-## Helper namespaces
+## Pure tree and location helpers
 
-Import `NodeApi`, `ElementApi`, `TextApi`, `PathApi`, `PointApi`, `RangeApi`, or
-`SelectionApi` from `platejs` for pure tree checks and location math. Inside
-editor callbacks, grouped `state` and `tx` methods also understand the active
-root, schema, and draft.
+Import flat helpers such as `isElementNode`, `isTextNode`, `nodeText`, `nodeAt`,
+`pathParent`, `pointCompare`, `rangeEdges`, and `selectionRoot` from `platejs`
+for pure tree checks and location math. Inside editor callbacks, grouped `state`
+and `tx` methods also understand the active root, schema, and draft.
 
 ```ts
-import { ElementApi, NodeApi } from 'platejs';
+import { isElementNode, nodeText } from 'platejs';
 
-const label = NodeApi.string(element);
-const isElement = ElementApi.isElement(value);
+const label = nodeText(element);
+const isElement = isElementNode(value);
 const link = editor.read.nodes.above({ type: 'link' });
 ```
 

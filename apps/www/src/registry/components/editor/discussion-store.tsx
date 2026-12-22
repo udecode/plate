@@ -4,7 +4,7 @@ import {
   getEditorRuntimeOwner,
   type NodeKey,
   type Range,
-  RangeApi,
+  rangeEquals,
 } from 'platejs';
 import type { AuthoredChangeGroup } from 'platejs/authored';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -252,7 +252,7 @@ export const sameCommentAnchor = (
   right: CommentAnchor | null
 ) =>
   left?.changeId === right?.changeId &&
-  RangeApi.equals(left?.range ?? null, right?.range ?? null);
+  rangeEquals(left?.range ?? null, right?.range ?? null);
 
 export const suggestionItemOf = (
   threads: ReadonlyMap<string, readonly string[]>,

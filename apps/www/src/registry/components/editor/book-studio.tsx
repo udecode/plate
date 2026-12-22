@@ -16,7 +16,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, NodeApi, PointApi, type Point } from 'platejs';
+import { type Point, isElementNode, nodeText, pointCompare } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
@@ -335,9 +335,9 @@ function BookReader({
       for (let i = 0; i < liveCount; i += 1) {
         const node = liveNodes[i];
 
-        if (ElementApi.isElement(node) && node.type === 'heading') {
+        if (isElementNode(node) && node.type === 'heading') {
           headingIndices.push(i);
-          const key = NodeApi.string(node).trim().toLowerCase();
+          const key = nodeText(node).trim().toLowerCase();
 
           if (key && !headingByTitle.has(key)) headingByTitle.set(key, i);
         }
@@ -751,7 +751,7 @@ function BookReader({
     ) {
       const block = valueChildren(editor.read.value())[pendingJump.blockIndex];
 
-      if (block && ElementApi.isElement(block)) {
+      if (block && isElementNode(block)) {
         const anchor = blockPoint(
           block,
           pendingJump.blockIndex,
@@ -1067,7 +1067,7 @@ function BookReader({
       ) {
         const block = valueChildren(editor.read.value())[blockIndex];
 
-        if (block && ElementApi.isElement(block)) {
+        if (block && isElementNode(block)) {
           const anchor = blockPoint(block, blockIndex, options.selectOffset);
           const focus = blockPoint(block, blockIndex, options.selectEndOffset);
 
@@ -1090,7 +1090,7 @@ function BookReader({
       ) {
         const block = valueChildren(editor.read.value())[blockIndex];
 
-        if (block && ElementApi.isElement(block)) {
+        if (block && isElementNode(block)) {
           const anchor = blockPoint(block, blockIndex, options.selectOffset);
           const focus = blockPoint(block, blockIndex, options.selectEndOffset);
 
@@ -1166,7 +1166,7 @@ function BookReader({
   const shouldStayOnCurrentPage = (targetPage: number) => {
     const sel = editor.read.selection();
 
-    if (!sel || PointApi.compare(sel.anchor, sel.focus) === 0) return false;
+    if (!sel || pointCompare(sel.anchor, sel.focus) === 0) return false;
     const aBlock = sel.anchor.path[0] ?? 0;
     const fBlock = sel.focus.path[0] ?? 0;
 
@@ -1605,8 +1605,8 @@ function BookReader({
       const idx = point.path[0] ?? 0;
       const modelBlock = valueChildren(editor.read.value())[idx];
 
-      if (!modelBlock || !ElementApi.isElement(modelBlock)) return null;
-      const plain = NodeApi.string(modelBlock);
+      if (!modelBlock || !isElementNode(modelBlock)) return null;
+      const plain = nodeText(modelBlock);
 
       if (kind === 'block') {
         const start = blockPoint(modelBlock, idx, 0);
@@ -1709,7 +1709,7 @@ function BookReader({
       if (originGranularity) {
         const targetRange = expandGranular(next.point, originGranularity.kind);
 
-        if (PointApi.compare(next.point, originGranularity.start) < 0) {
+        if (pointCompare(next.point, originGranularity.start) < 0) {
           anchor = originGranularity.end;
           focus = targetRange?.start ?? next.point;
         } else {
@@ -1739,7 +1739,7 @@ function BookReader({
       if (originSide === 'partner' && partnerIndex !== null) {
         const finalSel = editor.read.selection();
         const isCollapsed =
-          !finalSel || PointApi.compare(finalSel.anchor, finalSel.focus) === 0;
+          !finalSel || pointCompare(finalSel.anchor, finalSel.focus) === 0;
         const entirelyOnPartner =
           isCollapsed ||
           (anchorPage === partnerIndex &&

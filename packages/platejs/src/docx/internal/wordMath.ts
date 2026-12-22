@@ -1,4 +1,4 @@
-import { type Descendant, type ElementNode, TextApi } from '../../core';
+import { type Descendant, type ElementNode, isTextNode } from '../../core';
 import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from './wordMathVocabulary';
 import {
   isMathNamespace,
@@ -534,7 +534,7 @@ export const materializeEquations = (
     (!kinds.allowsChild || kinds.allowsChild(parentType, blockType));
 
   return nodes.flatMap((node): Descendant[] => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const pieces = splitEquations(node.text, markers);
 
       // TeX kept as text stays in this leaf, so comment markers beside it keep their offsets.
@@ -560,7 +560,7 @@ export const materializeEquations = (
       );
     }
     const [before, equation, after, ...rest] =
-      node.children.length === 1 && TextApi.isText(node.children[0])
+      node.children.length === 1 && isTextNode(node.children[0])
         ? splitEquations(node.children[0].text, markers)
         : [];
     const keepsLayout = 'listType' in node || 'indent' in node;

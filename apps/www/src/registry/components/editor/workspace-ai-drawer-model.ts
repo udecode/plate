@@ -1,4 +1,4 @@
-import { ElementApi, NodeApi } from 'platejs';
+import { isElementNode, nodeText } from 'platejs';
 import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
@@ -1353,11 +1353,11 @@ export const listPageBlocks = (
 
   for (const node of view.read.children()) {
     if (items.length >= BLOCK_ITEM_LIMIT) break;
-    if (!ElementApi.isElement(node) || typeof node.id !== 'string') {
+    if (!isElementNode(node) || typeof node.id !== 'string') {
       continue;
     }
 
-    const text = NodeApi.string(node).replaceAll(/\s+/g, ' ').trim();
+    const text = nodeText(node).replaceAll(/\s+/g, ' ').trim();
 
     if (!text || (needle && !text.toLowerCase().includes(needle))) continue;
     items.push({

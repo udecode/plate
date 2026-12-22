@@ -9,7 +9,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { createEditorView, type Range, SelectionApi } from 'platejs';
+import { createEditorView, type Range, selectionRoot } from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredChangeGroup,
@@ -291,7 +291,7 @@ const scrollGroupRangeIntoView = ({
   scrollMargin: number;
 }) => {
   const viewRoot = editor.read.view.root();
-  const matchRoot = SelectionApi.root(range);
+  const matchRoot = selectionRoot(range);
   const mountedNested =
     matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
   const revealed =

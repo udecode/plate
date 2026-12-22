@@ -261,7 +261,7 @@ const outcome = result.status === "pending" ? await result.settled : result;
 当 UI 明确知道目标根时，优先使用 `useRootEditor(root)`。在所有 `EditorContent` 外部，`useEditor()` 已经会自动跟随持有光标的根。而在 `EditorContent` 内部，`useEditor()` 返回的是该编辑区域对应的编辑器，因此当内部组件必须追踪全局选区所在的根时，请从 `useModelEditor()` 中选出光标所在的根，再传给 `useRootEditor`：
 
 ```tsx
-import { SelectionApi } from "platejs";
+import { selectionRoot } from "platejs";
 import {
   useEditorSelector,
   useModelEditor,
@@ -271,7 +271,7 @@ import {
 const model = useModelEditor();
 const activeRoot = useEditorSelector(
   model,
-  (current) => SelectionApi.root(current.read.selection()),
+  (current) => selectionRoot(current.read.selection()),
   { dependsOn: "selection" }
 );
 const editor = useRootEditor(activeRoot);
@@ -394,7 +394,7 @@ const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
 const depth = usePath((path) => path.length);
 ```
 
-未传入选择器时，Hook 使用 `PathApi.equals` 比较路径。传入选择器时，按[选择器结果](/cn/docs/api/react-hooks#选择器结果)中的规则比较结果，可通过 `options.equalityFn` 替换该比较方式。
+未传入选择器时，Hook 使用 `pathEquals` 比较路径。传入选择器时，按[选择器结果](/cn/docs/api/react-hooks#选择器结果)中的规则比较结果，可通过 `options.equalityFn` 替换该比较方式。
 
 ## 几何 Hooks
 

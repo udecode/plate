@@ -97,7 +97,7 @@ export const editor = createEditor({
 Pass a resolver callback to `placeholder` to inspect the active block (`node`), its `type`, its `path`, and the root-scoped `editor`. Return `undefined`, `null`, or `''` to hide the placeholder on a block.
 
 ```tsx
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 BlockPlaceholderPlugin.configure({
@@ -118,7 +118,7 @@ BlockPlaceholderPlugin.configure({
 
       const parent = editor.read.nodes.parent(path)?.[0];
 
-      if (ElementApi.isElement(parent) && parent.type === 'blockquote') {
+      if (isElementNode(parent) && parent.type === 'blockquote') {
         return 'Quote';
       }
     },

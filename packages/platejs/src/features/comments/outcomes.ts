@@ -10,9 +10,9 @@ import {
   pathEquals,
   type Point,
   type Range,
-  RangeApi,
   type TextNode,
   type Transaction,
+  rangeEquals,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import type {
@@ -214,7 +214,7 @@ export const resolveChangeTarget = (
             for (const candidate of memberRanges) {
               if (
                 !collectedRanges.some((existing) =>
-                  RangeApi.equals(existing, candidate)
+                  rangeEquals(existing, candidate)
                 )
               ) {
                 collectedRanges.push(candidate);

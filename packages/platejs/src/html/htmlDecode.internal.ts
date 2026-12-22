@@ -3,11 +3,11 @@ import { nanoid } from 'nanoid';
 import {
   type Descendant,
   type Editor,
-  ElementApi,
   type ElementNode as EditorElement,
   type RootKey,
-  TextApi,
   type TextNode,
+  isElementNode,
+  isTextNode,
 } from '../core';
 import { isHtmlBlockElement, isHtmlElement } from './html-dom.internal';
 import {
@@ -181,9 +181,9 @@ const hasApplicableText = (
   parentType: string | null
 ): boolean =>
   descendants.some((n) =>
-    TextApi.isText(n)
+    isTextNode(n)
       ? properties.some((p) => propApplies(p, state, parentType))
-      : ElementApi.isElement(n) &&
+      : isElementNode(n) &&
         hasApplicableText(n.children, properties, state, n.type)
   );
 
@@ -196,7 +196,7 @@ const applyTextProps = (
   onTextClone: (from: TextNode, to: TextNode) => void
 ): Descendant[] =>
   descendants.map((node) => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const add: Record<string, unknown> = {};
       let any = false;
       for (const { property, value } of properties.values()) {
@@ -213,7 +213,7 @@ const applyTextProps = (
       onTextClone(node, cloned);
       return cloned;
     }
-    if (!ElementApi.isElement(node)) return node;
+    if (!isElementNode(node)) return node;
     const cloned: EditorElement = {
       ...node,
       children: applyTextProps(
@@ -230,8 +230,8 @@ const applyTextProps = (
   });
 
 const isInlineDesc = (node: Descendant, state: HtmlMappingContext) =>
-  TextApi.isText(node) ||
-  (ElementApi.isElement(node) &&
+  isTextNode(node) ||
+  (isElementNode(node) &&
     state.schema.element(node.type)?.behavior.inline === true);
 
 const shouldBrBecomeEmptyParagraph = (node: Element) => {
@@ -287,7 +287,7 @@ export const decodeCompiledHtml = (
     if (!defaultRootResolved) {
       defaultRootResolved = true;
       const fb = state.schema.createDefaultChild();
-      cachedDefaultRootType = ElementApi.isElement(fb) ? fb.type : null;
+      cachedDefaultRootType = isElementNode(fb) ? fb.type : null;
     }
     return cachedDefaultRootType;
   };
@@ -307,7 +307,7 @@ export const decodeCompiledHtml = (
     operation.onLoss?.(loss);
   };
   const isCollapsibleSpace = (child: Descendant) =>
-    TextApi.isText(child) &&
+    isTextNode(child) &&
     !preservedWs.has(child) &&
     COLLAPSIBLE_SPACE_RE.test(child.text);
 
@@ -553,7 +553,7 @@ export const decodeCompiledHtml = (
       const decoded = decodeNode(child, parentType, preservesWs);
       if (isHtmlElement(child)) {
         for (const item of decoded) {
-          if (ElementApi.isElement(item) && !blockOrigin.has(item)) {
+          if (isElementNode(item) && !blockOrigin.has(item)) {
             blockOrigin.set(item, child);
           }
         }
@@ -595,7 +595,7 @@ export const decodeCompiledHtml = (
     onBlock: (block: EditorElement) => EditorElement
   ): EditorElement[] => {
     const hasBlocks = children.some(
-      (c) => ElementApi.isElement(c) && !isInlineDesc(c, state)
+      (c) => isElementNode(c) && !isInlineDesc(c, state)
     );
     const out: EditorElement[] = [];
     let run: Descendant[] = [];
@@ -610,7 +610,7 @@ export const decodeCompiledHtml = (
           while (run.length && isCollapsibleSpace(run[0])) run.shift();
           const first = run[0];
           if (
-            TextApi.isText(first) &&
+            isTextNode(first) &&
             !preservedWs.has(first) &&
             LEADING_COLLAPSIBLE_SPACE_RE.test(first.text)
           ) {
@@ -632,7 +632,7 @@ export const decodeCompiledHtml = (
     };
     for (const child of children) {
       if (isInlineDesc(child, state)) run.push(child);
-      else if (ElementApi.isElement(child)) {
+      else if (isElementNode(child)) {
         flush(true);
         out.push(onBlock(child));
       }
@@ -661,7 +661,7 @@ export const decodeCompiledHtml = (
     if (element.hasAttribute('data-editor-spacer')) return [];
     if (shouldBrBecomeEmptyParagraph(element)) {
       const fb = state.schema.createDefaultChild();
-      return ElementApi.isElement(fb) ? [fb] : [];
+      return isElementNode(fb) ? [fb] : [];
     }
     if (
       node.nodeName === 'BR' &&
@@ -1139,7 +1139,7 @@ export const decodeCompiledHtml = (
     );
     if (structural.rule.createsElement) {
       for (const item of lifted) {
-        if (ElementApi.isElement(item)) {
+        if (isElementNode(item)) {
           ownedByCreates.set(item, structural.rule);
         }
       }
@@ -1152,7 +1152,7 @@ export const decodeCompiledHtml = (
     preservesWs = false
   ): Descendant[] => {
     const isDisallowed = (child: Descendant) =>
-      ElementApi.isElement(child) &&
+      isElementNode(child) &&
       !isInlineDesc(child, state) &&
       (element.type === 'paragraph' ||
         !state.schema.allowsElementType(element.type, child.type));
@@ -1163,7 +1163,7 @@ export const decodeCompiledHtml = (
       if (
         run.some(
           (c) =>
-            !TextApi.isText(c) ||
+            !isTextNode(c) ||
             (preservesWs || preservedWs.has(c)
               ? c.text !== ''
               : !COLLAPSIBLE_SPACE_RE.test(c.text))
@@ -1240,10 +1240,10 @@ const dropOmittedTextDefaults = (
   for (let i = 0; i < descendants.length; i += 1) {
     const node = descendants[i];
     let dropped: Descendant = node;
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       const children = dropOmittedTextDefaults(node.children, state, cache);
       if (children !== node.children) dropped = { ...node, children };
-    } else if (TextApi.isText(node)) {
+    } else if (isTextNode(node)) {
       let kept: Record<string, unknown> | null = null;
       for (const key in node) {
         if (key === 'text' || !Object.hasOwn(node, key)) continue;

@@ -6,7 +6,8 @@ import {
   BaseParagraphPlugin,
   type ElementNode,
   type NodeKey,
-  RangeApi,
+  rangeEdges,
+  rangeIsCollapsed,
 } from 'platejs';
 import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
 import {
@@ -57,7 +58,7 @@ const showAI = (editor: Editor) => {
   let anchorKey: NodeKey | null = null;
 
   if (selection) {
-    const [, end] = RangeApi.edges(selection);
+    const [, end] = rangeEdges(selection);
     const endBlock =
       editor.read.nodes.block({ at: end }) ??
       owner.read.nodes.block({ at: end });
@@ -226,7 +227,7 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
 
         const selection = editor.read.selection();
 
-        if (!selection || !RangeApi.isCollapsed(selection)) return false;
+        if (!selection || !rangeIsCollapsed(selection)) return false;
 
         const block = editor.read.nodes.block();
 

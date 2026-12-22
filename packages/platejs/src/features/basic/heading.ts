@@ -6,8 +6,8 @@ import {
   isElementNode,
   type Path,
   pathEquals,
-  SelectionApi,
   type Transaction,
+  selectionRoot,
 } from '../../core';
 import { comparePoints } from '../../core/clone';
 import {
@@ -115,7 +115,7 @@ const BaseHeading =
         if (!allowed(level)) return false;
         const selection = tx.selection();
         const root =
-          opts?.root ?? (selection ? SelectionApi.root(selection) : undefined);
+          opts?.root ?? (selection ? selectionRoot(selection) : undefined);
         const targets = selectedBlocks(tx, opts?.at, root).filter(
           ([block]) => !tx.schema.isVoid(block.type)
         );

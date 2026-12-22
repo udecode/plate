@@ -1,6 +1,7 @@
+import { isElementNode } from '../../../core';
 import type { RootContent as MdRootContent, UnistNode } from '../mdast';
 import type { DeserializeMdContext, MarkdownMarks as MdMarks } from '../types';
-import { type Descendant, ElementApi, failInvariant } from './coreCompat';
+import { type Descendant, failInvariant } from './coreCompat';
 import { isMdxJsxNode, serializeUnknownMdxNode } from './markdownDocument';
 import {
   type CompiledMarkdownMappings,
@@ -56,7 +57,7 @@ const withInlineText = (
 ): Descendant[] =>
   decoded.map((item) => {
     if (
-      !ElementApi.isElement(item) ||
+      !isElementNode(item) ||
       item.children.length > 0 ||
       !options.isInline(item)
     ) {

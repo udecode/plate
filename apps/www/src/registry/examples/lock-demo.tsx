@@ -3,11 +3,13 @@
 import { LockIcon, LockOpenIcon } from 'lucide-react';
 import {
   type ElementNode,
-  ElementApi,
   type Location,
   type NodeKey,
-  RangeApi,
-  SelectionApi,
+  isElementNode,
+  isGridSelection,
+  isMultiRangeSelection,
+  isRange,
+  rangeIsExpanded,
 } from 'platejs';
 import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
@@ -78,7 +80,7 @@ function LockToolbar() {
               : view.nodes.above({
                   at: blockPath,
                   match: (node): node is ElementNode =>
-                    ElementApi.isElement(node) && node.type === 'tableCell',
+                    isElementNode(node) && node.type === 'tableCell',
                   mode: 'lowest',
                 });
           const cellKey = cellEntry ? view.key(cellEntry[0]) : null;
@@ -96,7 +98,7 @@ function LockToolbar() {
             const lockingAncestor = view.nodes.above({
               at: blockPath,
               match: (node): node is ElementNode =>
-                ElementApi.isElement(node) &&
+                isElementNode(node) &&
                 (node as { locked?: boolean }).locked === true,
               mode: 'lowest',
             });
@@ -125,14 +127,14 @@ function LockToolbar() {
           const entry = view.nodes.above({
             at,
             match: (node): node is ElementNode =>
-              ElementApi.isElement(node) && view.schema.isBlock(node),
+              isElementNode(node) && view.schema.isBlock(node),
             mode: 'lowest',
           });
 
           if (entry) addBlockEntry(entry[0], entry[1]);
         };
 
-        if (SelectionApi.isGrid(selection)) {
+        if (isGridSelection(selection)) {
           const grid = view.selection.grid(selection);
 
           if (!grid) return [] as NodeKey[];
@@ -142,7 +144,7 @@ function LockToolbar() {
 
             if (
               entry &&
-              ElementApi.isElement(entry[0]) &&
+              isElementNode(entry[0]) &&
               view.schema.isBlock(entry[0])
             ) {
               const key = view.key(entry[0]);
@@ -158,7 +160,7 @@ function LockToolbar() {
 
         if (selectedNodes.length > 0) {
           for (const [node, path] of selectedNodes) {
-            if (ElementApi.isElement(node) && view.schema.isBlock(node)) {
+            if (isElementNode(node) && view.schema.isBlock(node)) {
               const key = view.key(node);
 
               if (key) keys.add(key);
@@ -171,7 +173,7 @@ function LockToolbar() {
         }
 
         const addRangeBlocks = (range: Location) => {
-          if (RangeApi.isRange(range) && RangeApi.isExpanded(range)) {
+          if (isRange(range) && rangeIsExpanded(range)) {
             for (const [node, path] of view.nodes.blocks({
               at: range,
               mode: 'lowest',
@@ -183,11 +185,11 @@ function LockToolbar() {
           }
         };
 
-        if (SelectionApi.isMultiRange(selection)) {
+        if (isMultiRangeSelection(selection)) {
           for (const range of selection.ranges) {
             addRangeBlocks(range);
           }
-        } else if (RangeApi.isRange(selection)) {
+        } else if (isRange(selection)) {
           addRangeBlocks(selection);
         }
 
@@ -219,7 +221,7 @@ function LockToolbar() {
 
           return (
             entry !== undefined &&
-            ElementApi.isElement(entry[0]) &&
+            isElementNode(entry[0]) &&
             entry[0].type === 'tableCell'
           );
         });

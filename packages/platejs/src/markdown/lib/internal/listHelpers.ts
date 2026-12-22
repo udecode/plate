@@ -1,10 +1,10 @@
 import { nanoid } from 'nanoid';
 
+import { isElementNode } from '../../../core';
 import {
   type Descendant,
   type EditorDocumentValue,
   type ElementNode,
-  ElementApi,
   type PluginFormatModelView,
   type PluginFormatRegistry,
   PLUGINS,
@@ -36,7 +36,7 @@ const isListOrdinal = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value);
 
 const isListItem = (node: unknown): node is ListElement =>
-  ElementApi.isElement(node) && isListType(node.listType);
+  isElementNode(node) && isListType(node.listType);
 
 export const listItemDepth = (node: Readonly<ElementNode>): number => {
   const indent =
@@ -140,7 +140,7 @@ export const getDocumentListOrdinal = (
     }
     if (foundIndex === -1) {
       for (const child of siblings) {
-        if (ElementApi.isElement(child)) {
+        if (isElementNode(child)) {
           const nested = findInSiblings(child.children);
           if (nested !== undefined) return nested;
         }
@@ -160,7 +160,7 @@ export const getDocumentListOrdinal = (
 
     for (let i = 0; i <= foundIndex; i += 1) {
       const node = siblings[i];
-      if (!ElementApi.isElement(node)) {
+      if (!isElementNode(node)) {
         activeDefaultDepths.clear();
         continue;
       }
@@ -259,7 +259,7 @@ const isTextBlockElement = (
   if (desc?.behavior?.void || desc?.behavior?.object) return false;
   if (block.children.length === 0) return false;
   return block.children.every((child) => {
-    if (!ElementApi.isElement(child)) return true;
+    if (!isElementNode(child)) return true;
     const childDesc = schemaView.element(child.type);
     return Boolean(childDesc?.behavior?.inline);
   });

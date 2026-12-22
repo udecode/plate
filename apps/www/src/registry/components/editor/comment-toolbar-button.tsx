@@ -13,9 +13,9 @@ import {
   type NamedRootKey,
   type NodeKey,
   type Range,
-  RangeApi,
-  SelectionApi,
   type Value,
+  rangeStart,
+  selectionRoot,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import type { CommentThread } from 'platejs/comments';
@@ -287,7 +287,7 @@ function AllCommentsButtonImpl({
           return;
         }
         model.update.selection.set(range);
-        const root = SelectionApi.root(range) ?? RangeApi.start(range).root;
+        const root = selectionRoot(range) ?? rangeStart(range).root;
         setRevealing({
           range,
           root: root && root !== 'main' ? root : undefined,

@@ -5,8 +5,6 @@ import {
   type EditorDocumentRecords,
   EditorSchemaValidationError,
   type ElementNode,
-  isElementNode,
-  isTextNode,
   sameValue,
   type SchemaIdentityConfig,
   type TextNode,
@@ -108,26 +106,6 @@ export const readNamedRootChildren = (
   rootKey: RootKey
 ): readonly Descendant[] | undefined =>
   roots && Object.hasOwn(roots, rootKey) ? roots[rootKey] : undefined;
-
-export const ElementApi = {
-  isElement: (value: unknown): value is ElementNode => isElementNode(value),
-  isElementType: (value: unknown, type: string): value is ElementNode =>
-    isElementNode(value) && value.type === type,
-} as const;
-
-export const TextApi = {
-  isText: (value: unknown): value is TextNode => isTextNode(value),
-} as const;
-
-export const NodeApi = {
-  string: (node: Descendant): string => {
-    if (isTextNode(node)) return node.text;
-    if (isElementNode(node)) {
-      return node.children.map((child) => NodeApi.string(child)).join('');
-    }
-    return '';
-  },
-} as const;
 
 export const dequal = (a: unknown, b: unknown): boolean => sameValue(a, b);
 

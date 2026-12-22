@@ -20,10 +20,8 @@ import {
 } from './internal/conversionLaws';
 import {
   type EditorDocumentValue,
-  ElementApi,
   isUrl,
   PLUGINS,
-  TextApi,
   type Value,
 } from './internal/coreCompat';
 import {
@@ -224,13 +222,12 @@ const unwrapSingleOpenBlock = (
 
   while (
     (remainingStart > 0 || remainingEnd > 0) &&
-    ElementApi.isElement(current) &&
+    isElementNode(current) &&
     !runtime.state.schema.isVoid(current)
   ) {
     if (
       current.children.every(
-        (child) =>
-          !ElementApi.isElement(child) || runtime.state.schema.isInline(child)
+        (child) => !isElementNode(child) || runtime.state.schema.isInline(child)
       )
     ) {
       return [
@@ -297,14 +294,14 @@ const TRAILING_PARAGRAPH_SPACE_RE = /[^\r\n \t]([ \t]+)$/;
 const isPlainTextLeaf = (
   node: Descendant | undefined
 ): node is { text: string } =>
-  !!node && TextApi.isText(node) && Object.keys(node).length === 1;
+  !!node && isTextNode(node) && Object.keys(node).length === 1;
 
 const isPlainParagraph = (
   node: Descendant | undefined,
   paragraphType: string
 ): node is ElementNode =>
   !!node &&
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   node.type === paragraphType &&
   Object.keys(node).length === 2;
 

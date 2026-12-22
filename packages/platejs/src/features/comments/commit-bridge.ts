@@ -6,10 +6,10 @@ import {
   isTextNode,
   type Path,
   type Range,
-  RangeApi,
   sameValue,
-  SelectionApi,
   subscribeEditorViewState,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import { mapPoint } from '../../core/steps';
@@ -79,11 +79,11 @@ export function handleCommit(ctx: CommentsApiContext, commit: Commit): void {
   }
   if (!commit.docChanged) return;
   if (st.pendingRangeState) {
-    const root = toDocRoot(SelectionApi.root(st.pendingRangeState));
+    const root = toDocRoot(selectionRoot(st.pendingRangeState));
     for (const step of commit.steps) {
       const anchor = mapPoint(st.pendingRangeState.anchor, step, root, 1);
       const focus = mapPoint(st.pendingRangeState.focus, step, root, -1);
-      if (!anchor || !focus || RangeApi.isCollapsed({ anchor, focus })) {
+      if (!anchor || !focus || rangeIsCollapsed({ anchor, focus })) {
         st.pendingRangeState = null;
         break;
       }

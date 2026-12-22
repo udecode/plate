@@ -5,18 +5,25 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   type NodeKey,
   type Path,
-  PathApi,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
   sameValue,
-  TextApi,
   type Transaction,
+  isElementList,
+  isElementNode,
+  isTextNode,
+  nodeTexts,
+  pathCompare,
+  pathEquals,
+  pathNext,
+  pathParent,
+  pathRelative,
+  pointCompare,
+  rangeEdges,
+  rangeIsCollapsed,
+  rangeIsExpanded,
 } from '../../core';
 import { ContentSlice } from '../../core/tree-api';
 import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
@@ -272,7 +279,7 @@ const isInlineBearingBlock = (view: Editor, node: ElementNode): boolean =>
   !view.read.schema.isInline(node) &&
   node.children.length > 0 &&
   node.children.every(
-    (child) => TextApi.isText(child) || view.read.schema.isInline(child)
+    (child) => isTextNode(child) || view.read.schema.isInline(child)
   );
 
 const buildPartialReplacementSlice = (
@@ -298,7 +305,7 @@ const resolveBlockTextPoint = (
   blockPath: Path,
   targetOffset: number
 ): Point | null => {
-  const textEntries = [...NodeApi.texts(block)];
+  const textEntries = [...nodeTexts(block)];
 
   if (textEntries.length === 0) return null;
 
@@ -321,12 +328,10 @@ const resolveBlockTextPoint = (
       if (nextEntry) {
         const nextPath = [...blockPath, ...nextEntry[1]];
         const parentEntry =
-          nextPath.length > 0
-            ? tx.nodes.get(PathApi.parent(nextPath))
-            : undefined;
+          nextPath.length > 0 ? tx.nodes.get(pathParent(nextPath)) : undefined;
         const parentIsVoid =
           parentEntry &&
-          ElementApi.isElement(parentEntry[0]) &&
+          isElementNode(parentEntry[0]) &&
           view.read.schema.isVoid(parentEntry[0]);
 
         if (!parentIsVoid) {
@@ -359,7 +364,7 @@ const BLANK_DRAFT_TEXT_RE = /^[\s\u00A0\u200B\uFEFF]*$/;
 const TRAILING_LINE_BREAK_RE = /[\r\n]+$/;
 
 const toElementValue = (nodes: readonly Descendant[]): Value =>
-  nodes.filter((node): node is ElementNode => ElementApi.isElement(node));
+  nodes.filter((node): node is ElementNode => isElementNode(node));
 
 const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
   if (nodes.length === 0) return nodes;
@@ -374,7 +379,7 @@ const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
   const isBlankPlainParagraph = (node: ElementNode): boolean =>
     isPlainParagraph(node) &&
     node.children.every(
-      (child) => TextApi.isText(child) && BLANK_DRAFT_TEXT_RE.test(child.text)
+      (child) => isTextNode(child) && BLANK_DRAFT_TEXT_RE.test(child.text)
     );
 
   let end = nodes.length;
@@ -401,7 +406,7 @@ const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
   for (let index = nextChildren.length - 1; index >= 0; index -= 1) {
     const child = nextChildren[index];
 
-    if (!child || !TextApi.isText(child)) break;
+    if (!child || !isTextNode(child)) break;
 
     const stripped = child.text.replace(TRAILING_LINE_BREAK_RE, '');
 
@@ -474,9 +479,7 @@ export const createAIDraftSession = (
   const visibleEntries = resolvedSelection.entries;
 
   const selectionAnchor =
-    confinedEditor &&
-    capturedSelection &&
-    RangeApi.isExpanded(capturedSelection)
+    confinedEditor && capturedSelection && rangeIsExpanded(capturedSelection)
       ? editor.anchor(capturedSelection, {
           association: 'inward',
           deletion: 'drop',
@@ -507,7 +510,7 @@ export const createAIDraftSession = (
   for (const lockedRef of options.lockedBlocks ?? []) {
     const entry = confinedEditor
       ? editor.read.nodes.get(lockedRef.path, {
-          match: ElementApi.isElement,
+          match: isElementNode,
         })
       : undefined;
     const key = entry ? editor.key(entry[0]) : undefined;
@@ -524,7 +527,7 @@ export const createAIDraftSession = (
     if (!confinedEditor) continue;
 
     const entry = editor.read.nodes.get(cellRef.path, {
-      match: ElementApi.isElement,
+      match: isElementNode,
     });
     const key = entry ? editor.key(entry[0]) : undefined;
 
@@ -560,12 +563,12 @@ export const createAIDraftSession = (
   const baselinePartialRelRange = partialSelection
     ? {
         anchorOffset: partialSelection.trimmedRange.anchor.offset,
-        anchorRelPath: PathApi.relative(
+        anchorRelPath: pathRelative(
           partialSelection.trimmedRange.anchor.path,
           partialSelection.blockPath
         ),
         focusOffset: partialSelection.trimmedRange.focus.offset,
-        focusRelPath: PathApi.relative(
+        focusRelPath: pathRelative(
           partialSelection.trimmedRange.focus.path,
           partialSelection.blockPath
         ),
@@ -599,7 +602,7 @@ export const createAIDraftSession = (
     view: Editor,
     key: NodeKey
   ): SessionBlockAnchor | null => {
-    const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
+    const entry = view.read.nodes.get(key, { match: isElementNode });
 
     if (!entry) return null;
 
@@ -615,8 +618,8 @@ export const createAIDraftSession = (
         : null) ?? JSON.stringify(node);
     const parentEntry =
       path.length > 1
-        ? view.read.nodes.get(PathApi.parent(path), {
-            match: ElementApi.isElement,
+        ? view.read.nodes.get(pathParent(path), {
+            match: isElementNode,
           })
         : undefined;
     const parentKey = parentEntry ? (view.key(parentEntry[0]) ?? null) : null;
@@ -630,12 +633,12 @@ export const createAIDraftSession = (
     const entries: Array<readonly [ElementNode, Path, NodeKey]> = [];
 
     for (const key of targetNodeKeys) {
-      const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
+      const entry = view.read.nodes.get(key, { match: isElementNode });
 
-      if (!entry || !ElementApi.isElement(entry[0])) return null;
+      if (!entry || !isElementNode(entry[0])) return null;
       entries.push([entry[0], entry[1], key]);
     }
-    entries.sort(([, left], [, right]) => PathApi.compare(left, right));
+    entries.sort(([, left], [, right]) => pathCompare(left, right));
 
     const anchors: SessionBlockAnchor[] = [];
 
@@ -777,14 +780,14 @@ export const createAIDraftSession = (
 
     for (const key of targetNodeKeys) {
       const entry = rootView.read.nodes.get(key, {
-        match: ElementApi.isElement,
+        match: isElementNode,
       });
 
-      if (entry && ElementApi.isElement(entry[0])) {
+      if (entry && isElementNode(entry[0])) {
         targetEntries.push([entry[0], entry[1]]);
       }
     }
-    targetEntries.sort(([, left], [, right]) => PathApi.compare(left, right));
+    targetEntries.sort(([, left], [, right]) => pathCompare(left, right));
 
     const first = targetEntries[0];
     const last = targetEntries.at(-1);
@@ -906,13 +909,13 @@ export const createAIDraftSession = (
     const entries: Array<readonly [ElementNode, Path]> = [];
 
     for (const key of targetNodeKeys) {
-      const entry = nodesApi.get(key, { match: ElementApi.isElement });
+      const entry = nodesApi.get(key, { match: isElementNode });
 
-      if (!entry || !ElementApi.isElement(entry[0])) return null;
+      if (!entry || !isElementNode(entry[0])) return null;
       entries.push([entry[0], entry[1]]);
     }
 
-    entries.sort(([, left], [, right]) => PathApi.compare(left, right));
+    entries.sort(([, left], [, right]) => pathCompare(left, right));
 
     return entries;
   };
@@ -943,10 +946,10 @@ export const createAIDraftSession = (
       }
 
       const entry = view.read.nodes.get(expected.key, {
-        match: ElementApi.isElement,
+        match: isElementNode,
       });
 
-      if (!entry || !ElementApi.isElement(entry[0])) return false;
+      if (!entry || !isElementNode(entry[0])) return false;
       entries.push([entry[0], entry[1]]);
     }
 
@@ -955,7 +958,7 @@ export const createAIDraftSession = (
         const prev = entries[i - 1];
         const curr = entries[i];
 
-        if (!prev || !curr || PathApi.compare(prev[1], curr[1]) >= 0) {
+        if (!prev || !curr || pathCompare(prev[1], curr[1]) >= 0) {
           return false;
         }
       }
@@ -1144,7 +1147,7 @@ export const createAIDraftSession = (
           })
         : undefined;
     const roundTrip =
-      reparsed?.ok && ElementApi.isElementList(reparsed.slice.content)
+      reparsed?.ok && isElementList(reparsed.slice.content)
         ? reparsed.slice.content
         : null;
 
@@ -1198,24 +1201,24 @@ export const createAIDraftSession = (
     if (preferAnchor && partialRangeAnchor) {
       const resolved = partialRangeAnchor.resolve(view);
 
-      if (resolved && !RangeApi.isCollapsed(resolved)) return resolved;
+      if (resolved && !rangeIsCollapsed(resolved)) return resolved;
     }
     if (!baselinePartialRelRange) return null;
 
     const anchorPath = [...blockPath, ...baselinePartialRelRange.anchorRelPath];
     const focusPath = [...blockPath, ...baselinePartialRelRange.focusRelPath];
     const anchorLeaf = activeTx.nodes.get(anchorPath, {
-      match: TextApi.isText,
+      match: isTextNode,
     });
     const focusLeaf = activeTx.nodes.get(focusPath, {
-      match: TextApi.isText,
+      match: isTextNode,
     });
 
     if (
       !anchorLeaf ||
       !focusLeaf ||
-      !TextApi.isText(anchorLeaf[0]) ||
-      !TextApi.isText(focusLeaf[0])
+      !isTextNode(anchorLeaf[0]) ||
+      !isTextNode(focusLeaf[0])
     ) {
       return null;
     }
@@ -1229,7 +1232,7 @@ export const createAIDraftSession = (
       focusLeaf[0].text.length
     );
 
-    if (PathApi.equals(anchorPath, focusPath) && anchorOffset >= focusOffset) {
+    if (pathEquals(anchorPath, focusPath) && anchorOffset >= focusOffset) {
       return null;
     }
 
@@ -1245,25 +1248,25 @@ export const createAIDraftSession = (
     liveRange: Range,
     sanitizedNodes: readonly ElementNode[]
   ): void => {
-    const [start, end] = RangeApi.edges(liveRange);
+    const [start, end] = rangeEdges(liveRange);
     const singleBlock =
       sanitizedNodes.length === 1 ? sanitizedNodes[0] : undefined;
     const singleLeaf =
       singleBlock &&
       isInlineBearingBlock(view, singleBlock) &&
       singleBlock.children.length === 1 &&
-      TextApi.isText(singleBlock.children[0])
+      isTextNode(singleBlock.children[0])
         ? singleBlock.children[0]
         : null;
 
-    if (singleLeaf && PathApi.equals(start.path, end.path)) {
+    if (singleLeaf && pathEquals(start.path, end.path)) {
       const leafEntry = activeTx.nodes.get(start.path, {
-        match: TextApi.isText,
+        match: isTextNode,
       });
 
       if (
         leafEntry &&
-        TextApi.isText(leafEntry[0]) &&
+        isTextNode(leafEntry[0]) &&
         sameValue(extractTextMarks(leafEntry[0]), extractTextMarks(singleLeaf))
       ) {
         const beforeSlice = leafEntry[0].text.slice(start.offset, end.offset);
@@ -1356,7 +1359,7 @@ export const createAIDraftSession = (
           kind: 'kept',
         })
       );
-      const insertAt = PathApi.next(path);
+      const insertAt = pathNext(path);
 
       tx.nodes.insert(landed, { at: insertAt });
       selectInsertedRange(insertAt, landed.length);
@@ -1649,7 +1652,7 @@ export const createAIDraftSession = (
             const insertAt = lockedAfter
               ? lockedAfter[1]
               : lastLocked
-                ? PathApi.next(lastLocked[1])
+                ? pathNext(lastLocked[1])
                 : null;
 
             if (nextRun.length > 0 && insertAt) {
@@ -2011,17 +2014,17 @@ export const createAIDraftSession = (
       if (partialRangeAnchor) {
         livePartialRange = partialRangeAnchor.resolve(rootView);
 
-        if (!livePartialRange || RangeApi.isCollapsed(livePartialRange)) {
+        if (!livePartialRange || rangeIsCollapsed(livePartialRange)) {
           return Object.freeze({ status: 'stale' });
         }
       }
     }
 
     const rawAnchorEntry = anchorKey
-      ? rootView.read.nodes.get(anchorKey, { match: ElementApi.isElement })
+      ? rootView.read.nodes.get(anchorKey, { match: isElementNode })
       : undefined;
     const anchorEntry: readonly [ElementNode, Path] | undefined =
-      rawAnchorEntry && ElementApi.isElement(rawAnchorEntry[0])
+      rawAnchorEntry && isElementNode(rawAnchorEntry[0])
         ? [rawAnchorEntry[0], rawAnchorEntry[1]]
         : undefined;
 
@@ -2035,7 +2038,7 @@ export const createAIDraftSession = (
       runWithOptionalLanePromote(tx, rootView, (activeTx) => {
         if (applyMode === 'replace') {
           if (livePartialRange) {
-            const [rangeStart] = RangeApi.edges(livePartialRange);
+            const [rangeStart] = rangeEdges(livePartialRange);
             const startBlockEntry = activeTx.nodes.block({ at: rangeStart });
             const startBlockPath = startBlockEntry?.[1] ?? null;
             const startBlockStart = startBlockPath
@@ -2056,7 +2059,7 @@ export const createAIDraftSession = (
 
             const afterSelection = activeTx.selection();
             const endPoint = afterSelection
-              ? RangeApi.edges(afterSelection)[1]
+              ? rangeEdges(afterSelection)[1]
               : null;
 
             if (endPoint && startBlockPath && prefixLength !== null) {
@@ -2064,14 +2067,14 @@ export const createAIDraftSession = (
 
               if (slice.openStart === 0 && prefixLength > 0) {
                 startPoint =
-                  activeTx.points.start(PathApi.next(startBlockPath)) ?? null;
+                  activeTx.points.start(pathNext(startBlockPath)) ?? null;
               } else {
                 const afterBlock = activeTx.nodes.get(startBlockPath, {
-                  match: ElementApi.isElement,
+                  match: isElementNode,
                 });
 
                 startPoint =
-                  afterBlock && ElementApi.isElement(afterBlock[0])
+                  afterBlock && isElementNode(afterBlock[0])
                     ? resolveBlockTextPoint(
                         rootView,
                         activeTx,
@@ -2082,7 +2085,7 @@ export const createAIDraftSession = (
                     : null;
               }
 
-              if (startPoint && PointApi.compare(startPoint, endPoint) <= 0) {
+              if (startPoint && pointCompare(startPoint, endPoint) <= 0) {
                 activeTx.selection.set({
                   anchor: startPoint,
                   focus: endPoint,
@@ -2215,10 +2218,10 @@ export const createAIDraftSession = (
     }
 
     const rawAnchorEntry = anchorKey
-      ? proposeView.read.nodes.get(anchorKey, { match: ElementApi.isElement })
+      ? proposeView.read.nodes.get(anchorKey, { match: isElementNode })
       : undefined;
     const anchorEntry: readonly [ElementNode, Path] | undefined =
-      rawAnchorEntry && ElementApi.isElement(rawAnchorEntry[0])
+      rawAnchorEntry && isElementNode(rawAnchorEntry[0])
         ? [rawAnchorEntry[0], rawAnchorEntry[1]]
         : undefined;
 
@@ -2296,10 +2299,10 @@ export const createAIDraftSession = (
     const wasTargetAnchorCurrent = isTargetAnchorCurrent();
 
     const cellEntry = proposeView.read.nodes.get(cellKey, {
-      match: ElementApi.isElement,
+      match: isElementNode,
     });
 
-    if (!confinedEditor || !cellEntry || !ElementApi.isElement(cellEntry[0])) {
+    if (!confinedEditor || !cellEntry || !isElementNode(cellEntry[0])) {
       return Object.freeze({ status: 'stale' });
     }
 
@@ -2358,7 +2361,7 @@ export const createAIDraftSession = (
     }
 
     const firstExisting = cellEntry[0].children.find(
-      (item): item is ElementNode => ElementApi.isElement(item)
+      (item): item is ElementNode => isElementNode(item)
     );
     const landed = landAIOutput(editor, proposeView.read, sanitized.nodes, {
       block: firstExisting,
@@ -2457,7 +2460,7 @@ export const createAIDraftSession = (
       prevAnchorKey !== null
     ) {
       const surviving = getRootView().read.nodes.get(prevAnchorKey, {
-        match: ElementApi.isElement,
+        match: isElementNode,
       });
       if (surviving) {
         const endPt = getRootView().read.points.end(surviving[1]);
@@ -2506,22 +2509,22 @@ export const createAIDraftSession = (
     ) => {
       let addedAny = false;
 
-      for (const [textNode, relPath] of NodeApi.texts(node)) {
+      for (const [textNode, relPath] of nodeTexts(node)) {
         const leafPath = [...blockPath, ...relPath];
 
-        if (clipStart && PathApi.compare(leafPath, clipStart.path) < 0) {
+        if (clipStart && pathCompare(leafPath, clipStart.path) < 0) {
           continue;
         }
-        if (clipEnd && PathApi.compare(leafPath, clipEnd.path) > 0) {
+        if (clipEnd && pathCompare(leafPath, clipEnd.path) > 0) {
           continue;
         }
 
         const startOffset =
-          clipStart && PathApi.equals(leafPath, clipStart.path)
+          clipStart && pathEquals(leafPath, clipStart.path)
             ? Math.min(clipStart.offset, textNode.text.length)
             : 0;
         const endOffset =
-          clipEnd && PathApi.equals(leafPath, clipEnd.path)
+          clipEnd && pathEquals(leafPath, clipEnd.path)
             ? Math.min(clipEnd.offset, textNode.text.length)
             : textNode.text.length;
 
@@ -2553,10 +2556,10 @@ export const createAIDraftSession = (
 
       if (pinnedKey) {
         const byKey = rootView.read.nodes.get(pinnedKey, {
-          match: ElementApi.isElement,
+          match: isElementNode,
         });
 
-        if (byKey && ElementApi.isElement(byKey[0])) {
+        if (byKey && isElementNode(byKey[0])) {
           entry = [byKey[0], byKey[1]];
         }
       } else {
@@ -2564,14 +2567,14 @@ export const createAIDraftSession = (
 
         if (
           byId &&
-          ElementApi.isElement(byId.node) &&
+          isElementNode(byId.node) &&
           (byId.root ?? 'main') === activeRoot
         ) {
           entry = [byId.node, byId.path];
         } else {
           for (const [node, path] of rootView.read.nodes.entries({
             at: [],
-            match: ElementApi.isElement,
+            match: isElementNode,
           })) {
             if (rootView.key(node) === match.blockRef) {
               entry = [node, path];
@@ -2589,17 +2592,17 @@ export const createAIDraftSession = (
           parentPath.length === 0
             ? null
             : rootView.read.nodes.get(parentPath, {
-                match: ElementApi.isElement,
+                match: isElementNode,
               });
         const siblings =
-          parentEntry && ElementApi.isElement(parentEntry[0])
+          parentEntry && isElementNode(parentEntry[0])
             ? parentEntry[0].children
             : rootView.read.children();
 
         for (let index = startIndex; index < siblings.length; index += 1) {
           const sibling = siblings[index];
 
-          if (!ElementApi.isElement(sibling)) continue;
+          if (!isElementNode(sibling)) continue;
 
           const siblingPath = [...parentPath, index];
 
@@ -2609,9 +2612,9 @@ export const createAIDraftSession = (
     } else if (selectionAnchor) {
       const liveRange = selectionAnchor.resolve(rootView);
 
-      if (!liveRange || RangeApi.isCollapsed(liveRange)) return null;
+      if (!liveRange || rangeIsCollapsed(liveRange)) return null;
 
-      const [clipStart, clipEnd] = RangeApi.edges(liveRange);
+      const [clipStart, clipEnd] = rangeEdges(liveRange);
       const blocks = [...rootView.read.nodes.blocks({ at: liveRange })];
 
       for (const [node, path] of blocks) {

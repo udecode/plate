@@ -5,9 +5,9 @@ import { CheckIcon, XIcon } from 'lucide-react';
 import {
   type Descendant,
   type ElementNode,
-  ElementApi,
   PLUGINS,
-  TextApi,
+  isElementNode,
+  isTextNode,
 } from 'platejs';
 import type {
   AuthoredChangeGroup,
@@ -79,7 +79,7 @@ const voidText = (node: ElementNode) => {
 };
 
 const readContentText = (node: Descendant): string => {
-  if (TextApi.isText(node)) return node.text;
+  if (isTextNode(node)) return node.text;
 
   return voidText(node) ?? node.children.map(readContentText).join('');
 };
@@ -93,8 +93,8 @@ const contentText = (
   return content.content
     .map((node, index) =>
       index > 0 &&
-      ElementApi.isElement(node) &&
-      ElementApi.isElement(content.content[index - 1])
+      isElementNode(node) &&
+      isElementNode(content.content[index - 1])
         ? `\n${readContentText(node)}`
         : readContentText(node)
     )

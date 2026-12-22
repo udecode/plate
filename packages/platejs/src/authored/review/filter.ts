@@ -9,7 +9,7 @@ import {
   pathCompare,
   type Point,
   type Range,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -76,14 +76,14 @@ export const filterChangesByLocation = (
     targetRoot: string
   ): readonly AuthoredChange[] =>
     items.filter((s) => {
-      const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
+      const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
       if (prefix.length === 0) return primaryRoot === targetRoot;
       if (primaryRoot === targetRoot && pathMatchesPrefix(s.path, prefix)) {
         return true;
       }
       return Boolean(
         s.ranges?.some((r) => {
-          if ((SelectionApi.root(r) ?? 'main') !== targetRoot) return false;
+          if ((selectionRoot(r) ?? 'main') !== targetRoot) return false;
           if (
             pathMatchesPrefix(r.anchor.path, prefix) ||
             pathMatchesPrefix(r.focus.path, prefix)
@@ -193,7 +193,7 @@ export const filterChangesByLocation = (
       Array.isArray((rec.focus as Point).path)
     ) {
       const targetRange = rec as unknown as Range;
-      const targetRoot = SelectionApi.root(targetRange) ?? viewRoot;
+      const targetRoot = selectionRoot(targetRange) ?? viewRoot;
       const mapProjPointToRaw = (pt: Point): Point => {
         if (pt.path.length === 0) return pt;
         const projBlock = children[pt.path[0]];
@@ -212,7 +212,7 @@ export const filterChangesByLocation = (
         if (s.ranges && s.ranges.length > 0) {
           return s.ranges.some(
             (r) =>
-              (SelectionApi.root(r) ?? 'main') === targetRoot &&
+              (selectionRoot(r) ?? 'main') === targetRoot &&
               rangesTouch(rawRange, r)
           );
         }

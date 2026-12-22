@@ -1,7 +1,7 @@
+import { isElementNode } from '../../../core';
 import {
   type Descendant,
   type ElementNode,
-  ElementApi,
   type PluginFormatRegistry,
   PLUGINS,
 } from './coreCompat';
@@ -36,7 +36,7 @@ export const groupMarkdownInlineRuns = (
   };
 
   for (const child of children) {
-    if (ElementApi.isElement(child) && options.isBlock(child)) {
+    if (isElementNode(child) && options.isBlock(child)) {
       flush();
       content.push(child);
     } else {

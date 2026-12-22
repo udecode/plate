@@ -267,7 +267,7 @@ const plugins = [
 **带自定义空块处理的代码块：**
 
 ```tsx
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
@@ -276,7 +276,7 @@ const plugins = [
     rules: {
       delete: {
         empty: ({ node }) =>
-          NodeApi.string(node).length === 0 ? 'reset' : undefined,
+          nodeText(node).length === 0 ? 'reset' : undefined,
       },
     },
   }),
@@ -586,7 +586,7 @@ const plugins = [
 把 resolver 放在需要条件判断的具体行为上：
 
 ```tsx
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
@@ -595,7 +595,7 @@ const plugins = [
     rules: {
       delete: {
         empty: ({ node }) =>
-          NodeApi.string(node).length === 0 ? 'reset' : undefined,
+          nodeText(node).length === 0 ? 'reset' : undefined,
       },
       merge: {
         removeEmpty: ({ node }) =>

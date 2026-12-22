@@ -20,8 +20,10 @@ type Selection<TSelection extends EditorSelection = EditorSelection> =
   | null;
 ```
 
-`SelectionApi` is frozen. Compose a custom helper around it instead of
-mutating the namespace.
+Import the flat selection helpers (`isSelection`, `isTextSelection`,
+`isNodeSelection`, `isGridSelection`, `isMultiRangeSelection`,
+`isRecordSelection`, `selectionRoot`, `selectionNodes`, `selectionGrid`,
+`selectionText`, `selectionEquals`) directly from `platejs`.
 
 ## Editor reads
 
@@ -35,13 +37,13 @@ or plugin payload.
 Use it directly wherever a Slate `Range` is expected.
 
 ```typescript
-import { RangeApi } from "platejs";
+import { rangeIsExpanded } from "platejs";
 
 const selection = editor.read.selection();
 
 if (selection) {
   const { anchor, focus } = selection;
-  const expanded = RangeApi.isExpanded(selection);
+  const expanded = rangeIsExpanded(selection);
 }
 ```
 
@@ -115,70 +117,57 @@ editor.update.selection.setNodes([image], { mode: "object" });
 Use `tx.selection.setNodes(targets)` when earlier writes in the same transaction
 create or move the targets.
 
-## Static methods
+## Static helpers
 
-#### `SelectionApi.equals(left: Selection, right: Selection) => boolean`
+#### `selectionEquals(left: Selection, right: Selection) => boolean`
 
 Compare complete text, node, multi-range, grid, or record selection values.
 
-#### `SelectionApi.isSelection(value: unknown) => value is EditorSelection`
+#### `isSelection(value: unknown) => value is EditorSelection`
 
 Strictly check any built-in serializable selection shape (`text`, `node`,
 `multi-range`, `grid`, or `record`). This predicate does not verify whether its
 points, paths, or record IDs exist in a document.
 
-#### `SelectionApi.isText(value: unknown) => value is TextSelection`
+#### `isTextSelection(value: unknown) => value is TextSelection`
 
 Strictly check the built-in text-selection shape. Insertion marks are valid only
 on a collapsed text selection.
 
-#### `SelectionApi.isNode(value: unknown) => value is NodeSelection`
+#### `isNodeSelection(value: unknown) => value is NodeSelection`
 
 Strictly check the built-in node-selection shape and canonical path membership.
 
-#### `SelectionApi.isMultiRange(value: unknown) => value is MultiRangeSelection`
+#### `isMultiRangeSelection(value: unknown) => value is MultiRangeSelection`
 
 Strictly check the built-in multi-range selection shape (`>= 2` ascending,
 disjoint ranges in one root with a valid `primaryIndex`).
 
-#### `SelectionApi.isGrid(value: unknown) => value is GridCellSelection`
+#### `isGridSelection(value: unknown) => value is GridCellSelection`
 
 Strictly check the built-in 2D grid cell selection shape (`anchorCellPath` and
 `focusCellPath` sharing one grid ancestor path).
 
-#### `SelectionApi.isRecord(value: unknown) => value is RecordSelection`
+#### `isRecordSelection(value: unknown) => value is RecordSelection`
 
 Strictly check the built-in rootless record selection shape (non-empty sorted
 unique `ids`, `recordSet` name, and member `anchorId` / `focusId`).
 
-#### `SelectionApi.root(selection) => NamedRootKey | undefined`
+#### `selectionRoot(selection) => NamedRootKey | undefined`
 
 Read the named root declared by a text, node, multi-range, or grid selection. A
 primary-root or record selection returns `undefined`.
 
-#### `SelectionApi.text(range: Range, options?) => TextSelection`
+#### `selectionText(range: Range, options?) => Range`
 
-Create a text selection from a range and optional affinity or insertion marks.
+Create a range-backed text selection value from a range and optional named `root`.
 
-#### `SelectionApi.multiRange(ranges: readonly [Range, ...Range[]], options?) => MultiRangeSelection | TextSelection`
-
-Canonicalize one or more text ranges in one root by sorting in document order
-and merging touching or overlapping ranges (preserving the primary range's
-direction). Collapses to a `TextSelection` when one canonical range remains.
-
-#### `SelectionApi.grid(input: GridCellSelectionInput) => GridCellSelection`
+#### `selectionGrid(input: GridCellSelectionInput) => GridCellSelection`
 
 Create a 2D grid cell selection from `anchorCellPath`, `focusCellPath`, and an
 optional named `root`. Both cell paths must share the same grid ancestor path.
 
-#### `SelectionApi.records(recordSet: RecordSetHandle | string, ids: readonly [string, ...string[]], options?) => RecordSelection`
-
-Create a canonical rootless selection over document-scoped records in one record
-set. IDs are deduplicated and sorted lexicographically; `anchorId` and `focusId`
-default to the first and last input IDs. Live editor validation rejects internal
-and session-scoped record sets and verifies every ID exists in the active view.
-
-#### `SelectionApi.nodes(paths: readonly [Path, ...Path[]], options) => NodeSelection`
+#### `selectionNodes(paths: readonly Path[], options?) => NodeSelection`
 
 Create a detached node selection. `options.mode` is required: `'block'` or
 `'object'`. Paths are non-empty, deduplicated, and sorted in document order.
@@ -188,8 +177,8 @@ must both be exact members. Live editor code uses
 `selection.setNodes(targets, { anchor, focus, mode })` instead.
 
 ```typescript
-SelectionApi.nodes([[0], [2]], { mode: "block" });
-SelectionApi.nodes([[1]], { mode: "object", root: "header" });
+selectionNodes([[0], [2]], { mode: "block" });
+selectionNodes([[1]], { mode: "object", root: "header" });
 ```
 
 Mapping keeps an object selection while its node survives as an object, and

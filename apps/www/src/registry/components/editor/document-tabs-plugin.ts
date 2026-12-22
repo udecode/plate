@@ -6,11 +6,11 @@ import {
   type EditorDocumentValue,
   type EditorUpdateTransaction,
   type ElementNode,
-  ElementApi,
   type Value,
   definePlugin,
   property,
   schema,
+  isElementList,
 } from 'platejs';
 import {
   canReparentTab,
@@ -584,10 +584,7 @@ export function splitDocumentIntoTabs(
   const doc = editor.read.value();
   const plan = planSplitDocumentIntoTabs(doc, options);
   const { mainChildren } = plan;
-  if (
-    plan.manifestEntries.length <= 1 ||
-    !ElementApi.isElementList(mainChildren)
-  ) {
+  if (plan.manifestEntries.length <= 1 || !isElementList(mainChildren)) {
     return 0;
   }
 

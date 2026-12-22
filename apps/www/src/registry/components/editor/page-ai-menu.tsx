@@ -9,7 +9,7 @@ import {
   FileTextIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
 
@@ -45,7 +45,7 @@ const serializePage = (editor: PageAiEditor): string => {
 
   return editor.read
     .value()
-    .children.map((node) => NodeApi.string(node))
+    .children.map((node) => nodeText(node))
     .filter(Boolean)
     .join('\n\n');
 };

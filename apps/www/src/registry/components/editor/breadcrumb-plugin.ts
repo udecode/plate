@@ -1,9 +1,9 @@
 import {
   definePlugin,
   type ElementOf,
-  ElementApi,
   type Descendant,
   txLocate,
+  isElementType,
 } from 'platejs';
 
 export const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';
@@ -60,7 +60,7 @@ export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
           !tx.nodes.some({
             at: [],
             match: (node: Descendant) =>
-              ElementApi.isElementType(node, BREADCRUMB_BLOCK_TYPE),
+              isElementType(node, BREADCRUMB_BLOCK_TYPE),
           }) && insert(options)
       ),
     };

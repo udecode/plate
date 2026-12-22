@@ -8,9 +8,10 @@ import {
   type NodeKey,
   type Point,
   type Range,
-  RangeApi,
-  SelectionApi,
   subscribeEditorViewState,
+  rangeEdges,
+  rangeStart,
+  selectionRoot,
 } from '../../../core';
 import {
   BaseCommentsPlugin,
@@ -198,7 +199,7 @@ const commentIdsAt = (
   const range = (editor.api?.dom?.resolveEventRange?.(rawEvent) ??
     editor.api?.dom?.resolveEventRange?.(event)) as Range | null | undefined;
   const activeIds = range
-    ? editor.plugin(BaseCommentsPlugin).api.idsAt(RangeApi.start(range))
+    ? editor.plugin(BaseCommentsPlugin).api.idsAt(rangeStart(range))
     : [];
   if (activeIds.length > 0) return activeIds;
   return collectCommentIdsFromElement(commentElement, event.currentTarget);
@@ -219,7 +220,7 @@ const normalizeAreaRoot = (root: string | undefined): string | undefined =>
   root === undefined || root === '' || root === 'main' ? undefined : root;
 
 const rangeRootOf = (range: Range, point?: Point): string | undefined =>
-  normalizeAreaRoot(point?.root ?? SelectionApi.root(range));
+  normalizeAreaRoot(point?.root ?? selectionRoot(range));
 
 const collectOwnersInNodes = (
   nodes: readonly Descendant[],
@@ -687,7 +688,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     };
 
     const attachThreadToRange = (range: Range, threadId: string) => {
-      const [start, end] = RangeApi.edges(range);
+      const [start, end] = rangeEdges(range);
       const startRoot = rangeRootOf(range, start);
       const endRoot = rangeRootOf(range, end);
       if (startRoot === places.root && endRoot === places.root) {

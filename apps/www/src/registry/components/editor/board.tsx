@@ -26,7 +26,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from 'lucide-react';
-import { createEditorView, ElementApi } from 'platejs';
+import { createEditorView, isElementNode } from 'platejs';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -1679,15 +1679,13 @@ export function BoardImageElement(
   const image = editor.plugin(ImagePlugin);
   const child = element.children[0];
   const picture =
-    image.installed &&
-    ElementApi.isElement(child) &&
-    child.type === image.schema.type
+    image.installed && isElementNode(child) && child.type === image.schema.type
       ? (child as ImageElement)
       : undefined;
   // The shape and its image each carry their own pending marks.
   const pendingPicture = useEditorSelector(
     (current) =>
-      ElementApi.isElement(child) &&
+      isElementNode(child) &&
       isPendingRemoteMediaNode(current, child, current.userId),
     { dependsOn: { nodeKey: editor.key(element) } }
   );

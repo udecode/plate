@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import { isResourceBearingCss, isSafeStyleValue } from '../../../interchange';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type { RootContent as MdRootContent, UnistNode } from '../mdast';
@@ -16,7 +17,6 @@ import type {
 } from '../types';
 import {
   type Descendant,
-  ElementApi,
   failInvariant,
   readNamedRootChildren,
   type RootKey,
@@ -254,7 +254,7 @@ const createEncodeContext = (
   return {
     ...createCommonContext(compiled, options),
     contentRoot: (slot) => {
-      const root = ElementApi.isElement(node)
+      const root = isElementNode(node)
         ? options.state.schema.getElementContentRoots(node)[slot]
         : undefined;
 
@@ -294,7 +294,7 @@ const createEncodeContext = (
       ),
     encodePhrasing: (children) => {
       const fallbackNode =
-        ElementApi.isElement(node) &&
+        isElementNode(node) &&
         options.state.schema.isMarkableVoid(node) &&
         node.children.length === 1
           ? node.children[0]
@@ -618,7 +618,7 @@ export const encodeDerivedTag =
     const name = compiled.mapping.tag ?? failInvariant('Expected a tag.');
     const { content, inline } = nodeShape(compiled, options.state);
     const { node } = context;
-    const children = ElementApi.isElement(node) ? node.children : [];
+    const children = isElementNode(node) ? node.children : [];
     const attributes = context.encodeNodeAttributes();
 
     if (inline) {

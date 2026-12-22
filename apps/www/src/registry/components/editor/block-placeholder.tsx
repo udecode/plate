@@ -1,6 +1,6 @@
 'use client';
 
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const BlockPlaceholderKit = [
@@ -14,7 +14,7 @@ export const BlockPlaceholderKit = [
           editor.read.nodes.above({
             at: path,
             match: (ancestor) =>
-              ElementApi.isElement(ancestor) && ancestor.type === 'tableCell',
+              isElementNode(ancestor) && ancestor.type === 'tableCell',
           })
         ) {
           return undefined;
@@ -34,7 +34,7 @@ export const BlockPlaceholderKit = [
 
         const parent = editor.read.nodes.parent(path)?.[0];
 
-        if (!ElementApi.isElement(parent)) return undefined;
+        if (!isElementNode(parent)) return undefined;
         if (parent.type === 'blockquote') return 'Quote';
         if (
           parent.type === 'callout' ||

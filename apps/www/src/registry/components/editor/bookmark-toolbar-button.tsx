@@ -3,10 +3,10 @@
 import { BookmarkIcon, Check, Copy, HashIcon, Trash2Icon } from 'lucide-react';
 import {
   isValidBookmarkSlug,
-  NodeApi,
   normalizeBookmarkSlug,
   type Path,
-  PathApi,
+  nodeText,
+  pathEquals,
 } from 'platejs';
 import {
   BookmarkPlugin,
@@ -162,7 +162,7 @@ const sameBookmarkItems = (
         item.key === next[index]?.key &&
         item.slug === next[index]?.slug &&
         item.text === next[index]?.text &&
-        PathApi.equals(item.path, next[index].path)
+        pathEquals(item.path, next[index].path)
     ));
 
 const sameMeasuredClip = (
@@ -938,7 +938,7 @@ function readSuggestedBookmarkSlug(
 
   return firstBlock
     ? (normalizeBookmarkSlug(
-        NodeApi.string(firstBlock)
+        nodeText(firstBlock)
           .trim()
           .split(/\s+/u)
           .slice(0, 4)

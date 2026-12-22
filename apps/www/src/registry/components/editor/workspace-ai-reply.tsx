@@ -20,9 +20,9 @@ import {
 import {
   BaseCodeBlockPlugin,
   BaseLinkPlugin,
-  ElementApi,
-  NodeApi,
   type Value,
+  isElementList,
+  nodeText,
 } from 'platejs';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import { projectDeck } from 'platejs/deck';
@@ -199,7 +199,7 @@ export function ReplyCodeBlockStatic(
     return <CodeBlockElementStatic {...props} />;
   }
 
-  const source = NodeApi.string(props.element);
+  const source = nodeText(props.element);
 
   if (!source.trim()) return <CodeBlockElementStatic {...props} />;
 
@@ -815,7 +815,7 @@ export function AssistantMessage({
                 .plugin(MarkdownPlugin)
                 .api.parseSlice(mermaidFence, { lossPolicy: 'allow' });
 
-              if (parsed.ok && ElementApi.isElementList(parsed.slice.content)) {
+              if (parsed.ok && isElementList(parsed.slice.content)) {
                 setDiagramFailed(!onInsertBlocks(parsed.slice.content));
               }
             }}

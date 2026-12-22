@@ -17,7 +17,7 @@ import {
   type Path,
   type Range,
   type RootScope,
-  SelectionApi,
+  selectionRoot,
 } from '../../../core';
 import { BaseDetailsPlugin } from '../../../features/details';
 import {
@@ -321,7 +321,7 @@ const ReactTocBase = BaseTocPlugin.extend({
             const nextKey = `${match.id ?? ''}:${match.range.anchor.path.join('.')}:${match.range.anchor.offset}:${match.range.focus.path.join('.')}:${match.range.focus.offset}`;
             if (nextKey === lastMatchKey) return;
             lastMatchKey = nextKey;
-            const matchRoot = SelectionApi.root(match.range);
+            const matchRoot = selectionRoot(match.range);
             if (matchRoot && matchRoot !== 'main') return;
             foldCtrl.revealRange(match.range);
             const hoistSnap = toc.api.hoistController().snapshot();

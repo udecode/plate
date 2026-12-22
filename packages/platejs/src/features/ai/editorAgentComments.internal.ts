@@ -1,5 +1,5 @@
 import { AuthoredPlugin } from '../../authored';
-import { type ElementNode, NodeApi, type Path } from '../../core';
+import { type ElementNode, type Path, nodeText } from '../../core';
 import {
   getParagraphType,
   isLensPathPrunedContainer,
@@ -710,7 +710,7 @@ export const runComment = async (
 
   if (
     quote !== undefined &&
-    (editor.read.schema.isVoid(node) || NodeApi.string(node).length === 0)
+    (editor.read.schema.isVoid(node) || nodeText(node).length === 0)
   ) {
     return makeError(
       'invalid',

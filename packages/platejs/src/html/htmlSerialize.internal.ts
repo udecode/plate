@@ -3,7 +3,6 @@ import {
   type Descendant,
   type DocumentValue as EditorDocumentValue,
   type Editor,
-  ElementApi,
   type ElementNode as EditorElement,
   escapeHtmlAttr,
   escapeHtmlText,
@@ -11,8 +10,9 @@ import {
   type Path,
   type RootKey,
   sameValue as isEqual,
-  TextApi,
   type TextNode,
+  isElementNode,
+  isTextNode,
 } from '../core';
 import {
   isSafeStyleAttribute,
@@ -338,7 +338,7 @@ const propVal = (
   state: HtmlMappingContext,
   parentType: string | null
 ) => {
-  const type = ElementApi.isElement(node) ? node.type : parentType;
+  const type = isElementNode(node) ? node.type : parentType;
   const compiled = state.property({
     key: property.key,
     placement: property.property.placement,
@@ -373,7 +373,7 @@ const reportUnclaimedProperties = (
   root: RootKey,
   onLoss?: (loss: HtmlMappingLoss) => void
 ) => {
-  const isEl = ElementApi.isElement(node);
+  const isEl = isElementNode(node);
   const placement = isEl ? 'element' : 'text';
   const type = isEl ? node.type : parentType;
   const reported = new Set<string>();
@@ -469,7 +469,7 @@ export const encodeCompiledHtml = (
       if (!reportMappingErrors) throw error;
       reportEditorLifecycleError({
         cause: new Error(
-          `Plate HTML encode failed for "${rule.owner}", node "${TextApi.isText(node) ? (parentType ?? 'text') : node.type}", claims "${ruleClaimKeys(rule).join(', ')}".`,
+          `Plate HTML encode failed for "${rule.owner}", node "${isTextNode(node) ? (parentType ?? 'text') : node.type}", claims "${ruleClaimKeys(rule).join(', ')}".`,
           { cause: error }
         ),
         editor,
@@ -591,7 +591,7 @@ export const encodeCompiledHtml = (
     const onUnsafe = makeUnsafe(path);
     const rootTokens = new Map<unknown, RootKey>();
     const contentRoot = (slot: string) => {
-      const named = ElementApi.isElement(node)
+      const named = isElementNode(node)
         ? state.schema.getElementContentRoots(node)[slot]
         : undefined;
       if (named === undefined) {
@@ -679,7 +679,7 @@ export const encodeCompiledHtml = (
       return collected;
     };
 
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       return renderWrappers(
         escapeHtmlText(node.text),
         collectTextWrappers(node, parentType, modelPath, sourcePath),
@@ -687,7 +687,7 @@ export const encodeCompiledHtml = (
         parentType
       );
     }
-    if (!ElementApi.isElement(node)) return '';
+    if (!isElementNode(node)) return '';
     const encodeChildren = () =>
       node.children
         .map((c, i) =>
@@ -808,7 +808,7 @@ export const encodeCompiledHtml = (
       state.schema.isVoid(node) &&
       state.schema.isInline(node) &&
       node.children.length === 1 &&
-      TextApi.isText(node.children[0])
+      isTextNode(node.children[0])
         ? node.children[0]
         : undefined;
     const markableVoidWrappers = markableVoidChild

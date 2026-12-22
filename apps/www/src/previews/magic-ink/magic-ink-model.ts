@@ -2,12 +2,13 @@ import {
   type Decoration,
   definePlugin,
   type Editor,
-  ElementApi,
-  NodeApi,
   type Path,
-  PathApi,
-  TextApi,
   type Value,
+  isElementNode,
+  isTextNode,
+  nodeText,
+  pathCompare,
+  pathEquals,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import { applyPreserveCase, findTextMatches } from 'platejs/find';
@@ -231,7 +232,7 @@ export const BaseMagicHighlightPlugin = definePlugin('magicHighlight', {
     observe: ({ refresh, store }) =>
       store.subscribe(() => refresh({ nodeKeys: 'all' })),
     read: ({ entry: [node, path], store }) => {
-      if (!TextApi.isText(node) || !node.text) return [];
+      if (!isTextNode(node) || !node.text) return [];
       const pending = store.get('pendingWords');
       const applied = store.get('appliedWords');
       if (pending.length === 0 && applied.length === 0) return [];
@@ -646,9 +647,9 @@ export const classifyMagicMarks = (
 
   const textBlock = (id: string) => {
     const node = editor.read.nodes.byId(id)?.node;
-    if (!node || !ElementApi.isElement(node)) return null;
+    if (!node || !isElementNode(node)) return null;
     if (node.type !== 'paragraph' && node.type !== 'heading') return null;
-    return { node, text: NodeApi.string(node) };
+    return { node, text: nodeText(node) };
   };
 
   const straight = marks.filter((m) => {
@@ -864,11 +865,11 @@ export const executeMagicActions = (
         ...action,
         path: tx.nodes.byId(action.blockId)?.path ?? [],
       }))
-      .sort((a, b) => PathApi.compare(b.path, a.path) || b.offset - a.offset);
+      .sort((a, b) => pathCompare(b.path, a.path) || b.offset - a.offset);
     for (const { blockId, offset } of splits) {
       const entry = tx.nodes.byId(blockId);
       if (!entry) continue;
-      const head = NodeApi.string(entry.node).slice(0, offset).trimEnd();
+      const head = nodeText(entry.node).slice(0, offset).trimEnd();
       const anchor = pointAtOffset(entry.node, entry.path, head.length);
       const focus = pointAtOffset(entry.node, entry.path, offset);
       if (!anchor || !focus) continue;
@@ -876,7 +877,7 @@ export const executeMagicActions = (
       tx.nodes.split({
         always: true,
         at: anchor,
-        match: (_node: unknown, path: Path) => PathApi.equals(path, entry.path),
+        match: (_node: unknown, path: Path) => pathEquals(path, entry.path),
       });
       summary.push('Split');
     }
@@ -886,9 +887,7 @@ export const executeMagicActions = (
       if (action.kind === 'to-table') {
         const entry = tx.nodes.byId(action.blockId);
         if (!entry) continue;
-        const { headers, rows } = parseParagraphToTable(
-          NodeApi.string(entry.node)
-        );
+        const { headers, rows } = parseParagraphToTable(nodeText(entry.node));
         tx.nodes.remove({ at: entry.path });
         tx.nodes.insert(
           makeTableNode(`${action.blockId}-table`, headers, rows),
@@ -898,7 +897,7 @@ export const executeMagicActions = (
       } else if (action.kind === 'structure-block') {
         const entry = tx.nodes.byId(action.blockId);
         if (!entry) continue;
-        const text = NodeApi.string(entry.node);
+        const text = nodeText(entry.node);
         const at = entry.path;
         tx.nodes.remove({ at });
         if (action.target === 'callout') {

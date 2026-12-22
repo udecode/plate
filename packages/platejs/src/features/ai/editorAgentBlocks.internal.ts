@@ -3,14 +3,18 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   type Path,
-  PathApi,
   type PluginHandle,
   type Range,
-  RangeApi,
-  SelectionApi,
+  isElementNode,
+  nodeText,
+  nodeTexts,
+  pathEquals,
+  pathIsAncestor,
+  pathParent,
+  rangeEdges,
+  rangeIncludes,
+  selectionRoot,
 } from '../../core';
 import { MarkdownPlugin } from '../../markdown';
 import {
@@ -123,7 +127,7 @@ export const findBlockById = (
 
   if (
     byId &&
-    ElementApi.isElement(byId.node) &&
+    isElementNode(byId.node) &&
     (byId.root ?? 'main') === activeRoot
   ) {
     return [byId.node, byId.path];
@@ -131,7 +135,7 @@ export const findBlockById = (
 
   for (const [node, path] of editor.read.nodes.entries({
     at: [],
-    match: ElementApi.isElement,
+    match: isElementNode,
   })) {
     if (editor.key(node) === blockId) {
       return [node, path];
@@ -150,7 +154,7 @@ const hasAuthoredMarksInSubtree = (node: Descendant): boolean => {
     return true;
   }
 
-  if (ElementApi.isElement(node)) {
+  if (isElementNode(node)) {
     for (const child of node.children) {
       if (hasAuthoredMarksInSubtree(child)) return true;
     }
@@ -184,7 +188,7 @@ export const createProposedBlockContext = (
   const collectPage = (items: readonly AuthoredChange[]) => {
     for (const change of items) {
       for (const range of change.ranges) {
-        const rangeRoot = SelectionApi.root(range) ?? 'main';
+        const rangeRoot = selectionRoot(range) ?? 'main';
 
         if (rangeRoot !== targetRoot) continue;
 
@@ -271,7 +275,7 @@ const tryProjectLocalMainBlock = (
   if (hi + 1 >= children.length && lo > 0) {
     const before = children[lo - 1];
 
-    if (before && ElementApi.isElement(before)) {
+    if (before && isElementNode(before)) {
       localChildren.push(before);
       prepended = true;
     }
@@ -280,14 +284,14 @@ const tryProjectLocalMainBlock = (
   for (let index = lo; index <= hi; index += 1) {
     const entry = index === topIndex ? block : children[index];
 
-    if (!entry || !ElementApi.isElement(entry)) return { ok: false };
+    if (!entry || !isElementNode(entry)) return { ok: false };
     localChildren.push(entry);
   }
 
   if (!prepended && hi + 1 < children.length) {
     const after = children[hi + 1];
 
-    if (after && ElementApi.isElement(after)) {
+    if (after && isElementNode(after)) {
       localChildren.push(after);
     }
   }
@@ -312,7 +316,7 @@ const tryProjectLocalMainBlock = (
 
   return {
     block:
-      projected.blocks.length > 0 && ElementApi.isElement(projected.blocks[0])
+      projected.blocks.length > 0 && isElementNode(projected.blocks[0])
         ? projected.blocks[0]
         : null,
     ok: true,
@@ -330,9 +334,9 @@ const changeTouchesPath = (
     const normCandRoot = candRoot && candRoot !== 'main' ? candRoot : undefined;
     if (normCandRoot !== normalizedTargetRoot) return false;
     return (
-      PathApi.equals(candidate, path) ||
-      PathApi.isAncestor(path, candidate) ||
-      PathApi.isAncestor(candidate, path)
+      pathEquals(candidate, path) ||
+      pathIsAncestor(path, candidate) ||
+      pathIsAncestor(candidate, path)
     );
   };
   const changeAny = change as unknown as {
@@ -353,14 +357,14 @@ const changeTouchesPath = (
   }
   if (Array.isArray(changeAny.ranges) && changeAny.ranges.length > 0) {
     for (const r of changeAny.ranges) {
-      const rRoot = SelectionApi.root(r);
+      const rRoot = selectionRoot(r);
       if (
         matchesPath(r.anchor.path, rRoot) ||
         matchesPath(r.focus.path, rRoot)
       ) {
         return true;
       }
-      const [start, end] = RangeApi.edges(r);
+      const [start, end] = rangeEdges(r);
       const normRangeRoot = rRoot && rRoot !== 'main' ? rRoot : undefined;
       if (
         normRangeRoot === normalizedTargetRoot &&
@@ -444,8 +448,7 @@ export const getProposedBlock = (
   );
 
   if (projected.ok) {
-    return projected.blocks.length > 0 &&
-      ElementApi.isElement(projected.blocks[0])
+    return projected.blocks.length > 0 && isElementNode(projected.blocks[0])
       ? projected.blocks[0]
       : null;
   }
@@ -466,7 +469,7 @@ export const serializeBlocksMarkdown = (
 
   if (!markdownPlugin.installed) {
     return {
-      markdown: blocks.map((block) => NodeApi.string(block)).join('\n'),
+      markdown: blocks.map((block) => nodeText(block)).join('\n'),
     };
   }
 
@@ -484,13 +487,13 @@ export const serializeBlocksMarkdown = (
     });
   } catch {
     return {
-      markdown: blocks.map((block) => NodeApi.string(block)).join('\n'),
+      markdown: blocks.map((block) => nodeText(block)).join('\n'),
     };
   }
 
   if (!result.ok) {
     return {
-      markdown: blocks.map((block) => NodeApi.string(block)).join('\n'),
+      markdown: blocks.map((block) => nodeText(block)).join('\n'),
     };
   }
 
@@ -610,7 +613,7 @@ const isInsideVoidDescendant = (
 
     const child = current.children[index];
 
-    if (!child || !ElementApi.isElement(child)) break;
+    if (!child || !isElementNode(child)) break;
     if (editor.read.schema.isVoid(child)) return true;
 
     current = child;
@@ -626,7 +629,7 @@ export const resolveOffsetToLeafPoint = (
   charOffset: number,
   affinity: 'end' | 'start' = 'start'
 ): Readonly<{ offset: number; path: Path }> | null => {
-  const texts = [...NodeApi.texts(node)].filter(
+  const texts = [...nodeTexts(node)].filter(
     ([, relativePath]) => !isInsideVoidDescendant(editor, node, relativePath)
   );
   let remaining = charOffset;
@@ -691,7 +694,7 @@ export const summarizeAuthoredChange = (
       });
     }
     for (const range of change.ranges) {
-      const rRoot = SelectionApi.root(range);
+      const rRoot = selectionRoot(range);
       let p = range.anchor.path;
       while (p.length > 0) {
         candidatePaths.push({ path: p, root: rRoot });
@@ -704,7 +707,7 @@ export const summarizeAuthoredChange = (
           ? candidate.root
           : undefined;
       const node = editor.read.node(candidate.path, root);
-      if (node && ElementApi.isElement(node)) {
+      if (node && isElementNode(node)) {
         const rawAuth = (node as { readonly authored?: unknown }).authored;
         const ownsMark =
           Array.isArray(rawAuth) &&
@@ -747,12 +750,10 @@ export const summarizeAuthoredChange = (
   for (const part of details.parts) {
     if (part.kind === 'content') {
       const beforeText = part.before
-        ? part.before.content
-            .map((n: Descendant) => NodeApi.string(n))
-            .join(' ')
+        ? part.before.content.map((n: Descendant) => nodeText(n)).join(' ')
         : '';
       const afterText = part.after
-        ? part.after.content.map((n: Descendant) => NodeApi.string(n)).join(' ')
+        ? part.after.content.map((n: Descendant) => nodeText(n)).join(' ')
         : '';
 
       if (part.action === 'replace') {
@@ -768,7 +769,7 @@ export const summarizeAuthoredChange = (
       fragments.push(`${part.action} ${part.type}`);
     } else if (part.kind === 'move') {
       const movedText = (part.content?.content ?? [])
-        .map((n: Descendant) => NodeApi.string(n))
+        .map((n: Descendant) => nodeText(n))
         .join(' ')
         .trim();
 
@@ -801,7 +802,7 @@ export const isChangeVisible = (
   const targetRoot = root ?? 'main';
 
   for (const range of change.ranges) {
-    const rangeRoot = SelectionApi.root(range) ?? 'main';
+    const rangeRoot = selectionRoot(range) ?? 'main';
 
     if (rangeRoot !== targetRoot) return false;
   }
@@ -822,7 +823,7 @@ export const isChangeVisible = (
       const node = editor.read.node(path, normalizedRoot);
       if (!node) return false;
       if (
-        ElementApi.isElement(node) &&
+        isElementNode(node) &&
         isLensPathPrunedContainer(editor, path, normalizedRoot)
       ) {
         return false;
@@ -841,7 +842,7 @@ export const isChangeVisible = (
       return false;
     }
     for (const range of change.ranges) {
-      const [start, end] = RangeApi.edges(range);
+      const [start, end] = rangeEdges(range);
       if (
         !editor.read.node(start.path, normalizedRoot) ||
         !editor.read.node(end.path, normalizedRoot)
@@ -893,12 +894,10 @@ export const isCodeLineElement = (
   if (node.type === 'code_line' || node.type === 'codeLine') return true;
   if (path.length <= 1) return false;
 
-  const parent = editor.read.nodes.get(PathApi.parent(path));
+  const parent = editor.read.nodes.get(pathParent(path));
 
   return Boolean(
-    parent &&
-    ElementApi.isElement(parent[0]) &&
-    isCodeBlockElement(editor, parent[0])
+    parent && isElementNode(parent[0]) && isCodeBlockElement(editor, parent[0])
   );
 };
 
@@ -944,7 +943,7 @@ export const stripInsertedBlockMeta = (block: ElementNode): ElementNode => {
 
 export const serializeCommentMessageBody = (
   body: readonly Descendant[]
-): string => body.map((node) => NodeApi.string(node)).join('\n');
+): string => body.map((node) => nodeText(node)).join('\n');
 
 export const resolveChangeGroup = (
   editor: Editor,
@@ -1038,7 +1037,7 @@ export const inspectCommentThreadVisibility = (
         return { visible: false };
       }
     } else {
-      const attachmentRoot = SelectionApi.root(attachment.range) ?? 'main';
+      const attachmentRoot = selectionRoot(attachment.range) ?? 'main';
 
       if (attachmentRoot !== (pinnedRoot ?? 'main')) {
         return { visible: false };
@@ -1047,7 +1046,7 @@ export const inspectCommentThreadVisibility = (
       if (hasLens) {
         const normalizedRoot =
           attachmentRoot !== 'main' ? attachmentRoot : undefined;
-        const [start, end] = RangeApi.edges(attachment.range);
+        const [start, end] = rangeEdges(attachment.range);
         const startNode = editor.read.node(start.path, normalizedRoot);
         const endNode = editor.read.node(end.path, normalizedRoot);
         if (!startNode || !endNode) {
@@ -1176,14 +1175,14 @@ export const isRangeTouchingPath = (
   path: Path,
   pinnedRoot?: RootKey
 ): boolean => {
-  if ((SelectionApi.root(range) ?? 'main') !== (pinnedRoot ?? 'main')) {
+  if ((selectionRoot(range) ?? 'main') !== (pinnedRoot ?? 'main')) {
     return false;
   }
 
   return (
-    RangeApi.includes(range, path) ||
-    PathApi.isAncestor(path, range.anchor.path) ||
-    PathApi.isAncestor(path, range.focus.path)
+    rangeIncludes(range, path) ||
+    pathIsAncestor(path, range.anchor.path) ||
+    pathIsAncestor(path, range.focus.path)
   );
 };
 

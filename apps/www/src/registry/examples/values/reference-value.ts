@@ -1,10 +1,10 @@
 import {
   type Descendant,
   type EditorDocumentValue,
-  ElementApi,
-  NodeApi,
-  TextApi,
   type Value,
+  isElementNode,
+  isTextNode,
+  nodeText,
 } from 'platejs';
 import {
   evaluateReferenceDrift,
@@ -53,8 +53,8 @@ const ref = (target: string, label: string) => ({
 });
 
 const readableBlockText = (node: Descendant): string => {
-  if (TextApi.isText(node)) return node.text;
-  if (!ElementApi.isElement(node)) return '';
+  if (isTextNode(node)) return node.text;
+  if (!isElementNode(node)) return '';
   if (node.type === 'reference') {
     const candidate = node as { alias?: string; label?: string; ref?: string };
     return candidate.alias ?? candidate.label ?? candidate.ref ?? '';
@@ -66,14 +66,14 @@ const readableBlockText = (node: Descendant): string => {
 // `[[Security Policy#` lists "Clause 4 — Data Residency".
 export const extractDemoBlocks = (document: EditorDocumentValue) =>
   document.children.flatMap((node, index) => {
-    if (!ElementApi.isElement(node) || node.type === 'heading') return [];
+    if (!isElementNode(node) || node.type === 'heading') return [];
     if (!('id' in node) || typeof node.id !== 'string') return [];
     const text = readableBlockText(node).replace(/\s+/g, ' ').trim();
     if (!text) return [];
     const previous = document.children[index - 1];
     const label =
-      ElementApi.isElement(previous) && previous.type === 'heading'
-        ? NodeApi.string(previous)
+      isElementNode(previous) && previous.type === 'heading'
+        ? nodeText(previous)
         : text.slice(0, 48);
     return [{ id: node.id, label, text }];
   });
@@ -172,7 +172,7 @@ export const toggleClauseFourRevision = (
   const document = {
     ...policy.document,
     children: policy.document.children.map((node) =>
-      ElementApi.isElement(node) && 'id' in node && node.id === 'clause-4'
+      isElementNode(node) && 'id' in node && node.id === 'clause-4'
         ? { ...node, children: [{ text: CLAUSE_FOUR_TEXT[revision] }] }
         : node
     ),
@@ -193,8 +193,8 @@ export const linkUnlinkedMention = (
   const linkChildren = (children: readonly Descendant[]) =>
     children.flatMap((child) => {
       const match =
-        !linked && TextApi.isText(child) ? pattern.exec(child.text) : null;
-      if (!match || !TextApi.isText(child)) return [child];
+        !linked && isTextNode(child) ? pattern.exec(child.text) : null;
+      if (!match || !isTextNode(child)) return [child];
       linked = true;
       const before = child.text.slice(0, match.index);
       const after = child.text.slice(match.index + match[0].length);
@@ -209,7 +209,7 @@ export const linkUnlinkedMention = (
     ...source.document,
     children: source.document.children.map((node) =>
       !linked &&
-      ElementApi.isElement(node) &&
+      isElementNode(node) &&
       (!mention.sourceBlockId ||
         ('id' in node && node.id === mention.sourceBlockId))
         ? { ...node, children: linkChildren(node.children) }

@@ -1,4 +1,4 @@
-import { type Editor, type Path, defineIndex, NodeApi } from 'platejs';
+import { type Editor, type Path, defineIndex, nodeText } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
   type CalcGraph,
@@ -1010,7 +1010,7 @@ export const writeLedgerTableCell = (
     return { ok: false, reason: 'Target cell missing at resolved path.' };
   }
 
-  const currentText = NodeApi.string(cellNode as never);
+  const currentText = nodeText(cellNode as never);
   if (currentText === nextRawText) {
     return { cellPath, ok: true };
   }

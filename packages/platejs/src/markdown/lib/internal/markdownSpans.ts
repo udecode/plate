@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import type { RootContent } from '../mdast';
 import type {
   MarkdownDiagnostic,
@@ -20,7 +21,6 @@ import {
   dequal,
   type Descendant,
   type EditorDocumentValue,
-  ElementApi,
   type ParsedBlockSpan,
   type SpanFidelity,
   type TextSourceSpan,
@@ -169,7 +169,7 @@ const withSpanCompilationSession = <T>(
               ? itemPos.end.offset
               : groupEnd;
           const sourceExplicitId =
-            ElementApi.isElement(slateNode) &&
+            isElementNode(slateNode) &&
             typeof (slateNode as Readonly<Record<string, unknown>>).id ===
               'string' &&
             ((slateNode as Readonly<Record<string, unknown>>).id as string)
@@ -444,7 +444,7 @@ export const serializeMarkdownPreservingSpans = (
     const nextChildren = nextDoc.children;
     const nextHashes = nextChildren.map(semanticBlockHash);
     const nextIds = nextChildren.map((node) => {
-      if (!ElementApi.isElement(node)) return null;
+      if (!isElementNode(node)) return null;
       const { id } = node as Readonly<Record<string, unknown>>;
 
       return typeof id === 'string' && id.length > 0 ? id : null;
@@ -555,8 +555,8 @@ export const serializeMarkdownPreservingSpans = (
         prevSeg?.kind === 'rewritten' ? prevSeg.nodes.at(-1) : undefined;
       const sameListRun =
         prevLastNode !== undefined &&
-        ElementApi.isElement(prevLastNode) &&
-        ElementApi.isElement(nextChildren[ni]) &&
+        isElementNode(prevLastNode) &&
+        isElementNode(nextChildren[ni]) &&
         typeof (prevLastNode as Readonly<Record<string, unknown>>).listId ===
           'string' &&
         (prevLastNode as Readonly<Record<string, unknown>>).listId ===

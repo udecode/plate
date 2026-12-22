@@ -4,9 +4,9 @@ import { useCallback, useRef } from 'react';
 import {
   type Editor,
   type NodeKey,
-  PathApi,
-  RangeApi,
   type Selection,
+  pathEquals,
+  rangeIsCollapsed,
 } from '../../../core';
 import {
   type TableCellElement,
@@ -142,7 +142,7 @@ function computeTableSelectionAttrs(
     selection.kind === 'node' &&
     selection.paths.length > 0 &&
     selection.paths.every((selectedPath) =>
-      PathApi.equals(selectedPath, tablePath)
+      pathEquals(selectedPath, tablePath)
     );
 
   const map = TableMap.get(tableNode);
@@ -425,7 +425,7 @@ export function TableSelectionAttributesSync({
     const selection = editor.read.selection();
     if (
       !selection ||
-      (selection.kind === 'text' && RangeApi.isCollapsed(selection))
+      (selection.kind === 'text' && rangeIsCollapsed(selection))
     ) {
       if (appliedRef.current.size > 0 || missingDomRef.current) {
         clearApplied();

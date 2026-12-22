@@ -2,11 +2,11 @@ import {
   definePlugin,
   type DocumentValue,
   type Editor,
-  ElementApi,
   type ElementNode,
-  NodeApi,
-  TextApi,
   type Value,
+  isElementNode,
+  isTextNode,
+  nodeNodes,
 } from 'platejs';
 import type { InkBrush, InkCopy, InkMark, InkStroke } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
@@ -178,7 +178,7 @@ export const BaseSpaceInkPocketPlugin = definePlugin(SPACEINK_POCKET_TYPE, {
 export const isSpaceInkPocket = (
   node: unknown
 ): node is SpaceInkPocketElementNode =>
-  ElementApi.isElement(node) && node.type === SPACEINK_POCKET_TYPE;
+  isElementNode(node) && node.type === SPACEINK_POCKET_TYPE;
 
 export const computeMarginStage = (
   n: Pick<MarginNote, 'minMarginWidth' | 'shortLabel'>,
@@ -401,10 +401,10 @@ const lineRangesOf = (ed: Editor, blockId: string, text: string) => {
   const lines = ed
     .plugin(InkPlugin)
     .api.measureAnchor({ blockId, kind: 'text', text })?.lineBoxes;
-  if (!lines || !ElementApi.isElement(block)) return [];
+  if (!lines || !isElementNode(block)) return [];
   // Ink offsets count an inline pocket as one character.
   const flat = block.children
-    .map((c) => (TextApi.isText(c) ? c.text : '\uFFFC'))
+    .map((c) => (isTextNode(c) ? c.text : '\uFFFC'))
     .join('');
   const from = flat.indexOf(text);
   if (from === -1) return [];
@@ -526,7 +526,7 @@ export const highlightClaimTarget = (ed: Editor, claimId: string) =>
 
 export const collectSpaceInkPockets = (value: Value | DocumentValue) => {
   const out: SpaceInkPocketElementNode[] = [];
-  for (const [el] of NodeApi.nodes(value)) {
+  for (const [el] of nodeNodes(value)) {
     if (isSpaceInkPocket(el)) out.push(el);
   }
   return out;
@@ -557,7 +557,7 @@ export const proseBlockNearest = (ed: Editor, clientY: number) => {
   let nearestGap = Infinity;
   for (const block of ed.read.children()) {
     if (
-      !ElementApi.isElement(block) ||
+      !isElementNode(block) ||
       block.type !== 'paragraph' ||
       typeof block.id !== 'string' ||
       block.id === 'spaceink-meta'
@@ -585,10 +585,10 @@ export const proseBlockNearest = (ed: Editor, clientY: number) => {
 // The break after a sentence, past its space so the next line has no indent.
 const partingPoint = (ed: Editor, blockId: string) => {
   const entry = ed.read.nodes.byId(blockId);
-  if (!entry || !ElementApi.isElement(entry.node)) return null;
-  const index = entry.node.children.findLastIndex((c) => TextApi.isText(c));
+  if (!entry || !isElementNode(entry.node)) return null;
+  const index = entry.node.children.findLastIndex((c) => isTextNode(c));
   const leaf = entry.node.children[index];
-  if (!TextApi.isText(leaf)) return null;
+  if (!isTextNode(leaf)) return null;
   const stop = leaf.text.search(/[.?!] \S/);
   return {
     offset: stop === -1 ? leaf.text.length : stop + 2,
@@ -601,20 +601,18 @@ const coldBlockFor = (ed: Editor, layout: PocketLayout, preferred: string) => {
   const entry = ed.read.nodes.byId(preferred);
   const hasWrap =
     entry &&
-    ElementApi.isElement(entry.node) &&
+    isElementNode(entry.node) &&
     entry.node.children.some(
       (c) => isSpaceInkPocket(c) && c.layout === 'wrapped'
     );
   if (!hasWrap) return preferred;
   const blocks = ed.read.children();
-  const idx = blocks.findIndex(
-    (b) => ElementApi.isElement(b) && b.id === preferred
-  );
+  const idx = blocks.findIndex((b) => isElementNode(b) && b.id === preferred);
   const next = blocks
     .slice(Math.max(0, idx + 1))
     .find(
       (b): b is ElementNode =>
-        ElementApi.isElement(b) &&
+        isElementNode(b) &&
         b.type === 'paragraph' &&
         typeof b.id === 'string' &&
         !b.children.some((c) => isSpaceInkPocket(c) && c.layout === 'wrapped')
@@ -644,7 +642,7 @@ export function insertSpaceInkPocket(
     tx.nodes.insert(node, {
       at: partingPoint(ed, targetBlock) ?? [
         last,
-        ElementApi.isElement(lastBlock) ? lastBlock.children.length : 0,
+        isElementNode(lastBlock) ? lastBlock.children.length : 0,
       ],
     });
     tx.selection.set(null);

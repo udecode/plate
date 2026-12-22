@@ -5,7 +5,7 @@ import {
   type CodeHighlightLowlight,
   type Editor,
   type ElementNode,
-  ElementApi,
+  isElementNode,
 } from 'platejs';
 import { CodeHighlightPlugin } from 'platejs/react';
 import * as React from 'react';
@@ -44,7 +44,7 @@ const isInsideTableCell = (editor: Editor, element: ElementNode): boolean => {
     editor.read.nodes.above({
       at: path,
       match: (node) =>
-        ElementApi.isElement(node) &&
+        isElementNode(node) &&
         (node.type === 'tableCell' ||
           node.type === 'tableHeaderCell' ||
           node.type === 'td' ||

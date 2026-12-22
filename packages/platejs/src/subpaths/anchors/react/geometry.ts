@@ -6,13 +6,13 @@ import {
   type TextQuoteAnchor,
   type Range,
   type RootKey,
-  SelectionApi,
   isTextNode,
   isElementNode,
   type Point,
   relocateTextQuoteAnchorInNodes,
   pathEquals,
   pathCompare,
+  selectionRoot,
 } from '../../../core';
 import {
   type ViewportRect,
@@ -575,7 +575,7 @@ export function isRangeValidInEditor(
 ): boolean {
   let root: RootKey | undefined;
   try {
-    root = SelectionApi.root(range);
+    root = selectionRoot(range);
   } catch {
     return false;
   }

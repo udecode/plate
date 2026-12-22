@@ -1,7 +1,12 @@
 'use client';
 
 import { Link, Trash2Icon } from 'lucide-react';
-import { type ElementNode, type NodeKey, PLUGINS, SelectionApi } from 'platejs';
+import {
+  type ElementNode,
+  type NodeKey,
+  PLUGINS,
+  isNodeSelection,
+} from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import type { MediaPlugin } from 'platejs/media';
 import { type Editor, useEditor, useElement, usePath } from 'platejs/react';
@@ -204,7 +209,7 @@ function readObjectSelectedKeys(editor: Editor): ReadonlySet<NodeKey> {
 
   if (
     !selection ||
-    !SelectionApi.isNode(selection) ||
+    !isNodeSelection(selection) ||
     selection.mode !== 'object'
   ) {
     return EMPTY_KEY_SET;

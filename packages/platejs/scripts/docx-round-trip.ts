@@ -15,7 +15,7 @@ import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import fc from 'fast-check';
 
 import { AuthoredPlugin, projectAuthoredDocument } from '../src/authored';
-import { type Descendant, ElementApi, TextApi } from '../src/core';
+import { type Descendant, isElementNode, isTextNode } from '../src/core';
 import { toDocxComments } from '../src/docx/export/lib/docxComments';
 import { exportDocx } from '../src/docx/export/lib/exportDocx';
 import { renderLatexToOmml } from '../src/docx/export/lib/mathOmml';
@@ -592,9 +592,9 @@ const collectVisibleText = (nodes: readonly Descendant[]): string => {
   const parts: string[] = [];
   const walk = (items: readonly Descendant[]) => {
     for (const node of items) {
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         parts.push(node.text);
-      } else if (ElementApi.isElement(node)) {
+      } else if (isElementNode(node)) {
         walk(node.children);
       }
     }
@@ -1118,7 +1118,7 @@ const checkAuthoredReviewRoundTrip = async (
                 anchor: { offset: 0, path: [0, 0] },
                 focus: { offset: split - 1, path: [0, 0] },
               },
-              match: TextApi.isText,
+              match: isTextNode,
               split: true,
             }
           );
@@ -1608,7 +1608,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         anchor: { offset: 0, path: [0, 0] },
         focus: { offset: 2, path: [0, 0] },
       },
-      match: TextApi.isText,
+      match: isTextNode,
       split: true,
     }
   );
@@ -1714,7 +1714,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   if (
     !voidImport.ok ||
     voidImport.document.children.some(
-      (node) => ElementApi.isElement(node) && node.type === 'horizontalRule'
+      (node) => isElementNode(node) && node.type === 'horizontalRule'
     )
   ) {
     throw new Error(
@@ -2086,7 +2086,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   const [bulletNode, codeNode, tableNode] = edgeImport.document.children;
 
   if (
-    !ElementApi.isElement(bulletNode) ||
+    !isElementNode(bulletNode) ||
     (bulletNode as Record<string, unknown>).listType !== 'bulleted'
   ) {
     throw new Error(
@@ -2094,7 +2094,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
   if (
-    !ElementApi.isElement(codeNode) ||
+    !isElementNode(codeNode) ||
     codeNode.type !== 'codeBlock' ||
     edgeImport.diagnostics.some(
       (d) => d.code === 'property-dropped' && d.feature === 'indent'
@@ -2105,9 +2105,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
   const cellNode =
-    ElementApi.isElement(tableNode) &&
-    ElementApi.isElement(tableNode.children[0]) &&
-    ElementApi.isElement(tableNode.children[0].children[0])
+    isElementNode(tableNode) &&
+    isElementNode(tableNode.children[0]) &&
+    isElementNode(tableNode.children[0].children[0])
       ? (tableNode.children[0].children[0] as Record<string, unknown>)
       : null;
   const borders = cellNode?.borders as
@@ -2227,7 +2227,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         anchor: { offset: 0, path: [0, 0] },
         focus: { offset: 9, path: [0, 0] },
       },
-      match: TextApi.isText,
+      match: isTextNode,
       split: true,
     }
   );
@@ -2514,7 +2514,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
   const countImages = (nodes: readonly Descendant[]) =>
-    nodes.filter((n) => ElementApi.isElement(n) && n.type === 'image').length;
+    nodes.filter((n) => isElementNode(n) && n.type === 'image').length;
   const fmtImgProposed = projectAuthoredDocument(fmtImgImport.document, {
     projection: 'proposed',
   });

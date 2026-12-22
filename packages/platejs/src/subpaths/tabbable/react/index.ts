@@ -5,11 +5,15 @@ import {
   type Descendant,
   type Editor,
   isElementNode,
-  NodeApi,
   type Path,
-  PathApi,
   type Point,
-  RangeApi,
+  isNode,
+  pathCompare,
+  pathEquals,
+  pathIsAfter,
+  pathIsBefore,
+  rangeEnd,
+  rangeStart,
 } from '../../../core';
 import { getActiveElement } from '../../../dom';
 import {
@@ -289,7 +293,7 @@ function findTabDestination(
     const activeIndex = tabbableEntries.indexOf(activeTabbableEntry);
     const nextEntry = tabbableEntries[activeIndex + (forward ? 1 : -1)];
 
-    if (nextEntry && PathApi.equals(activeTabbableEntry.path, nextEntry.path)) {
+    if (nextEntry && pathEquals(activeTabbableEntry.path, nextEntry.path)) {
       return { domNode: nextEntry.domNode, type: 'dom-node' };
     }
 
@@ -303,8 +307,8 @@ function findTabDestination(
       nextEntry &&
       (!point ||
         (forward
-          ? PathApi.isBefore(nextEntry.path, point.path)
-          : PathApi.isAfter(nextEntry.path, point.path)))
+          ? pathIsBefore(nextEntry.path, point.path)
+          : pathIsAfter(nextEntry.path, point.path)))
     ) {
       return { domNode: nextEntry.domNode, type: 'dom-node' };
     }
@@ -322,10 +326,8 @@ function findTabDestination(
       ? selectedNodes.at(-1)?.[1]
       : selectedNodes[0]?.[1]) ??
     (selection && selection.kind === 'text'
-      ? (direction === 'forward'
-          ? RangeApi.end(selection)
-          : RangeApi.start(selection)
-        ).path
+      ? (direction === 'forward' ? rangeEnd(selection) : rangeStart(selection))
+          .path
       : selection && selection.kind === 'node'
         ? ((direction === 'forward'
             ? selection.paths.at(-1)
@@ -334,11 +336,11 @@ function findTabDestination(
   const nextEntry =
     direction === 'forward'
       ? tabbableEntries.find(
-          (entry) => !PathApi.isBefore(entry.path, selectionPath)
+          (entry) => !pathIsBefore(entry.path, selectionPath)
         )
       : [...tabbableEntries]
           .reverse()
-          .find((entry) => PathApi.isBefore(entry.path, selectionPath));
+          .find((entry) => pathIsBefore(entry.path, selectionPath));
 
   return nextEntry ? { domNode: nextEntry.domNode, type: 'dom-node' } : null;
 }
@@ -458,7 +460,7 @@ function TabbableEffects(): null {
 
         const node = editor.api.dom.resolveNode(domNode);
 
-        if (!node || !NodeApi.isDescendant(node)) return null;
+        if (!node || !isNode(node)) return null;
 
         const path = editor.read.nodes.path(node);
 
@@ -534,7 +536,7 @@ function TabbableEffects(): null {
       ) {
         const insertIndex = defaultTabbableEntries.findIndex(
           (entry) =>
-            PathApi.equals(entry.path, activeInEditorEntry.path) &&
+            pathEquals(entry.path, activeInEditorEntry.path) &&
             compareShadowAwareDOMOrder(
               activeInEditorEntry.domNode,
               entry.domNode
@@ -552,8 +554,7 @@ function TabbableEffects(): null {
         ...insertedTabbableEntries,
         ...defaultTabbableEntries,
       ].sort(
-        (a, b) =>
-          PathApi.compare(a.path, b.path) || a.path.length - b.path.length
+        (a, b) => pathCompare(a.path, b.path) || a.path.length - b.path.length
       );
 
       const activeTabbableEntry =

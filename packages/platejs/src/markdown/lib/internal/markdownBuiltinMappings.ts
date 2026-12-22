@@ -1,3 +1,4 @@
+import { isElementNode, isTextNode, nodeText } from '../../../core';
 import { getEditorPluginRuntime } from '../../../core/editor-plugins';
 import { isUnsafeStyleAttr } from '../../../html/core-html';
 import {
@@ -20,11 +21,8 @@ import type {
 import {
   type Descendant,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   PLUGINS,
   type TextNode,
-  TextApi,
 } from './coreCompat';
 import { decodeListMarkdown } from './listHelpers';
 import { hasEscapedTextInRange, markGfmAlertText } from './markdownEscapes';
@@ -83,13 +81,13 @@ const isPlainEmptyParagraph = (
   node: Descendant | undefined,
   paragraphType: string
 ): boolean => {
-  if (!ElementApi.isElement(node) || node.type !== paragraphType) return false;
+  if (!isElementNode(node) || node.type !== paragraphType) return false;
   for (const key of Object.keys(node)) {
     if (key !== 'children' && key !== 'id' && key !== 'type') return false;
   }
   return (
     node.children.length === 1 &&
-    TextApi.isText(node.children[0]) &&
+    isTextNode(node.children[0]) &&
     node.children[0].text === '' &&
     Object.keys(node.children[0]).length === 1
   );
@@ -266,7 +264,7 @@ const flattenSummaryChildren = (
   const pushBreak = () => {
     if (out.length === 0) return;
     const prev = out.at(-1);
-    if (TextApi.isText(prev)) {
+    if (isTextNode(prev)) {
       out[out.length - 1] = { ...prev, text: `${prev.text}\n` };
     } else {
       out.push({ text: '\n' });
@@ -275,11 +273,11 @@ const flattenSummaryChildren = (
 
   const walk = (list: readonly Descendant[]) => {
     for (const child of list) {
-      if (TextApi.isText(child)) {
+      if (isTextNode(child)) {
         out.push(child);
         continue;
       }
-      if (!ElementApi.isElement(child)) continue;
+      if (!isElementNode(child)) continue;
       if (isInline(child)) {
         out.push(child);
         continue;
@@ -338,14 +336,12 @@ const compileDetachedTableGrid = (
       kind: 'merged';
     }>
   | Readonly<{ kind: 'too-large' }> => {
-  const rows = table.children.filter((c): c is ElementNode =>
-    ElementApi.isElement(c)
-  );
+  const rows = table.children.filter((c): c is ElementNode => isElementNode(c));
   let hasMerged = false;
   for (const row of rows) {
     for (const cell of row.children) {
       if (
-        ElementApi.isElement(cell) &&
+        isElementNode(cell) &&
         (getSpanInt(cell, 'colSpan') > 1 || getSpanInt(cell, 'rowSpan') > 1)
       ) {
         hasMerged = true;
@@ -365,7 +361,7 @@ const compileDetachedTableGrid = (
     let col = 0;
     for (let cellIndex = 0; cellIndex < row.children.length; cellIndex += 1) {
       const cell = row.children[cellIndex];
-      if (!ElementApi.isElement(cell)) continue;
+      if (!isElementNode(cell)) continue;
       while (slots[r][col] !== undefined) col += 1;
       const colSpan = getSpanInt(cell, 'colSpan');
       const rowSpan = getSpanInt(cell, 'rowSpan');
@@ -719,7 +715,7 @@ export const collectPlateMarkdownMappings = (
 
         const children = decode(node.children, marks);
         const isDisallowedBlock = (child: Descendant) =>
-          ElementApi.isElement(child) &&
+          isElementNode(child) &&
           !formatSchema.element(child.type)?.behavior?.inline;
 
         if (!children.some(isDisallowedBlock)) {
@@ -734,9 +730,7 @@ export const collectPlateMarkdownMappings = (
         let run: Descendant[] = [];
         const flush = () => {
           if (
-            run.some(
-              (child) => !TextApi.isText(child) || child.text.trim() !== ''
-            )
+            run.some((child) => !isTextNode(child) || child.text.trim() !== '')
           ) {
             nodes.push({
               children: run,
@@ -830,9 +824,9 @@ export const collectPlateMarkdownMappings = (
               : undefined;
         preserve('language');
         if (lang) preserve('meta');
-        const value = node.children.some(ElementApi.isElement)
-          ? node.children.map((c: Descendant) => NodeApi.string(c)).join('\n')
-          : NodeApi.string(node);
+        const value = node.children.some(isElementNode)
+          ? node.children.map((c: Descendant) => nodeText(c)).join('\n')
+          : nodeText(node);
         return {
           ...(lang ? { lang } : {}),
           ...(lang && typeof node.meta === 'string' && node.meta
@@ -931,8 +925,8 @@ export const collectPlateMarkdownMappings = (
           }
         ).allowsElementType;
         const isAllowedChild = (child: Descendant) =>
-          TextApi.isText(child) ||
-          (ElementApi.isElement(child) &&
+          isTextNode(child) ||
+          (isElementNode(child) &&
             Boolean(formatSchema.element(child.type)?.behavior?.inline) &&
             child.type !== type &&
             (allows ? allows(type, child.type) : true));
@@ -954,9 +948,7 @@ export const collectPlateMarkdownMappings = (
           if (run.length === 0) return;
 
           if (
-            run.some(
-              (child) => !TextApi.isText(child) || child.text.trim() !== ''
-            )
+            run.some((child) => !isTextNode(child) || child.text.trim() !== '')
           ) {
             nodes.push({ children: run, type, url: node.url });
           } else if (!liftedBlock) {
@@ -970,7 +962,7 @@ export const collectPlateMarkdownMappings = (
             run.push(child);
             continue;
           }
-          if (ElementApi.isElement(child)) {
+          if (isElementNode(child)) {
             firstDisallowedType ??= child.type;
             if (!formatSchema.element(child.type)?.behavior?.inline) {
               liftedBlock = true;
@@ -1381,7 +1373,7 @@ export const collectPlateMarkdownMappings = (
         const body: Descendant[] = [];
 
         for (const child of decoded) {
-          if (ElementApi.isElement(child) && child.type === summaryType) {
+          if (isElementNode(child) && child.type === summaryType) {
             if (!summary) {
               summary = child;
             } else {
@@ -1542,7 +1534,7 @@ export const collectPlateMarkdownMappings = (
                   ? properties.alt
                   : '';
               const fallbackText = captionChildren.some(
-                (c: Descendant) => !TextApi.isText(c) || c.text.length > 0
+                (c: Descendant) => !isTextNode(c) || c.text.length > 0
               )
                 ? captionChildren
                 : altText
@@ -1720,7 +1712,7 @@ export const collectPlateMarkdownMappings = (
                   ? properties.alt
                   : '';
               const fallbackText = captionChildren.some(
-                (c: Descendant) => !TextApi.isText(c) || c.text.length > 0
+                (c: Descendant) => !isTextNode(c) || c.text.length > 0
               )
                 ? captionChildren
                 : altText
@@ -1787,7 +1779,7 @@ export const collectPlateMarkdownMappings = (
         let hasNonText = false;
 
         for (const child of decoded) {
-          if (TextApi.isText(child)) {
+          if (isTextNode(child)) {
             leaves.push(child);
           } else {
             hasNonText = true;
@@ -1857,7 +1849,7 @@ export const collectPlateMarkdownMappings = (
           typeof node.label === 'string' && node.label.trim().length > 0
             ? node.label
             : ref;
-        const firstLeaf = TextApi.isText(node.children[0])
+        const firstLeaf = isTextNode(node.children[0])
           ? node.children[0]
           : { text: '' };
         preserve('ref');
@@ -2007,7 +1999,7 @@ export const collectPlateMarkdownMappings = (
             const leaves: TextNode[] = [];
             let hasNonText = false;
             for (const child of decoded) {
-              if (TextApi.isText(child)) leaves.push(child);
+              if (isTextNode(child)) leaves.push(child);
               else hasNonText = true;
             }
             if (hasNonText) {
@@ -2073,7 +2065,7 @@ export const collectPlateMarkdownMappings = (
             const markdownFormat = (
               pluginState as { readonly markdownFormat?: string } | undefined
             )?.markdownFormat;
-            const leaf = TextApi.isText(node.children[0])
+            const leaf = isTextNode(node.children[0])
               ? node.children[0]
               : { text: '' };
             const hasMarks = getLeafMarkEntries(leaf).length > 0;
@@ -2327,7 +2319,7 @@ export const collectPlateMarkdownMappings = (
             return [...blocks];
           }
           return blocks.map((block) => {
-            if (!ElementApi.isElement(block)) return block;
+            if (!isElementNode(block)) return block;
             const prop = formatSchema.property({
               key: 'textAlign',
               placement: 'element',
@@ -2394,8 +2386,7 @@ export const collectPlateMarkdownMappings = (
         }
 
         const rows = node.children.filter(
-          (child: Descendant): child is ElementNode =>
-            ElementApi.isElement(child)
+          (child: Descendant): child is ElementNode => isElementNode(child)
         );
         const colCount =
           layout.kind === 'merged'
@@ -2422,17 +2413,17 @@ export const collectPlateMarkdownMappings = (
                 continue;
               }
               candidate = row.children[anchor.cellIndex];
-              if (!ElementApi.isElement(candidate)) {
+              if (!isElementNode(candidate)) {
                 eligible = false;
                 break;
               }
             } else {
               candidate = row.children[col];
-              if (!ElementApi.isElement(candidate)) continue;
+              if (!isElementNode(candidate)) continue;
             }
             const cell = candidate;
             for (const child of cell.children) {
-              if (!ElementApi.isElement(child)) continue;
+              if (!isElementNode(child)) continue;
               const align = Reflect.get(child, 'textAlign');
               if (align !== 'left' && align !== 'center' && align !== 'right') {
                 eligible = false;

@@ -3,19 +3,18 @@ title: Range
 description: Plate 范围类型和编辑器范围读取。
 ---
 
-范围包含锚点和焦点。纯函数位于 `RangeApi`，编辑器读取位于
-`editor.read.ranges` 下。
+范围包含锚点和焦点。纯扁平辅助函数从 `platejs` 直接导出（`rangeEdges`、`rangeStart`、`rangeEnd`、`rangeIsCollapsed`、`rangeIsBackward`、`rangeEquals` 等），编辑器读取位于 `editor.read.ranges` 下。
 
 ## 类型与方法
 
 ```ts
-import { RangeApi, type Range } from 'platejs';
+import { type Range, rangeEdges } from 'platejs';
 
 const range: Range = {
   anchor: { path: [0, 0], offset: 0 },
   focus: { path: [0, 0], offset: 5 },
 };
-const [start, end] = RangeApi.edges(range);
+const [start, end] = rangeEdges(range);
 ```
 
 `anchor` 和 `focus` 保留选择方向；`start`、`end` 和 `edges` 按文档顺序

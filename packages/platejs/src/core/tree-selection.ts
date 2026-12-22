@@ -1,4 +1,4 @@
-import { pathEquals } from './clone';
+import { pathEquals, sameValue } from './clone';
 import { isObj, isString } from './plugin-utils';
 import { resolveSelectionRoot } from './selection-root';
 import {
@@ -9,7 +9,13 @@ import {
   rangeIsCollapsed,
 } from './tree';
 import type { NodeEntry, NodeSelection, Range, RootKey } from './tree-api';
-import type { Descendant, GridSelection, Path, Selection } from './types';
+import type {
+  Descendant,
+  GridSelection,
+  Path,
+  Point,
+  Selection,
+} from './types';
 
 const isSelKind =
   <K extends Selection['kind']>(kind: K) =>
@@ -40,6 +46,33 @@ export const isRecordSelection =
 export const isTextSelection =
   /*#__PURE__*/
   isSelKind('text');
+
+/** Returns true when `value` is a range-bearing selection (`anchor` and `focus`). */
+export const isRangeSelection = (
+  value: unknown
+): value is Extract<
+  Selection,
+  { readonly anchor: Point; readonly focus: Point }
+> =>
+  isObj(value) &&
+  isRange(value) &&
+  (value.kind === 'text' || value.kind === undefined);
+
+/** Compares two selection values for structural equality. */
+export const selectionEquals = (
+  left: Selection | Range | null | undefined,
+  right: Selection | Range | null | undefined
+): boolean => sameValue(left, right);
+
+/** Creates a plain anchor/focus range selection from `range`. */
+export const selectionText = (
+  range: Range,
+  options?: { readonly root?: RootKey }
+): Range => ({
+  anchor: range.anchor,
+  focus: range.focus,
+  ...(options?.root !== undefined ? { root: options.root } : {}),
+});
 
 /** Returns true when `value` is any valid Plate `Selection`. */
 export function isSelection(value: unknown): value is Selection {

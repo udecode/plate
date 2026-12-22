@@ -6,7 +6,6 @@ import {
   type DocumentValue,
   type Step,
   type NodeKey,
-  NodeApi,
   getNodeAt,
   createPortToken,
   HOOK_INTERCEPT_TX,
@@ -23,7 +22,8 @@ import {
   type Point,
   type Range,
   type RootKey,
-  SelectionApi,
+  nodeFindTextRanges,
+  selectionRoot,
 } from '../../core';
 import {
   assertSafeSearchRegex,
@@ -172,7 +172,7 @@ function readMatchVisibility(
   // An unmounted match inside a visibly mounted block host (such as a Mermaid
   // diagram in preview mode) is hidden; an unmounted block host is virtualized.
   const topIndex = match.range.anchor.path[0];
-  const matchRoot = normalizeRootKey(SelectionApi.root(match.range));
+  const matchRoot = normalizeRootKey(selectionRoot(match.range));
   const viewRoot = normalizeRootKey(editor.read.view?.root?.());
   const topNode =
     topIndex === undefined
@@ -218,7 +218,7 @@ function pickFirstVisibleMatchBelowViewportTop(
 
   const viewRoot = normalizeRootKey(editor.read.view?.root?.());
   const hasCrossRoot = matches.some(
-    (m) => normalizeRootKey(SelectionApi.root(m.range)) !== viewRoot
+    (m) => normalizeRootKey(selectionRoot(m.range)) !== viewRoot
   );
   if (hasCrossRoot) {
     let fallback = -1;
@@ -335,12 +335,13 @@ function pattern(options: Query) {
 function scanBlock(
   editor: Editor,
   block: Descendant,
+  rootChildren: readonly Descendant[],
   at: Path | undefined,
   re: RegExp
 ): Hit[] {
   const matches: RegExpExecArray[] = [];
-  const ranges = NodeApi.findTextRanges(
-    block,
+  const ranges = nodeFindTextRanges(
+    at ? { children: rootChildren } : block,
     (text) => {
       const found = [];
       for (const m of text.matchAll(re)) {
@@ -350,11 +351,23 @@ function scanBlock(
       }
       return found;
     },
-    { at, schema: editor.read.schema }
+    at ? { at, schema: editor.read.schema } : { schema: editor.read.schema }
   );
+  const depth = at?.length ?? 0;
   return ranges.map((range, i) => {
     const m = matches[i];
-    return { range, text: m[0], groups: m.slice(1), namedGroups: m.groups };
+    const relRange: Range = depth
+      ? {
+          anchor: { ...range.anchor, path: range.anchor.path.slice(depth) },
+          focus: { ...range.focus, path: range.focus.path.slice(depth) },
+        }
+      : range;
+    return {
+      range: relRange,
+      text: m[0],
+      groups: m.slice(1),
+      namedGroups: m.groups,
+    };
   });
 }
 function stamp(point: Point, prefix: Path, root: string): Point {
@@ -456,7 +469,13 @@ function createController(host: import('../../core').SessionHost) {
             } else {
               let local = cache.get(node);
               if (!local) {
-                local = scanBlock(editor, node, full ? undefined : path, re);
+                local = scanBlock(
+                  editor,
+                  node,
+                  children,
+                  full ? undefined : path,
+                  re
+                );
                 cache.set(node, local);
               }
               for (const hit of local) {
@@ -853,7 +872,7 @@ function createController(host: import('../../core').SessionHost) {
             tx.setSelection({
               ...hit.range,
               kind: 'text',
-              root: SelectionApi.root(hit.range) ?? 'main',
+              root: selectionRoot(hit.range) ?? 'main',
             });
             selected = true;
           });

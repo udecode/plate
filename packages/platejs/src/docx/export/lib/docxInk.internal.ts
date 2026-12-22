@@ -1,4 +1,4 @@
-import { type Descendant, type Editor, ElementApi } from '../../../core';
+import { type Descendant, type Editor, isElementNode } from '../../../core';
 import {
   type EditorDocumentValue,
   getCompiledPlatePlugin,
@@ -47,7 +47,7 @@ const collectDescendantIds = (
   topIndex: number,
   out: Map<string, number>
 ) => {
-  if (!ElementApi.isElement(node)) return;
+  if (!isElementNode(node)) return;
   if (typeof node.id === 'string' && node.id.length > 0) {
     out.set(node.id, topIndex);
   }

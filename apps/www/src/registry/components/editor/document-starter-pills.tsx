@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { BaseParagraphPlugin, ElementApi, NodeApi } from 'platejs';
+import {
+  BaseParagraphPlugin,
+  isElementNode,
+  isTextNode,
+  nodeText,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -37,11 +42,11 @@ export function isBlankDocumentEditor(editor: Editor, root?: string): boolean {
   const [block] = children;
 
   return (
-    ElementApi.isElement(block) &&
+    isElementNode(block) &&
     block.type === editor.plugin(BaseParagraphPlugin).schema.type &&
     block.listType === undefined &&
-    block.children.every((child) => NodeApi.isText(child)) &&
-    NodeApi.string(block).length === 0
+    block.children.every((child) => isTextNode(child)) &&
+    nodeText(block).length === 0
   );
 }
 

@@ -1,12 +1,13 @@
 import { cva } from 'class-variance-authority';
 import {
   type Anchor,
-  NodeApi,
   type NodeKey,
-  RangeApi,
   type Range,
-  TextApi,
   type Value,
+  isTextNode,
+  rangeEdges,
+  rangeEquals,
+  rangeIntersection,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -78,7 +79,7 @@ const textNodeKeysInRange = (
   const keys = new Set<NodeKey>();
   for (const [node] of editor.read.nodes.entries({
     at: range,
-    match: TextApi.isText,
+    match: isTextNode,
   })) {
     const key = editor.key(node);
     if (key) keys.add(key);
@@ -137,7 +138,7 @@ const createCommentViewStore = (
         !prev ||
         prev.status !== next.status ||
         prev.tone !== next.tone ||
-        !RangeApi.equals(prev.range, next.range)
+        !rangeEquals(prev.range, next.range)
       ) {
         for (const key of prev?.nodeKeys ?? []) paintKeys.add(key);
         for (const key of next.nodeKeys) paintKeys.add(key);
@@ -185,7 +186,7 @@ const createCommentViewStore = (
           return prev;
         }
         const next = resolveCommentEntry(currentEditor, comment);
-        if (!prev || !RangeApi.equals(prev.range, next.range)) {
+        if (!prev || !rangeEquals(prev.range, next.range)) {
           changed = true;
           for (const key of prev?.nodeKeys ?? []) paintKeys.add(key);
           for (const key of next.nodeKeys) paintKeys.add(key);
@@ -223,7 +224,7 @@ const initialValue: Value = [
 const findSeedCommentRange = (editor: CommentEditor): Range | null => {
   for (const [node, path] of editor.read.nodes.entries({
     at: [],
-    match: TextApi.isText,
+    match: isTextNode,
   })) {
     if (node.text.length > 0) {
       return {
@@ -291,7 +292,7 @@ const createCommentDecorationSource = (
       refresh({ nodeKeys });
     }),
   read: ({ entry: [node, path] }) => {
-    if (!NodeApi.isText(node)) return [];
+    if (!isTextNode(node)) return [];
 
     const textRange: Range = {
       anchor: { offset: 0, path },
@@ -301,12 +302,12 @@ const createCommentDecorationSource = (
       .getSnapshot()
       .flatMap((comment) => {
         const intersection = comment.range
-          ? RangeApi.intersection(comment.range, textRange)
+          ? rangeIntersection(comment.range, textRange)
           : null;
 
         if (!intersection) return [];
 
-        const [start, end] = RangeApi.edges(intersection);
+        const [start, end] = rangeEdges(intersection);
 
         return start.offset === end.offset
           ? []

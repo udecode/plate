@@ -8,9 +8,9 @@ import {
   pathCompare,
   pathEquals,
   type Point,
-  SelectionApi,
   type TextNode,
   type Transaction,
+  selectionRoot,
 } from '../../core';
 import {
   calcFlatOffsetInParent,
@@ -195,7 +195,7 @@ function formatRange(sel: NonNullable<FormatOptions['at']>) {
   return {
     start: cmp > 0 ? sel.focus : sel.anchor,
     end: cmp > 0 ? sel.anchor : sel.focus,
-    root: SelectionApi.root({ ...sel, kind: 'text' }),
+    root: selectionRoot({ ...sel, kind: 'text' }),
     backward: cmp > 0,
     collapsed: cmp === 0,
   };

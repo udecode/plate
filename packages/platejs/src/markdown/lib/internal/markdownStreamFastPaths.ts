@@ -1,16 +1,11 @@
+import { isElementNode, isTextNode } from '../../../core';
 import type { RootContent as MdRootContent } from '../mdast';
 import type {
   MarkdownParseLimits,
   MarkdownStreamSnapshot,
   MarkdownWarningDiagnostic,
 } from '../types';
-import {
-  type Descendant,
-  type ElementNode,
-  ElementApi,
-  PLUGINS,
-  TextApi,
-} from './coreCompat';
+import { type Descendant, type ElementNode, PLUGINS } from './coreCompat';
 import { MarkdownDiagnostics } from './markdownDiagnostics';
 import { getMarkdownParagraphType } from './markdownParagraph';
 import { knowsPluginSyntax } from './markdownParse';
@@ -135,7 +130,7 @@ export const tryParagraphFastPath = (
 
   if (
     !tailBlock ||
-    !ElementApi.isElement(tailBlock) ||
+    !isElementNode(tailBlock) ||
     tailBlock.type !== paragraphType ||
     tailBlock.children.length !== 1
   ) {
@@ -143,7 +138,7 @@ export const tryParagraphFastPath = (
   }
   const leaf = tailBlock.children[0];
 
-  if (!TextApi.isText(leaf) || Object.keys(leaf).length !== 1) return null;
+  if (!isTextNode(leaf) || Object.keys(leaf).length !== 1) return null;
   const tailSource = host.getNormalizedSource().slice(host.getCommittedEnd());
 
   if (
@@ -277,7 +272,7 @@ export const tryOpenFenceFastPath = (
   }
 
   const prevLeaf = fenceState.codeBlock.children[0];
-  const prevText = TextApi.isText(prevLeaf) ? prevLeaf.text : '';
+  const prevText = isTextNode(prevLeaf) ? prevLeaf.text : '';
   const updatedBlock: ElementNode = deepFreezeNode({
     ...fenceState.codeBlock,
     children: [{ text: prevText + appended }],
@@ -368,10 +363,10 @@ export const tryIncrementalTable = (
     const tableNode = parsedHeader.nodes[0];
 
     if (
-      !ElementApi.isElement(tableNode) ||
+      !isElementNode(tableNode) ||
       tableNode.type !== tableType ||
       tableNode.children.length !== 1 ||
-      !ElementApi.isElement(tableNode.children[0])
+      !isElementNode(tableNode.children[0])
     ) {
       return bailTable();
     }
@@ -450,11 +445,11 @@ export const tryIncrementalTable = (
     const tableNode = parsedRow.nodes[0];
 
     if (
-      !ElementApi.isElement(tableNode) ||
+      !isElementNode(tableNode) ||
       tableNode.type !== state.tableType ||
       tableNode.children.length !== 2 ||
-      !ElementApi.isElement(tableNode.children[0]) ||
-      !ElementApi.isElement(tableNode.children[1])
+      !isElementNode(tableNode.children[0]) ||
+      !isElementNode(tableNode.children[1])
     ) {
       return null;
     }
@@ -590,7 +585,7 @@ export const maybeTrackOpenFence = (
   }
   const block = tailBlocks[0];
 
-  if (!ElementApi.isElement(block) || block.type !== PLUGINS.codeBlock) {
+  if (!isElementNode(block) || block.type !== PLUGINS.codeBlock) {
     return;
   }
   const firstNl = tail.indexOf('\n');

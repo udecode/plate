@@ -5,8 +5,9 @@ import {
   isElementNode,
   type NodeKey,
   type Path,
-  PathApi,
   type Selection,
+  pathCompare,
+  pathEquals,
 } from '../../../core';
 import type { TableElement } from '../../../features/table';
 import {
@@ -169,14 +170,14 @@ export function useTablePointerDragSelection(
       const hoveredEntry = editor.read.nodes.get(hoveredKey);
       if (!hoveredEntry || hoveredEntry[1].length < 3) return;
       const hoveredPath = hoveredEntry[1];
-      if (!PathApi.equals(hoveredPath.slice(0, -2), drag.tablePath)) return;
+      if (!pathEquals(hoveredPath.slice(0, -2), drag.tablePath)) return;
 
       drag.currentCellKey = hoveredKey;
       drag.currentCellPath = hoveredPath;
 
       if (hoveredKey !== drag.anchorCellKey) {
         drag.crossedCell = true;
-        const backward = PathApi.compare(drag.anchorCellPath, hoveredPath) > 0;
+        const backward = pathCompare(drag.anchorCellPath, hoveredPath) > 0;
         const anchor = backward
           ? editor.read.points.end(drag.anchorCellPath)
           : editor.read.points.start(drag.anchorCellPath);

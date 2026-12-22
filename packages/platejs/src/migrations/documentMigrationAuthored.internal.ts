@@ -2,13 +2,13 @@ import {
   cloneValue,
   type Descendant,
   type DocumentValue,
-  ElementApi,
   type ElementNode,
   isSafeObjectKey,
   type Path,
   sameValue,
-  TextApi,
   type TextNode,
+  isElementNode,
+  isTextNode,
 } from '../core';
 import { cloneRecordSet } from '../core/clone';
 import {
@@ -258,7 +258,7 @@ const applyRecordSuggestionsAtPath = (
   clonedSet.add(nextList);
 
   if (depth === path.length - 1) {
-    if (!TextApi.isText(target)) return nextList;
+    if (!isTextNode(target)) return nextList;
     const nextLeaf = clonedSet.has(target)
       ? (target as TextNode & { text: string })
       : (cloneValue(target) as TextNode & { text: string });
@@ -270,7 +270,7 @@ const applyRecordSuggestionsAtPath = (
     return nextList;
   }
 
-  if (!ElementApi.isElement(target)) return nextList;
+  if (!isElementNode(target)) return nextList;
   const nextChildren = applyRecordSuggestionsAtPath(
     target.children,
     path,
@@ -424,8 +424,8 @@ const coalesceTextLeaves = (nodes: Descendant[]): Descendant[] => {
 
     if (
       prev &&
-      TextApi.isText(prev) &&
-      TextApi.isText(node) &&
+      isTextNode(prev) &&
+      isTextNode(node) &&
       sameTextMarks(prev, node)
     ) {
       merged ??= nodes.slice(0, i);
@@ -526,7 +526,7 @@ const collectInlineMarkInfo = (
       anonCount.value += 1;
     }
   }
-  if (ElementApi.isElement(node) && node.type === 'suggestion') {
+  if (isElementNode(node) && node.type === 'suggestion') {
     hasInsert = true;
     anonCount.value += 1;
   }
@@ -593,7 +593,7 @@ const countDescendantInlinePending = (
 ): void => {
   for (const node of nodes) {
     collectInlineMarkInfo(node, namedPendingIds, anonCount, verdicts);
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       countDescendantInlinePending(
         node.children,
         namedPendingIds,
@@ -629,7 +629,7 @@ const resolveInlineAuthoredNodes = (
       (mode === 'accepted' && hasInsert) ||
       (mode === 'proposed' && hasDelete)
     ) {
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         countDescendantInlinePending(
           node.children,
           namedPendingIds,
@@ -640,7 +640,7 @@ const resolveInlineAuthoredNodes = (
       continue;
     }
 
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
 
       if (mode === 'accepted' && revertEntries.length > 0) {
@@ -650,9 +650,9 @@ const resolveInlineAuthoredNodes = (
       continue;
     }
 
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       const hadInlineChild =
-        node.children.some((c) => TextApi.isText(c)) ||
+        node.children.some((c) => isTextNode(c)) ||
         BLOCK_LIKE_TYPES.has(node.type);
       const nextChildren = resolveInlineAuthoredNodes(
         node.children,
@@ -684,7 +684,7 @@ const resolveInlineAuthoredNodes = (
         ((mode === 'accepted' && hasSplit) ||
           (mode === 'proposed' && hasJoin)) &&
         prevOut &&
-        ElementApi.isElement(prevOut)
+        isElementNode(prevOut)
       ) {
         const mergedChildren = coalesceTextLeaves([
           ...prevOut.children,
@@ -830,7 +830,7 @@ const collectPendingChangeIds = (doc: DocumentValue): Set<string> => {
           }
         }
       }
-      if (ElementApi.isElement(node)) visit(node.children);
+      if (isElementNode(node)) visit(node.children);
     }
   };
 
@@ -848,7 +848,7 @@ const collectPendingChangeIds = (doc: DocumentValue): Set<string> => {
 };
 
 const isPendingDeletedBlock = (node: Descendant): boolean => {
-  if (!ElementApi.isElement(node)) return false;
+  if (!isElementNode(node)) return false;
   const marks = (node as { authored?: unknown }).authored;
 
   return (

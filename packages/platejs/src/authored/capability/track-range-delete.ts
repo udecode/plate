@@ -6,9 +6,9 @@ import {
   isElementNode,
   isTextNode,
   type Path,
-  PathApi,
   pathEquals,
   type Point,
+  pathNext,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
@@ -272,7 +272,7 @@ function applyCrossBlockBoundaryMarks(
   ) {
     const left = startBlockPath.slice(0, -1);
     const right = endBlockPath.slice(0, -1);
-    if (left.length && pathEquals(PathApi.next(left), right)) {
+    if (left.length && pathEquals(pathNext(left), right)) {
       applyInlineJoin(ctx, right, docRoot, rangeId);
       return;
     }

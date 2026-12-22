@@ -17,9 +17,9 @@ import {
   type Editor,
   type PluginTransaction,
   createEditorView,
-  ElementApi,
-  NodeApi,
-  TextApi,
+  isElementType,
+  isTextNode,
+  nodeText,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
@@ -226,8 +226,8 @@ export function insertBuildingBlock(
 
   if (
     top &&
-    ElementApi.isElementType(top[0], 'paragraph') &&
-    top[0].children.every((child) => TextApi.isText(child) && child.text === '')
+    isElementType(top[0], 'paragraph') &&
+    top[0].children.every((child) => isTextNode(child) && child.text === '')
   ) {
     tx.nodes.remove({ at: top[1] });
     at = top[1][0];
@@ -658,7 +658,7 @@ export function FormatAiComposer({
       blueprint,
       mode: 'match-style',
       targetText: targetNodes
-        .map((node) => NodeApi.string(node as Descendant))
+        .map((node) => nodeText(node as Descendant))
         .join('\n'),
     });
     if (!prompt) {

@@ -22,11 +22,14 @@ import {
   pathIsAncestor,
   type Point,
   type Range,
-  RangeApi,
   sameValue,
   type Selection,
-  SelectionApi,
   type TextNode,
+  isNodeSelection,
+  isRange,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import { normalizeRoot } from '../../core/step-validate';
@@ -1282,8 +1285,8 @@ function resolveSelectionBlockBounds(
   rootNodesLength: number
 ): readonly [number, number] | null {
   if (!sel || rootNodesLength === 0) return null;
-  if (RangeApi.isRange(sel)) {
-    const [start, end] = RangeApi.edges(sel);
+  if (isRange(sel)) {
+    const [start, end] = rangeEdges(sel);
     const startIdx = Math.max(
       0,
       Math.min(start.path[0] ?? 0, rootNodesLength - 1)
@@ -1294,7 +1297,7 @@ function resolveSelectionBlockBounds(
     );
     return [startIdx, endIdx];
   }
-  if (SelectionApi.isNode(sel) && sel.paths.length > 0) {
+  if (isNodeSelection(sel) && sel.paths.length > 0) {
     let minIdx = Number.POSITIVE_INFINITY;
     let maxIdx = -1;
     for (const p of sel.paths) {
@@ -1325,13 +1328,13 @@ export function resolveAISelectedBlocks(
       ? editor.read.selection()
       : explicitSelection;
   if (!sel) return { entries: [], partialLockedContainer: false };
-  const root = normalizeRoot(SelectionApi.root(sel));
+  const root = normalizeRoot(selectionRoot(sel));
   const rootNodes = readRootNodesSafe(editor.read.value(), root);
   if (rootNodes.length === 0) {
     return { entries: [], partialLockedContainer: false };
   }
 
-  if (SelectionApi.isNode(sel)) {
+  if (isNodeSelection(sel)) {
     const entries: Array<readonly [ElementNode, Path]> = [];
     for (const p of sel.paths) {
       const node = getNodeAtDoc(editor.read.value(), p, root);
@@ -1341,11 +1344,11 @@ export function resolveAISelectedBlocks(
     return { entries, partialLockedContainer: false };
   }
 
-  if (!RangeApi.isRange(sel)) {
+  if (!isRange(sel)) {
     return { entries: [], partialLockedContainer: false };
   }
 
-  const [start, end] = RangeApi.edges(sel);
+  const [start, end] = rangeEdges(sel);
   const startIdx = Math.max(
     0,
     Math.min(start.path[0] ?? 0, rootNodes.length - 1)
@@ -1549,7 +1552,7 @@ export function hasEditableAISelection(
     return true;
   }
 
-  if (SelectionApi.isNode(sel)) {
+  if (isNodeSelection(sel)) {
     if (sel.paths.length === 0) return false;
     const sortedTopIndices = [...new Set(sel.paths.map((p) => p[0]))]
       .filter((idx): idx is number => typeof idx === 'number')
@@ -1572,13 +1575,13 @@ export function hasEditableAISelection(
   }
 
   if (
-    !RangeApi.isRange(sel) ||
+    !isRange(sel) ||
     !editor.read.node(sel.anchor.path, root) ||
     !editor.read.node(sel.focus.path, root)
   ) {
     return false;
   }
-  const [start, end] = RangeApi.edges(sel);
+  const [start, end] = rangeEdges(sel);
   const startIdx = start.path[0] ?? 0;
   const endIdx = end.path[0] ?? startIdx;
   if (startIdx < 0 || endIdx >= readNodes.length) return false;
@@ -1831,7 +1834,7 @@ function mapSelectionPointToProjected(
 
 function resolveSelectionContext(editor: Editor, lens?: AIVisibilityLens) {
   const sel = editor.read.selection();
-  const root = sel ? normalizeRoot(SelectionApi.root(sel)) : undefined;
+  const root = sel ? normalizeRoot(selectionRoot(sel)) : undefined;
   const readNodes = readRootNodesSafe(editor.read.value(), root);
   const { byReadIndex } = projectBlocksForTarget(editor, lens, root);
   return { byReadIndex, readNodes, root, sel };
@@ -1870,12 +1873,7 @@ export function serializeAIEditContext(
   };
 
   // Partial intra-block selection: serialize only the trimmed inline selection
-  if (
-    sel &&
-    RangeApi.isRange(sel) &&
-    !RangeApi.isCollapsed(sel) &&
-    startIdx === endIdx
-  ) {
+  if (sel && isRange(sel) && !rangeIsCollapsed(sel) && startIdx === endIdx) {
     const entry = byReadIndex.get(startIdx);
     if (entry && isElementNode(entry.projectedNode)) {
       const rawPath: Path = [entry.rawIndex >= 0 ? entry.rawIndex : startIdx];
@@ -1894,7 +1892,7 @@ export function serializeAIEditContext(
             (isElementNode(child) && INLINE_TEXT_ELEMENT_TYPES.has(child.type))
         );
       if (!locked && isTextBearing) {
-        const [rawStart, rawEnd] = RangeApi.edges(sel);
+        const [rawStart, rawEnd] = rangeEdges(sel);
         const fullText = getPlainText([entry.projectedNode]);
         const sliced = sliceNodeTextRange(
           entry.projectedNode,
@@ -2002,7 +2000,7 @@ export function serializeAISelectionMarkdown(
   );
   if (!sel || readNodes.length === 0) return '';
 
-  if (SelectionApi.isNode(sel)) {
+  if (isNodeSelection(sel)) {
     const picked: Descendant[] = [];
     const seenIdx = new Set<number>();
     for (const p of sel.paths) {
@@ -2017,9 +2015,9 @@ export function serializeAISelectionMarkdown(
       : '';
   }
 
-  if (!RangeApi.isRange(sel)) return '';
+  if (!isRange(sel)) return '';
 
-  const [rawStart, rawEnd] = RangeApi.edges(sel);
+  const [rawStart, rawEnd] = rangeEdges(sel);
   const [startIdx, endIdx] = resolveSelectionBlockBounds(
     sel,
     readNodes.length
@@ -2052,7 +2050,7 @@ export function serializeAISelectionMarkdown(
   const start = mapPoint(rawStart, false);
   const end = mapPoint(rawEnd, true);
 
-  const expanded = !RangeApi.isCollapsed(sel);
+  const expanded = !rangeIsCollapsed(sel);
   if (options?.includeSelectionMarkers && expanded) {
     const blocks = selectedEntries.map((e) => e.node);
     const posByIdx = new Map(selectedEntries.map((e, pos) => [e.idx, pos]));

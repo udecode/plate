@@ -3,13 +3,13 @@
 import { cn } from 'cn';
 import { CheckIcon, FrameIcon, RotateCcwIcon } from 'lucide-react';
 import {
-  ElementApi,
   isParagraphBorder,
   isParagraphShading,
   normalizeParagraphBorder,
   type ParagraphBorder,
   type ParagraphBorderStyle,
-  SelectionApi,
+  isElementNode,
+  selectionRoot,
 } from 'platejs';
 import {
   ParagraphBorderPlugin,
@@ -230,10 +230,10 @@ function MountedParagraphBorderToolbarButton(
 
       const firstBlock = current.read.nodes.blocks({
         mode: 'lowest',
-        root: SelectionApi.root(selection),
+        root: selectionRoot(selection),
       })[0]?.[0];
 
-      if (!firstBlock || !ElementApi.isElement(firstBlock)) {
+      if (!firstBlock || !isElementNode(firstBlock)) {
         return NO_PARAGRAPH_STYLE;
       }
 

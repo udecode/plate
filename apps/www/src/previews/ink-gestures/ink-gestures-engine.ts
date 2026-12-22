@@ -1,12 +1,12 @@
 import {
   type Editor,
-  ElementApi,
   HistoryPlugin,
   type Path,
-  PathApi,
   type Point,
-  TextApi,
   type Transaction,
+  isElementNode,
+  isTextNode,
+  pathEquals,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -610,7 +610,7 @@ const proposeSpan = (
   editor.update((tx) => {
     const entry = tx.nodes.byId(target.blockId);
 
-    if (!entry || !ElementApi.isElement(entry.node)) return;
+    if (!entry || !isElementNode(entry.node)) return;
     const anchor = offsetPoint(entry.node, entry.path, target.start);
     const focus = offsetPoint(entry.node, entry.path, target.end);
 
@@ -644,7 +644,7 @@ export const applySplitGesture = (
   editor.update((tx) => {
     const entry = tx.nodes.byId(match.blockId);
     const at =
-      entry && ElementApi.isElement(entry.node)
+      entry && isElementNode(entry.node)
         ? offsetPoint(entry.node, entry.path, match.offset)
         : null;
 
@@ -655,7 +655,7 @@ export const applySplitGesture = (
     tx.nodes.split({
       always: true,
       at,
-      match: (_n: unknown, path: Path) => PathApi.equals(path, entry.path),
+      match: (_n: unknown, path: Path) => pathEquals(path, entry.path),
     });
     applied = true;
   });
@@ -673,7 +673,7 @@ export const applyCircleReplace = (
     tx.text.delete({ at: { anchor, focus } });
     const after = tx.nodes.byId(target.blockId);
     const at =
-      after && ElementApi.isElement(after.node)
+      after && isElementNode(after.node)
         ? offsetPoint(after.node, after.path, target.start)
         : null;
 
@@ -691,7 +691,7 @@ export const applyCircleBold = (editor: Editor, target: SpanTarget) =>
     (tx, anchor, focus) =>
       tx.nodes.set(
         { bold: true },
-        { at: { anchor, focus }, match: TextApi.isText, split: true }
+        { at: { anchor, focus }, match: isTextNode, split: true }
       )
   );
 

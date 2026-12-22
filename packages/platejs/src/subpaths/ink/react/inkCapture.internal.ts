@@ -1,3 +1,4 @@
+import { pathCompare, pathIsAncestor } from '../../../core';
 import {
   BaseInkPlugin,
   type InkBox,
@@ -66,7 +67,6 @@ import {
 import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
 import {
   type NodeKey,
-  PathApi,
   readCommitPaths,
   readShownPreview,
   subscribeSharedEditorViewState,
@@ -706,8 +706,7 @@ export const createInkCaptureController = ({
         return (
           !path ||
           paths.some(
-            (at) =>
-              PathApi.isAncestor(path, at) || PathApi.compare(at, path) <= 0
+            (at) => pathIsAncestor(path, at) || pathCompare(at, path) <= 0
           )
         );
       })

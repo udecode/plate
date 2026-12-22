@@ -3,14 +3,16 @@ import {
   type Descendant,
   definePlugin,
   type ElementNode,
-  ElementApi,
   type ElementOf,
   type Path,
-  PathApi,
   PLUGINS,
   property,
   schema,
   txLocate,
+  isElementNode,
+  isElementType,
+  pathIsBefore,
+  pathParent,
 } from 'platejs';
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
@@ -32,14 +34,14 @@ export const mintAiBlockId = (): string =>
   `aib-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
 
 const isAiBlock = (node: unknown): node is ElementNode =>
-  ElementApi.isElementType(node, AI_BLOCK_TYPE);
+  isElementType(node, AI_BLOCK_TYPE);
 
 /** Replaces any `ai_block` inside `nodes`, at any depth, with its content. */
 export const flattenNestedAiBlocks = (
   nodes: readonly Descendant[]
 ): Descendant[] =>
   nodes.flatMap((node): Descendant[] => {
-    if (!ElementApi.isElement(node)) return [node];
+    if (!isElementNode(node)) return [node];
     if (node.type === AI_BLOCK_TYPE) {
       return flattenNestedAiBlocks(node.children);
     }
@@ -195,7 +197,7 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
           tx.nodes.replaceChildren(
             flattenNestedAiBlocks(node.children as Descendant[]),
             {
-              at: PathApi.parent(path),
+              at: pathParent(path),
               count: 1,
               index: path.at(-1) ?? 0,
             }
@@ -212,7 +214,7 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
             match: (candidate: Descendant, candidatePath: Path) =>
               isAiBlock(candidate) &&
               candidate.blockId === blockId &&
-              PathApi.isBefore(candidatePath, path),
+              pathIsBefore(candidatePath, path),
           });
 
         // A pasted or duplicated AI block keeps its source's id; the later copy

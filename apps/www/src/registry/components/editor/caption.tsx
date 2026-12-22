@@ -3,11 +3,11 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import {
-  NodeApi,
-  PathApi,
-  RangeApi,
   type ElementNode,
   type Path,
+  isRange,
+  nodeText,
+  pathIsDescendant,
 } from 'platejs';
 import {
   type RenderElementProps,
@@ -47,9 +47,9 @@ function useCaptionFocused(path: Path) {
     const selection = editor.read.selection();
 
     return (
-      RangeApi.isRange(selection) &&
-      (PathApi.isDescendant(selection.anchor.path, path) ||
-        PathApi.isDescendant(selection.focus.path, path))
+      isRange(selection) &&
+      (pathIsDescendant(selection.anchor.path, path) ||
+        pathIsDescendant(selection.focus.path, path))
     );
   });
 }
@@ -75,7 +75,7 @@ export function Caption({
   const width = 'width' in element ? element.width : undefined;
   const empty = useEditorSelector(
     (current) =>
-      NodeApi.string(current.read.nodes.get(path)?.[0] ?? element).length === 0,
+      nodeText(current.read.nodes.get(path)?.[0] ?? element).length === 0,
     { dependsOn: { nodeKey } }
   );
   const focused = useCaptionFocused(path);

@@ -10,11 +10,12 @@ import {
 } from 'ai';
 import {
   type ElementNode,
-  ElementApi,
   type Path,
-  RangeApi,
-  SelectionApi,
   createEditorView,
+  isElementNode,
+  rangeIsExpanded,
+  rangeStart,
+  selectionRoot,
 } from 'platejs';
 import {
   type AIContextRecordProvider,
@@ -170,7 +171,7 @@ const elementEntries = (
   const entries: Array<readonly [ElementNode, Path]> = [];
 
   nodes.forEach((node, index) => {
-    if (ElementApi.isElement(node)) entries.push([node, [...basePath, index]]);
+    if (isElementNode(node)) entries.push([node, [...basePath, index]]);
   });
 
   return entries;
@@ -180,7 +181,7 @@ const isSelecting = (editor: Editor) => {
   const selection = editor.read.selection();
 
   return (
-    (!!selection && RangeApi.isExpanded(selection)) ||
+    (!!selection && rangeIsExpanded(selection)) ||
     editor.read.selection.nodes().length > 0
   );
 };
@@ -202,9 +203,9 @@ const commentBlocks = (editor: Editor): BlockRef[] => {
 
   if (selectedNodes.length > 0) {
     entries = selectedNodes.flatMap(([node, path]) =>
-      ElementApi.isElement(node) ? [[node, path] as const] : []
+      isElementNode(node) ? [[node, path] as const] : []
     );
-  } else if (selection && RangeApi.isExpanded(selection)) {
+  } else if (selection && rangeIsExpanded(selection)) {
     const selectedBlocks = [...editor.read.nodes.blocks({ at: selection })];
 
     entries =
@@ -543,9 +544,7 @@ const createComment = (
 
   const { signal } = run.comments;
   const root =
-    SelectionApi.root(range) ??
-    RangeApi.start(range).root ??
-    current.read.view.root();
+    selectionRoot(range) ?? rangeStart(range).root ?? current.read.view.root();
   const commentView = createEditorView(current, {
     authorId: aiUser.id,
     ...(root !== undefined ? { root } : {}),

@@ -1,3 +1,4 @@
+import { isElementNode, isTextNode } from '../../../core';
 import type { InkLine } from '../../../features/ink';
 import {
   INK_VOID,
@@ -9,7 +10,6 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import {
   type Editor,
-  ElementApi,
   type InkSchemaLike,
   type Descendant,
   type NodeKey,
@@ -19,7 +19,6 @@ import {
   schemaIsInline,
   schemaIsObject,
   schemaIsVoid,
-  TextApi,
 } from './vnextCompat.internal';
 
 export type InkLayerOrigin = Readonly<{
@@ -91,12 +90,10 @@ export const inkTextBlockOf = (
   schema: Editor['read']['schema'],
   node: Descendant
 ): (InkText & Readonly<{ id: string }>) | undefined =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   typeof node.id === 'string' &&
   !isInkObjectOrVoid(schema, node) &&
-  node.children.every(
-    (child) => TextApi.isText(child) || schema.isInline(child)
-  )
+  node.children.every((child) => isTextNode(child) || schema.isInline(child))
     ? { id: node.id, ...inkText(schema, node) }
     : undefined;
 
@@ -131,7 +128,7 @@ export const inkVoidBlockOf = (
   node: Descendant
 ): Readonly<{ id: string; text: ''; voids?: string }> | undefined => {
   if (
-    !ElementApi.isElement(node) ||
+    !isElementNode(node) ||
     typeof node.id !== 'string' ||
     !isInkObjectOrVoid(schema, node)
   ) {

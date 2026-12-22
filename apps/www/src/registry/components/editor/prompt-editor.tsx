@@ -13,15 +13,21 @@ import {
   type Anchor,
   type Descendant,
   type Editor as BaseEditor,
-  ElementApi,
   HtmlPlugin,
-  NodeApi,
-  PathApi,
   type Point,
   property,
   type Range,
-  RangeApi,
-  TextApi,
+  isElementNode,
+  isElementType,
+  isTextNode,
+  nodeText,
+  pathEquals,
+  pathNext,
+  pathParent,
+  pathPrevious,
+  rangeEnd,
+  rangeIsCollapsed,
+  rangeStart,
 } from 'platejs';
 import {
   classifyPromptChipKind,
@@ -248,7 +254,7 @@ const getBlockFenceStates = (
 
   for (const block of children) {
     states.push(inFence);
-    const lineText = NodeApi.string(block);
+    const lineText = nodeText(block);
     const match = FENCE_LINE_RE.exec(lineText);
 
     if (match?.[1]) {
@@ -279,20 +285,20 @@ const getBlockFenceStates = (
 const isSelectionInCodeContext = (editor: BaseEditor): boolean => {
   const sel = editor.read.selection();
 
-  if (!sel || !RangeApi.isCollapsed(sel)) return false;
+  if (!sel || !rangeIsCollapsed(sel)) return false;
 
   const blockIndex = sel.anchor.path[0] ?? 0;
   const children = editor.read.children();
-  const lines = children.map((block) => NodeApi.string(block));
+  const lines = children.map((block) => nodeText(block));
   const block = children[blockIndex];
 
-  if (!block || !ElementApi.isElement(block)) return false;
+  if (!block || !isElementNode(block)) return false;
 
   const childIndex = sel.anchor.path[1] ?? 0;
   let offsetInBlock = 0;
 
   for (let i = 0; i < childIndex && i < block.children.length; i += 1) {
-    offsetInBlock += NodeApi.string(block.children[i]).length;
+    offsetInBlock += nodeText(block.children[i]).length;
   }
   offsetInBlock += sel.anchor.offset;
 
@@ -311,18 +317,18 @@ const isMention = (
   node: Descendant,
   mentionType: string
 ): node is Descendant & { ref: string; label?: string } =>
-  ElementApi.isElementType(node, mentionType) && typeof node.ref === 'string';
+  isElementType(node, mentionType) && typeof node.ref === 'string';
 
 const isCiteNode = (
   node: Descendant
 ): node is Descendant & { cite: PromptCite; citeKey: string } =>
-  ElementApi.isElementType(node, PROMPT_CITE_TYPE) && isPromptCite(node.cite);
+  isElementType(node, PROMPT_CITE_TYPE) && isPromptCite(node.cite);
 
 const serializePromptNode = (node: Descendant, mentionType: string) => {
   if (isMention(node, mentionType)) return formatPromptMention(node);
   if (isCiteNode(node)) return formatPromptCite(node.cite);
 
-  return NodeApi.string(node);
+  return nodeText(node);
 };
 
 const serializePromptNodeCompact = (node: Descendant, mentionType: string) => {
@@ -334,7 +340,7 @@ const serializePromptNodeCompact = (node: Descendant, mentionType: string) => {
 const toMessage = (children: readonly Descendant[], mentionType: string) =>
   children
     .map((block) =>
-      ElementApi.isElement(block)
+      isElementNode(block)
         ? block.children
             .map((node) => serializePromptNode(node, mentionType))
             .join('')
@@ -355,7 +361,7 @@ const splitPromptMessageAtPoint = (
   for (let b = 0; b < children.length; b += 1) {
     const block = children[b];
 
-    if (!ElementApi.isElement(block)) {
+    if (!isElementNode(block)) {
       if (b < blockIndex) prefixLines.push('');
       else if (b > blockIndex) suffixLines.push('');
       continue;
@@ -393,7 +399,7 @@ const splitPromptMessageAtPoint = (
       } else if (isMention(child, mentionType) || isCiteNode(child)) {
         prefixLine += serializePromptNodeCompact(child, mentionType);
       } else {
-        const text = NodeApi.string(child);
+        const text = nodeText(child);
 
         prefixLine += text.slice(0, point.offset);
         suffixLine += text.slice(point.offset);
@@ -423,7 +429,7 @@ const toValue = (message: string, mentionType: string) =>
       } else if (part.type === 'mention') {
         const prev = children.at(-1);
 
-        if (!prev || ElementApi.isElement(prev)) {
+        if (!prev || isElementNode(prev)) {
           children.push({ text: '' });
         }
 
@@ -436,7 +442,7 @@ const toValue = (message: string, mentionType: string) =>
       } else {
         const prev = children.at(-1);
 
-        if (!prev || ElementApi.isElement(prev)) {
+        if (!prev || isElementNode(prev)) {
           children.push({ text: '' });
         }
 
@@ -451,7 +457,7 @@ const toValue = (message: string, mentionType: string) =>
 
     const last = children.at(-1);
 
-    if (!last || ElementApi.isElement(last)) {
+    if (!last || isElementNode(last)) {
       children.push({ text: '' });
     }
 
@@ -465,7 +471,7 @@ const countDocMentions = (
   let count = 0;
 
   for (const node of nodes) {
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
     if (isMention(node, mentionType)) {
       count += 1;
     } else {
@@ -597,7 +603,7 @@ const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
         refresh({ nodeKeys: 'all' });
       }),
     read: ({ entry: [node, path] }) => {
-      if (!TextApi.isText(node) || node.text.length === 0) return [];
+      if (!isTextNode(node) || node.text.length === 0) return [];
 
       const { markdownReveal, slots } = store.get();
 
@@ -718,11 +724,11 @@ const ACTIVE_REF_QUERY_RE = /(?:^|[\s"'])#[a-zA-Z0-9._:/-]*$/;
 const hasActiveComboboxQuery = (editor: BaseEditor) => {
   const selection = editor.read.selection();
 
-  if (!selection || !RangeApi.isCollapsed(selection)) return false;
+  if (!selection || !rangeIsCollapsed(selection)) return false;
 
   const entry = editor.read.nodes.get(selection.anchor.path);
 
-  if (!entry || !TextApi.isText(entry[0])) return false;
+  if (!entry || !isTextNode(entry[0])) return false;
 
   const beforeCaret = entry[0].text.slice(0, selection.anchor.offset);
   const state = editor.plugin(PromptEditorUiPlugin).store.get();
@@ -770,7 +776,7 @@ function PromptGhostText() {
 
   if (suggestionNodes.length === 0) return null;
 
-  const text = suggestionNodes.map((node) => NodeApi.string(node)).join('');
+  const text = suggestionNodes.map((node) => nodeText(node)).join('');
 
   if (!text) return null;
 
@@ -833,7 +839,7 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
         if (!after) return;
 
         const nextNode = tx.nodes.get(after.path)?.[0];
-        const nextText = TextApi.isText(nextNode) ? nextNode.text : '';
+        const nextText = isTextNode(nextNode) ? nextNode.text : '';
         const targetPoint =
           nextText.startsWith(' ') && after.offset === 0
             ? { offset: 1, path: after.path }
@@ -857,10 +863,10 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
 
     editor.update((tx) => {
       if (removeSurrounding?.addedTrailingSpace) {
-        const afterPath = PathApi.next(path);
+        const afterPath = pathNext(path);
         const afterNode = tx.nodes.get(afterPath)?.[0];
 
-        if (TextApi.isText(afterNode) && afterNode.text.startsWith(' ')) {
+        if (isTextNode(afterNode) && afterNode.text.startsWith(' ')) {
           tx.text.delete({
             at: {
               anchor: { offset: 0, path: afterPath },
@@ -871,10 +877,10 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
       }
       tx.nodes.remove({ at: path });
       if (removeSurrounding?.addedLeadingSpace && (path.at(-1) ?? 0) > 0) {
-        const beforePath = PathApi.previous(path);
+        const beforePath = pathPrevious(path);
         const beforeNode = tx.nodes.get(beforePath)?.[0];
 
-        if (TextApi.isText(beforeNode) && beforeNode.text.endsWith(' ')) {
+        if (isTextNode(beforeNode) && beforeNode.text.endsWith(' ')) {
           const len = beforeNode.text.length;
 
           tx.text.delete({
@@ -1203,7 +1209,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
 
       editor.update({ history: 'new-batch' }, (tx) => {
         tx.text.delete({ at: range });
-        tx.selection.set(RangeApi.start(range));
+        tx.selection.set(rangeStart(range));
         createCommandSelect(command, args)(tx);
       });
       editor.api.dom.focus();
@@ -1481,12 +1487,12 @@ function PromptEditorOptions({
   const clearPostTriggerQuery = React.useCallback(() => {
     if (!match || !match.query) return;
 
-    const triggerStart = RangeApi.start(match.range);
+    const triggerStart = rangeStart(match.range);
     const queryStart = {
       offset: triggerStart.offset + match.trigger.length,
       path: triggerStart.path,
     };
-    const queryEnd = RangeApi.end(match.range);
+    const queryEnd = rangeEnd(match.range);
 
     editor.update({ history: 'skip' }, (tx) => {
       tx.text.delete({ at: { anchor: queryStart, focus: queryEnd } });
@@ -1821,7 +1827,7 @@ function PromptSkillOptions({
 
       editor.update({ history: 'new-batch' }, (tx) => {
         tx.text.delete({ at: range });
-        tx.selection.set(RangeApi.start(range));
+        tx.selection.set(rangeStart(range));
       });
       dismiss();
       onPinSkill(skill);
@@ -2321,7 +2327,7 @@ export function PromptEditor({
             getPrompt: ({ editor: currentEditor }) => {
               const selection = currentEditor.read.selection();
 
-              if (!selection || !RangeApi.isCollapsed(selection)) return '';
+              if (!selection || !rangeIsCollapsed(selection)) return '';
 
               const { prefix, suffix } = splitPromptMessageAtPoint(
                 currentEditor.read.children(),
@@ -2416,7 +2422,7 @@ export function PromptEditor({
 
         const selection = currentEditor.read.selection();
 
-        if (!selection || !RangeApi.isCollapsed(selection)) return null;
+        if (!selection || !rangeIsCollapsed(selection)) return null;
 
         const { message, prefix, suffix } = splitPromptMessageAtPoint(
           currentEditor.read.children(),
@@ -2590,7 +2596,7 @@ export function PromptEditor({
         editor.update((tx) => {
           const selection = tx.selection();
           const targetPoint = selection
-            ? RangeApi.end(selection)
+            ? rangeEnd(selection)
             : tx.points.end([]);
 
           if (targetPoint) {
@@ -2598,7 +2604,7 @@ export function PromptEditor({
             const leaf = tx.nodes.get(targetPoint.path)?.[0];
 
             if (
-              TextApi.isText(leaf) &&
+              isTextNode(leaf) &&
               targetPoint.offset > 0 &&
               !/\s/.test(leaf.text[targetPoint.offset - 1] ?? '')
             ) {
@@ -2618,32 +2624,29 @@ export function PromptEditor({
 
           if (!caret) return;
 
-          const inlinePath = PathApi.parent(caret.anchor.path);
+          const inlinePath = pathParent(caret.anchor.path);
           const inlineNode = tx.nodes.get(inlinePath)?.[0];
 
-          if (!ElementApi.isElementType(inlineNode, PROMPT_CITE_TYPE)) return;
+          if (!isElementType(inlineNode, PROMPT_CITE_TYPE)) return;
 
           const after = tx.points.after(inlinePath);
 
           if (
             after &&
-            PathApi.equals(
-              PathApi.parent(after.path),
-              PathApi.parent(inlinePath)
-            )
+            pathEquals(pathParent(after.path), pathParent(inlinePath))
           ) {
             tx.selection.set({ anchor: after, focus: after });
             const afterLeaf = tx.nodes.get(after.path)?.[0];
 
             if (
-              !TextApi.isText(afterLeaf) ||
+              !isTextNode(afterLeaf) ||
               !/^\s/.test(afterLeaf.text.slice(after.offset))
             ) {
               tx.text.insert(' ');
               addedTrailingSpace = true;
             }
           } else {
-            const point = { offset: 0, path: PathApi.next(inlinePath) };
+            const point = { offset: 0, path: pathNext(inlinePath) };
 
             tx.nodes.insert({ text: ' ' }, { at: point.path });
             tx.selection.set({
@@ -2692,7 +2695,7 @@ export function PromptEditor({
 
             if (!end) return;
             tx.selection.set({ anchor: end, focus: end });
-          } else if (!RangeApi.isCollapsed(selection)) {
+          } else if (!rangeIsCollapsed(selection)) {
             tx.text.delete({ at: selection });
           }
 
@@ -2703,19 +2706,14 @@ export function PromptEditor({
           const leaf = tx.nodes.get(target.path)?.[0];
           let needsLeadingSpace = false;
 
-          if (TextApi.isText(leaf) && target.offset > 0) {
+          if (isTextNode(leaf) && target.offset > 0) {
             needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
           } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
-            const prevSibling = tx.nodes.get(
-              PathApi.previous(target.path)
-            )?.[0];
+            const prevSibling = tx.nodes.get(pathPrevious(target.path))?.[0];
 
-            if (ElementApi.isElement(prevSibling)) {
+            if (isElementNode(prevSibling)) {
               needsLeadingSpace = true;
-            } else if (
-              TextApi.isText(prevSibling) &&
-              prevSibling.text.length > 0
-            ) {
+            } else if (isTextNode(prevSibling) && prevSibling.text.length > 0) {
               needsLeadingSpace = !/\s$/.test(prevSibling.text);
             }
           }
@@ -2746,7 +2744,7 @@ export function PromptEditor({
           if (!afterCaret) return;
 
           const afterLeaf = tx.nodes.get(afterCaret.path)?.[0];
-          const remainingText = TextApi.isText(afterLeaf)
+          const remainingText = isTextNode(afterLeaf)
             ? afterLeaf.text.slice(afterCaret.offset)
             : '';
 
@@ -2788,7 +2786,7 @@ export function PromptEditor({
 
             if (!end) return;
             tx.selection.set({ anchor: end, focus: end });
-          } else if (!RangeApi.isCollapsed(selection)) {
+          } else if (!rangeIsCollapsed(selection)) {
             tx.text.delete({ at: selection });
           }
 
@@ -2799,14 +2797,14 @@ export function PromptEditor({
           const leaf = tx.nodes.get(target.path)?.[0];
           let needsLeadingSpace = false;
 
-          if (TextApi.isText(leaf) && target.offset > 0) {
+          if (isTextNode(leaf) && target.offset > 0) {
             needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
           } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
-            const prev = tx.nodes.get(PathApi.previous(target.path))?.[0];
+            const prev = tx.nodes.get(pathPrevious(target.path))?.[0];
 
             needsLeadingSpace =
-              ElementApi.isElement(prev) ||
-              (TextApi.isText(prev) && /\S$/.test(prev.text));
+              isElementNode(prev) ||
+              (isTextNode(prev) && /\S$/.test(prev.text));
           }
 
           if (root) {
@@ -3087,11 +3085,11 @@ export function PromptEditor({
                   if (fenceStates[b]) continue;
                   const block = children[b];
 
-                  if (!block || !ElementApi.isElement(block)) continue;
+                  if (!block || !isElementNode(block)) continue;
                   for (let c = 0; c < block.children.length; c += 1) {
                     const child = block.children[c];
 
-                    if (!child || !TextApi.isText(child)) continue;
+                    if (!child || !isTextNode(child)) continue;
                     const found = extractPromptSlots(child.text, slots);
 
                     for (const slot of found) {
@@ -3108,8 +3106,8 @@ export function PromptEditor({
 
                 if (sel && slotRanges.length > 0) {
                   const caret = event.shiftKey
-                    ? RangeApi.start(sel)
-                    : RangeApi.end(sel);
+                    ? rangeStart(sel)
+                    : rangeEnd(sel);
                   const comparePoints = (
                     a: { offset: number; path: readonly number[] },
                     b: { offset: number; path: readonly number[] }
@@ -3131,12 +3129,9 @@ export function PromptEditor({
                         (s) =>
                           comparePoints(s.range.anchor, caret) >= 0 &&
                           !(
-                            comparePoints(
-                              s.range.anchor,
-                              RangeApi.start(sel)
-                            ) === 0 &&
-                            comparePoints(s.range.focus, RangeApi.end(sel)) ===
-                              0
+                            comparePoints(s.range.anchor, rangeStart(sel)) ===
+                              0 &&
+                            comparePoints(s.range.focus, rangeEnd(sel)) === 0
                           )
                       );
 
@@ -3172,14 +3167,14 @@ export function PromptEditor({
                 const atStart = Boolean(
                   sel &&
                   startPt &&
-                  RangeApi.isCollapsed(sel) &&
+                  rangeIsCollapsed(sel) &&
                   sel.anchor.offset === startPt.offset &&
                   sel.anchor.path.join(',') === startPt.path.join(',')
                 );
                 const atEnd = Boolean(
                   sel &&
                   endPt &&
-                  RangeApi.isCollapsed(sel) &&
+                  rangeIsCollapsed(sel) &&
                   sel.anchor.offset === endPt.offset &&
                   sel.anchor.path.join(',') === endPt.path.join(',')
                 );

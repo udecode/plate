@@ -1,10 +1,10 @@
 import type { UIMessage } from 'ai';
 import {
-  ElementApi,
   type InitialValue,
   type Descendant,
-  TextApi,
   type Value,
+  isElementNode,
+  isTextNode,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import type { SavedComments } from 'platejs/comments';
@@ -408,15 +408,15 @@ const readBlockInkText = (editor: Editor, block: Descendant): string => {
   let text = '';
 
   const walk = (node: Descendant) => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       text += node.text;
 
       return;
     }
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
     for (const child of node.children) {
       if (
-        ElementApi.isElement(child) &&
+        isElementNode(child) &&
         schema.isInline(child) &&
         schema.isVoid(child)
       ) {

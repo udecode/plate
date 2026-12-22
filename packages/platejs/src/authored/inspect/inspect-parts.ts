@@ -11,8 +11,8 @@ import {
   pathEquals,
   pathIsAncestor,
   type Range,
-  SelectionApi,
   type TextNode,
+  selectionRoot,
 } from '../../core';
 import { readPreAuthoredView } from '../pre-view';
 import { resolveNodeLeafRange } from '../review/groups';
@@ -543,7 +543,7 @@ export function inspectAuthoredParts(
     };
     if (change.kind === 'insert' || change.kind === 'delete') {
       const itemPath = change.path ?? [0, 0];
-      const itemRoot = SelectionApi.root(range);
+      const itemRoot = selectionRoot(range);
       if (typeof change.text === 'string' && change.text.length > 0) {
         pushContentItem({
           contentNode: { text: change.text },

@@ -3,12 +3,14 @@ import {
   definePlugin,
   type Editor,
   type ElementNode,
-  NodeApi,
   type NodeEntry,
   type Path,
   type Point,
   type Range,
   schema,
+  isElementNode,
+  isTextNode,
+  nodeText,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
@@ -242,7 +244,7 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
     for (let index = startIndex; index <= endIndex; index++) {
       const entry = tx.nodes.get([...parentPath, index]);
 
-      if (entry && NodeApi.isElement(entry[0])) {
+      if (entry && isElementNode(entry[0])) {
         blocks.push(entry as NodeEntry<ElementNode>);
       }
     }
@@ -251,7 +253,7 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
 
     if (!firstBlock) return;
 
-    const values = blocks.map(([block]) => NodeApi.string(block));
+    const values = blocks.map(([block]) => nodeText(block));
     const mapPoint = (point: Point) => {
       let offset = 0;
 
@@ -344,7 +346,7 @@ const collectCodeTextRanges = (
 const codeHighlightingSource = {
   id: 'code-highlighting',
   read: ({ editor, entry: [node, path] }) => {
-    if (!NodeApi.isElement(node) || node.type !== CodeBlockType) return [];
+    if (!isElementNode(node) || node.type !== CodeBlockType) return [];
     const { language } = node as CodeBlockElement;
     const textPath = [...path, 0];
     return [
@@ -366,7 +368,7 @@ const codeHighlightingSource = {
         ),
         side: -1,
       },
-      ...collectCodeTextRanges(NodeApi.string(node), textPath, language),
+      ...collectCodeTextRanges(nodeText(node), textPath, language),
     ];
   },
 } satisfies DecorationSource<CustomEditor>;
@@ -407,7 +409,7 @@ const insertCodeBlockBreak = (
 
   const textNode = getDescendant(snapshot.children, start.path);
 
-  if (!textNode || !NodeApi.isText(textNode)) return false;
+  if (!textNode || !isTextNode(textNode)) return false;
 
   const lineStart =
     textNode.text.lastIndexOf('\n', Math.max(0, start.offset - 1)) + 1;
@@ -459,7 +461,7 @@ const preventLeadingCodeBlockBackspace = (
 
   if (
     !codeBlock ||
-    !NodeApi.isElement(codeBlock) ||
+    !isElementNode(codeBlock) ||
     codeBlock.type !== CodeBlockType
   ) {
     return false;
@@ -502,7 +504,7 @@ const updateSelectedCode = (editor: CustomEditor, action: CodeIndentAction) => {
 
   const textNode = getDescendant(snapshot.children, start.path);
 
-  if (!textNode || !NodeApi.isText(textNode)) return false;
+  if (!textNode || !isTextNode(textNode)) return false;
 
   const lineStarts = getSelectedLineStarts(
     textNode.text,
@@ -545,7 +547,7 @@ const getCodeBlockPath = (
   const parentPath = path.slice(0, -1);
   const parent = getDescendant(children, parentPath);
 
-  if (parent && NodeApi.isElement(parent) && parent.type === CodeBlockType) {
+  if (parent && isElementNode(parent) && parent.type === CodeBlockType) {
     return parentPath;
   }
 
@@ -590,7 +592,7 @@ const getDescendant = (
       return null;
     }
 
-    descendants = NodeApi.isElement(node) ? node.children : [];
+    descendants = isElementNode(node) ? node.children : [];
   }
 
   return node;

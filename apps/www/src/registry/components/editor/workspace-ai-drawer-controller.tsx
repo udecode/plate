@@ -6,9 +6,11 @@ import {
   createBranch,
   createEditorView,
   type EditorBranch,
-  ElementApi,
-  NodeApi,
-  RangeApi,
+  isElementList,
+  isElementNode,
+  nodeText,
+  rangeEdges,
+  rangeIsCollapsed,
 } from 'platejs';
 import {
   createEditorAgent,
@@ -573,7 +575,7 @@ export function useWorkspaceAiDrawerController({
 
     if (
       parsed.ok &&
-      ElementApi.isElementList(parsed.slice.content) &&
+      isElementList(parsed.slice.content) &&
       parsed.slice.content.length > 0
     ) {
       return parsed.slice.content;
@@ -1082,7 +1084,7 @@ export function useWorkspaceAiDrawerController({
     const quotedBlocks = target
       ? mentionRefs(prompt, 'block:').flatMap((blockId) => {
           const entry = target.read.nodes.byId(blockId);
-          const text = entry ? NodeApi.string(entry.node).trim() : '';
+          const text = entry ? nodeText(entry.node).trim() : '';
 
           return text ? [`- [${blockId}] ${clip(text, 600)}`] : [];
         })
@@ -1870,17 +1872,17 @@ export function useWorkspaceAiDrawerController({
     const selection = editor?.read.selection();
 
     setToolsOpen(false);
-    if (!editor || !selection || RangeApi.isCollapsed(selection)) return;
+    if (!editor || !selection || rangeIsCollapsed(selection)) return;
 
     const text = editor.read.text.string(selection).trim();
     const selector = createPromptCiteSelector(text, 0, text.length);
     const block =
-      editor.read.children()[RangeApi.edges(selection)[0].path[0] ?? -1];
+      editor.read.children()[rangeEdges(selection)[0].path[0] ?? -1];
 
     if (!selector) return;
     promptEditorRef.current?.cite({
       ...selector,
-      ...(ElementApi.isElement(block) && typeof block.id === 'string'
+      ...(isElementNode(block) && typeof block.id === 'string'
         ? { blockId: block.id }
         : {}),
       label: activePage?.title ?? entityTerms.Singular,

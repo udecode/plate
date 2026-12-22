@@ -1,9 +1,5 @@
-import {
-  type Descendant,
-  type ElementNode,
-  type TextNode,
-  TextApi,
-} from '../internal/coreCompat';
+import { isTextNode } from '../../../core';
+import type { Descendant, ElementNode, TextNode } from '../internal/coreCompat';
 import { encodeLiteralText } from '../internal/markdownBreaks';
 import type { RootContent as MdRootContent } from '../mdast';
 import type { MdMark, SerializeMdContext } from '../types';
@@ -136,9 +132,7 @@ const TRAILING_SPACES = / +$/;
 
 const hasNonEmptyText = (nodes: readonly Descendant[]): boolean =>
   nodes.some((child) =>
-    TextApi.isText(child)
-      ? child.text.length > 0
-      : hasNonEmptyText(child.children)
+    isTextNode(child) ? child.text.length > 0 : hasNonEmptyText(child.children)
   );
 
 const hasInlineCodeMark = (
@@ -166,7 +160,7 @@ const collectSplitCrLeaves = (
 
   const visit = (list: readonly Descendant[]) => {
     for (const child of list) {
-      if (TextApi.isText(child)) {
+      if (isTextNode(child)) {
         if (!child.text) continue;
         if (previous?.text.endsWith('\r') && child.text.startsWith('\n')) {
           const skipCodeBoundary =
@@ -306,7 +300,7 @@ export const convertPhrasingSerialize = (
   const items: Item[] = [];
 
   for (const node of nodes) {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       reportOmitted(node);
       const { code, marks } = marksOf(node);
       const text = splitCrLeaves.has(node) ? node.text.slice(0, -1) : node.text;
@@ -430,7 +424,7 @@ const copyOwn = (
 };
 
 const textsOf = (node: Descendant): TextNode[] =>
-  TextApi.isText(node)
+  isTextNode(node)
     ? [node]
     : 'children' in node
       ? node.children.flatMap(textsOf)

@@ -1,14 +1,15 @@
 import {
   type Descendant,
-  ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
   type NodeEntry,
   type Path,
-  PathApi,
   type Point,
-  RangeApi,
-  TextApi,
+  isElementNode,
+  isRange,
+  isTextNode,
+  pathHasPrevious,
+  pathPrevious,
 } from '../core';
 import type { DocumentMigrationContext } from './document-migrations';
 import { resolveV54BuiltIns } from './migratePlateV54BuiltIns.internal';
@@ -39,7 +40,7 @@ const formatMigrationValue = (value: unknown): string => {
 const isAbsentCaption = (children: readonly Descendant[]) =>
   children.length === 0 ||
   (children.length === 1 &&
-    TextApi.isText(children[0]) &&
+    isTextNode(children[0]) &&
     children[0].text === '' &&
     Object.keys(children[0]).every((key) => key === 'text'));
 
@@ -132,7 +133,7 @@ export const migratePlateV54Profile = ({
     const [parentType, ...parentAncestors] = context.ancestors;
 
     if (
-      !TextApi.isText(text) ||
+      !isTextNode(text) ||
       !scriptKey ||
       !parentType ||
       !firstPartyElementTypes.has(parentType)
@@ -209,8 +210,8 @@ export const migratePlateV54Profile = ({
     path: Path,
     context: NodeContext
   ): Descendant => {
-    if (TextApi.isText(input)) return migrateText(input, location, context);
-    if (!ElementApi.isElement(input)) {
+    if (isTextNode(input)) return migrateText(input, location, context);
+    if (!isElementNode(input)) {
       throw new Error(`Invalid Plate document node at ${location}.`);
     }
 
@@ -317,7 +318,7 @@ export const migratePlateV54Profile = ({
 
       if (!Object.hasOwn(element, 'columnWidths')) {
         const rows = input.children.filter((child): child is ElementNode =>
-          ElementApi.isElement(child)
+          isElementNode(child)
         );
         const widths: Array<number | undefined> = [];
         const occupiedRows: number[] = [];
@@ -333,7 +334,7 @@ export const migratePlateV54Profile = ({
           let column = 0;
 
           row.children.forEach((cell) => {
-            if (!ElementApi.isElement(cell)) return;
+            if (!isElementNode(cell)) return;
 
             const columnSpan =
               typeof cell.colSpan === 'number' &&
@@ -687,8 +688,8 @@ export const migratePlateV54Profile = ({
     }
 
     const isInlineCaptionChild = (child: Descendant) =>
-      TextApi.isText(child) ||
-      (ElementApi.isElement(child) && conversionTarget.schema.isInline(child));
+      isTextNode(child) ||
+      (isElementNode(child) && conversionTarget.schema.isInline(child));
     const direct = element.children;
     const migratedLegacy = legacyCaption.map((child, index) =>
       migrateDescendant(
@@ -704,7 +705,7 @@ export const migratePlateV54Profile = ({
       legacy = migratedLegacy;
     } else if (
       migratedLegacy.length === 1 &&
-      ElementApi.isElement(migratedLegacy[0]) &&
+      isElementNode(migratedLegacy[0]) &&
       migratedLegacy[0].children.every(isInlineCaptionChild)
     ) {
       legacy = [...migratedLegacy[0].children];
@@ -743,7 +744,7 @@ export const migratePlateV54Profile = ({
       });
     } else if (
       direct.length === 1 &&
-      TextApi.isText(direct[0]) &&
+      isTextNode(direct[0]) &&
       direct[0].text === ''
     ) {
       nextChildren = direct;
@@ -774,7 +775,7 @@ export const migratePlateV54Profile = ({
       for (const index of path) {
         node = children[index];
         if (!node) return undefined;
-        children = ElementApi.isElement(node) ? node.children : [];
+        children = isElementNode(node) ? node.children : [];
       }
 
       return node;
@@ -784,7 +785,7 @@ export const migratePlateV54Profile = ({
     ): NodeEntry<ElementNode> | undefined => {
       const node = getNodeAtPath(path);
 
-      return node && ElementApi.isElement(node) ? [node, path] : undefined;
+      return node && isElementNode(node) ? [node, path] : undefined;
     };
     const getListIndent = (element: ElementNode) =>
       typeof element.indent === 'number' ? element.indent : 1;
@@ -796,9 +797,9 @@ export const migratePlateV54Profile = ({
     const isHeading = (element: ElementNode) =>
       headingType !== undefined && element.type === headingType;
     const getPreviousEntry = ([, path]: NodeEntry<ElementNode>) => {
-      if (!PathApi.hasPrevious(path)) return undefined;
+      if (!pathHasPrevious(path)) return undefined;
 
-      return getElementEntry(PathApi.previous(path));
+      return getElementEntry(pathPrevious(path));
     };
     const getPreviousListEntry = (
       entry: NodeEntry<ElementNode>
@@ -833,7 +834,7 @@ export const migratePlateV54Profile = ({
       path: Path,
       descendantLocation: string
     ): Descendant => {
-      if (!ElementApi.isElement(descendant)) return descendant;
+      if (!isElementNode(descendant)) return descendant;
 
       const normalizedChildren = descendant.children.map((child, index) =>
         normalizeDescendant(
@@ -931,7 +932,7 @@ export const migratePlateV54Profile = ({
     document: migratedDocument,
     mapRange: createRangeMapper(mapPoint),
     mapSelection: (selection) =>
-      RangeApi.isRange(selection)
+      isRange(selection)
         ? {
             ...selection,
             anchor: mapPoint(selection.anchor, 'caret'),

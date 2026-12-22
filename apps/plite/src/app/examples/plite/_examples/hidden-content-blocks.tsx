@@ -1,5 +1,11 @@
 import { parseAsBoolean, parseAsStringLiteral, useQueryStates } from 'nuqs';
-import { definePlugin, NodeApi, schema, type ElementNode } from 'platejs';
+import {
+  definePlugin,
+  schema,
+  type ElementNode,
+  isElementNode,
+  nodeText,
+} from 'platejs';
 import type {
   DOMCoverageCopyPolicy,
   DOMCoverageSelectionPolicy,
@@ -243,7 +249,7 @@ const HiddenContentBlocksContent = () => {
         if (!entry) return;
 
         const [node] = entry;
-        const text = NodeApi.string(node);
+        const text = nodeText(node);
 
         tx.selection.set({
           anchor: { offset: 0, path },
@@ -617,7 +623,7 @@ const TabsBlock = ({
         {childNodes.map((child, index) => {
           const childElement = element.children[index];
           const tab =
-            NodeApi.isElement(childElement) && childElement.tab === 'details'
+            isElementNode(childElement) && childElement.tab === 'details'
               ? 'details'
               : 'overview';
 

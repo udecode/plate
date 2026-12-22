@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowUpToLine, SlidersHorizontalIcon } from 'lucide-react';
-import { ElementApi, type Value } from 'platejs';
+import { type Value, isElementNode } from 'platejs';
 import {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -143,7 +143,7 @@ const failAfterTick: UploadHandler = (file, { onProgress, signal }) =>
   });
 
 const isUploadSlot = (node: unknown, kind: 'file' | 'image') =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   node.type === 'upload' &&
   'kind' in node &&
   node.kind === kind;

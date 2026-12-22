@@ -2,14 +2,15 @@ import { AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   type Path,
-  PathApi,
   type Range,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeText,
+  pathEquals,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot as plateSelectionRoot,
 } from '../../core';
 import { isLensPathPrunedContainer } from './aiDraftRuntime.internal';
 import {
@@ -60,7 +61,7 @@ const readVisibleSelection = (
     const rawSelection = editor.read.selection.value();
     const selectionRoot =
       (rawSelection
-        ? SelectionApi.root(rawSelection)
+        ? plateSelectionRoot(rawSelection)
         : editor.read.view.root()) ?? 'main';
 
     if (selectionRoot !== (pinnedRoot ?? 'main')) {
@@ -74,7 +75,7 @@ const readVisibleSelection = (
     const seen = new Set<string>();
 
     for (const [node, path] of selectedNodes) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       if (isLensPathPrunedContainer(editor, path, pinnedRoot)) {
         return { selection: null, truncated: false };
       }
@@ -96,7 +97,7 @@ const readVisibleSelection = (
         blockIds.push(blockId);
       }
 
-      const part = NodeApi.string(proposed);
+      const part = nodeText(proposed);
 
       if (part.length > 0) {
         const remaining = Math.max(0, maxChars - totalChars);
@@ -133,7 +134,7 @@ const readVisibleSelection = (
 
   if (!selection) return { selection: null, truncated: false };
 
-  const selectionRoot = SelectionApi.root(selection) ?? 'main';
+  const selectionRoot = plateSelectionRoot(selection) ?? 'main';
 
   if (selectionRoot !== (pinnedRoot ?? 'main')) {
     return { selection: null, truncated: false };
@@ -166,7 +167,7 @@ const readVisibleSelection = (
     }
   }
 
-  const collapsed = RangeApi.isCollapsed(selection);
+  const collapsed = rangeIsCollapsed(selection);
 
   if (collapsed) {
     return {
@@ -184,13 +185,13 @@ const readVisibleSelection = (
     rawText = editor.read.text.string(selection);
   } else {
     const authored = editor.plugin(AuthoredPlugin);
-    const [start, end] = RangeApi.edges(selection);
+    const [start, end] = rangeEdges(selection);
     const parts: string[] = [];
     let lastBlockPath: Path | null = null;
 
     for (const [textNode, textPath] of editor.read.nodes.entries({
       at: selection,
-      match: TextApi.isText,
+      match: isTextNode,
     })) {
       if (authored.installed) {
         let deleted = false;
@@ -215,15 +216,13 @@ const readVisibleSelection = (
       const blockPath =
         editor.read.nodes.block({ at: textPath })?.[1] ?? textPath.slice(0, -1);
 
-      if (lastBlockPath && !PathApi.equals(lastBlockPath, blockPath)) {
+      if (lastBlockPath && !pathEquals(lastBlockPath, blockPath)) {
         parts.push('\n');
       }
       lastBlockPath = blockPath;
 
-      const sliceStart = PathApi.equals(textPath, start.path)
-        ? start.offset
-        : 0;
-      const sliceEnd = PathApi.equals(textPath, end.path)
+      const sliceStart = pathEquals(textPath, start.path) ? start.offset : 0;
+      const sliceEnd = pathEquals(textPath, end.path)
         ? end.offset
         : textNode.text.length;
 
@@ -522,7 +521,7 @@ export const runRead = (
       for (let index = 0; index < nodes.length; index += 1) {
         const child = nodes[index];
 
-        if (!child || !ElementApi.isElement(child)) continue;
+        if (!child || !isElementNode(child)) continue;
         if (editor.read.schema.isInline(child)) continue;
 
         const path: Path = [...parentPath, index];
@@ -533,7 +532,7 @@ export const runRead = (
         const recurse = () => {
           if (
             !editor.read.schema.isVoid(child) &&
-            child.children.some((item) => ElementApi.isElement(item))
+            child.children.some((item) => isElementNode(item))
           ) {
             walkOutline(child.children, path);
           }
@@ -710,7 +709,7 @@ export const runRead = (
       if (blocks.length >= limit) break;
       const child = editor.read.blockAt(nextIndex);
 
-      if (!child || !ElementApi.isElement(child)) continue;
+      if (!child || !isElementNode(child)) continue;
 
       const blockId = resolveBlockId(editor, child);
       const status = tryPushBlock({
@@ -751,7 +750,7 @@ export const runRead = (
   for (let index = 0; index < blockCount; index += 1) {
     const child = editor.read.blockAt(index);
 
-    if (!child || !ElementApi.isElement(child)) continue;
+    if (!child || !isElementNode(child)) continue;
 
     const path: Path = [index];
     const proposed = getProposedBlock(
@@ -782,7 +781,7 @@ export const runRead = (
 
             if (
               !dirtyChild ||
-              !ElementApi.isElement(dirtyChild) ||
+              !isElementNode(dirtyChild) ||
               !getProposedBlock(
                 editor,
                 dirtyChild,
@@ -887,7 +886,7 @@ export const runFind = (
   for (let index = 0; index < blockCount; index += 1) {
     const child = editor.read.blockAt(index);
 
-    if (!child || !ElementApi.isElement(child)) continue;
+    if (!child || !isElementNode(child)) continue;
 
     const path: Path = [index];
 
@@ -901,7 +900,7 @@ export const runFind = (
 
     if (!proposed) continue;
 
-    const text = NodeApi.string(proposed);
+    const text = nodeText(proposed);
     const hitIndex = text.toLowerCase().indexOf(lowerQuery);
 
     if (hitIndex === -1) continue;

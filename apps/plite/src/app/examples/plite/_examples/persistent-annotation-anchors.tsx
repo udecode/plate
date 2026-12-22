@@ -2,12 +2,12 @@ import {
   ContentSlice,
   type Anchor,
   type createEditor,
-  NodeApi,
   type Path,
   type Point,
-  RangeApi,
   type Range,
   type Value,
+  isElementNode,
+  rangeEquals,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -49,7 +49,7 @@ const getBlockRows = (
   value: ReadonlyArray<Value[number]>
 ): BlockRowDescriptor[] =>
   value.flatMap((node, index) => {
-    if (!NodeApi.isElement(node)) {
+    if (!isElementNode(node)) {
       return [];
     }
 
@@ -450,7 +450,7 @@ const MountedPersistentAnnotationAnchors = ({
   const range = useEditorSelector(
     (currentEditor) => annotation?.resolve(currentEditor) ?? null,
     {
-      equalityFn: (left, right) => RangeApi.equals(left, right),
+      equalityFn: (left, right) => rangeEquals(left, right),
     }
   );
   const entry: ResolvedAnchorEntry | null = annotation

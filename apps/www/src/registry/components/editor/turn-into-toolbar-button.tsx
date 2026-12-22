@@ -24,10 +24,13 @@ import {
   BaseBlockquotePlugin,
   BaseCodeBlockPlugin,
   BaseListPlugin,
-  ElementApi,
   type ListType,
-  PathApi,
   type PluginTransaction,
+  isElementNode,
+  pathCompare,
+  pathEquals,
+  pathIsAncestor,
+  pathParent,
 } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin } from 'platejs/column';
@@ -120,15 +123,15 @@ const isContiguousSiblingRun = (
 ) => {
   if (entries.length === 0) return false;
 
-  const paths = entries.map(([, path]) => path).sort(PathApi.compare);
-  const parent = PathApi.parent(paths[0]);
+  const paths = entries.map(([, path]) => path).sort(pathCompare);
+  const parent = pathParent(paths[0]);
   const firstIndex = paths[0].at(-1);
 
   return (
     firstIndex !== undefined &&
     paths.every(
       (path, index) =>
-        PathApi.equals(PathApi.parent(path), parent) &&
+        pathEquals(pathParent(path), parent) &&
         path.at(-1) === firstIndex + index
     )
   );
@@ -160,7 +163,7 @@ const getStructuralState = (editor: Editor): StructuralState => {
   const selectedEntries = editor.read.selection.nodes();
   const hasSelection = entries.length > 0;
   const hasContainerNodeSelection = selectedEntries.some(([, selectedPath]) =>
-    leafEntries.some(([, path]) => PathApi.isAncestor(selectedPath, path))
+    leafEntries.some(([, path]) => pathIsAncestor(selectedPath, path))
   );
   const quote = editor.plugin(BaseBlockquotePlugin);
   const callout = editor.plugin(BaseCalloutPlugin);
@@ -466,7 +469,7 @@ export function TurnIntoToolbarButton({
   const leafValue = useSelectionFragmentProp({
     defaultValue: 'text',
     getProp: (node) =>
-      ElementApi.isElement(node) ? getLeafFormat(editor, node) : undefined,
+      isElementNode(node) ? getLeafFormat(editor, node) : undefined,
   });
   const structural = useEditorSelector(getStructuralState, {
     dependsOn: TURN_INTO_SELECTOR_DEPS,

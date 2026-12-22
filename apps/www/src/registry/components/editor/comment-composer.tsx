@@ -13,9 +13,10 @@ import {
   getEditorRuntimeOwner,
   getLinkHref,
   LinkRules,
-  NodeApi,
-  TextApi,
   type Value,
+  isTextNode,
+  nodeLast,
+  nodeText,
 } from 'platejs';
 import {
   type CommentInvalidReason,
@@ -88,7 +89,7 @@ export const createCommentValue = (text = ''): Value => [
 ];
 
 export const getCommentText = (body: Value) =>
-  body.map((node) => NodeApi.string(node)).join('\n');
+  body.map((node) => nodeText(node)).join('\n');
 
 const normalizeBody = (body: Value): Value | null =>
   getCommentText(body).trim() ? body : null;
@@ -96,9 +97,9 @@ const normalizeBody = (body: Value): Value | null =>
 const getCommentEndPoint = (children: Value) => {
   const lastBlock = children.length - 1;
   if (lastBlock < 0) return null;
-  const [leaf, path] = NodeApi.last(children[lastBlock], []);
+  const [leaf, path] = nodeLast(children[lastBlock], []);
   return {
-    offset: TextApi.isText(leaf) ? leaf.text.length : 0,
+    offset: isTextNode(leaf) ? leaf.text.length : 0,
     path: [lastBlock, ...path],
   };
 };

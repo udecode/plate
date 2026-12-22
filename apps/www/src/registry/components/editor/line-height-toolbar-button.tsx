@@ -1,7 +1,11 @@
 'use client';
 
 import { WrapText } from 'lucide-react';
-import { BaseLineHeightPlugin, BasePageFlowPlugin, ElementApi } from 'platejs';
+import {
+  BaseLineHeightPlugin,
+  BasePageFlowPlugin,
+  isElementNode,
+} from 'platejs';
 import {
   useEditor,
   useEditorReadOnly,
@@ -56,7 +60,7 @@ export function LineHeightToolbarButton() {
 
   const value = useSelectionFragmentProp({
     getProp: (node) =>
-      ElementApi.isElement(node) ? (node.lineHeight ?? 'default') : undefined,
+      isElementNode(node) ? (node.lineHeight ?? 'default') : undefined,
   });
 
   const spacingState = useEditorSelector(
@@ -66,7 +70,7 @@ export function LineHeightToolbarButton() {
         : [];
       const first = blocks[0]?.[0];
 
-      if (!first || !ElementApi.isElement(first)) {
+      if (!first || !isElementNode(first)) {
         return {
           keepWithNext: false,
           spaceAfter: undefined as number | undefined,

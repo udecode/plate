@@ -23,7 +23,6 @@ import {
   type EditorCoreStateView,
   type EditorDocumentValue,
   EditorSchemaValidationError,
-  ElementApi,
   type PluginFormatModelView,
   type PluginFormatRegistry,
   type RootKey,
@@ -32,7 +31,6 @@ import {
   type SchemaPropertyDescriptor,
   type SchemaPropertyValueSpec,
   type SchemaRepairItem,
-  TextApi,
 } from './coreCompat';
 
 export const isConfiguredPluginDescriptor = (value: unknown): boolean =>
@@ -86,11 +84,7 @@ const mergeAdjacentTextNodes = (nodes: readonly Descendant[]): Descendant[] => {
   const out: Descendant[] = [];
   for (const child of nodes) {
     const prev = out.at(-1);
-    if (
-      TextApi.isText(prev) &&
-      TextApi.isText(child) &&
-      sameTextMarks(prev, child)
-    ) {
+    if (isTextNode(prev) && isTextNode(child) && sameTextMarks(prev, child)) {
       out[out.length - 1] = { ...prev, text: prev.text + child.text };
     } else {
       out.push(child);
@@ -106,20 +100,20 @@ const normalizeInlineBoundaries = (
   const merged = mergeAdjacentTextNodes(nodes);
   if (merged.length === 0) return [{ text: '' }];
   const hasInlineElement = merged.some(
-    (child) => ElementApi.isElement(child) && isInlineNode(child)
+    (child) => isElementNode(child) && isInlineNode(child)
   );
   if (!hasInlineElement) return merged;
 
   const out: Descendant[] = [];
   for (let i = 0; i < merged.length; i += 1) {
     const child = merged[i];
-    if (ElementApi.isElement(child) && isInlineNode(child)) {
-      if (out.length === 0 || !TextApi.isText(out.at(-1))) {
+    if (isElementNode(child) && isInlineNode(child)) {
+      if (out.length === 0 || !isTextNode(out.at(-1))) {
         out.push({ text: '' });
       }
       out.push(child);
       const next = merged[i + 1];
-      if (!next || !TextApi.isText(next)) {
+      if (!next || !isTextNode(next)) {
         out.push({ text: '' });
       }
     } else {
@@ -491,7 +485,7 @@ const createPluginFormatModelView = (
         (fallbackMath && node === 'inlineEquation')
       );
     }
-    if (!ElementApi.isElement(node)) return true;
+    if (!isElementNode(node)) return true;
     return (
       compiledSchema.isInline(node) ||
       (fallbackMath && node.type === 'inlineEquation')
@@ -504,7 +498,7 @@ const createPluginFormatModelView = (
       if (fallbackMath && node === 'equation') return true;
       return compiledSchema.isBlock(node);
     }
-    if (!ElementApi.isElement(node)) return false;
+    if (!isElementNode(node)) return false;
     if (fallbackMath && node.type === 'inlineEquation') return false;
     if (fallbackMath && node.type === 'equation') return true;
     return compiledSchema.isBlock(node);
@@ -612,7 +606,7 @@ const createPluginFormatModelView = (
         | ElementNode
         | null
         | undefined;
-      if (child && ElementApi.isElement(child)) return child;
+      if (child && isElementNode(child)) return child;
     } catch {
       // fallback below
     }
@@ -632,7 +626,7 @@ const createPluginFormatModelView = (
     const raw = compiledSchema.createDefaultChild?.(type) as
       | Descendant
       | undefined;
-    if (raw && ElementApi.isElement(raw)) {
+    if (raw && isElementNode(raw)) {
       if (compiledSchema.element(raw.type)) {
         try {
           return compiledSchema.create(raw.type);
@@ -664,7 +658,7 @@ const createPluginFormatModelView = (
     repairs: SchemaRepairItem[]
   ): Descendant[] => {
     const isAllowedChild = (child: Descendant): boolean =>
-      ElementApi.isElement(child) &&
+      isElementNode(child) &&
       compiledSchema.allowsElementType(parentType, child.type);
 
     if (children.every(isAllowedChild)) {
@@ -672,7 +666,7 @@ const createPluginFormatModelView = (
     }
 
     const defaultChild = createDefaultChildForElement(parentType);
-    const wrapperType = ElementApi.isElement(defaultChild)
+    const wrapperType = isElementNode(defaultChild)
       ? defaultChild.type
       : 'paragraph';
     const wrapperDesc = element(wrapperType);
@@ -681,7 +675,7 @@ const createPluginFormatModelView = (
     const wrapPending = (pending: readonly Descendant[]): Descendant[] => {
       if (pending.length === 0) return [];
       if (wrapperAllowsText) {
-        if (pending.every((item) => TextApi.isText(item) || isInline(item))) {
+        if (pending.every((item) => isTextNode(item) || isInline(item))) {
           return [
             {
               children: normalizeInlineBoundaries(pending, isInline),
@@ -705,7 +699,7 @@ const createPluginFormatModelView = (
         inlineRun = [];
       };
       for (const item of pending) {
-        if (TextApi.isText(item) || isInline(item)) {
+        if (isTextNode(item) || isInline(item)) {
           inlineRun.push(item);
         } else {
           flushInline();
@@ -717,7 +711,7 @@ const createPluginFormatModelView = (
       if (
         blocks.every(
           (block) =>
-            ElementApi.isElement(block) &&
+            isElementNode(block) &&
             compiledSchema.allowsElementType(wrapperType, block.type)
         )
       ) {
@@ -771,8 +765,8 @@ const createPluginFormatModelView = (
     path: readonly number[],
     repairs: SchemaRepairItem[]
   ): Descendant => {
-    if (TextApi.isText(node)) return node;
-    if (!ElementApi.isElement(node)) return node;
+    if (isTextNode(node)) return node;
+    if (!isElementNode(node)) return node;
     const elDesc = element(node.type);
     const children: Descendant[] = node.children.map((child, idx) =>
       normalizeNode(child, [...path, idx], repairs)
@@ -788,9 +782,7 @@ const createPluginFormatModelView = (
       children.some((child, idx) => {
         const prev = children[idx - 1];
         return (
-          TextApi.isText(prev) &&
-          TextApi.isText(child) &&
-          sameTextMarks(prev, child)
+          isTextNode(prev) && isTextNode(child) && sameTextMarks(prev, child)
         );
       });
     const normalizedChildren = elDesc?.behavior.void
@@ -889,7 +881,7 @@ const createPluginFormatModelView = (
     let children: ElementNode[] = [];
     for (let i = 0; i < doc.children.length; i += 1) {
       const raw = doc.children[i];
-      if (!ElementApi.isElement(raw)) continue;
+      if (!isElementNode(raw)) continue;
       children.push(normalizeNode(raw, [i], repairs) as ElementNode);
     }
     const wrapperType = resolveRequiredRootWrapperType();
@@ -953,7 +945,7 @@ const createPluginFormatModelView = (
 
   const hasAdapterOnlyTypes = (nodes: readonly Descendant[]): boolean => {
     for (const n of nodes) {
-      if (!ElementApi.isElement(n)) continue;
+      if (!isElementNode(n)) continue;
       if (n.type !== 'paragraph' && !compiledSchema.nodes.has(n.type)) {
         return true;
       }
@@ -971,7 +963,7 @@ const createPluginFormatModelView = (
     if (compiledSchema.nodes.size > 0) {
       const validateList = (nodes: readonly Descendant[]): void => {
         for (const n of nodes) {
-          if (ElementApi.isElement(n)) {
+          if (isElementNode(n)) {
             if (!element(n.type)) {
               throw new EditorSchemaValidationError(
                 `Unknown element type "${n.type}".`
@@ -1007,7 +999,7 @@ const createPluginFormatModelView = (
     if (compiledSchema.nodes.size > 0) {
       const validateList = (list: readonly Descendant[]): void => {
         for (const n of list) {
-          if (ElementApi.isElement(n)) {
+          if (isElementNode(n)) {
             if (!element(n.type)) {
               throw new EditorSchemaValidationError(
                 `Unknown element type "${n.type}".`

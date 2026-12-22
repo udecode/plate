@@ -13,8 +13,9 @@ import {
   BaseUnderlinePlugin,
   createEditor,
   createEditorView,
-  ElementApi,
-  TextApi,
+  isElementList,
+  isElementNode,
+  isTextNode,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
@@ -599,12 +600,12 @@ function collectInlineNodes(
   editor: Editor
 ): void {
   for (const node of nodes) {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       out.push(node);
       continue;
     }
 
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       if (editor.read.schema.isInline(node)) {
         out.push(node);
       } else {
@@ -1722,7 +1723,7 @@ export function applyDeckLayoutPlan(
   });
   const blocks = compileSlidePlanToPlateBlocks(plan, { allowLiveBlock });
 
-  if (!blocks.length || !ElementApi.isElementList(blocks)) {
+  if (!blocks.length || !isElementList(blocks)) {
     return {
       appliedMode: options.mode ?? 'propose',
       blockCount: 0,

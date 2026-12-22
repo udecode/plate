@@ -1,4 +1,5 @@
 import type { Editor, Path } from '../../core';
+import { selectionRoot } from '../../core';
 import {
   CROSS_REF_FORMATS,
   formatCrossRefLabel,
@@ -19,7 +20,6 @@ import {
 } from '../../pagination';
 import {
   createEditorView,
-  SelectionApi,
   getPlateRuntime,
   isLiveEditor,
   type EditorDocumentValue,
@@ -66,7 +66,7 @@ const resolveSectionBodyRoot = (
   const candidate =
     explicitRoot ??
     editor.read.view.root() ??
-    (selection ? SelectionApi.root(selection) : undefined) ??
+    (selection ? selectionRoot(selection) : undefined) ??
     'main';
 
   return isSectionBodyRoot(candidate) ? candidate : 'main';

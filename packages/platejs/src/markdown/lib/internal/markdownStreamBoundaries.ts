@@ -1,12 +1,7 @@
+import { isElementNode, isTextNode } from '../../../core';
 import type { RootContent as MdRootContent } from '../mdast';
 import type { MarkdownDiagnostic, MarkdownWarningDiagnostic } from '../types';
-import {
-  type Descendant,
-  type ElementNode,
-  ElementApi,
-  PLUGINS,
-  TextApi,
-} from './coreCompat';
+import { type Descendant, type ElementNode, PLUGINS } from './coreCompat';
 import type { MarkdownDiagnostics } from './markdownDiagnostics';
 import { BYTE_ORDER_MARK } from './markdownFrontmatter';
 import { landsMarkdownParagraph } from './markdownParagraph';
@@ -315,7 +310,7 @@ export const holdsSegmentOpen = (
 };
 
 const hasNonEmptyText = (node: Descendant): boolean => {
-  if (TextApi.isText(node)) return node.text.length > 0;
+  if (isTextNode(node)) return node.text.length > 0;
 
   return node.children.some(hasNonEmptyText);
 };
@@ -325,7 +320,7 @@ const stripHeldSuffixFromNode = (
   suffix: string,
   runtime: MarkdownRuntime
 ): Descendant => {
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     if (node[PLUGINS.code] === true || !node.text.endsWith(suffix)) {
       return node;
     }
@@ -522,7 +517,7 @@ export const validateStreamPreviewBlocks = (
     try {
       const fitted = runtime.state.schema.fitDocument({
         children: blocks.filter((node): node is ElementNode =>
-          ElementApi.isElement(node)
+          isElementNode(node)
         ),
       }).children;
 

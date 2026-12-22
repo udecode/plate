@@ -1,14 +1,15 @@
 import {
   type Descendant,
   type DocumentValue,
-  ElementApi,
   MAIN_ROOT_KEY,
   type Path,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
-  SelectionApi,
+  isElementNode,
+  isRange,
+  rangeEquals,
+  selectionRoot,
 } from '../core';
 import {
   type InterchangeUrlRole,
@@ -188,7 +189,7 @@ const createStageMapper = (
       nodes.forEach((node, index) => {
         const path = [...parent, index];
 
-        if (ElementApi.isElement(node)) visit(node.children, root, path);
+        if (isElementNode(node)) visit(node.children, root, path);
         else if (texts.has(node)) repeated.add(node);
         else texts.set(node, { path, root });
       });
@@ -215,14 +216,10 @@ const createStageMapper = (
     association: StageAssociation
   ): Selection | null => {
     if (!selection || before === after) return selection;
-    const anchor = RangeApi.isRange(selection)
-      ? followText(selection.anchor)
-      : null;
-    const focus = RangeApi.isRange(selection)
-      ? followText(selection.focus)
-      : null;
+    const anchor = isRange(selection) ? followText(selection.anchor) : null;
+    const focus = isRange(selection) ? followText(selection.focus) : null;
 
-    if (anchor && focus && RangeApi.isRange(selection)) {
+    if (anchor && focus && isRange(selection)) {
       return { ...selection, anchor, focus };
     }
     if (!change) {
@@ -236,11 +233,11 @@ const createStageMapper = (
       change,
       before,
       after,
-      SelectionApi.root(selection) ?? 'main',
+      selectionRoot(selection) ?? 'main',
       { association, preferPositionMapping: true }
     );
 
-    if ((!anchor && !focus) || !mapped || !RangeApi.isRange(mapped)) {
+    if ((!anchor && !focus) || !mapped || !isRange(mapped)) {
       return mapped;
     }
 
@@ -361,7 +358,7 @@ export const migrateV54: DocumentMigration &
             true
           );
 
-          return RangeApi.isRange(mapped)
+          return isRange(mapped)
             ? { anchor: mapped.anchor, focus: mapped.focus }
             : null;
         }),
@@ -380,9 +377,9 @@ export const migrateV54: DocumentMigration &
         const marks = retainedSelectionMarks(target, original);
         const unmoved =
           mapped === selection ||
-          (RangeApi.isRange(mapped) &&
-            RangeApi.isRange(selection) &&
-            RangeApi.equals(mapped, selection));
+          (isRange(mapped) &&
+            isRange(selection) &&
+            rangeEquals(mapped, selection));
 
         if (unmoved) {
           return isTextSelection(original) && marks !== original.marks

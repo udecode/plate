@@ -9,8 +9,8 @@ import {
   defineStateField,
   type EditorStateField,
   type Descendant,
-  NodeApi,
   type Value,
+  isElementNode,
 } from 'platejs';
 import { type DOMSpec, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
@@ -198,7 +198,7 @@ const isPaginationBlockFormat = (
 const isPaginationTextBlock = (
   node: Descendant
 ): node is Descendant & { type: PaginationBlockFormat } =>
-  NodeApi.isElement(node) &&
+  isElementNode(node) &&
   isPaginationBlockFormat(node.type as CustomElementType);
 
 const paginationLeaf: DOMSpec['leaf'] = (marks) => ({
@@ -728,10 +728,10 @@ const PaginationSurfaceView = ({
     editor.update((tx) => {
       const tableIndex = tx
         .children()
-        .findIndex((node) => NodeApi.isElement(node) && node.type === 'table');
+        .findIndex((node) => isElementNode(node) && node.type === 'table');
       const table = tx.children()[tableIndex];
 
-      if (tableIndex === -1 || !NodeApi.isElement(table)) return;
+      if (tableIndex === -1 || !isElementNode(table)) return;
       tx.selection.set(null);
       for (
         let index = table.children.length - 1;
@@ -759,7 +759,7 @@ const PaginationSurfaceView = ({
     editor.update((tx) => {
       const children = tx.children();
       const stressIndexes = children.flatMap((node, index) =>
-        NodeApi.isElement(node) && node.paginationFixture === stressFixture
+        isElementNode(node) && node.paginationFixture === stressFixture
           ? [index]
           : []
       );

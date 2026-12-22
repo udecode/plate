@@ -1,4 +1,4 @@
-import { createEditorView, ElementApi, type Path } from 'platejs';
+import { createEditorView, type Path, isElementNode } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
@@ -42,7 +42,7 @@ export const canEditNodeAt = (
     nodeReview.marks.some(
       ({ kind }) => kind === 'delete' || kind === 'unwrap'
     ) ||
-    (ElementApi.isElement(node) &&
+    (isElementNode(node) &&
       node.children.length > 0 &&
       node.children.every((child) => {
         const review = reviewOf(child);

@@ -1,6 +1,6 @@
 'use client';
 
-import { type ElementNode, NodeApi, type NodeEntry } from 'platejs';
+import { type ElementNode, type NodeEntry, nodeText } from 'platejs';
 import { BaseDndPlugin } from 'platejs/dnd';
 import {
   copyBlockLink as copyNativeBlockLink,
@@ -166,7 +166,7 @@ const countBlocksText = (
   let words = 0;
 
   for (const [node] of entries) {
-    const text = NodeApi.string(node);
+    const text = nodeText(node);
 
     characters += text.length;
     words += text.match(/\S+/g)?.length ?? 0;

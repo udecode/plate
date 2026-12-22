@@ -7,8 +7,8 @@ import {
   type Path,
   type Point,
   type Selection,
-  SelectionApi,
   type Transaction,
+  selectionRoot,
 } from '../../core';
 import { countWork } from '../../core/ports';
 import { normalizeRoot } from '../../core/step-validate';
@@ -179,7 +179,7 @@ function installSuggestTextInterception(ctx: AuthoredTxContext): void {
             readonly focus: Point & { readonly root?: string };
             readonly root?: string;
           };
-          const selRoot = SelectionApi.root(targetSel);
+          const selRoot = selectionRoot(targetSel);
           const nextPt = inline
             ? applyInlineRangeDelete(
                 ctx,

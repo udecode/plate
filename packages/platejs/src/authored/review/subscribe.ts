@@ -3,7 +3,7 @@ import {
   type Editor,
   isElementNode,
   type NodeKey,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
@@ -73,7 +73,7 @@ export function subscribeAuthoredChanges(
       }
       mList.push(item.id);
 
-      const primaryRoot = SelectionApi.root(item.ranges?.[0]) ?? 'main';
+      const primaryRoot = selectionRoot(item.ranges?.[0]) ?? 'main';
       const touched = new Set<number>();
       const addRaw = (rawIdx: number) => {
         const p =
@@ -90,7 +90,7 @@ export function subscribeAuthoredChanges(
       }
       if (item.ranges) {
         for (const r of item.ranges) {
-          if ((SelectionApi.root(r) ?? 'main') !== viewRoot) continue;
+          if ((selectionRoot(r) ?? 'main') !== viewRoot) continue;
           const lo = Math.min(
             r.anchor.path[0] ?? 0,
             r.focus.path[0] ?? r.anchor.path[0] ?? 0

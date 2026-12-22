@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { ListPlugin, type RenderNodeWrapperProps } from 'platejs/react';
 import React from 'react';
 
@@ -150,7 +150,7 @@ function TaskListItem(props: ListWrapperProps) {
 
 function TodoMarker(props: ListWrapperProps) {
   const checked = props.element.checked === true;
-  const taskText = NodeApi.string(props.element).replace(/\s+/g, ' ').trim();
+  const taskText = nodeText(props.element).replace(/\s+/g, ' ').trim();
   const actionLabel = checked ? 'Mark task incomplete' : 'Mark task complete';
 
   return (

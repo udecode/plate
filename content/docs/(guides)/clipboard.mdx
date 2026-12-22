@@ -203,7 +203,7 @@ nodes and marks belong in the plugin's `formats` instead; see
 [Serializing](/docs/serializing).
 
 ```ts
-import { ContentSlice, NodeApi, definePlugin } from "platejs";
+import { ContentSlice, definePlugin, nodeText } from "platejs";
 
 const MAX_NOTES_LENGTH = 1_000_000;
 
@@ -239,7 +239,7 @@ export const NotesTransferPlugin = definePlugin("notesTransfer", {
       },
       encode: ({ slice }) => {
         const notes = slice.content
-          .map((node) => NodeApi.string(node))
+          .map((node) => nodeText(node))
           .filter(Boolean);
 
         if (notes.length === 0) return null;

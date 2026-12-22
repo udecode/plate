@@ -12,8 +12,8 @@ import {
   type Path,
   pathCompare,
   type Selection,
-  SelectionApi,
   type TextNode,
+  selectionRoot,
 } from '../../core';
 import {
   createMarkdownStream,
@@ -123,7 +123,7 @@ export function hasEditableAISelection(
   ) {
     return false;
   }
-  const root = SelectionApi.root(sel);
+  const root = selectionRoot(sel);
   const lockPort = editor.getPort(LockPolicyPort);
   if (
     Array.isArray(sel.tablePath) &&
@@ -925,7 +925,7 @@ export const AIPlugin = definePlugin({
         };
       }
       const root = session.selection
-        ? SelectionApi.root(session.selection)
+        ? selectionRoot(session.selection)
         : undefined;
       let cellNode: ElementNode | null = null;
       let cellPath: Path | null = null;
@@ -1088,7 +1088,7 @@ export const AIPlugin = definePlugin({
         const sel = ed.read.selection();
         const primaryRoot =
           normalizeRoot(ed.read.view?.root?.()) ??
-          normalizeRoot(sel ? SelectionApi.root(sel) : undefined);
+          normalizeRoot(sel ? selectionRoot(sel) : undefined);
 
         const candidateRoots: Array<string | undefined> = [primaryRoot];
         const seenRoots = new Set<string>([primaryRoot ?? 'main']);
@@ -1333,7 +1333,7 @@ export const AIPlugin = definePlugin({
         aiSuggestSeq += 1;
         const sessionId = aiSuggestSeq;
         const sel = ed.read.selection();
-        const root = sel ? SelectionApi.root(sel) : undefined;
+        const root = sel ? selectionRoot(sel) : undefined;
         let anchorKey = getExtraState('anchorKey') ?? null;
         if (sel?.kind === 'text') {
           const endIdx = Math.max(

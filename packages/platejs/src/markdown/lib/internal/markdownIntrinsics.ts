@@ -1,5 +1,6 @@
 import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
+import { isElementNode } from '../../../core';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type {
   Html,
@@ -17,11 +18,10 @@ import type {
   MarkdownMarks as MdMarks,
   SerializeMdContext,
 } from '../types';
-import {
-  type Descendant,
-  type EditorCoreStateView,
-  type ElementNode,
-  ElementApi,
+import type {
+  Descendant,
+  EditorCoreStateView,
+  ElementNode,
 } from './coreCompat';
 import {
   createEmptyParagraphPlaceholder,
@@ -169,7 +169,7 @@ export const markdownIntrinsicDecoders = {
 
     children.forEach((child) => {
       if (
-        ElementApi.isElement(child) &&
+        isElementNode(child) &&
         options.isBlock(child) &&
         !options.isInline(child)
       ) {
@@ -202,7 +202,7 @@ export const getMarkdownParagraphLanding = (
 ): ElementNode | null => {
   const block = schema.createDefaultChild({ at: [index] });
 
-  if (!ElementApi.isElement(block)) return null;
+  if (!isElementNode(block)) return null;
 
   const facts = schema.element(block.type);
 

@@ -12,7 +12,7 @@ import {
 } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { SelectionApi } from 'platejs';
+import { selectionRoot } from 'platejs';
 import {
   type ComboboxCompletion,
   type ComboboxMatch,
@@ -234,7 +234,7 @@ const subscribeOutsideFocusDismiss = (
 };
 
 const getAnchorKey = (match: ComboboxMatch) =>
-  `${SelectionApi.root(match.range) ?? ''}:${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`;
+  `${selectionRoot(match.range) ?? ''}:${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`;
 
 const subscribeEditableViewport = (
   editable: HTMLElement | null,

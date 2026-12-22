@@ -9,7 +9,12 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, type ElementNode, type Path, type Value } from 'platejs';
+import {
+  type ElementNode,
+  type Path,
+  type Value,
+  isElementNode,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -481,7 +486,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
 
     if (
       !entry ||
-      !ElementApi.isElement(entry.node) ||
+      !isElementNode(entry.node) ||
       !(blockEl instanceof HTMLElement)
     ) {
       return;

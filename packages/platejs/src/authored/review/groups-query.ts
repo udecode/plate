@@ -6,7 +6,7 @@ import {
   type InternalSession,
   isElementNode,
   type Path,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -240,7 +240,7 @@ export function queryAuthoredGroups(
         out.push(p);
       }
     };
-    const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
+    const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
     if (
       primaryRoot === viewRoot &&
       Array.isArray(s.path) &&
@@ -250,7 +250,7 @@ export function queryAuthoredGroups(
     }
     if (s.ranges) {
       for (const r of s.ranges) {
-        const rRoot = SelectionApi.root(r) ?? 'main';
+        const rRoot = selectionRoot(r) ?? 'main';
         if (rRoot !== viewRoot) continue;
         const lo = Math.min(
           r.anchor.path[0] ?? 0,
@@ -279,7 +279,7 @@ export function queryAuthoredGroups(
       : null;
   const itemMatchesTarget = (s: AuthoredChange): boolean => {
     if (rangeMatchedIds !== null) return rangeMatchedIds.has(s.id);
-    const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
+    const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
     if (effectivePrefix && effectivePrefix.length > 1) {
       if (primaryRoot === viewRoot) {
         const itemPath = s.path;
@@ -291,7 +291,7 @@ export function queryAuthoredGroups(
       }
       return Boolean(
         s.ranges?.some((r) => {
-          if ((SelectionApi.root(r) ?? 'main') !== viewRoot) return false;
+          if ((selectionRoot(r) ?? 'main') !== viewRoot) return false;
           return (
             (r.anchor.path.length >= effectivePrefix.length &&
               effectivePrefix.every((n, i) => r.anchor.path[i] === n)) ||
@@ -413,7 +413,7 @@ export function queryAuthoredViewBlocks(
       ((viewMode === 'accepted' && s.kind === 'insert') ||
         (viewMode === 'proposed' && s.kind === 'delete'));
     const visible = !hiddenInPreview;
-    const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
+    const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
     if (
       primaryRoot === viewRoot &&
       Array.isArray(s.path) &&
@@ -423,7 +423,7 @@ export function queryAuthoredViewBlocks(
     }
     if (s.ranges) {
       for (const r of s.ranges) {
-        const rRoot = SelectionApi.root(r) ?? 'main';
+        const rRoot = selectionRoot(r) ?? 'main';
         if (rRoot !== viewRoot) continue;
         const lo = Math.min(
           r.anchor.path[0] ?? 0,
@@ -453,7 +453,7 @@ export function queryAuthoredViewBlocks(
   } else if ('range' in target) {
     const { range } = target;
     if (range?.anchor?.path && range?.focus?.path) {
-      const rRoot = SelectionApi.root(range) ?? 'main';
+      const rRoot = selectionRoot(range) ?? 'main';
       if (rRoot === viewRoot) {
         const lo = Math.min(
           range.anchor.path[0] ?? 0,

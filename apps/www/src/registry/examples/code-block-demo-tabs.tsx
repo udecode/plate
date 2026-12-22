@@ -1,6 +1,6 @@
 'use client';
 
-import { TextApi, TrailingBlockPlugin } from 'platejs';
+import { TrailingBlockPlugin, isTextNode } from 'platejs';
 import {
   CodeBlockPlugin,
   definePlugin,
@@ -90,7 +90,7 @@ function CodeElement(props: EditorElementProps<typeof CodeBlockPlugin>) {
 const RangeHighlights = definePlugin('codeRangeHighlights', {
   decorate: {
     read: ({ entry: [node, path] }) => {
-      if (!TextApi.isText(node) || node.text.length < 12) return [];
+      if (!isTextNode(node) || node.text.length < 12) return [];
       return [
         {
           key: 'note',

@@ -2,13 +2,14 @@ import {
   createEditorView,
   type Descendant,
   type ElementNode,
-  ElementApi,
   isValidBookmarkSlug,
-  NodeApi,
   type NodeKey,
   normalizeBookmarkSlug,
   type Path,
-  SelectionApi,
+  isElementNode,
+  nodeText,
+  nodeTexts,
+  selectionRoot,
 } from 'platejs';
 import {
   BookmarkPlugin,
@@ -148,7 +149,7 @@ const resolveActiveRoot = (editor: Editor, explicitRoot?: string) => {
 
   const selection = editor.read.selection();
 
-  return (selection && SelectionApi.root(selection)) ?? viewRoot;
+  return (selection && selectionRoot(selection)) ?? viewRoot;
 };
 
 const findBlockByPersistedAnchor = (
@@ -160,7 +161,7 @@ const findBlockByPersistedAnchor = (
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index];
 
-    if (!ElementApi.isElement(child)) continue;
+    if (!isElementNode(child)) continue;
 
     const path = [...parentPath, index];
 
@@ -226,12 +227,12 @@ export const collectDocumentAnchors = (
       for (let index = 0; index < children.length; index += 1) {
         const child = children[index];
 
-        if (!ElementApi.isElement(child)) continue;
+        if (!isElementNode(child)) continue;
 
         const path = [...parentPath, index];
 
         if (child.type === headingType) {
-          const title = NodeApi.string(child).trim();
+          const title = nodeText(child).trim();
           const key = view.key(child);
 
           if (title && (!key || !bookmarkedKeys.has(key))) {
@@ -251,7 +252,7 @@ export const collectDocumentAnchors = (
               });
             } else if (key && bookmarks.installed) {
               const firstText = activeRoot
-                ? NodeApi.texts(child).next().value
+                ? nodeTexts(child).next().value
                 : undefined;
               const targetAt = activeRoot
                 ? firstText
@@ -333,8 +334,8 @@ export const resolveAnchorInfo = (
   if (idCandidate) {
     const byId = editor.read.nodes.byId(idCandidate);
 
-    if (byId && ElementApi.isElement(byId.node)) {
-      const headingText = NodeApi.string(byId.node).trim();
+    if (byId && isElementNode(byId.node)) {
+      const headingText = nodeText(byId.node).trim();
 
       if (headingText) {
         return {
@@ -422,8 +423,8 @@ export const jumpToInternalAnchor = (
       const livePath = liveEntry ? liveEntry[1] : targetPath;
       const startPoint = targetRoot
         ? (() => {
-            const firstText = ElementApi.isElement(liveNode)
-              ? NodeApi.texts(liveNode).next().value
+            const firstText = isElementNode(liveNode)
+              ? nodeTexts(liveNode).next().value
               : undefined;
 
             return firstText

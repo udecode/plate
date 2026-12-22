@@ -36,13 +36,13 @@ editor.update((tx) => {
 });
 ```
 
-使用 `PathApi` 进行路径计算。
+使用扁平路径辅助函数（如 `pathParent`、`pathCommon`、`pathNext`、`pathEquals`）进行路径计算。
 
 ```ts
-import { PathApi } from "platejs";
+import { pathCommon, pathParent } from "platejs";
 
-const parent = PathApi.parent([0, 0]);
-const common = PathApi.common([0, 0], [0, 2]);
+const parent = pathParent([0, 0]);
+const common = pathCommon([0, 0], [0, 2]);
 ```
 
 ## 节点目标
@@ -115,14 +115,14 @@ interface Range {
 
 `anchor` 是用户开始选区的位置，`focus` 是用户结束选区的位置。在反向选区中，按文档顺序 `anchor` 可能出现在 `focus` 之后。
 
-当需要按顺序排列的端点或方向检查时，使用 `RangeApi`。
+当需要按顺序排列的端点或方向检查时，使用扁平范围辅助函数（如 `rangeEdges`、`rangeIsCollapsed`、`rangeIsBackward`）。
 
 ```ts
-import { RangeApi } from "platejs";
+import { rangeEdges, rangeIsBackward, rangeIsCollapsed } from "platejs";
 
-const [start, end] = RangeApi.edges(range);
-const collapsed = RangeApi.isCollapsed(range);
-const backward = RangeApi.isBackward(range);
+const [start, end] = rangeEdges(range);
+const collapsed = rangeIsCollapsed(range);
+const backward = rangeIsBackward(range);
 ```
 
 一个范围中的两个点必须在同一个 root 内解析。对于命名 root，需要在两个点上都设置相同的 `root`。

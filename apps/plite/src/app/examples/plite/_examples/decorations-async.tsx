@@ -1,4 +1,11 @@
-import { type Descendant, NodeApi, type Path, type Range } from 'platejs';
+import {
+  type Descendant,
+  type Path,
+  type Range,
+  isNode,
+  isTextNode,
+  nodeText,
+} from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -13,7 +20,7 @@ const INITIAL_TEXT = 'This is some text here about. there';
 const ASYNC_DECORATION_DELAY_MS = 500;
 
 const getDocumentText = (value: readonly Descendant[]) =>
-  NodeApi.string({ children: value });
+  nodeText({ children: value });
 
 const createRange = (path: Path, start: number, end: number): Range => ({
   anchor: { path, offset: start },
@@ -25,7 +32,7 @@ const collectAsyncHighlightDecorations = (
   path: Path,
   decoratedLength: number
 ) => {
-  if (!NodeApi.isText(node)) {
+  if (!isTextNode(node)) {
     return [];
   }
 
@@ -71,7 +78,7 @@ const AsyncDecorationsExample = () => {
     () => ({
       id: 'async-decoration',
       read: ({ entry: [node, path] }) =>
-        NodeApi.isDescendant(node)
+        isNode(node)
           ? collectAsyncHighlightDecorations(node, path, decoratedLength)
           : [],
     }),

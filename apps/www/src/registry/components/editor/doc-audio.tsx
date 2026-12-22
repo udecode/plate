@@ -15,13 +15,13 @@ import {
 } from 'lucide-react';
 import {
   type EditorDocumentValue,
-  ElementApi,
   PLUGINS,
   type SpeculativeLane,
   type SpeculativeLaneSnapshot,
-  TextApi,
   createSpeculativeDecorationSource,
   openSpeculativeLane,
+  isElementNode,
+  isTextNode,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
@@ -185,12 +185,12 @@ export function ensureDictationSelection(editor: Editor) {
   const blocks = editor.read.children();
   const lastIdx = blocks.length - 1;
   const lastBlock = blocks[lastIdx];
-  if (!ElementApi.isElement(lastBlock) || lastBlock.children.length === 0) {
+  if (!isElementNode(lastBlock) || lastBlock.children.length === 0) {
     return;
   }
   const lastChildIdx = lastBlock.children.length - 1;
   const lastChild = lastBlock.children[lastChildIdx];
-  if (TextApi.isText(lastChild)) {
+  if (isTextNode(lastChild)) {
     editor.update.selection.set({
       offset: lastChild.text.length,
       path: [lastIdx, lastChildIdx],
@@ -246,7 +246,7 @@ export function applyVoiceDictationActions(
       let prefix = '';
       if (sel) {
         const leaf = editor.read.nodes.get(sel.focus.path)?.[0];
-        if (TextApi.isText(leaf) && sel.focus.offset > 0) {
+        if (isTextNode(leaf) && sel.focus.offset > 0) {
           const prevChar = leaf.text[sel.focus.offset - 1];
           if (prevChar && !/\s/.test(prevChar)) {
             prefix = ' ';
@@ -280,7 +280,7 @@ export function applyVoiceDictationActions(
       const sel = editor.read.selection();
       if (sel) {
         const leaf = editor.read.nodes.get(sel.focus.path)?.[0];
-        if (TextApi.isText(leaf) && sel.focus.offset > 0) {
+        if (isTextNode(leaf) && sel.focus.offset > 0) {
           const before = leaf.text.slice(0, sel.focus.offset);
           const match = /(\s*\S+)\s*$/.exec(before);
           const charsToDelete = match ? match[0].length : 0;
@@ -314,7 +314,7 @@ export function applyVoiceDictationActions(
       if (typeof firstIndex !== 'number') continue;
       const topPath = [firstIndex];
       const topNode = editor.read.nodes.get(topPath)?.[0];
-      if (!ElementApi.isElement(topNode)) continue;
+      if (!isElementNode(topNode)) continue;
       if (action.blockType === 'p') {
         editor.update.nodes.set(
           { indent: undefined, listType: undefined, type: PLUGINS.paragraph },

@@ -3,11 +3,11 @@ import { nanoid } from 'nanoid';
 import {
   type Descendant,
   type DocumentValue,
-  ElementApi,
   type ElementNode,
   getPlainText,
   MAIN_ROOT_KEY,
   type RootKey,
+  isElementNode,
 } from '../../core';
 import { isValidBookmarkSlug } from '../../page-chrome';
 import type {
@@ -217,7 +217,7 @@ const readDetachedTocHeadings = ({
 
   const visit = (list: readonly Descendant[]) => {
     for (const node of list) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       if (node.type === headingType) {
         const title = getPlainText(node.children).trim();
         const headingKey = key(node);
@@ -992,7 +992,7 @@ export const getStandardDocxMappingsForPlugin = (
             }> = [];
 
             for (const rowChild of node.children) {
-              if (!ElementApi.isElement(rowChild)) continue;
+              if (!isElementNode(rowChild)) continue;
               if (
                 rowChild.type !== 'tableRow' &&
                 rowChild.type !== 'tr' &&
@@ -1004,7 +1004,7 @@ export const getStandardDocxMappingsForPlugin = (
               const cells: DocxTableCell[] = [];
 
               for (const cellChild of rowChild.children) {
-                if (!ElementApi.isElement(cellChild)) continue;
+                if (!isElementNode(cellChild)) continue;
                 const cellRec = cellChild as Record<string, unknown>;
                 const colSpan =
                   typeof cellRec.colSpan === 'number' &&
@@ -1165,12 +1165,12 @@ export const getStandardDocxMappingsForPlugin = (
                       for (const idx of h.path) {
                         cur = Array.isArray(cur)
                           ? cur[idx]
-                          : ElementApi.isElement(cur)
+                          : isElementNode(cur)
                             ? cur.children[idx]
                             : undefined;
                       }
                       const resolvedKey =
-                        cur && ElementApi.isElement(cur) ? key(cur) : undefined;
+                        cur && isElementNode(cur) ? key(cur) : undefined;
                       if (resolvedKey) return { ...h, key: resolvedKey };
                     }
                     return h;
@@ -1424,7 +1424,7 @@ export const getStandardDocxMappingsForPlugin = (
         {
           encode: ({ encodeBlocks, node }: DocxEncodeContext) => {
             const columns = node.children.filter(
-              (child): child is ElementNode => ElementApi.isElement(child)
+              (child): child is ElementNode => isElementNode(child)
             );
             if (columns.length === 0) return null;
             const weights = columns.map((column) =>

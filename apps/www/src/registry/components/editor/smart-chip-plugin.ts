@@ -7,16 +7,16 @@ import {
   BaseLinkPlugin,
   defineInputRule,
   definePlugin,
-  ElementApi,
   linkUrlValidation,
   locateAt,
-  NodeApi,
-  PathApi,
   property,
-  RangeApi,
-  SelectionApi,
-  TextApi,
   txLocate,
+  isElementNode,
+  isTextNode,
+  nodeText,
+  pathEquals,
+  rangeIsCollapsed,
+  selectionRoot,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -138,7 +138,7 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
         encode: ({ encodePhrasing, node, preserve }) => {
           const parsed = parseSmartChipUrl(node.url);
           const rawLeaf = node.children[0];
-          const leaf = TextApi.isText(rawLeaf) ? rawLeaf : { text: '' };
+          const leaf = isTextNode(rawLeaf) ? rawLeaf : { text: '' };
           if (!parsed) {
             return encodePhrasing([{ ...leaf, text: node.url }]);
           }
@@ -235,15 +235,14 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
           if (nextSelection) {
             const blockEntry = tx.nodes.above({
               at: nextSelection.focus,
-              match: (node) =>
-                ElementApi.isElement(node) && tx.schema.isBlock(node),
+              match: (node) => isElementNode(node) && tx.schema.isBlock(node),
             });
             if (blockEntry) {
               const [blockNode] = blockEntry;
               const blockEnd = tx.points.end(blockNode);
               if (
                 blockEnd &&
-                PathApi.equals(nextSelection.focus.path, blockEnd.path) &&
+                pathEquals(nextSelection.focus.path, blockEnd.path) &&
                 nextSelection.focus.offset === blockEnd.offset
               ) {
                 tx.text.insert(' ');
@@ -288,13 +287,12 @@ export const SmartChipRules = {
       ...options,
       followUp: ({ tx }, match: PasteSmartChipMatch) => {
         const selection = tx.selection();
-        if (!selection || !RangeApi.isCollapsed(selection)) return;
-        if (match.root !== SelectionApi.root(selection)) return;
+        if (!selection || !rangeIsCollapsed(selection)) return;
+        if (match.root !== selectionRoot(selection)) return;
 
         const blockEntry = tx.nodes.above({
           at: selection.anchor,
-          match: (node) =>
-            ElementApi.isElement(node) && tx.schema.isBlock(node),
+          match: (node) => isElementNode(node) && tx.schema.isBlock(node),
         });
         if (!blockEntry) return;
 
@@ -335,7 +333,7 @@ export const SmartChipRules = {
               typeof linkNode.url === 'string'
                 ? parseSmartChipUrl(linkNode.url)
                 : null;
-            const linkText = NodeApi.string(linkNode).trim();
+            const linkText = nodeText(linkNode).trim();
             if (
               linkParsed?.canonicalUrl === match.canonicalUrl &&
               (linkText === match.rawText || linkText === match.canonicalUrl)
@@ -370,7 +368,7 @@ export const SmartChipRules = {
         }
 
         const leafEntry = tx.nodes.get(selection.anchor);
-        if (!leafEntry || !TextApi.isText(leafEntry[0])) return;
+        if (!leafEntry || !isTextNode(leafEntry[0])) return;
 
         const leafText = leafEntry[0].text;
         const endOffset = selection.anchor.offset;
@@ -419,7 +417,7 @@ export const SmartChipRules = {
         }
 
         const selection = context.editor.read.selection();
-        if (!selection || !RangeApi.isCollapsed(selection)) return undefined;
+        if (!selection || !rangeIsCollapsed(selection)) return undefined;
 
         const activeMarks = context.editor.read.marks();
         if (activeMarks && 'code' in activeMarks && activeMarks.code === true) {
@@ -456,8 +454,7 @@ export const SmartChipRules = {
         const blockEntry = context.editor.read.nodes.above({
           at: selection.anchor,
           match: (node) =>
-            ElementApi.isElement(node) &&
-            context.editor.read.schema.isBlock(node),
+            isElementNode(node) && context.editor.read.schema.isBlock(node),
         });
         if (!blockEntry) return undefined;
 
@@ -474,7 +471,7 @@ export const SmartChipRules = {
           hasLinkPlugin: linkPlugin.installed,
           hasLockPlugin: lock.installed,
           rawText,
-          root: SelectionApi.root(selection),
+          root: selectionRoot(selection),
         };
       },
       target: 'insertData',

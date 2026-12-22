@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { NodeApi, type Path } from 'platejs';
+import { type Path, isTextNode } from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -75,7 +75,7 @@ const MarkdownPreviewExample = () => {
     () => ({
       id: 'markdown-preview',
       read: ({ entry: [node, path] }) =>
-        NodeApi.isText(node) ? collectMarkdownRanges(node.text, path) : [],
+        isTextNode(node) ? collectMarkdownRanges(node.text, path) : [],
     }),
     []
   );

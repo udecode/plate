@@ -3,10 +3,10 @@ import {
   definePlugin,
   type Descendant,
   editorCommands,
-  NodeApi,
-  PointApi,
-  RangeApi,
   type ElementNode,
+  isElementNode,
+  pointEquals,
+  rangeIsCollapsed,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -146,22 +146,22 @@ const checklist = () =>
 
         const selection = state.selection();
 
-        if (selection && RangeApi.isCollapsed(selection)) {
+        if (selection && rangeIsCollapsed(selection)) {
           const match = state.nodes.find({
-            match: (n) => NodeApi.isElement(n) && n.type === 'check-list-item',
+            match: (n) => isElementNode(n) && n.type === 'check-list-item',
           });
 
           if (match) {
             const [, path] = match;
             const start = state.points.start(path);
 
-            if (start && PointApi.equals(selection.anchor, start)) {
+            if (start && pointEquals(selection.anchor, start)) {
               return state.transaction((tx) => {
                 tx.nodes.set(
                   { type: 'paragraph' } satisfies Partial<ElementNode>,
                   {
                     match: (n: Descendant) =>
-                      NodeApi.isElement(n) && n.type === 'check-list-item',
+                      isElementNode(n) && n.type === 'check-list-item',
                   }
                 );
                 tx.selection.set(start);

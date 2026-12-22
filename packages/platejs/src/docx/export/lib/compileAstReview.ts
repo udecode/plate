@@ -1,4 +1,9 @@
-import { type Descendant, type Point, RangeApi } from '../../../core';
+import {
+  type Descendant,
+  type Point,
+  rangeEnd,
+  rangeStart,
+} from '../../../core';
 import { docxLossyContent } from '../../internal/diagnostics';
 import {
   type EditorDocumentRecords,
@@ -134,8 +139,8 @@ export const anchorCommentsOnAst = (
       );
       continue;
     }
-    const start = RangeApi.start(comment.target.range);
-    const end = RangeApi.end(comment.target.range);
+    const start = rangeStart(comment.target.range);
+    const end = rangeEnd(comment.target.range);
     const endpoints = resolveEndpoints(start, end);
 
     if (!endpoints) {

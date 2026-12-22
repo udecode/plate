@@ -4,25 +4,28 @@ import {
   createKit,
   type Descendant,
   type DocumentValue,
-  ElementApi,
   type ElementNode,
   isConfiguredPlugin,
   isSafeObjectKey,
   MAIN_ROOT_KEY,
-  NodeApi,
   type Path,
-  PathApi,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
   sameValue,
   type SchemaIdentity,
   type Selection,
-  SelectionApi,
-  TextApi,
   type TextNode,
   type TextSelection,
+  isElementNode,
+  isNodeSelection,
+  isRange,
+  isTextNode,
+  isTextSelection as plateIsTextSelection,
+  nodeAt,
+  nodeText,
+  pathEquals,
+  pointEquals,
+  selectionRoot,
 } from '../core';
 import { validateSharedStateRecords } from '../core/persistence';
 import {
@@ -51,7 +54,7 @@ export type MigrationStepSelection =
 
 export const isTextSelection = (
   value: unknown
-): value is TextSelectionWithMarks => SelectionApi.isText(value);
+): value is TextSelectionWithMarks => plateIsTextSelection(value);
 
 export const toTextSelection = (range: Range): Selection =>
   ({ ...range, kind: 'text' }) as unknown as Selection;
@@ -1942,7 +1945,7 @@ export const compileMigrationSchema = (
     const allowed = new Set<string>();
     const visit = (nodes: readonly Descendant[]) => {
       for (const node of nodes) {
-        if (!ElementApi.isElement(node)) continue;
+        if (!isElementNode(node)) continue;
         const elDef = elements.get(node.type);
         const { childRoots } = node as Record<string, unknown>;
 
@@ -2000,7 +2003,7 @@ export const compileMigrationSchema = (
       const parentType = ancestors[0];
 
       for (const node of nodes) {
-        if (TextApi.isText(node)) {
+        if (isTextNode(node)) {
           for (const [k, v] of Object.entries(node)) {
             if (k === 'text') continue;
             const prop = queryProperty({
@@ -2021,7 +2024,7 @@ export const compileMigrationSchema = (
           }
           continue;
         }
-        if (!ElementApi.isElement(node)) {
+        if (!isElementNode(node)) {
           throw new Error('Invalid document node.');
         }
 
@@ -2146,7 +2149,7 @@ export const compileMigrationSchema = (
     const existingIds = new Set<string>();
     const collectIds = (nodes: readonly Descendant[]) => {
       for (const node of nodes) {
-        if (!ElementApi.isElement(node)) continue;
+        if (!isElementNode(node)) continue;
         if (typeof node.id === 'string' && node.id.length > 0) {
           existingIds.add(node.id);
         }
@@ -2224,8 +2227,8 @@ export const compileMigrationSchema = (
         const fromPath = [...fromParent, fromIndex];
         const prev = out.at(-1);
 
-        if (TextApi.isText(node)) {
-          if (prev && TextApi.isText(prev) && equalTextMarks(prev, node)) {
+        if (isTextNode(node)) {
+          if (prev && isTextNode(prev) && equalTextMarks(prev, node)) {
             const offsetDelta = prev.text.length;
 
             out[out.length - 1] = {
@@ -2243,7 +2246,7 @@ export const compileMigrationSchema = (
           const toIndex = out.length;
           const toPath = [...toParent, toIndex];
 
-          if (!PathApi.equals(fromPath, toPath)) {
+          if (!pathEquals(fromPath, toPath)) {
             leafMap.set(pk(root, fromPath), { offsetDelta: 0, path: toPath });
           }
           out.push(node);
@@ -2251,7 +2254,7 @@ export const compileMigrationSchema = (
         }
 
         // Inline element: pad leading/separating empty text leaf if needed
-        if (!prev || !TextApi.isText(prev)) {
+        if (!prev || !isTextNode(prev)) {
           out.push({ text: '' });
           paddedAny = true;
         }
@@ -2264,7 +2267,7 @@ export const compileMigrationSchema = (
 
       const lastOut = out.at(-1);
 
-      if (lastOut !== undefined && !TextApi.isText(lastOut)) {
+      if (lastOut !== undefined && !isTextNode(lastOut)) {
         out.push({ text: '' });
         paddedAny = true;
       }
@@ -2307,8 +2310,7 @@ export const compileMigrationSchema = (
       // Determine whether this element holds inline/text children or block children
       const hasOnlyInlineOrText = element.children.every(
         (child) =>
-          TextApi.isText(child) ||
-          (ElementApi.isElement(child) && isInline(child))
+          isTextNode(child) || (isElementNode(child) && isInline(child))
       );
       const expectsBlocks =
         elDef !== undefined &&
@@ -2397,7 +2399,7 @@ export const compileMigrationSchema = (
 
       const withId = ensureElementId(withProps);
 
-      if (!PathApi.equals(fromPath, toPath)) {
+      if (!pathEquals(fromPath, toPath)) {
         elemMap.set(pk(root, fromPath), toPath);
       }
 
@@ -2433,8 +2435,8 @@ export const compileMigrationSchema = (
 
           if (
             prev &&
-            TextApi.isText(prev) &&
-            TextApi.isText(item.node) &&
+            isTextNode(prev) &&
+            isTextNode(item.node) &&
             equalTextMarks(prev, item.node)
           ) {
             const offsetDelta = prev.text.length;
@@ -2450,7 +2452,7 @@ export const compileMigrationSchema = (
             continue;
           }
 
-          if (TextApi.isText(item.node)) {
+          if (isTextNode(item.node)) {
             const targetChildPath = [...blockPath, mergedChildren.length];
 
             leafMap.set(pk(root, fromPath), {
@@ -2459,7 +2461,7 @@ export const compileMigrationSchema = (
             });
             mergedChildren.push(item.node);
           } else {
-            if (!prev || !TextApi.isText(prev)) {
+            if (!prev || !isTextNode(prev)) {
               mergedChildren.push({ text: '' });
             }
             const targetChildPath = [...blockPath, mergedChildren.length];
@@ -2474,7 +2476,7 @@ export const compileMigrationSchema = (
         }
         const lastMerged = mergedChildren.at(-1);
 
-        if (lastMerged !== undefined && !TextApi.isText(lastMerged)) {
+        if (lastMerged !== undefined && !isTextNode(lastMerged)) {
           mergedChildren.push({ text: '' });
         }
         void rawChildren;
@@ -2495,10 +2497,7 @@ export const compileMigrationSchema = (
       for (let i = 0; i < nodes.length; i += 1) {
         const node = nodes[i];
 
-        if (
-          TextApi.isText(node) ||
-          (ElementApi.isElement(node) && isInline(node))
-        ) {
+        if (isTextNode(node) || (isElementNode(node) && isInline(node))) {
           pendingInline.push({ fromIndex: i, node });
           continue;
         }
@@ -2684,14 +2683,14 @@ export const compileMigrationSchema = (
     if (options.selection) {
       const sel = options.selection.selection;
 
-      if (RangeApi.isRange(sel)) {
+      if (isRange(sel)) {
         mappedSelection = {
           ...sel,
           anchor: mapFittedPoint(sel.anchor),
           focus: mapFittedPoint(sel.focus),
         };
-      } else if (SelectionApi.isNode(sel)) {
-        const root = SelectionApi.root(sel) ?? MAIN_ROOT_KEY;
+      } else if (isNodeSelection(sel)) {
+        const root = selectionRoot(sel) ?? MAIN_ROOT_KEY;
         const mapNodePath = (p: Path) => elemMap.get(pk(root, p)) ?? p;
 
         mappedSelection = {
@@ -2728,7 +2727,7 @@ export const compileMigrationSchema = (
     for (let i = 0; i < at.path.length - 1; i += 1) {
       const node = current[at.path[i]];
 
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         ancestors.unshift(node.type);
         current = node.children;
       } else {
@@ -2834,17 +2833,17 @@ export const assertDetachedSelectionSupported = (
   defaultRoot: string = MAIN_ROOT_KEY
 ): void => {
   if (!selection) return;
-  const root = SelectionApi.root(selection) ?? defaultRoot;
+  const root = selectionRoot(selection) ?? defaultRoot;
   const children = readDocumentRootChildren(document, root);
 
   if (!children) {
     throw new Error(`Selection references missing root "${root}".`);
   }
-  if (RangeApi.isRange(selection)) {
+  if (isRange(selection)) {
     for (const point of [selection.anchor, selection.focus]) {
-      const node = NodeApi.getIf({ children, type: '' }, point.path);
+      const node = nodeAt({ children, type: '' }, point.path);
 
-      if (!node || !TextApi.isText(node)) {
+      if (!node || !isTextNode(node)) {
         throw new Error(
           `Selection point [${point.path.join(',')}] does not target a text node.`
         );
@@ -2868,7 +2867,7 @@ export const assertDetachedSelectionSupported = (
       for (let i = 0; i < textSel.focus.path.length - 1; i += 1) {
         const node = cur[textSel.focus.path[i]];
 
-        if (ElementApi.isElement(node)) {
+        if (isElementNode(node)) {
           ancestors.unshift(node.type);
           cur = node.children;
         } else {
@@ -2895,11 +2894,11 @@ export const assertDetachedSelectionSupported = (
         }
       }
     }
-  } else if (SelectionApi.isNode(selection)) {
+  } else if (isNodeSelection(selection)) {
     for (const path of selection.paths) {
-      const node = NodeApi.getIf({ children, type: '' }, path);
+      const node = nodeAt({ children, type: '' }, path);
 
-      if (!node || !ElementApi.isElement(node)) {
+      if (!node || !isElementNode(node)) {
         throw new Error(
           `Node selection path [${path.join(',')}] does not target an element.`
         );
@@ -2948,12 +2947,12 @@ const collectTextRuns = (
   nodes.forEach((node, idx) => {
     const path = [...parentPath, idx];
 
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const start = cursor.pos;
 
       cursor.pos += node.text.length;
       out.push({ end: cursor.pos, path, start, text: node.text });
-    } else if (ElementApi.isElement(node)) {
+    } else if (isElementNode(node)) {
       if (parentPath.length === 0 && idx > 0) cursor.pos += 1;
       collectTextRuns(node.children, path, out, cursor);
     }
@@ -2979,7 +2978,7 @@ export const mapDetachedSelectionThroughChange = (
   }>
 ): Selection | null => {
   if (change.empty) return selection;
-  const root = SelectionApi.root(selection) ?? defaultRoot;
+  const root = selectionRoot(selection) ?? defaultRoot;
   const beforeChildren = readDocumentRootChildren(before, root) ?? [];
   const afterChildren = readDocumentRootChildren(after, root) ?? [];
 
@@ -3014,7 +3013,7 @@ export const mapDetachedSelectionThroughChange = (
     // Try matching by identical element id or text in the middle window
     const oldNode = beforeChildren[oldIdx];
     const oldId =
-      ElementApi.isElement(oldNode) && typeof oldNode.id === 'string'
+      isElementNode(oldNode) && typeof oldNode.id === 'string'
         ? oldNode.id
         : undefined;
 
@@ -3022,33 +3021,33 @@ export const mapDetachedSelectionThroughChange = (
       for (let j = prefix; j < aLen - suffix; j += 1) {
         const cand = afterChildren[j];
 
-        if (ElementApi.isElement(cand) && cand.id === oldId) return j;
+        if (isElementNode(cand) && cand.id === oldId) return j;
       }
     }
-    const oldText = NodeApi.string(oldNode);
+    const oldText = nodeText(oldNode);
     const matches: number[] = [];
 
     for (let j = prefix; j < aLen - suffix; j += 1) {
-      if (NodeApi.string(afterChildren[j]) === oldText) matches.push(j);
+      if (nodeText(afterChildren[j]) === oldText) matches.push(j);
     }
     if (matches.length === 1) return matches[0];
 
     return oldIdx < aLen ? oldIdx : aLen > 0 ? aLen - 1 : null;
   };
 
-  if (RangeApi.isRange(selection)) {
+  if (isRange(selection)) {
     const mapPoint = (pt: Point): Point | null => {
       if (pt.path.length === 0) return null;
       const newTop = mapTopBlockIndex(pt.path[0]);
 
       if (newTop === null) return null;
       const candidatePath = [newTop, ...pt.path.slice(1)];
-      const directNode = NodeApi.getIf(
+      const directNode = nodeAt(
         { children: afterChildren, type: '' },
         candidatePath
       );
 
-      if (directNode && TextApi.isText(directNode)) {
+      if (directNode && isTextNode(directNode)) {
         return {
           ...(pt.root !== undefined ? { root: pt.root } : {}),
           offset: Math.min(pt.offset, directNode.text.length),
@@ -3062,7 +3061,7 @@ export const mapDetachedSelectionThroughChange = (
 
       if (!oldBlock || !newBlock) return null;
       const oldRuns = collectTextRuns([oldBlock], [pt.path[0]]);
-      const oldRun = oldRuns.find((r) => PathApi.equals(r.path, pt.path));
+      const oldRun = oldRuns.find((r) => pathEquals(r.path, pt.path));
       const newRuns = collectTextRuns([newBlock], [newTop]);
 
       if (newRuns.length === 0) return null;
@@ -3093,8 +3092,8 @@ export const mapDetachedSelectionThroughChange = (
 
     if (!anchor || !focus) return null;
     if (
-      PointApi.equals(anchor, selection.anchor) &&
-      PointApi.equals(focus, selection.focus)
+      pointEquals(anchor, selection.anchor) &&
+      pointEquals(focus, selection.focus)
     ) {
       return selection;
     }
@@ -3102,7 +3101,7 @@ export const mapDetachedSelectionThroughChange = (
     return { ...selection, anchor, focus };
   }
 
-  if (SelectionApi.isNode(selection)) {
+  if (isNodeSelection(selection)) {
     const mappedPaths = selection.paths
       .map((p) => {
         if (p.length === 0) return null;

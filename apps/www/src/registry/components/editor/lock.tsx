@@ -2,12 +2,13 @@
 
 import {
   type DecorationAttributes,
-  ElementApi,
-  RangeApi,
-  SelectionApi,
   type ElementNode,
   type Location,
   type NodeKey,
+  isElementNode,
+  isMultiRangeSelection,
+  isRange,
+  rangeIsExpanded,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin, type LockRefusal } from 'platejs/lock';
@@ -83,7 +84,7 @@ const isInheritedSelectionRefusal = (
       const entry = state.nodes.above({
         at,
         match: (node): node is ElementNode =>
-          ElementApi.isElement(node) && state.schema.isBlock(node),
+          isElementNode(node) && state.schema.isBlock(node),
         mode: 'lowest',
       });
 
@@ -94,7 +95,7 @@ const isInheritedSelectionRefusal = (
       }
     };
     const addRangeBlocks = (range: Location) => {
-      if (RangeApi.isRange(range) && RangeApi.isExpanded(range)) {
+      if (isRange(range) && rangeIsExpanded(range)) {
         for (const [node] of state.nodes.blocks({
           at: range,
           mode: 'lowest',
@@ -112,7 +113,7 @@ const isInheritedSelectionRefusal = (
 
     if (selectedNodes.length > 0) {
       for (const [node, path] of selectedNodes) {
-        if (ElementApi.isElement(node) && state.schema.isBlock(node)) {
+        if (isElementNode(node) && state.schema.isBlock(node)) {
           const key = state.key(node);
 
           if (key) selectedKeys.add(key);
@@ -120,11 +121,11 @@ const isInheritedSelectionRefusal = (
           addLowestBlock(path);
         }
       }
-    } else if (SelectionApi.isMultiRange(selection)) {
+    } else if (isMultiRangeSelection(selection)) {
       for (const range of selection.ranges) {
         addRangeBlocks(range);
       }
-    } else if (RangeApi.isRange(selection)) {
+    } else if (isRange(selection)) {
       addRangeBlocks(selection);
     }
 
@@ -137,7 +138,7 @@ const isInheritedSelectionRefusal = (
         state.nodes.above({
           at: key,
           match: (node): node is ElementNode => {
-            if (!ElementApi.isElement(node)) return false;
+            if (!isElementNode(node)) return false;
             const ancestorKey = state.key(node);
 
             return (
@@ -162,7 +163,7 @@ const nodeAtPath = (
   let current: unknown = nodes[path[0]];
 
   for (let index = 1; index < path.length; index += 1) {
-    if (!ElementApi.isElement(current)) return undefined;
+    if (!isElementNode(current)) return undefined;
     current = current.children[path[index]];
   }
 
@@ -260,7 +261,7 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
 
           return (
             entry !== undefined &&
-            ElementApi.isElement(entry[0]) &&
+            isElementNode(entry[0]) &&
             entry[0].type === 'tableCell'
           );
         });

@@ -1,6 +1,6 @@
 ---
 title: Range
-description: "Compare, normalize, and inspect selections and document spans with RangeApi."
+description: "Compare, normalize, and inspect selections and document spans with flat range and point helpers."
 ---
 
 `Range` objects contain anchor and focus points within one node or across
@@ -30,25 +30,25 @@ implicit; extra roots are stored on each point with `root`.
 
 ### Retrieval methods
 
-#### `RangeApi.edges(range: Range, options?) => [Point, Point]`
+#### `rangeEdges(range: Range, options?) => readonly [Point, Point]`
 
 Get the start and end points of a `range`, in the order in which they appear in the document.
 
 Options: `{reverse?: boolean}`
 
-#### `RangeApi.end(range: Range) => Point`
+#### `rangeEnd(range: Range) => Point`
 
 Get the end point of a `range` according to the order in which it appears in the document.
 
-#### `RangeApi.intersection(range: Range, another: Range) => Range | null`
+#### `rangeIntersection(range: Range, another: Range) => Range | null`
 
 Get the intersection of one `range` with `another`. If the two ranges do not overlap, return `null`.
 
-#### `RangeApi.points(range: Range) => Generator<PointEntry>`
+#### `rangePoints(range: Range) => Generator<PointEntry>`
 
 Iterate through the two point entries in a `Range`. First it will yield a `PointEntry` representing the `anchor`, then it will yield a `PointEntry` representing the `focus`.
 
-#### `RangeApi.start(range: Range) => Point`
+#### `rangeStart(range: Range) => Point`
 
 Get the start point of a `range` according to the order in which it appears in the document.
 
@@ -56,38 +56,38 @@ Get the start point of a `range` according to the order in which it appears in t
 
 Check some attribute of a `Range`. Always returns a boolean.
 
-#### `RangeApi.equals(range: Range, another: Range) => boolean`
+#### `rangeEquals(range: Range, another: Range) => boolean`
 
 Check if a `range` is exactly equal to `another`.
 
-#### `RangeApi.includes(range: Range, target: Path | Point | Range) => boolean`
+#### `rangeIncludes(range: Range, target: Path | Point | Range) => boolean`
 
 Check if a `range` includes a path, a point, or part of another range.
 
 For clarity, `includes` can mean partial inclusion. Another way to describe
 this is that one range intersects the other range.
 
-#### `RangeApi.surrounds(range: Range, target: Range) => boolean`
+#### `rangeSurrounds(range: Range, target: Range) => boolean`
 
 Check if a `range` includes another range.
 
-#### `RangeApi.isBackward(range: Range) => boolean`
+#### `rangeIsBackward(range: Range) => boolean`
 
 Check if a `range` is backward, meaning that its anchor point appears _after_ its focus point in the document.
 
-#### `RangeApi.isCollapsed(range: Range) => boolean`
+#### `rangeIsCollapsed(range: Range) => boolean`
 
 Check if a `range` is collapsed, meaning that both its anchor and focus points refer to the exact same position in the document.
 
-#### `RangeApi.isExpanded(range: Range) => boolean`
+#### `rangeIsExpanded(range: Range) => boolean`
 
-Check if a `range` is expanded. This is the opposite of `RangeApi.isCollapsed` and is provided for legibility.
+Check if a `range` is expanded. This is the opposite of `rangeIsCollapsed` and is provided for legibility.
 
-#### `RangeApi.isForward(range: Range) => boolean`
+#### `rangeIsForward(range: Range) => boolean`
 
-Check if a `range` is forward. This is the opposite of `RangeApi.isBackward` and is provided for legibility.
+Check if a `range` is forward. This is the opposite of `rangeIsBackward` and is provided for legibility.
 
-#### `RangeApi.isRange(value: unknown) => value is Range`
+#### `isRange(value: unknown) => value is Range`
 
 Check if a `value` implements the `Range` interface.
 
@@ -111,8 +111,8 @@ const covers = !editor.read.ranges.isEmpty(range);
 
 A `Point` identifies a position inside a `TextNode` leaf: `{ path: Path; offset: number; root?: string }`.
 
-- `PointApi.compare(point, another)` returns `-1 | 0 | 1`.
-- `PointApi.isAfter(point, another)`, `PointApi.isBefore(point, another)`, `PointApi.equals(point, another)`, and `PointApi.isPoint(value)` inspect point order and shape.
+- `pointCompare(point, another)` returns `-1 | 0 | 1`.
+- `pointIsAfter(point, another)`, `pointIsBefore(point, another)`, `pointEquals(point, another)`, and `isPoint(value)` inspect point order and shape.
 - `PointEntry` is `readonly [Point, 'anchor' | 'focus']`.
 
 ## Location and Span

@@ -4,8 +4,9 @@ description: 活动范围、精确节点成员和语义选区写入。
 ---
 
 `editor.read.selection()` 返回包含 `anchor` 和 `focus` 的范围，或 `null`。
-完整的可序列化选区是 `TextSelection` 或 `NodeSelection`。
-`SelectionApi` 已冻结，自定义辅助方法应组合它，而不是修改它。
+完整的可序列化选区是 `TextSelection` 或 `NodeSelection`，可直接从
+`platejs` 导入扁平选区辅助函数（`isSelection`、`isTextSelection`、
+`isNodeSelection`、`selectionRoot`、`selectionNodes`、`selectionEquals` 等）。
 
 ## 读取选区
 
@@ -42,33 +43,33 @@ description: 活动范围、精确节点成员和语义选区写入。
 省略时按文档顺序确定端点。若同一事务前面的写入创建或移动了目标，使用
 `tx.selection.setNodes(targets)`。
 
-## 静态方法
+## 静态辅助函数
 
-#### `SelectionApi.equals(left, right)`
+#### `selectionEquals(left, right)`
 
 比较完整的文本或节点选区。
 
-#### `SelectionApi.isSelection(value)`
+#### `isSelection(value)`
 
 检查是否为内置的可序列化选区形状，不检查路径或位置是否存在于文档中。
 
-#### `SelectionApi.isText(value)`
+#### `isTextSelection(value)`
 
 检查文本选区形状。插入标记只允许出现在折叠的文本选区中。
 
-#### `SelectionApi.isNode(value)`
+#### `isNodeSelection(value)`
 
 检查节点选区形状和规范化后的成员路径。
 
-#### `SelectionApi.root(selection)`
+#### `selectionRoot(selection)`
 
 读取具名根标识。主文档选区返回 `undefined`。
 
-#### `SelectionApi.text(range, options?)`
+#### `selectionText(range, options?)`
 
-根据范围以及可选的 affinity、插入标记创建文本选区。
+根据范围以及可选的具名根创建范围选区值。
 
-#### `SelectionApi.nodes(paths, options?)`
+#### `selectionNodes(paths, options?)`
 
 创建独立的节点选区。路径列表不能为空。路径会排序、去重，并移除已选祖先
 的后代。`anchorPath` 和 `focusPath` 必须是精确成员，用于保留方向。

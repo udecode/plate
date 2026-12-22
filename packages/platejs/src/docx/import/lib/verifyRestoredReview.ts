@@ -1,5 +1,5 @@
 import { projectAuthoredDocument } from '../../../authored';
-import { ElementApi, type Descendant } from '../../../core';
+import { type Descendant, isElementNode } from '../../../core';
 import type {
   DocxDecodeContext,
   DocxImportNodeKind,
@@ -78,7 +78,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
     urls = new Set<string>()
   ): Set<string> => {
     for (const node of nodes) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       const record = node as Record<string, unknown>;
 
       for (const prop of urlProps) {
@@ -96,7 +96,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
     types = new Set<string>()
   ): Set<string> => {
     for (const node of nodes) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       types.add(node.type);
       collectTypes(node.children, types);
     }
@@ -138,7 +138,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
       return Boolean(
         decoded &&
         !Array.isArray(decoded) &&
-        ElementApi.isElement(decoded) &&
+        isElementNode(decoded) &&
         decoded.type === linkDecoder.targetType &&
         typeof decoded.url === 'string'
       );
@@ -308,7 +308,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
   const admitsReviewNodes = (nodes: readonly Descendant[]): boolean => {
     for (const node of nodes) {
       const record = node as Record<string, unknown>;
-      const nodeType = ElementApi.isElement(node) ? node.type : '';
+      const nodeType = isElementNode(node) ? node.type : '';
 
       for (const key of droppedDocxPropertyKeys) {
         if (record[key] !== undefined) return false;
@@ -316,7 +316,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
       if (!admitsAuthoredMembers(nodeType, record.authored)) {
         return false;
       }
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       if (!admittedElementTypes.has(node.type)) return false;
       for (const prop of urlProps) {
         const value = record[prop];
@@ -395,7 +395,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
     nodes.some(
       (n) =>
         ('authored' in n && n.authored !== undefined) ||
-        (ElementApi.isElement(n) && hasPendingMarks(n.children))
+        (isElementNode(n) && hasPendingMarks(n.children))
     );
   const hasAnyReviewRecords = (
     records: EditorDocumentRecords | undefined
@@ -530,7 +530,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
             }
           }
         }
-        if (ElementApi.isElement(node)) {
+        if (isElementNode(node)) {
           collectLiveRefs(node.children);
         }
       }

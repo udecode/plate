@@ -5,11 +5,11 @@ import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
 import { CornerDownLeftIcon, RadicalIcon } from 'lucide-react';
 import {
-  ElementApi,
   type NodeKey,
-  NodeApi,
-  PathApi,
-  SelectionApi,
+  isElementNode,
+  isGridSelection,
+  isNodeSelection,
+  pathNext,
 } from 'platejs';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import { MathRules, EquationPlugin, InlineEquationPlugin } from 'platejs/math';
@@ -93,11 +93,7 @@ function isTextSelectedOnMount(
 
   const selection = editor.read.selection.value();
 
-  if (
-    !selection ||
-    SelectionApi.isNode(selection) ||
-    SelectionApi.isGrid(selection)
-  ) {
+  if (!selection || isNodeSelection(selection) || isGridSelection(selection)) {
     return false;
   }
   if (collapsedOnly && !editor.read.selection.isCollapsed()) {
@@ -148,11 +144,11 @@ function registerEquationEnter(
 
         const selection = editor.read.selection.value();
 
-        if (!selection || SelectionApi.isGrid(selection)) return;
+        if (!selection || isGridSelection(selection)) return;
 
         let targetKey: NodeKey | null = null;
 
-        if (SelectionApi.isNode(selection)) {
+        if (isNodeSelection(selection)) {
           if (selection.paths.length !== 1) return;
 
           targetKey = editor.key(selection.paths[0]);
@@ -266,8 +262,8 @@ function registerInlineEquationSelection(
       const selection = editor.read.selection.value();
       const isTextSelection =
         !!selection &&
-        !SelectionApi.isNode(selection) &&
-        !SelectionApi.isGrid(selection);
+        !isNodeSelection(selection) &&
+        !isGridSelection(selection);
       const isCollapsed =
         isTextSelection && editor.read.selection.isCollapsed();
 
@@ -390,7 +386,7 @@ function useEquationPopover({
 
     if (
       current &&
-      NodeApi.isElement(current[0]) &&
+      isElementNode(current[0]) &&
       current[0].type === element.type &&
       current[0].latex === element.latex &&
       draft !== element.latex &&
@@ -439,10 +435,10 @@ function useEquationPopover({
         if (!path) return;
         if (!isInline) {
           const block = tx.schema.createDefaultChild({
-            at: PathApi.next(path),
+            at: pathNext(path),
           });
 
-          if (ElementApi.isElement(block)) {
+          if (isElementNode(block)) {
             tx.blocks.insert(block, { after: key, select: true });
           }
         }

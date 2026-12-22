@@ -2,12 +2,16 @@ import {
   definePlugin,
   editorCommands,
   type EditorTransactionSpecBuilder,
-  NodeApi,
-  PathApi,
-  PointApi,
-  RangeApi,
   type ElementNode,
   type Descendant,
+  isElementNode,
+  pathEquals,
+  pathHasPrevious,
+  pathNext,
+  pathPrevious,
+  pointEquals,
+  rangeIsCollapsed,
+  rangeStart,
 } from 'platejs';
 import { history } from 'platejs/history';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
@@ -105,7 +109,7 @@ const markdownShortcuts = () =>
           input.direction === 'backward' &&
           input.unit === 'character' &&
           selection &&
-          RangeApi.isCollapsed(selection)
+          rangeIsCollapsed(selection)
         ) {
           const match = state.nodes.block();
 
@@ -115,9 +119,9 @@ const markdownShortcuts = () =>
 
             if (
               start &&
-              NodeApi.isElement(block) &&
+              isElementNode(block) &&
               block.type !== 'paragraph' &&
-              PointApi.equals(selection.anchor, start)
+              pointEquals(selection.anchor, start)
             ) {
               return state.transaction((tx) => {
                 tx.nodes.set({
@@ -144,9 +148,9 @@ const markdownShortcuts = () =>
 
         if (!selection) return next();
 
-        const isCollapsed = RangeApi.isCollapsed(selection);
+        const isCollapsed = rangeIsCollapsed(selection);
         const startBlockEntry = state.nodes.block({
-          at: RangeApi.start(selection),
+          at: rangeStart(selection),
         });
 
         if (!startBlockEntry) return next();
@@ -154,7 +158,7 @@ const markdownShortcuts = () =>
         const [block, blockPath] = startBlockEntry;
 
         if (
-          !NodeApi.isElement(block) ||
+          !isElementNode(block) ||
           !HEADING_TYPES.has(block.type as CustomElementType)
         ) {
           return next();
@@ -169,8 +173,7 @@ const markdownShortcuts = () =>
 
         const start = state.points.start(blockPath);
         const atStart =
-          isCollapsed &&
-          Boolean(start && PointApi.equals(selection.anchor, start));
+          isCollapsed && Boolean(start && pointEquals(selection.anchor, start));
         const result = next();
 
         if (result === false) return false;
@@ -185,8 +188,8 @@ const markdownShortcuts = () =>
 
           if (
             afterBlock &&
-            !PathApi.equals(afterBlock[1], blockPath) &&
-            NodeApi.isElement(afterBlock[0]) &&
+            !pathEquals(afterBlock[1], blockPath) &&
+            isElementNode(afterBlock[0]) &&
             HEADING_TYPES.has(afterBlock[0].type as CustomElementType)
           ) {
             tx.blocks.set({ type: 'paragraph' }, { at: afterBlock[1] });
@@ -200,7 +203,7 @@ const markdownShortcuts = () =>
         if (
           SHORTCUT_TRAILING_WHITESPACE.test(text) &&
           selection &&
-          RangeApi.isCollapsed(selection)
+          rangeIsCollapsed(selection)
         ) {
           const { anchor } = selection;
           const block = state.nodes.block();
@@ -220,7 +223,7 @@ const markdownShortcuts = () =>
           if (type) {
             if (
               currentBlock &&
-              NodeApi.isElement(currentBlock) &&
+              isElementNode(currentBlock) &&
               currentBlock.type !== 'paragraph'
             ) {
               if (type === 'list-item' && currentBlock.type === 'list-item') {
@@ -233,7 +236,7 @@ const markdownShortcuts = () =>
                 return state.transaction((tx) => {
                   tx.selection.set(range);
 
-                  if (!RangeApi.isCollapsed(range)) {
+                  if (!rangeIsCollapsed(range)) {
                     tx.text.delete();
                   }
 
@@ -258,7 +261,7 @@ const markdownShortcuts = () =>
             return state.transaction((tx) => {
               tx.selection.set(range);
 
-              if (!RangeApi.isCollapsed(range)) {
+              if (!rangeIsCollapsed(range)) {
                 tx.text.delete();
               }
 
@@ -282,7 +285,7 @@ const markdownShortcuts = () =>
   });
 
 const isListElement = (node: Descendant): node is ElementNode =>
-  NodeApi.isElement(node) &&
+  isElementNode(node) &&
   (node.type === 'bulleted-list' || node.type === 'numbered-list');
 
 const wrapListItem = (
@@ -290,7 +293,7 @@ const wrapListItem = (
   list: BulletedListElement | NumberedListItemElement
 ) => {
   tx.nodes.wrap(list, {
-    match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'list-item',
+    match: (n: Descendant) => isElementNode(n) && n.type === 'list-item',
   });
 
   if (list.type === 'bulleted-list') {
@@ -329,7 +332,7 @@ const mergeAdjacentBulletedLists = (tx: EditorTransactionSpecBuilder) => {
 
   const listEntry = tx.nodes.above({
     at: selection,
-    match: (n) => NodeApi.isElement(n) && n.type === 'bulleted-list',
+    match: (n) => isElementNode(n) && n.type === 'bulleted-list',
   });
 
   if (!listEntry) {
@@ -338,13 +341,13 @@ const mergeAdjacentBulletedLists = (tx: EditorTransactionSpecBuilder) => {
 
   let [, listPath] = listEntry;
 
-  if (PathApi.hasPrevious(listPath)) {
-    const previousPath = PathApi.previous(listPath);
+  if (pathHasPrevious(listPath)) {
+    const previousPath = pathPrevious(listPath);
     const previousNode = tx.nodes.get(previousPath)?.[0] ?? null;
 
     if (
       previousNode &&
-      NodeApi.isElement(previousNode) &&
+      isElementNode(previousNode) &&
       previousNode.type === 'bulleted-list'
     ) {
       tx.nodes.merge({ at: listPath });
@@ -352,12 +355,12 @@ const mergeAdjacentBulletedLists = (tx: EditorTransactionSpecBuilder) => {
     }
   }
 
-  const nextPath = PathApi.next(listPath);
+  const nextPath = pathNext(listPath);
   const nextNode = tx.nodes.get(nextPath)?.[0] ?? null;
 
   if (
     nextNode &&
-    NodeApi.isElement(nextNode) &&
+    isElementNode(nextNode) &&
     nextNode.type === 'bulleted-list'
   ) {
     tx.nodes.merge({ at: nextPath });

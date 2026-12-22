@@ -1,5 +1,5 @@
 import { isSafeObjectKey } from '../core/clone';
-import { ElementApi, TextApi } from '../core/tree-api';
+import { isElementNode, isTextNode } from '../core/tree';
 import type { Descendant, DocumentValue, ElementNode } from '../core/types';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
@@ -57,7 +57,7 @@ export const computeNodeSubtreeSensitivity = (
     readExplicitSensitivityLabelFailClosed(node, lattice, labelProperty) ??
     lattice.bottom;
 
-  if (ElementApi.isElement(node)) {
+  if (isElementNode(node)) {
     for (const child of node.children) {
       acc = lattice.join(
         acc,
@@ -85,7 +85,7 @@ export const computeElementStructuralSensitivity = (
     lattice.bottom;
 
   for (const child of element.children) {
-    if (ElementApi.isElement(child)) {
+    if (isElementNode(child)) {
       acc = lattice.join(
         acc,
         computeNodeSubtreeSensitivity(child, lattice, labelProperty)
@@ -238,7 +238,7 @@ export const readDocumentSensitivity = (
     inherited: SensitivityLabel
   ): void => {
     for (const node of nodes) {
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         const leafLabel = lattice.join(
           inherited,
           readExplicitSensitivityLabelFailClosed(
@@ -252,7 +252,7 @@ export const readDocumentSensitivity = (
         continue;
       }
 
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         const ownLabel = lattice.join(
           inherited,
           readExplicitSensitivityLabelFailClosed(

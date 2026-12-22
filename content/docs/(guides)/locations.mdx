@@ -43,13 +43,13 @@ editor.update((tx) => {
 });
 ```
 
-Use `PathApi` for path math.
+Use flat path helpers (`pathParent`, `pathCommon`, `pathNext`, `pathEquals`) for path math.
 
 ```ts
-import { PathApi } from 'platejs';
+import { pathCommon, pathParent } from 'platejs';
 
-const parent = PathApi.parent([0, 0]);
-const common = PathApi.common([0, 0], [0, 2]);
+const parent = pathParent([0, 0]);
+const common = pathCommon([0, 0], [0, 2]);
 ```
 
 ## Node targets
@@ -94,7 +94,7 @@ const path = editor.read.nodes.path(calloutElement);
 
 `Location` remains `Path | Point | Range`. Live nodes, node keys, and element
 ID targets are accepted at the public editor read and update boundary, while
-pure location utilities such as `PathApi`, `PointApi`, and `RangeApi` operate
+pure location utilities such as `path*`, `point*`, and `range*` helpers operate
 on structural locations. Destination fields such as `tx.nodes.move({ to })`
 require explicit paths.
 
@@ -145,14 +145,14 @@ interface Range {
 The anchor is where the selection starts, and the focus is where it ends. A
 backward range has an anchor after its focus in document order.
 
-Use `RangeApi` when you need ordered edges or direction checks.
+Use flat range helpers (`rangeEdges`, `rangeIsCollapsed`, `rangeIsBackward`) when you need ordered edges or direction checks.
 
 ```ts
-import { RangeApi } from 'platejs';
+import { rangeEdges, rangeIsBackward, rangeIsCollapsed } from 'platejs';
 
-const [start, end] = RangeApi.edges(range);
-const collapsed = RangeApi.isCollapsed(range);
-const backward = RangeApi.isBackward(range);
+const [start, end] = rangeEdges(range);
+const collapsed = rangeIsCollapsed(range);
+const backward = rangeIsBackward(range);
 ```
 
 Both points in a range must resolve inside the same root. For named roots, put

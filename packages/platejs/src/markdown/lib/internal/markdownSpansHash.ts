@@ -1,3 +1,4 @@
+import { isElementNode, isTextNode } from '../../../core';
 import type { MarkdownDiagnostic } from '../types';
 import {
   dequal,
@@ -5,9 +6,7 @@ import {
   type BlockSpanEntry,
   type Descendant,
   type EditorDocumentValue,
-  ElementApi,
   type SpanFidelity,
-  TextApi,
 } from './coreCompat';
 import { getMarkdownFrontmatter } from './markdownFrontmatter';
 
@@ -193,8 +192,8 @@ const stripTransientIdentity = (
   node: Descendant,
   listIdMap?: Map<string, string>
 ): unknown => {
-  if (TextApi.isText(node)) return node;
-  if (!ElementApi.isElement(node)) return node;
+  if (isTextNode(node)) return node;
+  if (!isElementNode(node)) return node;
   const out: Record<string, unknown> = {};
 
   for (const key of Object.keys(node).sort()) {
@@ -236,11 +235,11 @@ const findLastTextLeaf = (
   let lastLeaf: Readonly<Record<string, unknown>> | null = null;
 
   for (const child of children) {
-    if (TextApi.isText(child)) {
+    if (isTextNode(child)) {
       if (child.text.length > 0 || lastLeaf === null) {
         lastLeaf = child;
       }
-    } else if (ElementApi.isElement(child)) {
+    } else if (isElementNode(child)) {
       const nested = findLastTextLeaf(child.children);
 
       if (nested !== null) {
@@ -256,7 +255,7 @@ export const extractTrailingObsidianBlockId = (
   node: Descendant,
   rawSlice: string
 ): string | undefined => {
-  if (!ElementApi.isElement(node)) return undefined;
+  if (!isElementNode(node)) return undefined;
   const lastLeaf = findLastTextLeaf(node.children);
 
   if (!lastLeaf) return undefined;
@@ -312,7 +311,7 @@ export const buildAtomicSpanGroups = (
     for (let i = 0; i < baseDoc.children.length; i += 1) {
       const child = baseDoc.children[i];
 
-      if (!ElementApi.isElement(child)) continue;
+      if (!isElementNode(child)) continue;
       const { id } = child as Readonly<Record<string, unknown>>;
 
       if (typeof id === 'string' && id.length > 0 && !baseNodesById.has(id)) {
@@ -338,7 +337,7 @@ export const buildAtomicSpanGroups = (
     const resolvedBlockId =
       rawBlockId ??
       (docNode &&
-      ElementApi.isElement(docNode) &&
+      isElementNode(docNode) &&
       typeof (docNode as Readonly<Record<string, unknown>>).id === 'string' &&
       ((docNode as Readonly<Record<string, unknown>>).id as string).length > 0
         ? ((docNode as Readonly<Record<string, unknown>>).id as string)
@@ -422,7 +421,7 @@ export const canonicalListStructure = (
   const map = new Map<string, string>();
 
   return doc.children.map((node) => {
-    if (!ElementApi.isElement(node)) return null;
+    if (!isElementNode(node)) return null;
     const rawListId = (node as Readonly<Record<string, unknown>>).listId;
 
     if (typeof rawListId !== 'string' || rawListId.length === 0) return null;

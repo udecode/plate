@@ -3,9 +3,9 @@ import {
   type Editor,
   isElementNode,
   LockPolicyPort,
-  NodeApi,
   type Path,
   type Transaction,
+  nodeText,
 } from '../../core';
 import { compileTableGrid } from './grid-cache.internal';
 import { buildTableSlotGrid } from './grid-layout.internal';
@@ -226,7 +226,7 @@ export function sortableRows(
   for (let index = first; index < grid.h; index++) {
     const cell = grid.cells[grid.slots[index][colIndex]];
     if (!cell || cell.cs !== 1) return null;
-    rows.push({ index, text: NodeApi.string(cell.node).trim() });
+    rows.push({ index, text: nodeText(cell.node).trim() });
   }
   return rows;
 }

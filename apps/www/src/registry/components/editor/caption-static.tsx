@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { type ElementNode, NodeApi } from 'platejs';
+import { type ElementNode, nodeText } from 'platejs';
 import * as React from 'react';
 
 export const getMediaTextAlign = (element: object) => {
@@ -31,7 +31,7 @@ export function CaptionStatic({
   align?: ReturnType<typeof getMediaTextAlign>;
   element: ElementNode;
 }) {
-  if (NodeApi.string(element).length === 0) return null;
+  if (nodeText(element).length === 0) return null;
 
   return (
     <figcaption

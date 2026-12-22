@@ -1,10 +1,10 @@
+import { isElementNode } from '../../core';
 import { assertDetachedPlugins } from './internal/conversionLaws';
 import {
   type BlockIdSpanMap,
   type BlockSpanEntry,
   type Descendant,
   type EditorDocumentValue,
-  ElementApi,
   type MarkdownPluginReference,
   type ParsedBlockSpan,
   type SchemaIdentityConfig,
@@ -65,7 +65,7 @@ const collectListIds = (
   out: Set<string>
 ): void => {
   for (const node of nodes) {
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
     const { listId } = node as Readonly<Record<string, unknown>>;
 
     if (typeof listId === 'string' && listId.length > 0) {
@@ -106,7 +106,7 @@ const stabilizeListIds = (
   const walk = (list: readonly Descendant[]): Descendant[] => {
     let changed = false;
     const mapped = list.map((node) => {
-      if (!ElementApi.isElement(node)) return node;
+      if (!isElementNode(node)) return node;
       const nextChildren = walk(node.children);
       const rawListId = (node as Readonly<Record<string, unknown>>).listId;
       const nextListId =
@@ -163,7 +163,7 @@ const rebindSpanDocumentIds = (
   >();
 
   for (const child of input.baseDoc.children) {
-    if (!ElementApi.isElement(child)) continue;
+    if (!isElementNode(child)) continue;
     const rec = child as Readonly<Record<string, unknown>>;
     const id =
       typeof rec.id === 'string' && rec.id.length > 0 ? rec.id : undefined;
@@ -197,7 +197,7 @@ const rebindSpanDocumentIds = (
       continue;
     }
     if (
-      ElementApi.isElement(block) &&
+      isElementNode(block) &&
       typeof (block as Readonly<Record<string, unknown>>).id === 'string' &&
       ((block as Readonly<Record<string, unknown>>).id as string).length > 0 &&
       !occupied.has((block as Readonly<Record<string, unknown>>).id as string)
@@ -217,7 +217,7 @@ const rebindSpanDocumentIds = (
         if (!occupied.has(candidate.id)) {
           assignedIds[index] = candidate.id;
           occupied.add(candidate.id);
-          if (candidate.listId && ElementApi.isElement(block)) {
+          if (candidate.listId && isElementNode(block)) {
             const rawListId = (block as Readonly<Record<string, unknown>>)
               .listId;
             if (typeof rawListId === 'string' && rawListId.length > 0) {
@@ -248,7 +248,7 @@ const rebindSpanDocumentIds = (
       });
     }
 
-    if (!ElementApi.isElement(block)) return block;
+    if (!isElementNode(block)) return block;
     const rawListId = (block as Readonly<Record<string, unknown>>).listId;
     const preservedListId =
       typeof rawListId === 'string'

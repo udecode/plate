@@ -30,12 +30,13 @@ import {
   createEditorView,
   type Descendant,
   type EditorDocumentValue,
-  ElementApi,
-  NodeApi,
   type Path,
   type PersistedDocument,
   type Point,
   type ElementNode,
+  isElementNode,
+  nodeText,
+  nodeTexts,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { createMarkdownBridgeCodec } from 'platejs/markdown';
@@ -275,7 +276,7 @@ const pointIn = (block: ElementNode, path: Path, offset: number) => {
   let remaining = offset;
   let last: Point | null = null;
 
-  for (const [leaf, rel] of NodeApi.texts(block)) {
+  for (const [leaf, rel] of nodeTexts(block)) {
     const at = [...path, ...rel];
 
     if (remaining <= leaf.text.length) return { offset: remaining, path: at };
@@ -315,7 +316,7 @@ const stageProposal = (
 
         return;
       }
-      if (!ElementApi.isElement(current) || !ElementApi.isElement(block)) {
+      if (!isElementNode(current) || !isElementNode(block)) {
         return;
       }
       if (current.type !== block.type) {
@@ -325,8 +326,8 @@ const stageProposal = (
 
         return;
       }
-      const before = NodeApi.string(current);
-      const after = NodeApi.string(block);
+      const before = nodeText(current);
+      const after = nodeText(block);
       let start = 0;
       let end = 0;
 
@@ -585,8 +586,8 @@ const findClashTarget = (editor: NoteEditor, disk: string) => {
     .split('\n')
     .map((line) => line.replace(LIST_MARKER, '').trim());
   const targets = editor.read.value().children.flatMap((block, blockIndex) => {
-    if (!ElementApi.isElement(block) || block.type !== 'paragraph') return [];
-    const text = NodeApi.string(block).trim();
+    if (!isElementNode(block) || block.type !== 'paragraph') return [];
+    const text = nodeText(block).trim();
     const lineIndex = text ? diskLines.indexOf(text) : -1;
 
     return lineIndex === -1 ? [] : [{ blockIndex, lineIndex, text }];

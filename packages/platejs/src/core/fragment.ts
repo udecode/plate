@@ -1,5 +1,5 @@
 import type { Editor } from './editor-types';
-import { NodeApi } from './tree-api';
+import { nodeTexts } from './tree';
 import { type Descendant, isElementNode } from './types';
 
 /** Choose whether to inspect top-level nodes, text descendants, or both. */
@@ -44,7 +44,7 @@ export function getFragmentProp<TValue = unknown>(
   for (const node of nodes) {
     if (mode !== 'text' && !visit(node, mode === 'block')) return shared;
     if (mode !== 'block') {
-      for (const [text] of NodeApi.texts(node)) {
+      for (const [text] of nodeTexts(node)) {
         if (!visit(text, mode === 'text')) return shared;
       }
     }

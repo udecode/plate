@@ -5,10 +5,10 @@ import {
   isElementNode,
   LockPolicyPort,
   type Path,
-  RangeApi,
   type Selection,
-  SelectionApi,
   type Transaction,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import { hasDefaultCellContent } from './grid-ops.internal';
 import { isTableGridLocked } from './presentation.internal';
@@ -255,7 +255,7 @@ export function clearTableCellsInTx(
     if (!at) return false;
     const previous = tx.selection();
     const preserve =
-      previous && (SelectionApi.root(previous) ?? 'main') !== (root ?? 'main');
+      previous && (selectionRoot(previous) ?? 'main') !== (root ?? 'main');
     tx.text.insert(text, { at, root });
     if (preserve) tx.setSelection(previous);
     else {
@@ -296,7 +296,7 @@ export function insertCellText(
       ? {
           ...at,
           kind: 'text' as const,
-          root: SelectionApi.root(at) ?? options?.root,
+          root: selectionRoot(at) ?? options?.root,
         }
       : (at ?? tx.selection());
   if (
@@ -321,7 +321,7 @@ export function deleteBesideTable(
 ) {
   const selection = tx.selection();
   if (!selection) return undefined;
-  const root = SelectionApi.root(selection) ?? undefined;
+  const root = selectionRoot(selection) ?? undefined;
   const doc = tx.getValue();
   const locks = editor.getPort(LockPolicyPort);
   const isTable = (path: Path) =>
@@ -352,7 +352,7 @@ export function deleteBesideTable(
     tx.slice.delete();
     return true;
   }
-  if (selection.kind !== 'text' || !RangeApi.isCollapsed(selection)) {
+  if (selection.kind !== 'text' || !rangeIsCollapsed(selection)) {
     return undefined;
   }
   const { path, offset } = selection.anchor;

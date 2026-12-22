@@ -1,9 +1,9 @@
 import type { AuthoredMark } from '../../../authored';
 import {
   type Descendant,
-  ElementApi,
   type ElementNode as EditorElement,
   type Path,
+  isElementNode,
 } from '../../../core';
 import type { DocxTableCell } from '../../internal/docxMappingTypes.internal';
 import {
@@ -131,8 +131,7 @@ export const reviewTargetKey = (
 ): string => `${root}\0${node}\0${path.join(',')}`;
 
 const holdsMarks = (node: Descendant): boolean =>
-  'authored' in node ||
-  (ElementApi.isElement(node) && node.children.some(holdsMarks));
+  'authored' in node || (isElementNode(node) && node.children.some(holdsMarks));
 
 export type ReviewProjectionContext = Readonly<{
   readColumnWidths?: (table: EditorElement) => readonly number[] | undefined;
@@ -190,7 +189,7 @@ const createGridReviewChecker = (
 
     const rows = table.children.filter(
       (child): child is EditorElement =>
-        ElementApi.isElement(child) && gridRoleOf(child) === 'row'
+        isElementNode(child) && gridRoleOf(child) === 'row'
     );
     const rowPlacementsByRow: ReadonlyArray<
       readonly AuthoredDocumentReviewMark[]
@@ -230,7 +229,7 @@ const createGridReviewChecker = (
         ownRowPlacements.length === 1 ? placementOf(ownRowPlacements[0]) : null;
       const cells = row.children.filter(
         (child): child is EditorElement =>
-          ElementApi.isElement(child) && gridRoleOf(child) === 'cell'
+          isElementNode(child) && gridRoleOf(child) === 'cell'
       );
 
       for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
@@ -396,7 +395,7 @@ export const findTableReviewDiagnostics = (
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
 
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       const path = [...parentPath, index];
       const diagnostic = checker.diagnosticForTable(node, path, root);
 
@@ -522,7 +521,7 @@ export const createReviewProjection = (
             )
           : []
       );
-      const isText = !ElementApi.isElement(node);
+      const isText = !isElementNode(node);
 
       // A moved-standing insertion already stands in the accepted document (Law 4);
       // omit its Word <w:ins> wrapper so Word's accepted view matches Plate's while
@@ -573,7 +572,7 @@ export const createReviewProjection = (
 
         runsByTarget.set(reviewTargetKey(root, 'element', path), run);
       }
-      if (!ElementApi.isElement(node)) return plain;
+      if (!isElementNode(node)) return plain;
       const role = gridRoleOf(node);
       let nextAncestorDeletion = ancestorDeletion;
 
@@ -706,7 +705,7 @@ export const createReviewProjection = (
 
         const firstRow = node.children.find(
           (child): child is EditorElement =>
-            ElementApi.isElement(child) && gridRoleOf(child) === 'row'
+            isElementNode(child) && gridRoleOf(child) === 'row'
         );
         const rowChangeIds = new Set(
           firstRow && 'authored' in firstRow && firstRow.authored
@@ -719,7 +718,7 @@ export const createReviewProjection = (
 
         if (firstRow) {
           for (const cell of firstRow.children) {
-            if (!ElementApi.isElement(cell) || gridRoleOf(cell) !== 'cell') {
+            if (!isElementNode(cell) || gridRoleOf(cell) !== 'cell') {
               continue;
             }
             if (!('authored' in cell) || !cell.authored) continue;
@@ -767,7 +766,7 @@ export const createReviewProjection = (
       if (gridDiagnostic) {
         diagnostics.push(gridDiagnostic);
       }
-      if (index > 0 && ElementApi.isElement(nodes[index - 1])) {
+      if (index > 0 && isElementNode(nodes[index - 1])) {
         const joinMark = marks.find(({ kind }) => kind === 'join');
         const splitMark = marks.find(({ kind }) => kind === 'split');
         const breakMark = joinMark ?? splitMark;
@@ -842,7 +841,7 @@ export const createReviewProjection = (
       };
     });
   const rootValue = (nodes: Descendant[]): Value =>
-    nodes.filter((node) => ElementApi.isElement(node));
+    nodes.filter((node) => isElementNode(node));
   const roots = Object.fromEntries(
     Object.entries(stored.roots ?? {}).map(([root, nodes]) => [
       root,

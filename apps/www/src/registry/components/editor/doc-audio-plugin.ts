@@ -1,12 +1,12 @@
 import {
   type EditorDocumentValue,
   type ElementNode,
-  ElementApi,
   type MarkDecoration,
   type Point,
-  TextApi,
   definePlugin,
   property,
+  isElementNode,
+  isTextNode,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -73,7 +73,7 @@ const collectMatchingBlockIds = (
   const topIndex = path[0];
   if (typeof topIndex !== 'number') return ids;
   const topNode = children[topIndex];
-  if (ElementApi.isElement(topNode)) {
+  if (isElementNode(topNode)) {
     const rawId = (topNode as ElementNode & { id?: unknown }).id;
     if (typeof rawId === 'string' && rawId.trim()) {
       ids.push(rawId.trim());
@@ -85,12 +85,12 @@ const collectMatchingBlockIds = (
       const idx = path[depth];
       if (
         typeof idx === 'number' &&
-        ElementApi.isElement(current) &&
+        isElementNode(current) &&
         Array.isArray(current.children) &&
         idx < current.children.length
       ) {
         current = current.children[idx];
-        if (ElementApi.isElement(current)) {
+        if (isElementNode(current)) {
           const nestedId = (current as ElementNode & { id?: unknown }).id;
           if (typeof nestedId === 'string' && nestedId.trim()) {
             ids.push(nestedId.trim());
@@ -280,7 +280,7 @@ export const BaseDocAudioPlugin = definePlugin('docAudio', {
     read: ({ editor: view, entry, store }) => {
       const decorations: MarkDecoration[] = [];
       const [node, path] = entry;
-      if (!TextApi.isText(node) || node.text.length === 0) {
+      if (!isTextNode(node) || node.text.length === 0) {
         return decorations;
       }
 

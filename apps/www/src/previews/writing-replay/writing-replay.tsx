@@ -21,7 +21,7 @@ import {
   type Decoration,
   definePlugin,
   type Editor as PlateEditor,
-  TextApi,
+  isTextNode,
 } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -103,7 +103,7 @@ export const WritingReplayPlugin = definePlugin('writingReplay', {
     observe: ({ refresh, store }) =>
       store.subscribe(() => refresh({ nodeKeys: 'all' })),
     read: ({ entry: [node, path], store }) => {
-      if (!TextApi.isText(node) || !store.get('highlightEnabled')) return [];
+      if (!isTextNode(node) || !store.get('highlightEnabled')) return [];
 
       const pathKey = path.join(',');
       const provenance: DocumentProvenance = store.get('provenance');

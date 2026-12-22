@@ -3,13 +3,14 @@
 import { isToolUIPart, type UIMessage } from 'ai';
 import {
   type Editor,
-  ElementApi,
-  NodeApi,
-  PathApi,
   type Range,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeText,
+  pathEquals,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot,
 } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
 import { BaseCommentsPlugin } from 'platejs/comments';
@@ -301,7 +302,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       const viewComments = view.plugin(BaseCommentsPlugin);
       const viewRoot = view.read.view.root() ?? 'main';
       const isVisibleCommentRange = (range: Range): boolean =>
-        (SelectionApi.root(range) ?? 'main') === viewRoot;
+        (selectionRoot(range) ?? 'main') === viewRoot;
 
       for (const candidateId of candidates) {
         const thread = viewComments.api.getThread(candidateId);
@@ -342,14 +343,11 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       if (!view) return [];
 
       return view.read.children().flatMap((node, index) => {
-        if (!ElementApi.isElement(node)) {
+        if (!isElementNode(node)) {
           return [];
         }
 
-        const label = NodeApi.string(node)
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 48);
+        const label = nodeText(node).replace(/\s+/g, ' ').trim().slice(0, 48);
         const ref = typeof node.id === 'string' ? node.id : '';
 
         return label && ref
@@ -383,9 +381,9 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       const selection = view.read.selection();
 
-      if (!selection || RangeApi.isCollapsed(selection)) return null;
+      if (!selection || rangeIsCollapsed(selection)) return null;
 
-      const [start, end] = RangeApi.edges(selection);
+      const [start, end] = rangeEdges(selection);
       const startIndex = start.path[0];
       const endIndex = end.path[0];
 
@@ -398,7 +396,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       for (let index = startIndex; index <= endIndex; index += 1) {
         const node = children[index];
 
-        if (!node || !ElementApi.isElement(node)) {
+        if (!node || !isElementNode(node)) {
           continue;
         }
 
@@ -406,7 +404,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
           blockIds.push(node.id);
         }
 
-        const text = NodeApi.string(node).replace(/\s+/g, ' ').trim();
+        const text = nodeText(node).replace(/\s+/g, ' ').trim();
 
         if (text) textParts.push(text);
       }
@@ -420,16 +418,14 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       for (const [node, path] of view.read.nodes.entries({
         at: selection,
-        match: TextApi.isText,
+        match: isTextNode,
       })) {
-        if (!TextApi.isText(node)) {
+        if (!isTextNode(node)) {
           continue;
         }
 
-        const from = PathApi.equals(path, start.path) ? start.offset : 0;
-        const to = PathApi.equals(path, end.path)
-          ? end.offset
-          : node.text.length;
+        const from = pathEquals(path, start.path) ? start.offset : 0;
+        const to = pathEquals(path, end.path) ? end.offset : node.text.length;
 
         if (lastBlockIndex !== undefined && lastBlockIndex !== path[0]) {
           selectedParts.push('\n');
@@ -444,7 +440,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
         blockCount: Math.max(blockIds.length, textParts.length > 0 ? 1 : 0),
         firstBlockId: blockIds[0] ?? null,
         label:
-          firstBlock && ElementApi.isElement(firstBlock)
+          firstBlock && isElementNode(firstBlock)
             ? formatBlockDescription(firstBlock, startIndex)
             : 'Selection',
         preview:

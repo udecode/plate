@@ -1,4 +1,4 @@
-import { type BaseCodeBlockPlugin, NodeApi } from 'platejs';
+import { type BaseCodeBlockPlugin, nodeText } from 'platejs';
 import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
 import type { EditorElementProps } from 'platejs/static';
 import * as React from 'react';
@@ -40,7 +40,7 @@ export function CodeBlockDiagramStatic({
   Element?: React.ComponentType<CodeBlockStaticProps>;
 }) {
   const language = (props.element.language ?? '').trim().toLowerCase();
-  const source = NodeApi.string(props.element);
+  const source = nodeText(props.element);
   const picture = source.trim() ? pictureOf(language, source) : null;
 
   if (!picture) return <Element {...props} />;

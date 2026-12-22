@@ -2,10 +2,10 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
   LockPolicyPort,
   type Path,
-  TextApi,
+  isElementNode,
+  isTextNode,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { createCoreEditorView } from '../../core/scope';
@@ -29,7 +29,7 @@ export const isEditorLensView = (editor: Editor): boolean =>
   );
 
 const hasLockedFlagInNode = (node: Descendant | null | undefined): boolean => {
-  if (!node || !ElementApi.isElement(node)) return false;
+  if (!node || !isElementNode(node)) return false;
   if ((node as { readonly locked?: unknown }).locked === true) return true;
   return node.children.some((child) => hasLockedFlagInNode(child));
 };
@@ -305,7 +305,7 @@ const URL_PROP_KEYS = ['url', 'src', 'poster'] as const;
 
 const hasChildRootRefs = (items: readonly Descendant[]): boolean => {
   for (const item of items) {
-    if (!ElementApi.isElement(item)) continue;
+    if (!isElementNode(item)) continue;
 
     const { childRoots } = item as {
       childRoots?: Record<string, unknown>;
@@ -353,7 +353,7 @@ export const buildSerializeDocument = (
     const visited = new Set<string>();
     const collectChildRoots = (items: readonly Descendant[]) => {
       for (const item of items) {
-        if (!ElementApi.isElement(item)) continue;
+        if (!isElementNode(item)) continue;
 
         const { childRoots } = item as {
           childRoots?: Record<string, unknown>;
@@ -386,7 +386,7 @@ export const buildSerializeDocument = (
       const elementNodes: ElementNode[] = [];
 
       for (const child of rootNodes) {
-        if (ElementApi.isElement(child)) {
+        if (isElementNode(child)) {
           elementNodes.push(child);
         }
       }
@@ -591,7 +591,7 @@ export const findDisallowedRemoteMediaUrls = (
 
   const walk = (items: readonly Descendant[]) => {
     for (const item of items) {
-      if (!ElementApi.isElement(item)) continue;
+      if (!isElementNode(item)) continue;
 
       found.push(...getElementDisallowedMediaUrls(item, allowRemoteMediaUrl));
       walk(item.children);
@@ -708,7 +708,7 @@ export const sanitizeRemoteMediaNodes = (
     const output: Descendant[] = [];
 
     for (const item of items) {
-      if (!ElementApi.isElement(item)) {
+      if (!isElementNode(item)) {
         output.push(item);
         continue;
       }
@@ -724,7 +724,7 @@ export const sanitizeRemoteMediaNodes = (
 
         if (
           isMediaLikeElement(item) ||
-          item.children.every((child) => TextApi.isText(child) && !child.text)
+          item.children.every((child) => isTextNode(child) && !child.text)
         ) {
           continue;
         }
@@ -748,7 +748,7 @@ export const sanitizeRemoteMediaNodes = (
       if (childrenResult.nodes.length === 0 && item.children.length > 0) {
         changed = true;
 
-        if (item.children.every((child) => ElementApi.isElement(child))) {
+        if (item.children.every((child) => isElementNode(child))) {
           continue;
         }
 

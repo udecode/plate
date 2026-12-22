@@ -7,12 +7,8 @@ import {
   type Editor,
   editorCommands,
   type EditorValueFromPlugins,
-  NodeApi,
-  PathApi,
   type TextNode,
-  PointApi,
   property,
-  RangeApi,
   schema,
   type SchemaDescendant,
   type SchemaElementFor,
@@ -20,7 +16,12 @@ import {
   type SchemaText,
   type SchemaTextPropertyKeys,
   target,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeText,
+  pathNext,
+  pointEquals,
+  rangeIsCollapsed,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
@@ -237,7 +238,7 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
     ? editor.read((state) => {
         const selection = state.selection();
 
-        if (!selection || !RangeApi.isCollapsed(selection)) {
+        if (!selection || !rangeIsCollapsed(selection)) {
           return null;
         }
 
@@ -265,7 +266,7 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
 
     tx.nodes.unwrap({
       match: (n: Descendant) =>
-        NodeApi.isElement(n) && isListType(n.type as RichTextElementFormat),
+        isElementNode(n) && isListType(n.type as RichTextElementFormat),
       split: true,
     });
 
@@ -306,11 +307,11 @@ const normalizeRichTextHtmlNode = (node: unknown): RichTextDescendant[] => {
     return [{ text: node }];
   }
 
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     return [toRichTextLeaf(node)];
   }
 
-  if (!node || typeof node !== 'object' || !NodeApi.isElement(node)) {
+  if (!node || typeof node !== 'object' || !isElementNode(node)) {
     return [];
   }
 
@@ -348,7 +349,7 @@ const normalizeRichTextHtmlFragment = (fragment: unknown): RichTextValue => {
   };
 
   for (const node of nodes) {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       inlineChildren.push(node);
       continue;
     }
@@ -397,7 +398,7 @@ const RichTextPlugin = definePlugin('richtext', {
     around(editorCommands.insertBreak, ({ state, next }) => {
       const selection = state.selection();
 
-      if (selection && RangeApi.isCollapsed(selection)) {
+      if (selection && rangeIsCollapsed(selection)) {
         const blockEntry = state.nodes.block({
           at: selection,
         });
@@ -406,17 +407,17 @@ const RichTextPlugin = definePlugin('richtext', {
           const [block, blockPath] = blockEntry;
 
           if (
-            NodeApi.isElement(block) &&
+            isElementNode(block) &&
             isExitOnEnterType(block.type as RichTextElementType)
           ) {
-            const blockText = NodeApi.string(block);
+            const blockText = nodeText(block);
             const end = state.points.end(blockPath);
 
             if (
               blockText === '' ||
-              (end && PointApi.equals(selection.anchor, end))
+              (end && pointEquals(selection.anchor, end))
             ) {
-              const paragraphPath = PathApi.next(blockPath);
+              const paragraphPath = pathNext(blockPath);
               const result = next();
 
               if (result === false) return false;
@@ -471,7 +472,7 @@ const isBlockActive = (
   return editor.read((state) =>
     state.nodes.some({
       match: (n) => {
-        if (NodeApi.isElement(n)) {
+        if (isElementNode(n)) {
           if (blockType === 'align' && typeof n.align === 'string') {
             return n.align === format;
           }

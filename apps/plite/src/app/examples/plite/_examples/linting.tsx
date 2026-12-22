@@ -2,9 +2,10 @@ import { cva } from 'class-variance-authority';
 import {
   type ElementNode,
   type EditorSnapshot,
-  NodeApi,
   type Path,
   type Range,
+  isTextNode,
+  nodeNodes,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -82,8 +83,8 @@ const collectLintIssues = (
   const root = { children } as ElementNode;
   const issues: LintIssueMatch[] = [];
 
-  for (const [node, path] of NodeApi.nodes(root)) {
-    if (NodeApi.isText(node)) {
+  for (const [node, path] of nodeNodes(root)) {
+    if (isTextNode(node)) {
       issues.push(
         ...collectTextLintIssues(node.text, path, includeServerDiagnostics)
       );
@@ -307,7 +308,7 @@ const LintingExample = () => {
     () => ({
       id: 'linting',
       read: ({ entry: [node, path] }) =>
-        lintMode === 'off' || !NodeApi.isText(node)
+        lintMode === 'off' || !isTextNode(node)
           ? []
           : collectTextLintIssues(node.text, path, lintMode === 'server').map(
               toLintDecoration

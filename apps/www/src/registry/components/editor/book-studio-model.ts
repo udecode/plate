@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { ElementApi, NodeApi } from 'platejs';
+import { isElementNode, nodeText } from 'platejs';
 import type { Editor as PlateEditor } from 'platejs/react';
 
 export type BookViewMode = 'scroll' | 'single' | 'spread';
@@ -751,7 +751,7 @@ export function buildScrubberChapterTicks(
 }
 
 export function nodePlainText(node: unknown): string {
-  return ElementApi.isElement(node) ? NodeApi.string(node) : '';
+  return isElementNode(node) ? nodeText(node) : '';
 }
 
 /** Tiny Chapter I seed rendered immediately while the full 248 KiB JSON loads. */

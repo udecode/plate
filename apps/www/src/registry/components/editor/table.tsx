@@ -43,7 +43,7 @@ import {
   UngroupIcon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, type NodeKey } from 'platejs';
+import { type NodeKey, isElementNode } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
@@ -430,7 +430,7 @@ function TableMultiCellFormattingGroup() {
   );
   const alignValue = useSelectionFragmentProp({
     getProp: (node) =>
-      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+      isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
 
   if (!hasBold && !hasItalic && !hasUnderline && !hasAlign) return null;

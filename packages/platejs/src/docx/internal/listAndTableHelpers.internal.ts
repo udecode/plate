@@ -2,15 +2,15 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
-  ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
   type Range,
-  RangeApi,
   type RootKey,
-  TextApi,
   type TextNode,
   sameValue,
+  isElementNode,
+  isTextNode,
+  rangeIntersection,
 } from '../../core';
 import {
   decideInterchangeUrl,
@@ -185,7 +185,7 @@ export const getDocumentListOrdinal = (
     let activeListKey: string | null = null;
 
     for (const node of nodes) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       const rec = node as Record<string, unknown>;
       if (rec.listType === 'numbered') {
         const depth = listItemDepth(node);
@@ -303,10 +303,10 @@ const isPositiveFiniteNumber = (value: unknown): value is number =>
 const getTableColumnCount = (table: ElementNode): number => {
   let maxCols = 0;
   for (const row of table.children) {
-    if (!ElementApi.isElement(row)) continue;
+    if (!isElementNode(row)) continue;
     let cols = 0;
     for (const cell of row.children) {
-      if (!ElementApi.isElement(cell)) continue;
+      if (!isElementNode(cell)) continue;
       const span = (cell as Record<string, unknown>).colSpan;
       cols +=
         typeof span === 'number' && Number.isSafeInteger(span) && span > 1
@@ -524,7 +524,7 @@ export const coalesceAdjacentText = <T extends Descendant>(
     const node = descendants[index];
     let normalized: T = node;
 
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       const nextChildren = coalesceAdjacentText(node.children);
       if (nextChildren !== node.children) {
         normalized = { ...node, children: nextChildren };
@@ -538,8 +538,8 @@ export const coalesceAdjacentText = <T extends Descendant>(
         : undefined;
 
     if (
-      TextApi.isText(previous) &&
-      TextApi.isText(normalized) &&
+      isTextNode(previous) &&
+      isTextNode(normalized) &&
       sameTextMarks(previous, normalized)
     ) {
       result ??= descendants.slice(0, index);
@@ -577,7 +577,7 @@ export const readCommentExcerpt = (editor: Editor, range: Range): string =>
       const blockRange = state.ranges.get(block);
       if (!blockRange) continue;
 
-      const clipped = RangeApi.intersection(range, blockRange);
+      const clipped = rangeIntersection(range, blockRange);
       if (!clipped) continue;
 
       const fragment = state.text.string(clipped).trim();

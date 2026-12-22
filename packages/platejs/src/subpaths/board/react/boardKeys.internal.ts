@@ -1,5 +1,6 @@
 import type * as React from 'react';
 
+import { isElementNode } from '../../../core';
 import type {
   BoardPlace,
   BoardRestackDirection,
@@ -8,7 +9,6 @@ import type {
 import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
 import {
   type ComposingEditorLike,
-  ElementApi,
   Hotkeys,
   isComposingKeyEvent,
   isDOMElement,
@@ -928,7 +928,7 @@ export const takeTextTab = (
     if (sel?.kind === 'text') {
       const selRoot = 'root' in sel ? sel.root : undefined;
       const shapeEntry = editor.read.nodes.get(edited.key, selRoot);
-      if (shapeEntry && ElementApi.isElement(shapeEntry[0])) {
+      if (shapeEntry && isElementNode(shapeEntry[0])) {
         const shapePath = shapeEntry[1];
         const aPath = sel.anchor.path;
         const fPath = sel.focus.path;
@@ -959,7 +959,7 @@ export const takeTextTab = (
             for (let idx = startIdx; idx <= endIdx; idx += 1) {
               const blockPath = [...shapePath, idx];
               const block = tx.nodes.get(blockPath, selRoot)?.[0];
-              if (!block || !ElementApi.isElement(block)) continue;
+              if (!block || !isElementNode(block)) continue;
               const cur =
                 typeof (block as { indent?: unknown }).indent === 'number' &&
                 Number.isFinite((block as { indent?: number }).indent)

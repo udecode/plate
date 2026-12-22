@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import {
   BaseBoardPlugin,
   type BoardGeo,
@@ -17,7 +18,6 @@ import {
 import {
   type Descendant,
   type Editor,
-  ElementApi,
   type ElementNode,
   findUniqueShapeHolder,
   hasNonWritableContributors,
@@ -185,7 +185,7 @@ export const createBoardStyleView = ({
     const node = edited ? mounted.read.nodes.get(edited.key)?.[0] : undefined;
     const all =
       !edited ||
-      !ElementApi.isElement(node) ||
+      !isElementNode(node) ||
       selected.some(({ id }) => id === edited.id)
         ? selected
         : [...selected, { id: edited.id, key: edited.key, node }];

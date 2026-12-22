@@ -3,14 +3,14 @@ import { BASE_62_DIGITS, generateNKeysBetween } from 'fractional-indexing';
 import {
   type Descendant,
   type DocumentValue,
-  ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
   type Path,
-  PathApi,
   type Point,
-  RangeApi,
-  SelectionApi,
+  isElementNode,
+  isNodeSelection,
+  isRange,
+  pathEquals,
 } from '../core';
 import type {
   DocumentMigrationContext,
@@ -72,7 +72,7 @@ const collectExistingRootsAndShapeIds = (
 ) => {
   const visit = (nodes: readonly Descendant[]) => {
     for (const node of nodes) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       const shapeId = Reflect.get(node, 'shapeId');
 
       if (typeof shapeId === 'string' && shapeId.length > 0) {
@@ -760,7 +760,7 @@ export const migratePlateV54Excalidraw = ({
 
     let changed = false;
     const nextChildren = input.children.map((child, index) => {
-      if (!ElementApi.isElement(child)) return child;
+      if (!isElementNode(child)) return child;
       const migrated = migrateElement(child, [...path, index], root);
 
       if (migrated !== child) changed = true;
@@ -774,7 +774,7 @@ export const migratePlateV54Excalidraw = ({
   const migrateRoot = (children: Value, root: string): Value => {
     let changed = false;
     const next = children.map((node, index) => {
-      if (!ElementApi.isElement(node)) return node;
+      if (!isElementNode(node)) return node;
       const migrated = migrateElement(node, [index], root);
 
       if (migrated !== node) changed = true;
@@ -839,14 +839,14 @@ export const migratePlateV54Excalidraw = ({
     mapRange,
     mapSelection: (selection) => {
       if (!selection) return selection;
-      if (RangeApi.isRange(selection)) {
+      if (isRange(selection)) {
         const anchor = clampPoint(selection.anchor);
         const focus = clampPoint(selection.focus);
 
         if (
-          PathApi.equals(anchor.path, selection.anchor.path) &&
+          pathEquals(anchor.path, selection.anchor.path) &&
           anchor.offset === selection.anchor.offset &&
-          PathApi.equals(focus.path, selection.focus.path) &&
+          pathEquals(focus.path, selection.focus.path) &&
           focus.offset === selection.focus.offset
         ) {
           return selection;
@@ -855,7 +855,7 @@ export const migratePlateV54Excalidraw = ({
         return { ...selection, anchor, focus };
       }
 
-      if (SelectionApi.isNode(selection)) {
+      if (isNodeSelection(selection)) {
         return mapNodeSelectionPaths(selection, (root, path) => {
           for (let depth = path.length - 1; depth >= 1; depth -= 1) {
             const prefix = path.slice(0, depth);

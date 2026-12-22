@@ -1,6 +1,6 @@
 'use client';
 
-import { definePlugin, NodeApi, property } from 'platejs';
+import { definePlugin, property, nodeFindTextRanges, nodeText } from 'platejs';
 import { BaseFindPlugin } from 'platejs/find';
 import {
   overlays,
@@ -409,7 +409,7 @@ export function FindSurface({
     } else {
       // Coverage lists only functions that have run, so a document without a
       // query runs the search function once, before any counted step.
-      NodeApi.findTextRanges(editor, FIND_DENSE_QUERY, {
+      nodeFindTextRanges(editor, FIND_DENSE_QUERY, {
         caseSensitive: false,
       });
     }
@@ -432,7 +432,7 @@ export function FindSurface({
     const firstTextLength = () => {
       const [first] = editor.read.children();
 
-      return first ? NodeApi.string(first).length : 0;
+      return first ? nodeText(first).length : 0;
     };
     const snapshot = (): Snapshot => ({
       inputEvents: counters.inputEvents,
@@ -469,7 +469,7 @@ export function FindSurface({
       const fresh: Highlight[] = [];
 
       editor.read.children().forEach((block, index) => {
-        const text = NodeApi.string(block);
+        const text = nodeText(block);
 
         for (const offset of scanText(text, query)) {
           fresh.push({

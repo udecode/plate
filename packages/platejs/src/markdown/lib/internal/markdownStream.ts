@@ -1,3 +1,4 @@
+import { isElementNode, isTextNode } from '../../../core';
 import type { RootContent as MdRootContent } from '../mdast';
 import type {
   MarkdownDiagnostic,
@@ -18,8 +19,6 @@ import {
   type ContentSlice,
   type Descendant,
   type Editor,
-  ElementApi,
-  TextApi,
   type Value,
   createValidatedContentSlice,
 } from './coreCompat';
@@ -412,7 +411,7 @@ export const createMarkdownStream = <V extends Value = Value>(
       canUseLocalFastPath(runtime, { allowCr: true, allowDefinition: true }) &&
       isDefaultDecoder(runtime, 'paragraph', 'markdown') &&
       lastPreviewSnapshot.nodes.length === 1 &&
-      TextApi.isText(lastPreviewSnapshot.nodes[0]) &&
+      isTextNode(lastPreviewSnapshot.nodes[0]) &&
       Object.keys(lastPreviewSnapshot.nodes[0]).length === 1 &&
       !/\s$/.test(lastPreviewSnapshot.nodes[0].text) &&
       lastPreviewSnapshot.nodes[0].text ===
@@ -470,7 +469,7 @@ export const createMarkdownStream = <V extends Value = Value>(
 
     if (
       blocks.length !== 1 ||
-      !ElementApi.isElement(first) ||
+      !isElementNode(first) ||
       first.type !== paragraphType
     ) {
       diagnostics.report({
@@ -479,7 +478,7 @@ export const createMarkdownStream = <V extends Value = Value>(
         message:
           blocks.length > 1
             ? `Inline Markdown produced ${blocks.length} blocks. Use parseSlice for block content.`
-            : `Inline Markdown produced a "${ElementApi.isElement(first) ? first.type : 'text'}" block. Use parseSlice for block content.`,
+            : `Inline Markdown produced a "${isElementNode(first) ? first.type : 'text'}" block. Use parseSlice for block content.`,
         severity: 'error',
       });
 

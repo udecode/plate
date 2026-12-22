@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import type { Nodes, Parent, Root } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
 import { finishMarkdownLists } from '../serializer/listToMdastTree';
@@ -16,7 +17,6 @@ import {
   type Descendant,
   type EditorDocumentValue,
   type ElementNode,
-  ElementApi,
   type RootKey,
 } from './coreCompat';
 import {
@@ -268,7 +268,7 @@ const FRONTMATTER_OMITTED_MESSAGES: Record<
 
 const withoutElementIds = (nodes: readonly Descendant[]): Descendant[] =>
   nodes.map((node) => {
-    if (!ElementApi.isElement(node)) return node;
+    if (!isElementNode(node)) return node;
 
     const { id: _id, ...kept } = node;
 

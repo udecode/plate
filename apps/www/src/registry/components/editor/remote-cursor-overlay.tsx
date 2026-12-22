@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { RangeApi, SelectionApi } from 'platejs';
+import { rangeIsBackward, rangeIsExpanded, selectionRoot } from 'platejs';
 import type { EditableSiblingProps } from 'platejs/react';
 import {
   SyncReactPlugin,
@@ -144,7 +144,7 @@ const getSelectionKey = (
 ): string | null => {
   if (!selection) return null;
 
-  return `${SelectionApi.root(selection) ?? ''}:${selection.anchor.path.join(',')}:${selection.anchor.offset}-${selection.focus.path.join(',')}:${selection.focus.offset}`;
+  return `${selectionRoot(selection) ?? ''}:${selection.anchor.path.join(',')}:${selection.anchor.offset}-${selection.focus.path.join(',')}:${selection.focus.offset}`;
 };
 
 function RemoteCursor({
@@ -299,8 +299,8 @@ function RemoteCursor({
   const caretHeight = Math.max(focusRect.height, 16);
   const isForwardSelection =
     cursor.selection !== null &&
-    RangeApi.isExpanded(cursor.selection) &&
-    !RangeApi.isBackward(cursor.selection);
+    rangeIsExpanded(cursor.selection) &&
+    !rangeIsBackward(cursor.selection);
   const capSize = 6;
   const capLeft = Math.min(
     Math.max(caretLeft - (capSize - 2) / 2, 1),

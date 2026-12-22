@@ -21,7 +21,7 @@ description: 如何将 Plate 编辑器与 react-hook-form 集成。
 
 ```tsx
 import { useForm } from "react-hook-form";
-import { NodeApi, type EditorDocumentValue } from "platejs";
+import { type EditorDocumentValue, nodeText } from "platejs";
 import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
 
 type FormData = {
@@ -46,7 +46,7 @@ export function RHFEditorForm() {
   // 为 react-hook-form 注册字段
   register("content", {
     validate: (value) =>
-      NodeApi.string({ children: value.children }).trim().length > 0 ||
+      nodeText({ children: value.children }).trim().length > 0 ||
       "内容不能为空",
   });
 
@@ -365,7 +365,7 @@ export function EditorField({
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { NodeApi, type EditorDocumentValue } from "platejs";
+import { type EditorDocumentValue, isNodeList, nodeText } from "platejs";
 
 import {
   Form,
@@ -383,8 +383,8 @@ const hasDocumentText = (value: unknown): value is EditorDocumentValue =>
   typeof value === "object" &&
   value !== null &&
   "children" in value &&
-  NodeApi.isNodeList(value.children, { deep: true }) &&
-  value.children.some((node) => NodeApi.string(node).trim().length > 0);
+  isNodeList(value.children, { deep: true }) &&
+  value.children.some((node) => nodeText(node).trim().length > 0);
 
 const FormSchema = z.object({
   bio: z.custom<EditorDocumentValue>(hasDocumentText, {

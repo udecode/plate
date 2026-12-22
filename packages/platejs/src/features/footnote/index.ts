@@ -20,12 +20,13 @@ import {
   type Path,
   type Point,
   type Range,
-  SelectionApi,
-  RangeApi,
   pathEquals,
   type ReadView,
   pluginNodeType,
   type Transaction,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { wrapProjectedTransaction } from '../../core/scope-projection';
@@ -1093,7 +1094,7 @@ function checkRef(ref: string) {
 function footnoteActions(tx: Transaction, editor: Editor) {
   const resolveRoot = () => {
     const current = tx.selection();
-    return SelectionApi.root(current) ?? editor.read.view.root();
+    return selectionRoot(current) ?? editor.read.view.root();
   };
   const select = (path: Path, offset = 0) => {
     const point = {
@@ -1173,7 +1174,7 @@ function footnoteActions(tx: Transaction, editor: Editor) {
             ? at
             : tx.points.start(at)
           : range
-            ? RangeApi.edges(range)[0]
+            ? rangeEdges(range)[0]
             : tx.points.end([nodes.length - 1]);
       if (!point) return false;
       const { path, offset, root = resolveRoot() } = point as Point;
@@ -1181,8 +1182,8 @@ function footnoteActions(tx: Transaction, editor: Editor) {
       if (!isTextNode(leaf)) return false;
       let end = offset;
       let fragment: Descendant[] | undefined;
-      if (!hasDef && range && !RangeApi.isCollapsed(range)) {
-        const last = RangeApi.edges(range)[1];
+      if (!hasDef && range && !rangeIsCollapsed(range)) {
+        const last = rangeEdges(range)[1];
         end = pathEquals(path, last.path) ? last.offset : leaf.text.length;
         fragment = [
           {
@@ -2082,7 +2083,7 @@ function vetoNestedDefinition({
     return false;
   }
   if (payload.kind === 'nodes') return payload.nodes.some(containsDefinition);
-  const [start, end] = RangeApi.edges(payload.range);
+  const [start, end] = rangeEdges(payload.range);
   return (
     start.path[0] !== end.path[0] &&
     from.read
@@ -2423,7 +2424,7 @@ export const BaseFootnotePlugin = definePlugin({
       const sel = (input as { selection?: import('../../core').Selection })
         .selection;
       if (sel?.kind !== 'text') return base;
-      const [start, end] = RangeApi.edges(sel);
+      const [start, end] = rangeEdges(sel);
       const last = editor.read.node([end.path[0]], sel.root);
       if (!isElementNode(last) || last.type !== 'footnoteDefinition') {
         return base;

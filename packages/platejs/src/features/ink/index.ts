@@ -4,12 +4,12 @@ import {
   type Editor,
   type Path,
   type Transaction,
+  isElementNode,
 } from '../../core';
 import { localAnnotationChecks } from '../../core/commit-pipeline';
 import { inkValidators, isInkWrite } from '../../core/ink-admission';
 import { isSafeStructuredValue } from '../../core/step-validate';
 import {
-  ElementApi,
   type InkSchemaLike,
   inkNanoid,
   readEditorAuthor,
@@ -188,7 +188,7 @@ function collectMissingOrDuplicateBlockIds(
 ): void {
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
     if (schemaIsInline(schema, node)) continue;
     const path = [...prefix, i];
     const { id } = node as { readonly id?: unknown };

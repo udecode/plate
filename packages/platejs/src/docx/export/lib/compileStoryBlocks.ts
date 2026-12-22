@@ -1,9 +1,9 @@
 import {
   type Descendant,
-  ElementApi,
   type ElementNode,
   type Path,
-  TextApi,
+  isElementNode,
+  isTextNode,
 } from '../../../core';
 import { docxUnsupportedContent } from '../../internal/diagnostics';
 import type {
@@ -81,7 +81,7 @@ export const createStoryBlockCompiler = (
       nodes.forEach((child, index) => {
         const childPath = [...parentPath, index];
 
-        if (ElementApi.isElement(child)) {
+        if (isElementNode(child)) {
           visit(child.children, childPath);
         } else {
           const run = review.runsByTarget.get(
@@ -108,7 +108,7 @@ export const createStoryBlockCompiler = (
       nodes.forEach((child, index) => {
         const childPath = [...parentPath, index];
 
-        if (ElementApi.isElement(child)) {
+        if (isElementNode(child)) {
           visit(child.children, childPath);
         } else {
           rootsUsed.add(root);
@@ -315,7 +315,7 @@ export const createStoryBlockCompiler = (
       const voidMarks =
         readSchema.isMarkableVoid(element) &&
         element.children.length === 1 &&
-        TextApi.isText(element.children[0])
+        isTextNode(element.children[0])
           ? resolveTextLeafMarks(element.children[0], root, [...path, 0])
           : undefined;
       const base: PendingInline[] = [
@@ -358,7 +358,7 @@ export const createStoryBlockCompiler = (
       const voidMarks =
         readSchema.isMarkableVoid(element) &&
         element.children.length === 1 &&
-        TextApi.isText(element.children[0])
+        isTextNode(element.children[0])
           ? resolveTextLeafMarks(element.children[0], root, [...path, 0])
           : undefined;
       const lowered = lowerInlines(list as DocxInline[], rootsUsed, voidMarks);
@@ -449,7 +449,7 @@ export const createStoryBlockCompiler = (
       const childPath =
         loc && loc.root === root ? loc.path : [...parentPath, index];
 
-      if (ElementApi.isElement(child)) {
+      if (isElementNode(child)) {
         out.push(
           ...compileInlineElement(
             child,
@@ -805,7 +805,7 @@ export const createStoryBlockCompiler = (
 
     // Check if children are block elements or inline content.
     const hasBlockChild = element.children.some(
-      (child) => ElementApi.isElement(child) && !readSchema.isInline(child)
+      (child) => isElementNode(child) && !readSchema.isInline(child)
     );
 
     if (hasBlockChild) {
@@ -856,7 +856,7 @@ export const createStoryBlockCompiler = (
       const childPath =
         loc && loc.root === root ? loc.path : [...parentPath, index];
 
-      if (ElementApi.isElement(child)) {
+      if (isElementNode(child)) {
         const compiled = compileBlockElement(
           child,
           root,

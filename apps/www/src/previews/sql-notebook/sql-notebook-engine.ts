@@ -1,4 +1,4 @@
-import { type ElementNode, NodeApi } from 'platejs';
+import { type ElementNode, nodeText } from 'platejs';
 import { type CalcCustomRef, createCalcGraph } from 'platejs/calc';
 import {
   type ChartProjection,
@@ -810,7 +810,7 @@ export function serializeNotebookMarkdown(
   let title = 'FY25 SaaS Revenue, Jul–Dec';
   const hasExplicitInsight = children.some((n) => str(n.type) === 'sqlInsight');
   const blocks = children.flatMap((n) => {
-    const [t, text] = [str(n.type), NodeApi.string(n).trim()];
+    const [t, text] = [str(n.type), nodeText(n).trim()];
     if (t === 'sqlQueryCell' && typeof n.cellId === 'string') {
       return [`\`\`\`sql name=${n.cellId}\n${str(n.sql).trim()}\n\`\`\``];
     }

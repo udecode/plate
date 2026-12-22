@@ -12,23 +12,23 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
-  ElementApi,
   type ElementNode,
   EditorSchemaValidationError,
-  getPlainText,
   MAIN_ROOT_KEY,
   type Path,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
   type RootKey,
   sameValue,
   type SchemaIdentity,
-  type Selection,
-  SelectionApi as CoreSelectionApi,
-  TextApi,
   type TextNode,
+  isElementNode,
+  isTextNode,
+  pointCompare,
+  pointEquals,
+  rangeEdges,
+  rangeIsBackward,
+  selectionRoot,
 } from '../../core';
 import { getPluginExtendFns } from '../../core/plugins';
 import { createCoreEditorView } from '../../core/scope';
@@ -102,21 +102,6 @@ export type AuthoredMark = Readonly<{
   write?: Readonly<Record<string, unknown>>;
 }>;
 
-export const SelectionApi: Readonly<{
-  isText: (selection: unknown) => selection is Range;
-  root: (range: Range | null | undefined) => string | undefined;
-  text: (range: Range) => Range;
-}> = Object.freeze({
-  isText: (selection: unknown): selection is Range =>
-    CoreSelectionApi.isText(selection as Selection | null | undefined),
-  root: (range: Range | null | undefined): string | undefined =>
-    CoreSelectionApi.root(range as Selection | null | undefined),
-  text: (range: Range): Range => ({
-    anchor: range.anchor,
-    focus: range.focus,
-  }),
-});
-
 export type DocumentChange = Readonly<{
   empty: boolean;
 }>;
@@ -130,14 +115,6 @@ export const DocumentChange = Object.freeze({
     return Object.freeze({ empty });
   },
 });
-
-export type NodeApiLike = {
-  string: (node: Descendant) => string;
-};
-
-export const NodeApi: NodeApiLike = {
-  string: (node: Descendant) => getPlainText([node]),
-};
 
 export const createEditorView = (
   editor: Editor,
@@ -605,7 +582,7 @@ const normalizeNodeTree = (
     const raw = nodes[i];
     const path = [...parentPath, i];
 
-    if (TextApi.isText(raw)) {
+    if (isTextNode(raw)) {
       const nextLeaf: Record<string, unknown> = { ...raw };
       if (!compiled.hasAuthored && Object.hasOwn(nextLeaf, 'authored')) {
         delete nextLeaf.authored;
@@ -636,7 +613,7 @@ const normalizeNodeTree = (
       continue;
     }
 
-    if (!ElementApi.isElement(raw)) continue;
+    if (!isElementNode(raw)) continue;
 
     const behavior = compiled.getElementBehavior(raw.type);
     const elSpec = compiled.element(raw.type);
@@ -684,19 +661,18 @@ const normalizeNodeTree = (
 
     if (!behavior.inline && !behavior.void) {
       const hasInline = children.some(
-        (c) =>
-          ElementApi.isElement(c) && compiled.getElementBehavior(c.type).inline
+        (c) => isElementNode(c) && compiled.getElementBehavior(c.type).inline
       );
       if (hasInline) {
         const flanked: Descendant[] = [];
         for (let ci = 0; ci < children.length; ci += 1) {
           const child = children[ci];
           const isInl =
-            ElementApi.isElement(child) &&
+            isElementNode(child) &&
             compiled.getElementBehavior(child.type).inline;
           if (isInl) {
             const prev = flanked.at(-1);
-            if (!prev || !TextApi.isText(prev)) {
+            if (!prev || !isTextNode(prev)) {
               const spacerPath = [...path, flanked.length];
               repairs.push({
                 code: 'insert-inline-spacer',
@@ -710,7 +686,7 @@ const normalizeNodeTree = (
             }
             flanked.push(child);
             const nextChild = children[ci + 1];
-            if (!nextChild || !TextApi.isText(nextChild)) {
+            if (!nextChild || !isTextNode(nextChild)) {
               const spacerPath = [...path, flanked.length];
               repairs.push({
                 code: 'insert-inline-spacer',
@@ -759,10 +735,10 @@ const clampPointInNodes = (
     if (path.length === 0 || list.length === 0) return null;
     const idx = Math.max(0, Math.min(path[0], list.length - 1));
     const node = list[idx];
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       return { leaf: node, path: [idx] };
     }
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       if (path.length > 1) {
         const sub = walkToLeaf(node.children, path.slice(1));
         if (sub) return { leaf: sub.leaf, path: [idx, ...sub.path] };
@@ -773,8 +749,8 @@ const clampPointInNodes = (
       ): { leaf: TextNode; path: Path } | null => {
         for (let i = 0; i < items.length; i += 1) {
           const item = items[i];
-          if (TextApi.isText(item)) return { leaf: item, path: [...prefix, i] };
-          if (ElementApi.isElement(item)) {
+          if (isTextNode(item)) return { leaf: item, path: [...prefix, i] };
+          if (isElementNode(item)) {
             const found = findFirst(item.children, [...prefix, i]);
             if (found) return found;
           }
@@ -894,7 +870,7 @@ export const createDetachedEditorSchema = (
       forceMintIds: options?.forceMintIds,
     });
     const ranges = (options?.ranges ?? []).map((range) => {
-      const root = SelectionApi.root(range) ?? MAIN_ROOT_KEY;
+      const root = selectionRoot(range) ?? MAIN_ROOT_KEY;
       const rootNodes =
         readNamedRootChildren(fittedDoc, root) ?? fittedDoc.children;
       const anchor = clampPointInNodes(rootNodes, range.anchor);
@@ -925,7 +901,7 @@ export const createDetachedEditorSchema = (
           type === 'th'));
     const checkNodes = (nodes: readonly Descendant[]): void => {
       for (const node of nodes) {
-        if (!ElementApi.isElement(node)) continue;
+        if (!isElementNode(node)) continue;
         if (!isAllowed(node.type)) {
           throw new EditorSchemaValidationError(
             `Unknown element type "${node.type}"`
@@ -999,7 +975,7 @@ export const createDetachedEditorSchema = (
   const typeOf = (nodeOrType: Descendant | string): string | null =>
     typeof nodeOrType === 'string'
       ? nodeOrType
-      : ElementApi.isElement(nodeOrType)
+      : isElementNode(nodeOrType)
         ? nodeOrType.type
         : null;
 
@@ -1366,22 +1342,6 @@ export const getCompiledEditorSchema = (
   return enriched;
 };
 
-export const mapDetachedSelectionThroughChange = (
-  _schema: InternalEditorSchemaApi,
-  selection: Range,
-  _change: DocumentChange,
-  _before: DocumentValue,
-  after: DocumentValue,
-  root: RootKey,
-  _options?: unknown
-): Range | null => {
-  const rootNodes = readNamedRootChildren(after, root) ?? after.children;
-  const anchor = clampPointInNodes(rootNodes, selection.anchor);
-  const focus = clampPointInNodes(rootNodes, selection.focus);
-  if (!anchor || !focus) return null;
-  return { anchor, focus };
-};
-
 export type AuthoredDocumentReviewMark = AuthoredMark &
   Readonly<{
     at: number;
@@ -1595,11 +1555,11 @@ const collectLinearLeaves = (
       const node = list[i];
       if (projection && isNodeExcludedInProjection(node, projection)) continue;
       const path = [...prefix, i];
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         const len = node.text.length;
         spans.push({ end: cursor + len, path, start: cursor, textLen: len });
         cursor += len;
-      } else if (ElementApi.isElement(node)) {
+      } else if (isElementNode(node)) {
         walk(node.children, path);
         if (prefix.length === 0) cursor += 1;
       }
@@ -1673,7 +1633,7 @@ const buildRootLocationMap = (
       }
     }
     for (const span of survivingStored) {
-      const cmp = PointApi.compare(
+      const cmp = pointCompare(
         { offset: point.offset, path: point.path },
         { offset: 0, path: span.path }
       );
@@ -1700,8 +1660,8 @@ const buildRootLocationMap = (
   };
 
   const mapRange = (range: Range): Range | null => {
-    const [start, end] = RangeApi.edges(range);
-    const isCollapsed = PointApi.equals(start, end);
+    const [start, end] = rangeEdges(range);
+    const isCollapsed = pointEquals(start, end);
     const s = storedPointToLinear(start);
     const e = storedPointToLinear(end);
     if (!s || !e) return null;
@@ -1719,7 +1679,7 @@ const buildRootLocationMap = (
     const mappedEnd = linearOffsetToProjectedPoint(e.linear, end.root);
     if (!mappedStart || !mappedEnd) return null;
 
-    const backward = RangeApi.isBackward(range);
+    const backward = rangeIsBackward(range);
     return backward
       ? { anchor: mappedEnd, focus: mappedStart }
       : { anchor: mappedStart, focus: mappedEnd };
@@ -1800,7 +1760,7 @@ const stripMovedStandingNodes = (
         else delete updated.authored;
       }
     }
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       const nextChildren = stripMovedStandingNodes(node.children);
       if (nextChildren !== node.children) {
         updated = {
@@ -2561,7 +2521,7 @@ const nodeAt = (
   for (const index of path) {
     current = children[index];
     if (!current) return undefined;
-    children = ElementApi.isElement(current) ? current.children : [];
+    children = isElementNode(current) ? current.children : [];
   }
   return current;
 };
@@ -2584,7 +2544,7 @@ export const createPluginFormatModelView = (
   return Object.freeze({
     document,
     node,
-    parent: ElementApi.isElement(parentNode) ? parentNode : null,
+    parent: isElementNode(parentNode) ? parentNode : null,
     path,
     previousSibling: previousSibling ?? null,
     root,

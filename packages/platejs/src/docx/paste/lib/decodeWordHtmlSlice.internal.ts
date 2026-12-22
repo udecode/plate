@@ -1,10 +1,10 @@
 import {
   type Descendant,
   type Editor,
-  ElementApi,
   type ElementNode,
-  TextApi,
   type TextNode,
+  isElementNode,
+  isTextNode,
 } from '../../../core';
 import {
   parseCssDeclaration,
@@ -437,7 +437,7 @@ const mergeAdjacentTextNodes = (nodes: readonly Descendant[]): Descendant[] => {
   const out: Descendant[] = [];
   for (const node of nodes) {
     const prev = out.at(-1);
-    if (prev && TextApi.isText(prev) && TextApi.isText(node)) {
+    if (prev && isTextNode(prev) && isTextNode(node)) {
       const prevKeys = Object.keys(prev).filter((k) => k !== 'text');
       const nextKeys = Object.keys(node).filter((k) => k !== 'text');
       if (
@@ -1007,7 +1007,7 @@ export const decodeWordHtmlSlice = (
       if (BLOCK_TAGS.has(tag)) {
         const blocks = decodeBlockElement(el, marks);
         for (const blk of blocks) {
-          if (ElementApi.isElement(blk)) {
+          if (isElementNode(blk)) {
             items.push({ kind: 'block', node: blk });
           }
         }
@@ -1058,17 +1058,17 @@ export const decodeWordHtmlSlice = (
   };
 
   const flankInlineElements = (nodes: readonly Descendant[]): Descendant[] => {
-    const hasInlineEl = nodes.some((n) => ElementApi.isElement(n));
+    const hasInlineEl = nodes.some((n) => isElementNode(n));
     if (!hasInlineEl) return [...nodes];
     const out: Descendant[] = [];
     for (let i = 0; i < nodes.length; i += 1) {
       const n = nodes[i];
-      if (ElementApi.isElement(n)) {
+      if (isElementNode(n)) {
         const prev = out.at(-1);
-        if (!prev || !TextApi.isText(prev)) out.push({ text: '' });
+        if (!prev || !isTextNode(prev)) out.push({ text: '' });
         out.push(n);
         const next = nodes[i + 1];
-        if (!next || !TextApi.isText(next)) out.push({ text: '' });
+        if (!next || !isTextNode(next)) out.push({ text: '' });
       } else {
         out.push(n);
       }
@@ -1080,7 +1080,7 @@ export const decodeWordHtmlSlice = (
     items.every(
       (item) =>
         item.kind === 'inline' &&
-        TextApi.isText(item.node) &&
+        isTextNode(item.node) &&
         /^[\s\u00A0]*$/.test(item.node.text)
     );
 
@@ -1105,7 +1105,7 @@ export const decodeWordHtmlSlice = (
       if (el.tagName !== 'LI') {
         out.push(
           ...decodeBlockElement(el, inheritedMarks).filter(
-            (n): n is ElementNode => ElementApi.isElement(n)
+            (n): n is ElementNode => isElementNode(n)
           )
         );
         continue;
@@ -1159,7 +1159,7 @@ export const decodeWordHtmlSlice = (
           flushBuffer();
           const subBlocks = decodeBlockElement(liChild as HTMLElement, liMarks);
           for (const sb of subBlocks) {
-            if (!ElementApi.isElement(sb)) continue;
+            if (!isElementNode(sb)) continue;
             if (!emittedFirst) {
               out.push({ ...sb, ...liProps });
               emittedFirst = true;
@@ -1346,7 +1346,7 @@ export const decodeWordHtmlSlice = (
       const props = extractBlockProps(el, codeBlockType);
       const text = items
         .map((it) =>
-          it.kind === 'inline' && TextApi.isText(it.node) ? it.node.text : ''
+          it.kind === 'inline' && isTextNode(it.node) ? it.node.text : ''
         )
         .join('');
       return [
@@ -1384,7 +1384,7 @@ export const decodeWordHtmlSlice = (
         const items = decodeInlineNodes(el.childNodes, {}, true);
         const text = items
           .map((it) =>
-            it.kind === 'inline' && TextApi.isText(it.node) ? it.node.text : ''
+            it.kind === 'inline' && isTextNode(it.node) ? it.node.text : ''
           )
           .join('');
         const props = extractBlockProps(el, codeBlockType);
@@ -1419,10 +1419,10 @@ export const decodeWordHtmlSlice = (
   // Unwrap the root `<div data-editor-word-paste="true">` and `cleanWordHtmlDocument`'s wrapper.
   const blocks = decodeContainerChildren(body, {});
   const cleanedBlocks = blocks.map((block) => {
-    if (!ElementApi.isElement(block) || block.children.length <= 1) {
+    if (!isElementNode(block) || block.children.length <= 1) {
       return block;
     }
-    const allText = block.children.every((c) => TextApi.isText(c));
+    const allText = block.children.every((c) => isTextNode(c));
     if (!allText) return block;
     const merged: TextNode[] = [];
     for (const child of block.children) {

@@ -3,9 +3,9 @@ import {
   type Location,
   type NodeKey,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
+  pointCompare,
+  rangeEnd,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -226,9 +226,9 @@ const lastSuggestionGroupEndPoint = (
   const consider = (ranges: readonly Range[] | undefined) => {
     if (!ranges) return;
     for (const range of ranges) {
-      const end = RangeApi.end(range);
+      const end = rangeEnd(range);
 
-      if (!lastEnd || PointApi.compare(end, lastEnd) > 0) {
+      if (!lastEnd || pointCompare(end, lastEnd) > 0) {
         lastEnd = end;
       }
     }

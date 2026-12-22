@@ -2,7 +2,13 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { PathApi, RangeApi, SelectionApi, TextApi } from 'platejs';
+import {
+  isTextNode,
+  pathEquals,
+  rangeEdges,
+  rangeIsExpanded,
+  selectionRoot,
+} from 'platejs';
 import {
   type Editor,
   FontFamilyPlugin,
@@ -257,28 +263,28 @@ function MountedFontFamilyToolbarButton({
 
       const selection = current.read.selection();
 
-      if (!selection || !RangeApi.isExpanded(selection)) {
+      if (!selection || !rangeIsExpanded(selection)) {
         return { mixed: false, value: plugin.read.value()?.trim() ?? '' };
       }
 
-      const [start, end] = RangeApi.edges(selection);
-      const crossesTexts = !PathApi.equals(start.path, end.path);
+      const [start, end] = rangeEdges(selection);
+      const crossesTexts = !pathEquals(start.path, end.path);
       const seen: string[] = [];
       let scanned = 0;
 
       for (const [text, path] of current.read.nodes.entries({
         at: selection,
-        match: TextApi.isText,
-        root: SelectionApi.root(selection),
+        match: isTextNode,
+        root: selectionRoot(selection),
       })) {
         if (scanned >= MAX_SCANNED_TEXTS) break;
         scanned += 1;
 
         if (
           crossesTexts &&
-          ((PathApi.equals(path, start.path) &&
+          ((pathEquals(path, start.path) &&
             start.offset === text.text.length) ||
-            (PathApi.equals(path, end.path) && end.offset === 0))
+            (pathEquals(path, end.path) && end.offset === 0))
         ) {
           continue;
         }

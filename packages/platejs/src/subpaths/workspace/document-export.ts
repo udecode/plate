@@ -5,8 +5,8 @@ import {
 import {
   type Editor,
   type EditorDocumentValue,
-  ElementApi,
-  NodeApi,
+  isElementNode,
+  nodeText,
 } from '../root';
 
 /** Export formats orchestrated by `exportWorkspaceDocument`. */
@@ -435,16 +435,16 @@ export const extractWorkspaceDocumentCsvRows = (editor: Editor): string[][] => {
   const rows: string[][] = [];
   const { children } = editor.read.value();
   const tableNodes = children.filter(
-    (node) => ElementApi.isElement(node) && node.type === 'table'
+    (node) => isElementNode(node) && node.type === 'table'
   );
 
   if (tableNodes.length > 0) {
     for (const table of tableNodes) {
-      if (!ElementApi.isElement(table)) continue;
+      if (!isElementNode(table)) continue;
 
       for (const tr of table.children) {
-        const cells = ElementApi.isElement(tr) ? tr.children : [];
-        rows.push(cells.map((cell) => NodeApi.string(cell)));
+        const cells = isElementNode(tr) ? tr.children : [];
+        rows.push(cells.map((cell) => nodeText(cell)));
       }
     }
 
@@ -454,7 +454,7 @@ export const extractWorkspaceDocumentCsvRows = (editor: Editor): string[][] => {
   rows.push(['Content']);
 
   for (const node of children) {
-    const text = NodeApi.string(node).trim();
+    const text = nodeText(node).trim();
 
     if (text) rows.push([text]);
   }

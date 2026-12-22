@@ -1,11 +1,9 @@
-import {
-  type ElementNode,
-  ElementApi,
-  type Descendant,
-  type Path,
-  PathApi,
-  type Point as DocPoint,
-  TextApi,
+import { isElementNode, isTextNode, pathIsDescendant } from '../../../core';
+import type {
+  Descendant,
+  ElementNode,
+  Path,
+  Point as DocPoint,
 } from '../headlessCompat.internal';
 import type {
   InkBox,
@@ -170,7 +168,7 @@ export const inkText = (schema: InkSchema, block: Descendant): InkText => {
     let voidSlot = 0;
     const voids: string[] = [];
     const walk = (node: Descendant) => {
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         if (node.text.includes(INK_VOID)) {
           for (const ch of node.text) {
             if (ch === INK_VOID) voidSlot += 1;
@@ -178,10 +176,10 @@ export const inkText = (schema: InkSchema, block: Descendant): InkText => {
         }
         text += node.text;
       }
-      if (!ElementApi.isElement(node)) return;
+      if (!isElementNode(node)) return;
       for (const child of node.children) {
         if (
-          ElementApi.isElement(child) &&
+          isElementNode(child) &&
           schema.isInline(child) &&
           schema.isVoid(child)
         ) {
@@ -829,7 +827,7 @@ export const pointOffsetInBlock = (
   blockPath: Path,
   point: DocPoint
 ): number | null => {
-  if (!PathApi.isDescendant(point.path, blockPath)) return null;
+  if (!pathIsDescendant(point.path, blockPath)) return null;
 
   const relPath = point.path.slice(blockPath.length);
   let offset = 0;
@@ -837,7 +835,7 @@ export const pointOffsetInBlock = (
 
   const walk = (node: Descendant, path: readonly number[]) => {
     if (found !== null) return;
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       if (
         path.length === relPath.length &&
         path.every((step, idx) => step === relPath[idx])
@@ -850,7 +848,7 @@ export const pointOffsetInBlock = (
 
       return;
     }
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
     if (schema.isInline(node) && schema.isVoid(node)) {
       if (
         relPath.length >= path.length &&
@@ -870,7 +868,7 @@ export const pointOffsetInBlock = (
     }
   };
 
-  if (ElementApi.isElement(block)) {
+  if (isElementNode(block)) {
     for (let index = 0; index < block.children.length; index++) {
       walk(block.children[index], [index]);
       if (found !== null) return found;

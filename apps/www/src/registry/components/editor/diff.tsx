@@ -16,9 +16,10 @@ import {
   type EditorDocumentValue,
   type ElementNode,
   type InitialValue,
-  NodeApi,
   type PluginReference,
   type Value,
+  nodeAt,
+  nodeText,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -848,7 +849,7 @@ const movedNodePreview = (
         : undefined;
   const [index, ...rest] = path;
   const block = index === undefined ? undefined : children?.[index];
-  const node = block && NodeApi.getIf(block, rest);
+  const node = block && nodeAt(block, rest);
 
   if (!node) return '';
 
@@ -2966,7 +2967,7 @@ const createSplitDiffHighlight = () => {
 
     const layout = codeLayouts.split[pane].get(path[0]);
 
-    return layout?.text === NodeApi.string(element) ? layout : undefined;
+    return layout?.text === nodeText(element) ? layout : undefined;
   };
 
   // Matches a Unified code block to its comparison layout: a whole inserted
@@ -3399,8 +3400,8 @@ const codeLayoutsOf = (comparison: Comparison): CodeLayouts => {
     }
 
     const text = {
-      after: NodeApi.string(afterBlock),
-      before: NodeApi.string(beforeBlock),
+      after: nodeText(afterBlock),
+      before: nodeText(beforeBlock),
     };
     const ranges = {
       after: codeDiffRangesOf(afterBlock, afterIndex, paints.after.texts),
@@ -3431,7 +3432,7 @@ const codeLayoutsOf = (comparison: Comparison): CodeLayouts => {
 
       if (!isCodeBlockType(block.type) || painted?.kind !== kind) return;
 
-      const text = NodeApi.string(block);
+      const text = nodeText(block);
       const sides = <T,>(value: T, empty: T) =>
         pane === 'before'
           ? { after: empty, before: value }

@@ -12,11 +12,12 @@ import {
 import {
   definePlugin,
   type Editor as PlateEditor,
-  ElementApi,
-  PathApi,
   property,
-  RangeApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pathEquals,
+  rangeEdges,
+  rangeIsCollapsed,
 } from 'platejs';
 import {
   EditorRoot,
@@ -120,7 +121,7 @@ const textNumber = (d: number) => ({
 export const ScrubFormattingPlugin = definePlugin('scrubFormatting', {
   decorate: {
     read: ({ entry: [n, path] }) => {
-      const deg = TextApi.isText(n) ? num(n.scrubSlant, 0) : 0;
+      const deg = isTextNode(n) ? num(n.scrubSlant, 0) : 0;
       return deg
         ? [...(n as { text: string }).text.matchAll(/\S+/gu)].map((m) => ({
             attributes: {
@@ -247,20 +248,20 @@ const summarize = <T,>(rows: ReadonlyArray<readonly [T, number]>, def: T) => {
 
 export const readScrubFormatting = (editor: PlateEditor) => {
   const sel = editor.read.selection();
-  const range = sel && !RangeApi.isCollapsed(sel) ? sel : null;
+  const range = sel && !rangeIsCollapsed(sel) ? sel : null;
   const at = range ?? [];
-  const [start, end] = range ? RangeApi.edges(range) : [];
+  const [start, end] = range ? rangeEdges(range) : [];
 
   const weights: Array<readonly [number, number]> = [];
   const slants: Array<readonly [number, number]> = [];
   const underlines: Array<readonly [number, number]> = [];
   for (const [leaf, path] of editor.read.nodes.entries({
     at,
-    match: TextApi.isText,
+    match: isTextNode,
   })) {
-    const from = start && PathApi.equals(path, start.path) ? start.offset : 0;
+    const from = start && pathEquals(path, start.path) ? start.offset : 0;
     const to =
-      end && PathApi.equals(path, end.path) ? end.offset : leaf.text.length;
+      end && pathEquals(path, end.path) ? end.offset : leaf.text.length;
     if (to <= from) continue;
     weights.push([num(leaf.scrubWeight, DEFAULTS.weight), to - from]);
     slants.push([num(leaf.scrubSlant, DEFAULTS.slant), to - from]);
@@ -272,7 +273,7 @@ export const readScrubFormatting = (editor: PlateEditor) => {
   let releaded = false;
   for (const [block] of editor.read.nodes.entries({
     at,
-    match: ElementApi.isElement,
+    match: isElementNode,
   })) {
     const seeded = blockLeading(block);
     const leading = num(block.lineHeight, seeded);
@@ -354,8 +355,8 @@ export const applyScrubPatch = (
 ) =>
   editor.update({ history }, (tx) => {
     const sel = editor.read.selection();
-    const at = sel && !RangeApi.isCollapsed(sel) ? sel : [];
-    const o = { at, match: TextApi.isText, split: true };
+    const at = sel && !rangeIsCollapsed(sel) ? sel : [];
+    const o = { at, match: isTextNode, split: true };
     for (const [k, v, d] of [
       ['scrubWeight', patch.weight, DEFAULTS.weight],
       ['scrubSlant', patch.slant, DEFAULTS.slant],
@@ -369,7 +370,7 @@ export const applyScrubPatch = (
     if (patch.align) block.textAlign = patch.align;
     if (patch.lineHeight !== undefined) block.lineHeight = patch.lineHeight;
     if (Object.keys(block).length > 0) {
-      tx.nodes.set(block, { at, match: ElementApi.isElement });
+      tx.nodes.set(block, { at, match: isElementNode });
     }
   });
 

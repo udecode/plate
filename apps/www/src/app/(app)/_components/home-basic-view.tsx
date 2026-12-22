@@ -2,7 +2,7 @@
 
 import { CheckIcon, CopyIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { NodeApi, type Value } from 'platejs';
+import { type Value, nodeText } from 'platejs';
 import * as React from 'react';
 
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
@@ -110,7 +110,7 @@ function MatterRecord({
   value: Value;
 }) {
   const blocks = value.flatMap((block) => {
-    const text = NodeApi.string(block).trim();
+    const text = nodeText(block).trim();
 
     return text ? [{ listType: block.listType, text, type: block.type }] : [];
   });

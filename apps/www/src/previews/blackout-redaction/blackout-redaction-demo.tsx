@@ -16,9 +16,10 @@ import {
   createEditor,
   type Decoration,
   definePlugin,
-  NodeApi,
-  TextApi,
   type Value,
+  isTextNode,
+  nodeAt,
+  nodeTexts,
 } from 'platejs';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import {
@@ -223,11 +224,7 @@ const BlackoutScanHighlightPlugin = definePlugin('blackoutScanHighlight', {
     observe: ({ refresh, store }) =>
       store.subscribe(() => refresh({ nodeKeys: 'all' })),
     read: ({ editor, entry: [node, path], store }) => {
-      if (
-        !TextApi.isText(node) ||
-        !store.get('visible') ||
-        node[REDACTION_MARK]
-      ) {
+      if (!isTextNode(node) || !store.get('visible') || node[REDACTION_MARK]) {
         return [];
       }
       const block =
@@ -240,7 +237,7 @@ const BlackoutScanHighlightPlugin = definePlugin('blackoutScanHighlight', {
       if (blockSpans.length === 0) return [];
 
       let leafStart = 0;
-      for (const [leaf] of NodeApi.texts(block)) {
+      for (const [leaf] of nodeTexts(block)) {
         if (leaf === node) break;
         leafStart += leaf.text.length;
       }
@@ -680,9 +677,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
       sel?.kind === 'text' ? sel.anchor.path : undefined,
     ]) {
       const leaf =
-        path && path.length >= 2
-          ? NodeApi.get(editor.read.value(), path)
-          : null;
+        path && path.length >= 2 ? nodeAt(editor.read.value(), path) : null;
       if (leaf && clearRedactionAt(editor, path.slice(0, -1), leaf)) return;
     }
   };

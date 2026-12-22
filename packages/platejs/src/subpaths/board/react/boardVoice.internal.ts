@@ -1,3 +1,4 @@
+import { isElementNode, nodeText } from '../../../core';
 import type {
   BoardArrowAnchor,
   BoardArrowSide,
@@ -8,9 +9,7 @@ import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import {
   announceBoardMessage,
   type Editor,
-  ElementApi,
   type ElementNode,
-  NodeApi,
   type NodeKey,
 } from './boardCompat.internal';
 import type {
@@ -242,7 +241,7 @@ const textOf = (
   }
 
   const text = node.children
-    .map((child) => NodeApi.string(child))
+    .map((child) => nodeText(child))
     .filter(Boolean)
     .join(' ');
 
@@ -253,7 +252,7 @@ const textOf = (
 
     const [child] = node.children;
 
-    return ElementApi.isElement(child) && typeof child.alt === 'string'
+    return isElementNode(child) && typeof child.alt === 'string'
       ? child.alt.trim()
       : '';
   }

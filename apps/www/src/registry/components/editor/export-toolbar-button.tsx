@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
-import { type Editor, HtmlPlugin, NodeApi } from 'platejs';
+import { type Editor, HtmlPlugin, nodeText } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -191,7 +191,7 @@ const exportedHeading = (model: Editor, projection: WordProjection) => {
   const children = projected ? projected.document.children : value.children;
   const heading = children.find((node) => node.type === 'heading');
 
-  return heading ? NodeApi.string(heading).trim() : '';
+  return heading ? nodeText(heading).trim() : '';
 };
 
 const fileStem = (name: string) =>

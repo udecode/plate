@@ -9,8 +9,8 @@ import {
 import {
   type Descendant,
   type EditorDocumentValue,
-  ElementApi,
-  NodeApi,
+  isElementNode,
+  nodeText,
 } from 'platejs';
 import type {
   AgentArtifactDescriptor,
@@ -62,10 +62,10 @@ function renderStaticChildren(
   const seen = new Map<string, number>();
   return nodes.map((node) => {
     const baseKey =
-      ElementApi.isElement(node) && typeof node.id === 'string'
+      isElementNode(node) && typeof node.id === 'string'
         ? node.id
-        : ElementApi.isElement(node)
-          ? `${node.type}:${NodeApi.string(node).slice(0, 48)}`
+        : isElementNode(node)
+          ? `${node.type}:${nodeText(node).slice(0, 48)}`
           : `text:${node.text.slice(0, 48)}`;
     const count = seen.get(baseKey) ?? 0;
     seen.set(baseKey, count + 1);
@@ -78,20 +78,18 @@ function renderStaticBlock(
   node: Descendant,
   blockKey: string
 ): React.ReactNode {
-  if (!ElementApi.isElement(node)) {
+  if (!isElementNode(node)) {
     return node.text || null;
   }
 
   if (node.type === 'codeBlock') {
-    const lines = node.children
-      .map((child) => NodeApi.string(child))
-      .join('\n');
+    const lines = node.children.map((child) => nodeText(child)).join('\n');
     return (
       <pre
         key={blockKey}
         className="overflow-x-auto rounded-lg bg-muted/50 p-3 font-mono text-xs leading-5"
       >
-        <code>{lines || NodeApi.string(node)}</code>
+        <code>{lines || nodeText(node)}</code>
       </pre>
     );
   }
@@ -130,7 +128,7 @@ function renderStaticBlock(
 
   const hasChildElements =
     Array.isArray(node.children) &&
-    node.children.some((child) => ElementApi.isElement(child));
+    node.children.some((child) => isElementNode(child));
 
   if (node.type === 'blockquote') {
     return (
@@ -140,7 +138,7 @@ function renderStaticBlock(
       >
         {hasChildElements
           ? renderStaticChildren(node.children, blockKey)
-          : NodeApi.string(node)}
+          : nodeText(node)}
       </blockquote>
     );
   }
@@ -165,7 +163,7 @@ function renderStaticBlock(
       <li key={blockKey} className="leading-6">
         {hasChildElements
           ? renderStaticChildren(node.children, blockKey)
-          : NodeApi.string(node)}
+          : nodeText(node)}
       </li>
     );
   }
@@ -200,7 +198,7 @@ function renderStaticBlock(
       >
         {hasChildElements
           ? renderStaticChildren(node.children, blockKey)
-          : NodeApi.string(node)}
+          : nodeText(node)}
       </Cell>
     );
   }
@@ -219,7 +217,7 @@ function renderStaticBlock(
     );
   }
 
-  const text = NodeApi.string(node);
+  const text = nodeText(node);
 
   if (node.type === 'heading') {
     return (

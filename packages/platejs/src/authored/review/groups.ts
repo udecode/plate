@@ -10,7 +10,7 @@ import {
   pathEquals,
   pathIsAncestor,
   type Range,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import { getAuthoredEntries, getMarkAuthor } from '../node-helpers';
 import type { SuggestionRecord } from '../projection';
@@ -136,7 +136,7 @@ export const assignLiveGroups = (
 ): AuthoredChange[] => {
   if (items.length <= 1) return [...items];
   const getRoot = (c: AuthoredChange): string =>
-    SelectionApi.root(c.ranges?.[0]) ?? 'main';
+    selectionRoot(c.ranges?.[0]) ?? 'main';
   const sorted = items
     .map((item, origIdx) => ({ item, origIdx, root: getRoot(item) }))
     .sort((a, b) => {

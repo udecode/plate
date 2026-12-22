@@ -20,9 +20,9 @@ import {
   CodeRules,
   HtmlPlugin,
   ItalicRules,
-  NodeApi,
   StrikethroughRules,
   type Value,
+  nodeText,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin } from 'platejs/mention';
@@ -249,9 +249,7 @@ function CommentSubmitButton({
 }) {
   const hasText = useEditorSelector(
     (current) =>
-      current.read
-        .children()
-        .some((node) => NodeApi.string(node).trim().length > 0),
+      current.read.children().some((node) => nodeText(node).trim().length > 0),
     { dependsOn: 'document' }
   );
 
@@ -312,7 +310,7 @@ export function CommentEditor({
   const handleSubmit = () => {
     const nodes = editor.read.children();
     const text = nodes
-      .map((node) => NodeApi.string(node))
+      .map((node) => nodeText(node))
       .join('\n')
       .trim();
 

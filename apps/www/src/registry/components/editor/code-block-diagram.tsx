@@ -11,7 +11,7 @@ import {
   EyeIcon,
   GitBranchIcon,
 } from 'lucide-react';
-import { type Editor, ElementApi, NodeApi } from 'platejs';
+import { type Editor, isElementNode, nodeText } from 'platejs';
 import {
   BaseBoardArrowPlugin,
   BaseBoardGeoPlugin,
@@ -74,7 +74,7 @@ const readExplainerBoard = (editor: Editor, boardId: string) => {
   const shapes: ExplainerBoardShapeLike[] = board.read
     .shapes(entry.key)
     .flatMap((member): ExplainerBoardShapeLike[] => {
-      const label = NodeApi.string(member.node);
+      const label = nodeText(member.node);
 
       if (member.kind === 'arrow') {
         const startShapeId = boundShapeOf(member.start);
@@ -119,7 +119,7 @@ export const findFirstBoardId = (editor: Editor): string | null => {
 
   for (const node of editor.read.children()) {
     if (
-      ElementApi.isElement(node) &&
+      isElementNode(node) &&
       node.type === board.schema.type &&
       typeof node.id === 'string' &&
       node.id
@@ -851,15 +851,15 @@ function useLiveSource(element: CodeBlockElementProps['element']) {
     (current) => {
       const node = current.read.nodes.get(nodeKey)?.[0] ?? element;
 
-      if (!ElementApi.isElement(node)) {
-        return NodeApi.string(node);
+      if (!isElementNode(node)) {
+        return nodeText(node);
       }
 
       let text = '';
 
       for (const child of node.children) {
         if (current.read.nodes.isContent(child)) {
-          text += NodeApi.string(child);
+          text += nodeText(child);
         }
       }
 

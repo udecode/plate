@@ -14,9 +14,9 @@ import {
   createEditorView,
   definePlugin,
   type Editor as PlateEditor,
-  ElementApi,
-  NodeApi,
   type NodeKey,
+  isElementNode,
+  nodeText,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
@@ -180,7 +180,7 @@ const readNote = (ed: PlateEditor, id: string) => {
 const isLaunch = (n: BoardShapeEntry) =>
   ['green', 'orange', 'violet'].includes(
     typeof n.node.fill === 'string' ? n.node.fill : ''
-  ) || LAUNCH_RE.test(NodeApi.string(n.node));
+  ) || LAUNCH_RE.test(nodeText(n.node));
 const hasArrow = (ms: readonly BoardMemberEntry[], a: string, b: string) =>
   ms.some(
     (e) =>
@@ -205,7 +205,7 @@ const anchors = (a: BoardShapeEntry, b: BoardShapeEntry) => {
 
 export const findBoardBlockKey = (ed: PlateEditor) => {
   const n = ed.read.nodes.byId('fairies-board')?.node;
-  return n && ElementApi.isElement(n) ? ed.key(n) : null;
+  return n && isElementNode(n) ? ed.key(n) : null;
 };
 export const readBoardNotes = (ed: PlateEditor, k: NodeKey) =>
   shapesOf(ed, k).filter(isNote);
@@ -274,7 +274,7 @@ export const planFairySummary = (
   focus: Pt | null = null
 ) => {
   const clean = (n: BoardShapeEntry) =>
-    NodeApi.string(n.node)
+    nodeText(n.node)
       .trim()
       .replace(/[.!?]+$/, '');
   const ship = notes
@@ -363,7 +363,7 @@ export const writeSummaryDraft = (
     const cur = ed.read.nodes.byId(FAIRY_SUMMARY_BLOCK_ID);
     const a = cur && ed.read.points.start(cur.path);
     const f = cur && ed.read.points.end(cur.path);
-    if (cur && NodeApi.string(cur.node) && a && f) {
+    if (cur && nodeText(cur.node) && a && f) {
       ed.update({ history: 'new-batch' }, (tx) =>
         tx.text.delete({ at: { anchor: a, focus: f } })
       );
@@ -372,7 +372,7 @@ export const writeSummaryDraft = (
   }
   const entry = ed.read.nodes.byId(FAIRY_SUMMARY_BLOCK_ID);
   const at =
-    entry && ElementApi.isElement(entry.node) && ed.read.points.end(entry.path);
+    entry && isElementNode(entry.node) && ed.read.points.end(entry.path);
   if (!at) return false;
   const reason = `Synthesized from ${noteCount} board stickies`;
   createEditorView(ed, { authorId: 'fairy-sera' }).update(
@@ -873,7 +873,7 @@ export default function BoardFairiesDemo() {
       const f = ss.filter((s) => s.kind === 'frame').length;
       const a = ss.filter((s) => s.kind === 'arrow').length;
       const block = cur.read.nodes.byId(FAIRY_SUMMARY_BLOCK_ID)?.node;
-      const text = block ? NodeApi.string(block).trim() : '';
+      const text = block ? nodeText(block).trim() : '';
       return {
         stats: `${n} notes${f ? ` · ${f} frames` : ''}${a ? ` · ${a} arrows` : ''}`,
         status: cur.plugin(AuthoredPlugin).read.change(FAIRY_SUMMARY_CHANGE_ID)

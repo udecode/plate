@@ -20,7 +20,7 @@ import {
   TabletIcon,
   UsersIcon,
 } from 'lucide-react';
-import { type Descendant, NodeApi } from 'platejs';
+import { type Descendant, nodeText } from 'platejs';
 import {
   createEscrowKeyBundle,
   createPairingCommitment,
@@ -772,7 +772,7 @@ const runPairingHandshake = async (
 const toMarkdown = (nodes: readonly Descendant[]) =>
   nodes
     .map((node) => {
-      const text = NodeApi.string(node);
+      const text = nodeText(node);
 
       if ('type' in node && node.type === 'heading') {
         return `${'#'.repeat(Number(node.level ?? 1))} ${text}`;
@@ -787,7 +787,7 @@ const phrasesOf = (room: E2eeRoom) =>
     doc.devices.flatMap(({ editor }) =>
       editor.read
         .value()
-        .children.map((node) => NodeApi.string(node).trim())
+        .children.map((node) => nodeText(node).trim())
         .filter((text) => text.length >= 8)
     )
   );

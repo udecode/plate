@@ -1,4 +1,4 @@
-import { definePlugin, NodeApi, schema } from 'platejs';
+import { definePlugin, schema, isElementNode } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
@@ -108,7 +108,7 @@ const TablesEditor = () => {
 
     editor.update((tx) => {
       const cell = tx.nodes.find({
-        match: (n) => NodeApi.isElement(n) && n.type === 'table-cell',
+        match: (n) => isElementNode(n) && n.type === 'table-cell',
       });
 
       if (!cell) {
@@ -134,7 +134,7 @@ const TablesEditor = () => {
 
           const previousRow = tx.nodes.get(previousRowPath)?.[0];
 
-          if (previousRow && NodeApi.isElement(previousRow)) {
+          if (previousRow && isElementNode(previousRow)) {
             targetPath = [...previousRowPath, previousRow.children.length - 1];
           }
         }

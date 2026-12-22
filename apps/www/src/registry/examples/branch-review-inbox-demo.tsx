@@ -1,7 +1,7 @@
 'use client';
 
 import { Columns2, RefreshCw, RotateCcw, Send, Table } from 'lucide-react';
-import { type EditorDocumentValue, NodeApi } from 'platejs';
+import { type EditorDocumentValue, nodeText } from 'platejs';
 import { LinkPlugin } from 'platejs/react';
 import * as React from 'react';
 
@@ -55,7 +55,7 @@ const STEP_LABELS: Record<
 
 const blockText = (doc: EditorDocumentValue | null | undefined, id: string) => {
   const block = doc?.children.find((child) => 'id' in child && child.id === id);
-  return block ? NodeApi.string(block) : '';
+  return block ? nodeText(block) : '';
 };
 
 const parseNum = (text: string, re: RegExp, fallback: number) => {

@@ -26,12 +26,13 @@ import {
   pluginNodeType,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
-  SelectionApi,
   type StateStore,
   type TextSelection,
   type Transaction,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import {
   getActiveViewCaretActor,
@@ -1346,7 +1347,7 @@ export const BaseDetailsPlugin = definePlugin({
     } else if (target && typeof target === 'object') {
       if ('anchor' in target && 'focus' in target) {
         const range = target;
-        const r = normalizeRoot(SelectionApi.root(range) ?? selRoot);
+        const r = normalizeRoot(selectionRoot(range) ?? selRoot);
         paths.push({ path: range.anchor.path, root: r });
         paths.push({ path: range.focus.path, root: r });
       } else if ('path' in target) {
@@ -1405,7 +1406,7 @@ export const BaseDetailsPlugin = definePlugin({
         if ('root' in range.anchor !== 'root' in range.focus) {
           throw new Error('Cannot target multiple document roots');
         }
-        const root = SelectionApi.root(range);
+        const root = selectionRoot(range);
         if (root) return normalizeRoot(root);
       }
       if ('root' in at && typeof at.root === 'string') {
@@ -2040,12 +2041,12 @@ export const BaseDetailsPlugin = definePlugin({
         if (
           sel &&
           sel.kind === 'text' &&
-          !RangeApi.isCollapsed(sel) &&
+          !rangeIsCollapsed(sel) &&
           direction !== 'forward'
         ) {
           const selRoot = normalizeRoot(sel.root);
           const getNode = (p: Path) => cmdEditor.read.node(p, selRoot);
-          const [startPt, endPt] = RangeApi.edges(sel);
+          const [startPt, endPt] = rangeEdges(sel);
           const blockHit = findLowestBlockPath(
             getNode,
             cmdEditor,

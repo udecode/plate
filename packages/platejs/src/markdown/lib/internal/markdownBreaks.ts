@@ -1,3 +1,4 @@
+import { isElementNode, isTextNode } from '../../../core';
 import type {
   Html,
   Nodes,
@@ -8,7 +9,6 @@ import type {
 } from '../mdast';
 import type { DeserializeMdContext, MarkdownMarks as MdMarks } from '../types';
 import type { Descendant, ElementNode } from './coreCompat';
-import { ElementApi, TextApi } from './coreCompat';
 
 const BR_TAG = /<br\s*\/?>/gi;
 const ONLY_BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;
@@ -233,13 +233,10 @@ export const startsWithLineBreak = (
 const isBlockElement = (
   node: Descendant | undefined,
   options: DeserializeMdContext
-) =>
-  ElementApi.isElement(node) &&
-  options.isBlock(node) &&
-  !options.isInline(node);
+) => isElementNode(node) && options.isBlock(node) && !options.isInline(node);
 
 const isLineBreakLeaf = (node: Descendant | undefined): boolean =>
-  TextApi.isText(node) && node.text === '\n';
+  isTextNode(node) && node.text === '\n';
 
 /**
  * Drop only the `<br/>` separator(s) the writer inserts next to block elements
@@ -333,7 +330,7 @@ export const createEmptyParagraphPlaceholder = (
   const [only] = node.children;
 
   return node.children.length === 1 &&
-    TextApi.isText(only) &&
+    isTextNode(only) &&
     only.text === '' &&
     preserveEmptyParagraphs !== false
     ? {

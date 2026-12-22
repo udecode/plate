@@ -8,14 +8,14 @@ import {
   type EditorUpdateTransaction,
   type EditorValueFromPlugins,
   type ElementIn,
-  NodeApi,
   type Path,
   type PluginCompartmentValue,
   property,
   type Range,
-  RangeApi,
   schema,
-  TextApi,
+  isTextNode,
+  nodeText,
+  rangeIsCollapsed,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -218,7 +218,7 @@ const findFirstTextEntryInNode = (
   node: Descendant,
   path: Path
 ): TextEntry | null => {
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     return { path, text: node.text };
   }
   if (!hasDescendantChildren(node)) {
@@ -242,7 +242,7 @@ const findLastTextEntryInNode = (
   node: Descendant,
   path: Path
 ): TextEntry | null => {
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     return { path, text: node.text };
   }
   if (!hasDescendantChildren(node)) {
@@ -330,7 +330,7 @@ const insertExclamation = (tx: PeerCommandTx) => {
 const toggleBold = (tx: PeerCommandTx) => {
   const selection = tx.selection();
 
-  if (!selection || RangeApi.isCollapsed(selection)) {
+  if (!selection || rangeIsCollapsed(selection)) {
     const entry = getFirstBlockTextEntry(tx.value().children, 'first');
 
     if (entry) {
@@ -675,7 +675,7 @@ const attemptIncompatibleJoin = async (
           : 'accepted',
       localText: candidate.read
         .children()
-        .map((node) => NodeApi.string(node))
+        .map((node) => nodeText(node))
         .join('\n'),
     };
   } finally {

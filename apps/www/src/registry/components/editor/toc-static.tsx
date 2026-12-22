@@ -1,6 +1,6 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { ElementApi, isValidBookmarkSlug } from 'platejs';
+import { isValidBookmarkSlug, isElementNode } from 'platejs';
 import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import { BaseTocPlugin } from 'platejs/toc';
@@ -56,7 +56,7 @@ export function TocElementStatic({
           headingList.map((item) => {
             const entry = props.editor.read.nodes.get(item.key);
             const headingNode =
-              entry && ElementApi.isElement(entry[0]) ? entry[0] : undefined;
+              entry && isElementNode(entry[0]) ? entry[0] : undefined;
             const anchorHref = isValidBookmarkSlug(headingNode?.bookmark)
               ? `#${headingNode.bookmark}`
               : headingNode?.id

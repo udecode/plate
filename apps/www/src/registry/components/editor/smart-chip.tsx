@@ -27,9 +27,9 @@ import {
   createEditorView,
   getLinkHref,
   IS_APPLE,
-  NodeApi,
-  PathApi,
-  SelectionApi,
+  nodeText,
+  pathNext,
+  selectionRoot as plateSelectionRoot,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -531,7 +531,7 @@ export function convertLinkToSmartChip(
   if (!linkPlugin.installed) return false;
 
   const selection = editor.read.selection();
-  const root = explicitRoot ?? (at ? undefined : SelectionApi.root(selection));
+  const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
   const view = root ? createEditorView(editor, { root }) : editor;
   const lookupAt = at ?? selection?.anchor;
   if (!lookupAt) return false;
@@ -581,7 +581,7 @@ export function convertSmartChipToLink(
   explicitRoot?: string
 ): boolean {
   const selection = editor.read.selection();
-  const root = explicitRoot ?? (at ? undefined : SelectionApi.root(selection));
+  const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
   const view = root ? createEditorView(editor, { root }) : editor;
   const chipEntry = at
     ? view.read.nodes.get(at, { type: BaseSmartChipPlugin })
@@ -623,7 +623,7 @@ export function convertSmartChipToLink(
       });
       if (!result) return;
       tx.nodes.remove({ at: chipPath });
-      const candidatePaths = [chipPath, PathApi.next(chipPath)];
+      const candidatePaths = [chipPath, pathNext(chipPath)];
       for (const candidatePath of candidatePaths) {
         const insertedLink = tx.nodes.get(candidatePath, {
           type: BaseLinkPlugin,
@@ -786,7 +786,7 @@ function findChipRoot(
 ): string | undefined {
   const holdsChip = (root: string) =>
     createEditorView(editor, { root }).read.nodes.get(path)?.[0] === element;
-  const selectionRoot = SelectionApi.root(editor.read.selection());
+  const selectionRoot = plateSelectionRoot(editor.read.selection());
   if (selectionRoot && holdsChip(selectionRoot)) return selectionRoot;
 
   return editor.read.roots().find((entry) => holdsChip(entry.root))?.root;
@@ -1678,5 +1678,5 @@ export const SmartChipKit = [
 
 export function getSmartChipPlainLinkLabel(url: string): string {
   const parsed = parseSmartChipUrl(url);
-  return parsed?.fallbackLabel ?? NodeApi.string({ text: url });
+  return parsed?.fallbackLabel ?? nodeText({ text: url });
 }

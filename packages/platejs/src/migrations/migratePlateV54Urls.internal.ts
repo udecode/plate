@@ -5,10 +5,10 @@ import {
   MAIN_ROOT_KEY,
   type Path,
   type Point,
-  RangeApi,
-  SelectionApi,
-  TextApi,
   type TextNode,
+  isNodeSelection,
+  isRange,
+  isTextNode,
 } from '../core';
 import {
   isForbiddenCssProperty,
@@ -217,7 +217,7 @@ export const migratePlateV54Urls = ({
     root: string,
     record: boolean
   ): readonly Descendant[] => {
-    if (TextApi.isText(input)) {
+    if (isTextNode(input)) {
       if (record) {
         const key = pathKey(root, from);
 
@@ -267,7 +267,7 @@ export const migratePlateV54Urls = ({
         element.type === fileType ? 'name' : 'alt'
       );
       const caption = children.some(
-        (child) => !TextApi.isText(child) || child.text !== ''
+        (child) => !isTextNode(child) || child.text !== ''
       );
       const labelText =
         !caption && typeof label === 'string' && label !== ''
@@ -418,13 +418,13 @@ export const migratePlateV54Urls = ({
     mapRange: createRangeMapper(mapPoint),
     mapSelection: (selection) => {
       if (!selection) return selection;
-      if (RangeApi.isRange(selection)) {
+      if (isRange(selection)) {
         const anchor = mapPoint(selection.anchor, 'caret');
         const focus = mapPoint(selection.focus, 'caret');
 
         return anchor && focus ? { ...selection, anchor, focus } : null;
       }
-      if (SelectionApi.isNode(selection)) {
+      if (isNodeSelection(selection)) {
         return mapNodeSelectionPaths(selection, (root, source) => {
           const key = pathKey(root, source);
 

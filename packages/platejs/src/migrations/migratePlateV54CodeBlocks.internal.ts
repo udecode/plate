@@ -1,15 +1,15 @@
 import {
   type Descendant,
-  ElementApi,
   MAIN_ROOT_KEY,
-  NodeApi,
   type Path,
-  PathApi,
   type Point,
-  RangeApi,
-  SelectionApi,
-  TextApi,
   type TextNode,
+  isElementNode,
+  isNodeSelection,
+  isRange,
+  isTextNode,
+  nodeText,
+  pathIsAncestor,
 } from '../core';
 import type { DocumentMigrationContext } from './document-migrations';
 import type { AuthoredMark } from './documentMigrationAuthored.internal';
@@ -47,7 +47,7 @@ export const migratePlateV54CodeBlocks = ({
     root: string,
     offset: number
   ): number => {
-    if (TextApi.isText(input)) {
+    if (isTextNode(input)) {
       pointMappings.set(pathKey(root, path), {
         offset,
         path: targetPath,
@@ -123,12 +123,12 @@ export const migratePlateV54CodeBlocks = ({
     root: string,
     ancestors: readonly string[]
   ): Descendant => {
-    if (TextApi.isText(input)) return input;
+    if (isTextNode(input)) return input;
 
     if (input.type === codeBlockType) {
       if (
         input.children.length > 0 &&
-        input.children.every((child) => TextApi.isText(child))
+        input.children.every((child) => isTextNode(child))
       ) {
         let changed = false;
         const children = input.children.map((child) => {
@@ -142,7 +142,7 @@ export const migratePlateV54CodeBlocks = ({
         return changed ? { ...input, children } : input;
       }
 
-      if (!input.children.every((child) => ElementApi.isElement(child))) {
+      if (!input.children.every((child) => isElementNode(child))) {
         throw new Error(
           `Plate v54 migration cannot flatten code block at ${location}: expected legacy line elements.`
         );
@@ -170,7 +170,7 @@ export const migratePlateV54CodeBlocks = ({
         children: [
           migratePlateV54ReplacementText(
             input.children,
-            input.children.map((child) => NodeApi.string(child)).join('\n'),
+            input.children.map((child) => nodeText(child)).join('\n'),
             location
           ),
         ],
@@ -246,20 +246,18 @@ export const migratePlateV54CodeBlocks = ({
     mapRange: createRangeMapper(mapPoint),
     mapSelection: (selection) => {
       if (!selection) return selection;
-      if (RangeApi.isRange(selection)) {
+      if (isRange(selection)) {
         return {
           ...selection,
           anchor: mapPoint(selection.anchor),
           focus: mapPoint(selection.focus),
         };
       }
-      if (SelectionApi.isNode(selection)) {
+      if (isNodeSelection(selection)) {
         return mapNodeSelectionPaths(selection, (root, source) => {
           const blocks = flattenedBlocks.get(root);
 
-          return blocks?.some((blockPath) =>
-            PathApi.isAncestor(blockPath, source)
-          )
+          return blocks?.some((blockPath) => pathIsAncestor(blockPath, source))
             ? null
             : source;
         });

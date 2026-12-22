@@ -6,8 +6,8 @@ import {
   getNodeAtDoc,
   isElementNode,
   type Path,
-  SelectionApi,
   type Transaction,
+  selectionGrid,
 } from '../../core';
 import {
   buildTableSlotGrid,
@@ -540,7 +540,7 @@ export function applySlotMergeInTx(
     keepCellIdx !== undefined && keepCellIdx >= 0 ? keepCellIdx : keep.cellIdx,
   ];
   tx.setSelection(
-    SelectionApi.grid({
+    selectionGrid({
       anchorCellPath: targetCellPath,
       focusCellPath: targetCellPath,
       root,

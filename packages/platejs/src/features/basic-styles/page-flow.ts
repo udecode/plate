@@ -1,7 +1,7 @@
 import {
   definePlugin as _defineCorePlugin,
   type ElementNode,
-  SelectionApi,
+  selectionRoot as plateSelectionRoot,
 } from '../../core';
 import { writableFormatTarget } from './selection';
 
@@ -38,7 +38,7 @@ export const BasePageFlowPlugin =
         const committed = editor.tx((tx) => {
           const root = resolvePageFlowRoot(
             opts?.at,
-            SelectionApi.root(tx.selection())
+            plateSelectionRoot(tx.selection())
           );
           const blocks = tx.nodes.blocks({
             ...(opts?.at !== undefined ? { at: opts.at } : {}),
@@ -175,7 +175,7 @@ export const BasePageFlowPlugin =
     read: ({ editor }) => {
       const readBlock = () => {
         const sel = editor.read.selection();
-        const root = SelectionApi.root(sel);
+        const root = plateSelectionRoot(sel);
         const blocks = editor.read.nodes.blocks({
           ...(sel ? { at: sel } : {}),
           mode: 'lowest',

@@ -4,10 +4,10 @@ import {
   type Editor,
   EditorLensError,
   type ElementNode,
-  ElementApi,
   type Path,
-  PathApi,
-  RangeApi,
+  isElementNode,
+  pathIsAncestor,
+  rangeIsExpanded,
 } from 'platejs';
 import type { AIVisibilityLens } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -245,7 +245,7 @@ export const serializeAIVisibleMarkdown = (
   for (const [, path] of entries) {
     const visible = view.read.nodes.get(path);
 
-    if (visible && ElementApi.isElement(visible[0])) {
+    if (visible && isElementNode(visible[0])) {
       children.push(visible[0]);
     }
   }
@@ -260,7 +260,7 @@ export const serializeAIVisibleMarkdown = (
     const visited = new Set<string>();
     const collectChildRoots = (items: readonly Descendant[]) => {
       for (const item of items) {
-        if (!ElementApi.isElement(item)) continue;
+        if (!isElementNode(item)) continue;
 
         const { childRoots } = item as { childRoots?: Record<string, unknown> };
 
@@ -289,7 +289,7 @@ export const serializeAIVisibleMarkdown = (
       if (!rootNodes) continue;
 
       const filteredRootNodes = rootNodes.filter((child) =>
-        ElementApi.isElement(child)
+        isElementNode(child)
       );
 
       roots ??= {};
@@ -336,7 +336,7 @@ export const readAISelectionExcerpt = (
   const selected = view.read.selection
     .nodes()
     .flatMap(([node, path]) =>
-      ElementApi.isElement(node) ? [[node, path] as const] : []
+      isElementNode(node) ? [[node, path] as const] : []
     );
   const touched =
     selected.length > 0
@@ -346,7 +346,7 @@ export const readAISelectionExcerpt = (
         : [];
   // A container and its own child blocks would serialize the same text twice.
   const entries = touched.filter(
-    ([, path]) => !touched.some(([, other]) => PathApi.isAncestor(other, path))
+    ([, path]) => !touched.some(([, other]) => pathIsAncestor(other, path))
   );
   const blockIds = entries.flatMap(([node]) =>
     typeof node.id === 'string' ? [node.id] : []
@@ -356,7 +356,7 @@ export const readAISelectionExcerpt = (
     selected.length === 0 &&
     entries.length === 1 &&
     selection &&
-    RangeApi.isExpanded(selection)
+    rangeIsExpanded(selection)
   ) {
     const text = view.read.text.string(selection).trim();
 

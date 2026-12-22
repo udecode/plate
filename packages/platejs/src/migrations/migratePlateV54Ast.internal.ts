@@ -1,14 +1,14 @@
 import {
   type Descendant,
-  ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
   type Path,
-  PathApi,
   type Point,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isNodeSelection,
+  isRange,
+  isTextNode,
+  pathEquals,
 } from '../core';
 import type { DocumentMigrationContext } from './document-migrations';
 import { resolveV54BuiltIns } from './migratePlateV54BuiltIns.internal';
@@ -131,7 +131,7 @@ export const migratePlateV54Ast = ({
     );
   const occupiedFootnoteRefs = new Set<string>();
   const collectFootnoteRefs = (input: Descendant) => {
-    if (TextApi.isText(input)) return;
+    if (isTextNode(input)) return;
 
     if (
       input.type === footnoteDefinitionType ||
@@ -341,13 +341,13 @@ export const migratePlateV54Ast = ({
 
       if (columnType) {
         const columnCount = element.children.filter(
-          (child) => ElementApi.isElement(child) && child.type === columnType
+          (child) => isElementNode(child) && child.type === columnType
         ).length;
         const hasLegacyScale =
           Array.isArray(layout) ||
           element.children.some(
             (child) =>
-              ElementApi.isElement(child) &&
+              isElementNode(child) &&
               child.type === columnType &&
               typeof child.width === 'string'
           );
@@ -355,7 +355,7 @@ export const migratePlateV54Ast = ({
           ? 100 / Math.max(columnCount, 1)
           : 1;
         const resolvedWidths = element.children.map((child, index) => {
-          if (!ElementApi.isElement(child) || child.type !== columnType) {
+          if (!isElementNode(child) || child.type !== columnType) {
             return undefined;
           }
 
@@ -393,7 +393,7 @@ export const migratePlateV54Ast = ({
           );
 
         const nextChildren = element.children.map((child, index) => {
-          if (!ElementApi.isElement(child) || child.type !== columnType) {
+          if (!isElementNode(child) || child.type !== columnType) {
             return child;
           }
 
@@ -676,8 +676,8 @@ export const migratePlateV54Ast = ({
   ): Descendant => {
     const rootKey = context.root ?? MAIN_ROOT_KEY;
 
-    if (TextApi.isText(input)) {
-      if (!PathApi.equals(fromPath, toPath)) {
+    if (isTextNode(input)) {
+      if (!pathEquals(fromPath, toPath)) {
         leafTargets.set(pathKey(rootKey, fromPath), toPath);
       }
 
@@ -717,7 +717,7 @@ export const migratePlateV54Ast = ({
       children === input.children ? input : { ...input, children };
     const normalized = normalizeElementProperties(updated, location, context);
 
-    if (TextApi.isText(normalized)) {
+    if (isTextNode(normalized)) {
       const end = { offset: normalized.text.length, path: toPath };
 
       replacements.set(pathKey(rootKey, fromPath), {
@@ -730,7 +730,7 @@ export const migratePlateV54Ast = ({
       return normalized;
     }
 
-    if (!PathApi.equals(fromPath, toPath)) {
+    if (!pathEquals(fromPath, toPath)) {
       elementTargets.set(pathKey(rootKey, fromPath), toPath);
     }
 
@@ -756,7 +756,7 @@ export const migratePlateV54Ast = ({
 
       const toPath = [...toParent, toStart + next.length];
 
-      if (ElementApi.isElement(child) && child.type === 'toggle') {
+      if (isElementNode(child) && child.type === 'toggle') {
         const depth = legacyToggleDepth(child, item.location);
         let end = index + 1;
 
@@ -765,7 +765,7 @@ export const migratePlateV54Ast = ({
 
           if (!candidate) break;
 
-          if (!ElementApi.isElement(candidate.node)) {
+          if (!isElementNode(candidate.node)) {
             throw new Error(
               `Plate v54 migration cannot group legacy Toggle at ${item.location}: sibling ${candidate.location} is not an element.`
             );
@@ -787,7 +787,7 @@ export const migratePlateV54Ast = ({
           );
         }
 
-        if (!PathApi.equals(item.from, toPath)) {
+        if (!pathEquals(item.from, toPath)) {
           elementTargets.set(pathKey(rootKey, item.from), toPath);
         }
 
@@ -928,14 +928,14 @@ export const migratePlateV54Ast = ({
     mapRange: createRangeMapper(mapPoint),
     mapSelection: (selection) => {
       if (!selection) return selection;
-      if (RangeApi.isRange(selection)) {
+      if (isRange(selection)) {
         return {
           ...selection,
           anchor: mapPoint(selection.anchor, 'caret'),
           focus: mapPoint(selection.focus, 'caret'),
         };
       }
-      if (SelectionApi.isNode(selection)) {
+      if (isNodeSelection(selection)) {
         return mapNodeSelectionPaths(selection, (root, source) => {
           const key = pathKey(root, source);
 

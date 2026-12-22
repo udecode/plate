@@ -308,10 +308,10 @@ check(
   'reuses-point-and-node-api',
   !source.includes('function comparePoints(') &&
     !source.includes('function extractNodePlainText(') &&
-    source.includes('PointApi.compare') &&
-    source.includes('NodeApi.string'),
-  'book-studio.tsx duplicated PointApi.compare or NodeApi.string.',
-  'Reuse PointApi.compare and NodeApi.string from platejs.'
+    source.includes('pointCompare') &&
+    source.includes('nodeText'),
+  'book-studio.tsx duplicated pointCompare or nodeText.',
+  'Reuse pointCompare and nodeText from platejs.'
 );
 
 check(

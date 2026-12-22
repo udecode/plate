@@ -1,9 +1,9 @@
 import {
-  ElementApi,
-  TextApi,
   type Descendant,
   type Path,
   type Point,
+  isElementNode,
+  isTextNode,
 } from '../../../core';
 import type { Value } from '../../internal/plateAdapter.internal';
 import type { DocxRawBodySpan } from '../../internal/sourceEnvelope';
@@ -23,7 +23,7 @@ const collectTextLeavesWithPaths = (
   nodes.forEach((node, index) => {
     const path = [...basePath, index];
 
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       result.push({ path, text: node.text });
     } else {
       result.push(...collectTextLeavesWithPaths(node.children, path));
@@ -92,7 +92,7 @@ const nodesHoldPendingAuthoredMarks = (
     }
 
     return (
-      ElementApi.isElement(node) &&
+      isElementNode(node) &&
       nodesHoldPendingAuthoredMarks(node.children, ignoreJoinedOnly)
     );
   });
@@ -281,10 +281,7 @@ export const substituteReviewBindings = (
         const storedRaw = storedNodes[i];
         const decodedRaw = decodedNodes[i];
 
-        if (
-          !ElementApi.isElement(storedRaw) ||
-          !ElementApi.isElement(decodedRaw)
-        ) {
+        if (!isElementNode(storedRaw) || !isElementNode(decodedRaw)) {
           continue;
         }
         const storedNode = storedRaw as Readonly<Record<string, unknown>>;
@@ -305,12 +302,12 @@ export const substituteReviewBindings = (
     }
 
     for (const storedRaw of storedNodes) {
-      if (!ElementApi.isElement(storedRaw)) continue;
+      if (!isElementNode(storedRaw)) continue;
       const storedNode = storedRaw as Readonly<Record<string, unknown>>;
 
       if (typeof storedNode.listType !== 'string') continue;
       const matchingDecoded = decodedNodes.filter((candidateRaw) => {
-        if (!ElementApi.isElement(candidateRaw)) return false;
+        if (!isElementNode(candidateRaw)) return false;
         const candidate = candidateRaw as Readonly<Record<string, unknown>>;
 
         return (
@@ -339,7 +336,7 @@ export const substituteReviewBindings = (
   const unreplacedDecodedListIds = new Set<string>();
   let hasUnreplacedIdlessList = false;
   const collectDecodedListIds = (node: Descendant): void => {
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
     const record = node as Readonly<Record<string, unknown>>;
 
     if (typeof record.listId === 'string' && record.listId.length > 0) {
@@ -393,7 +390,7 @@ export const substituteReviewBindings = (
   const remapUnreplacedNodeListId = (node: Descendant): Descendant => {
     if (
       (listIdRemap.size === 0 && decodedToStoredListLevels.size === 0) ||
-      !ElementApi.isElement(node)
+      !isElementNode(node)
     ) {
       return node;
     }

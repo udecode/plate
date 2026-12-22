@@ -8,7 +8,7 @@ import {
   UnplugIcon,
   XIcon,
 } from 'lucide-react';
-import { type Editor as PlateEditor, NodeApi, TextApi } from 'platejs';
+import { type Editor as PlateEditor, isTextNode, nodeText } from 'platejs';
 import {
   type EditorElementProps,
   createEditor,
@@ -208,14 +208,14 @@ const createEditReviewPlugin = (editors: readonly DeviceEditor[]) =>
         };
       },
       read: ({ entry: [node, path] }) => {
-        if (!TextApi.isText(node)) return [];
+        if (!isTextNode(node)) return [];
         const conflicted = editors[0].api.localSync
           .conflicts()
           .some((conflict) => conflict.path[0] === path[0]);
         const texts = editors.map((editor) => {
           const block = editor.read.value().children[path[0]];
 
-          return block && NodeApi.string(block);
+          return block && nodeText(block);
         });
 
         if (!conflicted && texts.every((text) => text === texts[0])) return [];

@@ -4,10 +4,11 @@ import {
   defineEditorSchema,
   property,
   type Range,
-  RangeApi,
   schema,
   type SchemaElementFor,
-  TextApi,
+  isTextNode,
+  rangeEdges,
+  rangeIsCollapsed,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
@@ -230,8 +231,8 @@ const MentionExample = () => {
         const match = editor.read((state) => {
           const selection = state.selection();
 
-          if (selection && RangeApi.isCollapsed(selection)) {
-            const [start] = RangeApi.edges(selection);
+          if (selection && rangeIsCollapsed(selection)) {
+            const [start] = rangeEdges(selection);
             const wordBefore = state.points.before(start, { unit: 'word' });
             const before = wordBefore && state.points.before(wordBefore);
             const beforeRange =
@@ -311,7 +312,7 @@ const MentionExample = () => {
 const Mention = ({ attributes, element }: RenderVoidProps<MentionElement>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
-  const text = TextApi.isText(element.children[0]) ? element.children[0] : null;
+  const text = isTextNode(element.children[0]) ? element.children[0] : null;
   const character =
     typeof element.character === 'string' ? element.character : '';
 

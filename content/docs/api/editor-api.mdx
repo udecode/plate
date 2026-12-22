@@ -592,12 +592,12 @@ mutate the editor. They operate on the immutable node, editor, and location
 values passed to them.
 
 ```javascript
-NodeApi.string(node);
-ElementApi.isElement(value);
-TextApi.isText(value);
-PathApi.next(path);
-PointApi.equals(point, other);
-RangeApi.isCollapsed(range);
+nodeText(node);
+isElementNode(value);
+isTextNode(value);
+pathNext(path);
+pointEquals(point, other);
+rangeIsCollapsed(range);
 DocumentChange.fromJSON(value);
 ```
 

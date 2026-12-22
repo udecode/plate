@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { RefreshCwIcon, RotateCcwIcon } from 'lucide-react';
-import { ElementApi, type ListType } from 'platejs';
+import { type ListType, isElementNode } from 'platejs';
 import {
   type Editor,
   ListPlugin,
@@ -113,7 +113,7 @@ const resolveListMarkerHit = (
     const node = editor.api.dom.resolveNode(blockEl);
 
     if (
-      !ElementApi.isElement(node) ||
+      !isElementNode(node) ||
       (node.listType !== 'bulleted' && node.listType !== 'numbered')
     ) {
       return null;
@@ -375,7 +375,7 @@ export function ListMarkerContextMenu() {
 
       const hit = resolveHit(event);
 
-      if (!hit || !ElementApi.isElement(hit.node)) return;
+      if (!hit || !isElementNode(hit.node)) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -384,7 +384,7 @@ export function ListMarkerContextMenu() {
     const handleContextMenu = (event: MouseEvent) => {
       const hit = resolveHit(event);
 
-      if (!hit || !ElementApi.isElement(hit.node)) return;
+      if (!hit || !isElementNode(hit.node)) return;
 
       event.preventDefault();
       event.stopPropagation();

@@ -2,7 +2,7 @@
 
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
-import { NodeApi, type ElementNode, type Path } from 'platejs';
+import { type ElementNode, type Path, nodeText } from 'platejs';
 import { createPageFootnotesLens } from 'platejs/footnote';
 import {
   FootnotePlugin,
@@ -120,7 +120,7 @@ const isPathLocked = (editor: Editor, path?: Path) => {
 const getDefinitionPreviewText = (entry?: readonly [ElementNode, Path]) =>
   entry
     ? entry[0].children
-        .map((child) => NodeApi.string(child))
+        .map((child) => nodeText(child))
         .filter((line) => line.length > 0)
         .join(' ')
     : undefined;

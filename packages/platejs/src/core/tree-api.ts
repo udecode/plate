@@ -1,26 +1,38 @@
 import { cloneRecords, cloneValue, pathEquals } from './clone';
 import { isNumber, isObj, isString } from './plugin-utils';
 import {
-  childrenOf,
   elementMatches,
+  flattenLeaves,
   isElementList,
   isElementNode,
   isElementType,
   isNode,
+  isNodeList,
   isPoint,
   isRange,
   isTextList,
   isTextNode,
+  type LeafSpan,
+  nodeAncestor,
+  nodeAncestors,
   nodeAt,
   nodeChild,
   nodeChildren,
+  nodeCommon,
+  nodeDescendant,
   nodeDescendants,
   nodeElements,
+  nodeExtractProps,
+  nodeFindTextRanges,
   nodeFirst,
+  nodeFragment,
   nodeHas,
   nodeLast,
   nodeLeaf,
+  nodeLevels,
+  nodeMatches,
   nodeNodes,
+  nodeParent,
   nodeText,
   nodeTexts,
   pathAncestors,
@@ -62,7 +74,6 @@ import {
   rangeSurrounds,
   textEquals,
   textMatches,
-  type NodeRoot,
 } from './tree';
 import {
   isGridSelection,
@@ -72,11 +83,13 @@ import {
   isSelection,
   isSelectionCollapsed,
   isTextSelection,
+  selectionEquals,
   selectionGrid,
   selectionNodes,
   selectionRoot,
+  selectionText,
 } from './tree-selection';
-import type { Descendant, Path, Point, TextNode } from './types';
+import type { Descendant, Path, Point } from './types';
 
 /** JSON-compatible value stored in document properties and records. */
 export type EditorJsonValue =
@@ -175,12 +188,6 @@ export interface NodeSelection {
   readonly root?: RootKey;
 }
 
-type LeafSpan = {
-  readonly end: number;
-  readonly path: Path;
-  readonly start: number;
-};
-
 /** Pure utility functions for comparing, traversing, and transforming document paths. */
 export const PathApi = {
   ancestors: pathAncestors,
@@ -249,186 +256,41 @@ export const TextApi = {
   matches: textMatches,
 } as const;
 
-const getNodeOrThrow = (root: NodeRoot, path: Path): Descendant => {
-  const found = nodeAt(root, path);
-  if (!found) throw new RangeError(`Cannot find descendant at [${path}]`);
-  return found;
-};
-
-const isNonNegInt = (v: unknown): v is number =>
-  isNumber(v) && Number.isInteger(v) && v >= 0;
-
-function findTextRanges(
-  root:
-    | NodeRoot
-    | {
-        readonly children?:
-          | readonly Descendant[]
-          | (() => readonly Descendant[]);
-        readonly kit?: {
-          readonly schema: Pick<
-            import('./schema').CompiledSchema,
-            'isInline' | 'isVoid'
-          >;
-        };
-        readonly read?: { readonly children: () => readonly Descendant[] };
-      },
-  query:
-    | string
-    | RegExp
-    | ((
-        text: string,
-        entry: readonly [unknown, Path]
-      ) => Iterable<{ readonly end: number; readonly start: number }>),
-  options?: {
-    readonly basePath?: Path;
-    readonly caseSensitive?: boolean;
-    readonly content?: boolean;
-    readonly schema?: Pick<
-      import('./schema').CompiledSchema,
-      'isInline' | 'isVoid'
-    >;
-    readonly [key: string]: unknown;
-  }
-): Range[] {
-  const ranges: Range[] = [];
-  const regex =
-    query instanceof RegExp
-      ? new RegExp(
-          query.source,
-          query.flags.includes('g') ? query.flags : `${query.flags}g`
-        )
-      : isString(query) && query && options?.caseSensitive === false
-        ? new RegExp(query.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu')
-        : null;
-  const matchText = (text: string, entry: readonly [unknown, Path]) => {
-    if (regex) {
-      return Array.from(text.matchAll(regex)).flatMap((m) =>
-        m[0].length && m.index !== undefined
-          ? [{ end: m.index + m[0].length, start: m.index }]
-          : []
-      );
-    }
-    if (isString(query)) {
-      const out: Array<{ readonly end: number; readonly start: number }> = [];
-      for (
-        let idx = query ? text.indexOf(query) : -1;
-        idx !== -1;
-        idx = text.indexOf(query, idx + query.length)
-      ) {
-        out.push({ end: idx + query.length, start: idx });
-      }
-      return out;
-    }
-    return typeof query === 'function'
-      ? Array.from(query(text, entry)).filter(
-          (m) =>
-            isNonNegInt(m.start) &&
-            Number.isInteger(m.end) &&
-            m.end > m.start &&
-            m.end <= text.length
-        )
-      : [];
-  };
-  const emit = (
-    leaves: ReadonlyArray<NodeEntry<TextNode>>,
-    owner: readonly [unknown, Path]
-  ) => {
-    if (!leaves.length) return;
-    const { fullText, spans } = flattenLeaves(leaves);
-    for (const m of matchText(fullText, owner)) {
-      let anchor: Point | null = null;
-      let focus: Point | null = null;
-      for (const s of spans) {
-        if (!anchor && m.start >= s.start && m.start < s.end) {
-          anchor = { offset: m.start - s.start, path: s.path };
-        }
-        if (m.end > s.start && m.end <= s.end) {
-          focus = { offset: m.end - s.start, path: s.path };
-          break;
-        }
-      }
-      if (anchor && focus) ranges.push({ anchor, focus });
-    }
-  };
-  const schema =
-    options?.schema ??
-    (!isNode(root) && isObj(root) && 'kit' in root
-      ? (
-          root as {
-            kit?: {
-              schema?: Pick<
-                import('./schema').CompiledSchema,
-                'isInline' | 'isVoid'
-              >;
-            };
-          }
-        ).kit?.schema
-      : undefined);
-  const hidden = (node: Descendant) =>
-    Boolean(
-      options?.content &&
-      Array.isArray(node.authored) &&
-      node.authored.some((mark) => mark?.kind === 'delete')
-    );
-  const visit = (node: unknown, path: Path) => {
-    if (!isObj(node)) return;
-    if (isTextNode(node)) {
-      if (!hidden(node)) emit([[node, path]], [node, path]);
-      return;
-    }
-    if (isElementNode(node) && (hidden(node) || schema?.isVoid(node.type))) {
-      return;
-    }
-    let leaves: Array<NodeEntry<TextNode>> = [];
-    const flush = () => {
-      if (leaves.length) emit(leaves, [node, path]);
-      leaves = [];
-    };
-    const collect = (kids: readonly Descendant[], prefix: Path) => {
-      kids.forEach((child, i) => {
-        const at = [...prefix, i];
-        if (hidden(child)) return;
-        if (isTextNode(child)) leaves.push([child, at]);
-        else if (schema?.isInline(child.type) && !schema.isVoid(child.type)) {
-          collect(child.children, at);
-        } else {
-          flush();
-          visit(child, at);
-        }
-      });
-    };
-    collect(childrenOf(node), path);
-    flush();
-  };
-  visit(root, options?.basePath ?? []);
-  return ranges;
-}
-
 /** Pure utility functions for traversing and reading document node trees. */
 export const NodeApi = {
+  ancestor: nodeAncestor,
+  ancestors: nodeAncestors,
   child: nodeChild,
   children: nodeChildren,
+  common: nodeCommon,
+  descendant: nodeDescendant,
   descendants: nodeDescendants,
   elements: nodeElements,
-  findTextRanges,
+  extractProps: nodeExtractProps,
+  findTextRanges: nodeFindTextRanges,
   first: nodeFirst,
-  get: getNodeOrThrow,
+  fragment: nodeFragment,
+  get: nodeDescendant,
   getIf: nodeAt,
   has: nodeHas,
   isDescendant: isNode,
   isElement: isElementNode,
   isNode,
+  isNodeList,
   isText: isTextNode,
   last: nodeLast,
   leaf: nodeLeaf,
+  levels: nodeLevels,
+  matches: nodeMatches,
   nodes: nodeNodes,
+  parent: nodeParent,
   string: nodeText,
   texts: nodeTexts,
 } as const;
 
 /** Pure Selection utility namespace covering structured selections. */
 export const SelectionApi = {
+  equals: selectionEquals,
   grid: selectionGrid,
   isCollapsed: isSelectionCollapsed,
   isGrid: isGridSelection,
@@ -439,6 +301,7 @@ export const SelectionApi = {
   isText: isTextSelection,
   nodes: selectionNodes,
   root: selectionRoot,
+  text: selectionText,
 } as const;
 
 const FROZEN_CONTENT_SLICES =
@@ -507,17 +370,6 @@ export const ContentSlice = {
   fromJSON: contentSliceFromJSON,
   isContentSlice,
 } as const;
-
-function flattenLeaves(leaves: Iterable<NodeEntry<TextNode>>) {
-  let fullText = '';
-  const spans: LeafSpan[] = [];
-  for (const [leaf, path] of leaves) {
-    const start = fullText.length;
-    fullText += leaf.text;
-    spans.push({ end: fullText.length, path, start });
-  }
-  return { fullText, spans };
-}
 
 const flatOffsetToPoint = (
   spans: readonly LeafSpan[],

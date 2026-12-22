@@ -1,8 +1,5 @@
-import {
-  type Descendant,
-  type ElementNode,
-  TextApi,
-} from '../internal/coreCompat';
+import { isTextNode } from '../../../core';
+import type { Descendant, ElementNode } from '../internal/coreCompat';
 import type { ListElement, ListType } from '../internal/listHelpers';
 import {
   isListType,
@@ -45,7 +42,7 @@ export const convertNodesSerialize = (
   for (let i = 0; i <= nodes.length; i++) {
     const node = nodes[i];
 
-    if (node && (TextApi.isText(node) || options.isInline(node))) {
+    if (node && (isTextNode(node) || options.isInline(node))) {
       phrasing.push(node);
     } else {
       if (phrasing.length > 0) {
@@ -112,7 +109,7 @@ const isLandedParagraph = (node: ElementNode, options: SerializeMdContext) => {
     location?.root === undefined &&
     location?.path?.length === 1 &&
     node.children.every(
-      (child) => TextApi.isText(child) || options.isInline(child)
+      (child) => isTextNode(child) || options.isInline(child)
     ) &&
     getMarkdownParagraphLanding(options.state.schema, location.path[0])
       ?.type === node.type
@@ -192,7 +189,7 @@ const mayContinueListItem = (
   options: Pick<SerializeMdContext, 'mappings' | 'state'>
 ): node is ElementNode & { indent: number } =>
   !!node &&
-  !TextApi.isText(node) &&
+  !isTextNode(node) &&
   !isListElement(node, options) &&
   typeof node.indent === 'number' &&
   node.indent >= 2;
@@ -220,7 +217,7 @@ export const isListElement = (
   options: Pick<SerializeMdContext, 'mappings' | 'state'>
 ): node is ListElement & { listType: ListType } =>
   !!node &&
-  !TextApi.isText(node) &&
+  !isTextNode(node) &&
   isListType(node.listType) &&
   ownsMarkdownListType(
     options.state.schema,

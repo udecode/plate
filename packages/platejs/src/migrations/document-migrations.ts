@@ -5,15 +5,15 @@ import {
   type Descendant,
   type DocumentValue,
   type EditorJsonValue,
-  ElementApi,
   MAIN_ROOT_KEY,
   type Point,
   type Range,
-  RangeApi,
   type SchemaIdentity,
   type Selection,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isRange,
+  isTextNode,
+  selectionRoot,
 } from '../core';
 import {
   buildCommentRootStream,
@@ -333,7 +333,7 @@ const assertUniqueElementIds = (value: DocumentValue): void => {
     prefix: readonly number[]
   ) => {
     nodes.forEach((node, index) => {
-      if (!ElementApi.isElement(node)) return;
+      if (!isElementNode(node)) return;
       const path = [...prefix, index];
 
       if (typeof node.id === 'string' && node.id.length > 0) {
@@ -460,7 +460,7 @@ const completeDocument = (
             ...(isConcreteSelection(selection)
               ? {
                   selection: {
-                    root: SelectionApi.root(selection) ?? 'main',
+                    root: selectionRoot(selection) ?? 'main',
                     selection,
                   },
                 }
@@ -833,13 +833,13 @@ const isPointValidInDoc = (doc: DocumentValue, point: Point): boolean => {
 
     if (i === point.path.length - 1) {
       return (
-        TextApi.isText(cur) &&
+        isTextNode(cur) &&
         Number.isSafeInteger(point.offset) &&
         point.offset >= 0 &&
         point.offset <= cur.text.length
       );
     }
-    if (!ElementApi.isElement(cur)) return false;
+    if (!isElementNode(cur)) return false;
     nodes = cur.children;
   }
 
@@ -1108,7 +1108,7 @@ export function migrateDocument<
     if (
       authority.legacyDefaultMode &&
       anchorEntries.length > 0 &&
-      anchorEntries.every(([, raw]) => RangeApi.isRange(raw))
+      anchorEntries.every(([, raw]) => isRange(raw))
     ) {
       rawAnchorsMode = true;
       rawAnchorRanges = anchorEntries.map(([, raw]) => raw as Range);
@@ -1332,7 +1332,7 @@ export function migrateDocument<
         const mapped = completed.ranges?.[index] ?? null;
 
         if (mapped) {
-          const root = SelectionApi.root(mapped);
+          const root = selectionRoot(mapped);
           const stream = streamForDocumentRoot(
             completed.document,
             authority.schema,

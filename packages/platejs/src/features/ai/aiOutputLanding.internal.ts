@@ -2,13 +2,13 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   type Path,
-  PathApi,
   sameValue,
-  TextApi,
   type Transaction,
+  isElementNode,
+  isTextNode,
+  nodeTexts,
+  pathCompare,
 } from '../../core';
 import {
   getHeadingType,
@@ -162,8 +162,7 @@ const diffTokenSequences = (
 const hasListItems = (nodes: readonly Descendant[]): boolean =>
   nodes.some(
     (node) =>
-      ElementApi.isElement(node) &&
-      (isListItem(node) || hasListItems(node.children))
+      isElementNode(node) && (isListItem(node) || hasListItems(node.children))
   );
 
 export const extractCopiedBlockProps = (
@@ -283,7 +282,7 @@ export const textEdits = (before: string, after: string) => {
 };
 
 const withoutText = (node: Descendant): Descendant => {
-  if (TextApi.isText(node)) return { ...node, text: '' };
+  if (isTextNode(node)) return { ...node, text: '' };
 
   const { id: _id, ...rest } = node;
 
@@ -408,25 +407,23 @@ export const applyMinimalTextBlockEdits = (
     const blockPath = paths[blockIndex];
 
     if (!nextNode || !blockPath) return [];
-    const afterTexts = [...NodeApi.texts(nextNode)];
+    const afterTexts = [...nodeTexts(nextNode)];
 
-    return [...NodeApi.texts(sourceNode)].flatMap(
-      ([before, path], textIndex) => {
-        const after = afterTexts[textIndex]?.[0];
+    return [...nodeTexts(sourceNode)].flatMap(([before, path], textIndex) => {
+      const after = afterTexts[textIndex]?.[0];
 
-        return after && before.text !== after.text
-          ? textEdits(before.text, after.text).map((edit) => ({
-              ...edit,
-              path: [...blockPath, ...path],
-            }))
-          : [];
-      }
-    );
+      return after && before.text !== after.text
+        ? textEdits(before.text, after.text).map((edit) => ({
+            ...edit,
+            path: [...blockPath, ...path],
+          }))
+        : [];
+    });
   });
 
   for (const { from, path, text, to } of edits.toSorted(
     (left, right) =>
-      PathApi.compare(right.path, left.path) || right.from - left.from
+      pathCompare(right.path, left.path) || right.from - left.from
   )) {
     if (to > from) {
       tx.text.delete({

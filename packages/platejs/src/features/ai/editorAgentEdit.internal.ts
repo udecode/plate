@@ -6,13 +6,16 @@ import {
   type DocumentValue as EditorDocumentValue,
   type Editor,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   type NodeKey,
   type Path,
-  PathApi,
   sameValue,
   type Transaction as EditorUpdateTransaction,
+  isElementList,
+  isElementNode,
+  nodeText,
+  pathIsAncestor,
+  pathNext,
+  pathParent,
 } from '../../core';
 import { getBranchSourceMeta } from '../../core/commit-pipeline';
 import { ContentSlice } from '../../core/tree-api';
@@ -425,7 +428,7 @@ const parseGuardedMarkdown = (
   if (nodeErr) return { error: nodeErr, ok: false };
 
   const elements = parsed.slice.content.filter((item): item is ElementNode =>
-    ElementApi.isElement(item)
+    isElementNode(item)
   );
   if (emptyMessage && elements.length === 0) {
     return {
@@ -532,7 +535,7 @@ const prepareInsertEdit = (
 ): PrepStepResult => {
   const { ctx, preRevision, targetView } = prep;
   const insertPath =
-    mode === 'insert_before' ? target.path : PathApi.next(target.path);
+    mode === 'insert_before' ? target.path : pathNext(target.path);
 
   if (rawItem.block !== undefined) {
     const rawBlock = rawItem.block as Readonly<{
@@ -638,7 +641,7 @@ const prepareCellEdit = (
     };
   }
   const cellBlocks = target.proposed.children.filter(
-    (item): item is ElementNode => ElementApi.isElement(item)
+    (item): item is ElementNode => isElementNode(item)
   );
   const sourceCheck = serializeBlocksMarkdown(ctx.editor, cellBlocks);
   if (sourceCheck.omittedTextMark) {
@@ -659,7 +662,7 @@ const prepareCellEdit = (
   );
   if (!guarded.ok) return guarded;
   const firstExisting = target.node.children.find((item): item is ElementNode =>
-    ElementApi.isElement(item)
+    isElementNode(item)
   );
   return {
     edit: {
@@ -820,7 +823,7 @@ const prepareRangeReplaceEdit = (
   );
   if (rawUrlErr) return { error: rawUrlErr, ok: false };
 
-  const fullText = NodeApi.string(target.proposed);
+  const fullText = nodeText(target.proposed);
   const matched = findTextOccurrence(fullText, oldText, occurrence);
   if (!matched.ok) {
     return {
@@ -858,7 +861,7 @@ const prepareRangeReplaceEdit = (
         );
         if (nodeErr) return { error: nodeErr, ok: false };
         const answerElements = parsed.slice.content.filter(
-          (item): item is ElementNode => ElementApi.isElement(item)
+          (item): item is ElementNode => isElementNode(item)
         );
         if (answerElements.length > 0) {
           const firstElement = answerElements[0];
@@ -866,7 +869,7 @@ const prepareRangeReplaceEdit = (
             answerElements.length > 1 &&
             firstElement &&
             firstElement.type === target.proposed.type &&
-            NodeApi.string(firstElement) === fullText
+            nodeText(firstElement) === fullText
           ) {
             const trailing = landAIOutput(
               ctx.editor,
@@ -877,7 +880,7 @@ const prepareRangeReplaceEdit = (
             if (
               trailing.length > 0 &&
               ctx.editor.read.schema.canPlace(trailing, {
-                at: PathApi.next(target.path),
+                at: pathNext(target.path),
                 ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
               })
             ) {
@@ -907,7 +910,7 @@ const prepareRangeReplaceEdit = (
               path: target.path,
               proposed: target.proposed,
               roundTrip:
-                reparsed.ok && ElementApi.isElementList(reparsed.slice.content)
+                reparsed.ok && isElementList(reparsed.slice.content)
                   ? reparsed.slice.content
                   : null,
             },
@@ -980,7 +983,7 @@ const prepareMarkdownReplaceEdit = (
       path: target.path,
       proposed: target.proposed,
       roundTrip:
-        reparsed.ok && ElementApi.isElementList(reparsed.slice.content)
+        reparsed.ok && isElementList(reparsed.slice.content)
           ? reparsed.slice.content
           : null,
     },
@@ -1068,8 +1071,8 @@ const prepareEdits = (
     if (!seenAnchorKeys.has(target.key)) {
       for (const existing of targetPaths) {
         if (
-          PathApi.isAncestor(existing.path, target.path) ||
-          PathApi.isAncestor(target.path, existing.path)
+          pathIsAncestor(existing.path, target.path) ||
+          pathIsAncestor(target.path, existing.path)
         ) {
           return ctx.makeError(
             'invalid',
@@ -1153,7 +1156,7 @@ const applyPreparedEditItem = (
   const { editor } = ctx;
   const liveEntry = tx.nodes.get(edit.key);
 
-  if (!liveEntry || !ElementApi.isElement(liveEntry[0])) {
+  if (!liveEntry || !isElementNode(liveEntry[0])) {
     throw new EditorRefusalError(
       { reason: AI_EDIT_TARGET_MISSING_REFUSAL },
       'Edit target block is no longer present.'
@@ -1173,7 +1176,7 @@ const applyPreparedEditItem = (
       edit.kind === 'insert_after'
         ? (insertedAfterCount.get(edit.key) ?? 0)
         : 0;
-    const parentPath = PathApi.parent(currentPath);
+    const parentPath = pathParent(currentPath);
     const anchorIndex = currentPath.at(-1) ?? 0;
     const startIndex =
       edit.kind === 'insert_before'
@@ -1181,7 +1184,7 @@ const applyPreparedEditItem = (
         : anchorIndex + 1 + priorAfterCount;
     const insertPath: Path = [...parentPath, startIndex];
     const nodesToInsert = cloneValue([...edit.blocks]).map((n) =>
-      ElementApi.isElement(n) ? ensureElementId(n) : n
+      isElementNode(n) ? ensureElementId(n) : n
     );
 
     tx.nodes.insert(nodesToInsert, { at: insertPath });
@@ -1190,7 +1193,7 @@ const applyPreparedEditItem = (
     }
     for (let index = 0; index < nodesToInsert.length; index += 1) {
       const insertedEntry = tx.nodes.get([...parentPath, startIndex + index]);
-      if (insertedEntry && ElementApi.isElement(insertedEntry[0])) {
+      if (insertedEntry && isElementNode(insertedEntry[0])) {
         recordAffected(resolveBlockId(editor, insertedEntry[0]));
       }
     }
@@ -1282,7 +1285,7 @@ const applyPreparedEditItem = (
     tx.nodes.replace([nextBlock], { at: currentPath });
     const replacedEntry = tx.nodes.get(currentPath);
     const replacedId =
-      replacedEntry && ElementApi.isElement(replacedEntry[0])
+      replacedEntry && isElementNode(replacedEntry[0])
         ? resolveBlockId(editor, replacedEntry[0])
         : edit.blockId;
     recordAffected(replacedId);
@@ -1294,7 +1297,7 @@ const applyPreparedEditItem = (
   const [parsedCode] = edit.answerElements;
   if (edit.codeBlock && edit.answerElements.length === 1 && parsedCode) {
     const parsedProps = extractCopiedBlockProps(parsedCode, editor.read.schema);
-    const nextCodeText = NodeApi.string(parsedCode);
+    const nextCodeText = nodeText(parsedCode);
     const nextBlock: ElementNode = {
       ...extractCopiedBlockProps(currentNode, editor.read.schema, {
         preserveIdentity: true,
@@ -1304,7 +1307,7 @@ const applyPreparedEditItem = (
       type: currentNode.type,
     };
     if (
-      NodeApi.string(nextBlock) !== NodeApi.string(edit.proposed) ||
+      nodeText(nextBlock) !== nodeText(edit.proposed) ||
       canonicalJson(nextBlock) !== canonicalJson(edit.proposed)
     ) {
       const propUpdates: Record<string, unknown> = {};
@@ -1316,7 +1319,7 @@ const applyPreparedEditItem = (
       if (Object.keys(propUpdates).length > 0) {
         tx.nodes.set(propUpdates, { at: currentPath });
       }
-      if (nextCodeText !== NodeApi.string(edit.proposed)) {
+      if (nextCodeText !== nodeText(edit.proposed)) {
         tx.nodes.replaceChildren([{ text: nextCodeText }], { at: currentPath });
       }
       recordAffected(edit.blockId);
@@ -1387,8 +1390,7 @@ const applyPreparedEditItem = (
       fitted[0].type === currentNode.type &&
       !editor.read.schema.isVoid(currentNode) &&
       fitted[0].children.every(
-        (child) =>
-          !ElementApi.isElement(child) || editor.read.schema.isInline(child)
+        (child) => !isElementNode(child) || editor.read.schema.isInline(child)
       );
     if (anchor && focus && !editor.read.schema.isVoid(currentNode)) {
       tx.slice.replace(
@@ -1422,7 +1424,7 @@ const applyPreparedEditItem = (
     const afterEntry = tx.nodes.get(currentPath);
     if (
       afterEntry &&
-      ElementApi.isElement(afterEntry[0]) &&
+      isElementNode(afterEntry[0]) &&
       typeof (afterEntry[0] as Record<string, unknown>).id !== 'string' &&
       typeof (currentNode as Record<string, unknown>).id === 'string'
     ) {
@@ -1607,7 +1609,7 @@ const collectAddressableBlocks = (
   const topIds: string[] = [];
 
   for (const child of children) {
-    if (!ElementApi.isElement(child)) continue;
+    if (!isElementNode(child)) continue;
     const { id } = child as Readonly<{ id?: unknown }>;
     if (typeof id === 'string' && id.length > 0) {
       nodes.set(id, child);
@@ -1615,11 +1617,11 @@ const collectAddressableBlocks = (
     }
     const cellIds: string[] = [];
     for (const row of child.children) {
-      if (!ElementApi.isElement(row) || !isTableRowElement(editor, row)) {
+      if (!isElementNode(row) || !isTableRowElement(editor, row)) {
         continue;
       }
       for (const cell of row.children) {
-        if (!ElementApi.isElement(cell) || !isTableCellElement(editor, cell)) {
+        if (!isElementNode(cell) || !isTableCellElement(editor, cell)) {
           continue;
         }
         const cellId = (cell as Readonly<{ id?: unknown }>).id;
@@ -1647,8 +1649,8 @@ const sameTableShape = (before: ElementNode, after: ElementNode): boolean => {
     const bRow = before.children[r];
     const aRow = after.children[r];
     if (
-      !ElementApi.isElement(bRow) ||
-      !ElementApi.isElement(aRow) ||
+      !isElementNode(bRow) ||
+      !isElementNode(aRow) ||
       bRow.children.length !== aRow.children.length
     ) {
       return false;
@@ -1883,7 +1885,7 @@ export const commitEditorBranch = (
           );
           const segEntries = baseChildren.map((node, rawIndex) => ({
             blockId:
-              ElementApi.isElement(node) && typeof node.id === 'string'
+              isElementNode(node) && typeof node.id === 'string'
                 ? node.id
                 : `#${rawIndex}`,
             projectedNode: node,
@@ -1892,7 +1894,7 @@ export const commitEditorBranch = (
           const ops: BranchDiffOp[] = [];
           diffBlockSegment({
             allocateInsertBlockId: (node) =>
-              ElementApi.isElement(node) &&
+              isElementNode(node) &&
               typeof node.id === 'string' &&
               node.id.length > 0
                 ? node.id
@@ -1957,7 +1959,7 @@ export const commitEditorBranch = (
                   ): readonly [ElementNode, Path] | null => {
                     for (let i = 0; i < nodes.length; i += 1) {
                       const ch = nodes[i];
-                      if (!ElementApi.isElement(ch)) continue;
+                      if (!isElementNode(ch)) continue;
                       const p = [...prefix, i];
                       if (ch.id === blockId) return [ch, p];
                       const nested = search(ch.children, p);
@@ -2012,7 +2014,7 @@ export const commitEditorBranch = (
                   let insertAt: Path = [liveCount];
                   if (op.anchorAfterBlockId) {
                     const anchor = findLivePathByBlockId(op.anchorAfterBlockId);
-                    if (anchor) insertAt = PathApi.next(anchor[1]);
+                    if (anchor) insertAt = pathNext(anchor[1]);
                   } else if (op.anchorBeforeBlockId) {
                     const anchor = findLivePathByBlockId(
                       op.anchorBeforeBlockId
@@ -2114,7 +2116,7 @@ export const commitEditorBranch = (
         );
         return rawLandedChildren.filter(
           (node) =>
-            !ElementApi.isElement(node) ||
+            !isElementNode(node) ||
             typeof node.id !== 'string' ||
             visibleIds.has(node.id)
         );

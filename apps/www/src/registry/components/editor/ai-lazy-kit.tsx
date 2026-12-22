@@ -5,7 +5,7 @@ import {
   type BasePluginInput,
   BaseParagraphPlugin,
   type ElementNode,
-  RangeApi,
+  rangeIsCollapsed,
 } from 'platejs';
 import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
 import {
@@ -304,7 +304,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
 
           const selection = editor.read.selection();
 
-          if (!selection || !RangeApi.isCollapsed(selection)) return false;
+          if (!selection || !rangeIsCollapsed(selection)) return false;
 
           const block = editor.read.nodes.block();
 

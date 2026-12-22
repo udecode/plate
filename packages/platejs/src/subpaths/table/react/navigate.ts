@@ -3,9 +3,9 @@ import {
   getPlainText,
   isElementNode,
   type Path,
-  PathApi,
-  PointApi,
-  RangeApi,
+  pathEquals,
+  pointEquals,
+  rangeIsCollapsed,
 } from '../../../core';
 import { writeDOMSelectionRange } from '../../../dom';
 import {
@@ -88,10 +88,10 @@ export function selectAllInTable(editor: Editor): boolean {
       const cellEnd = editor.read.points.end(cellPath, root);
       if (cellStart && cellEnd) {
         const isFullCell =
-          (PointApi.equals(sel.anchor, cellStart) &&
-            PointApi.equals(sel.focus, cellEnd)) ||
-          (PointApi.equals(sel.anchor, cellEnd) &&
-            PointApi.equals(sel.focus, cellStart));
+          (pointEquals(sel.anchor, cellStart) &&
+            pointEquals(sel.focus, cellEnd)) ||
+          (pointEquals(sel.anchor, cellEnd) &&
+            pointEquals(sel.focus, cellStart));
         if (!isFullCell) {
           editor.tx((tx) => {
             tx.setSelection({
@@ -152,7 +152,7 @@ export function navigateTable(
   const { root, cells } = view;
   if (
     selection.kind === 'node' &&
-    selection.paths.some((p) => PathApi.equals(path, p))
+    selection.paths.some((p) => pathEquals(path, p))
   ) {
     return undefined;
   }
@@ -228,17 +228,14 @@ export function navigateTable(
   const up = key === 'ArrowUp';
   let x: number | undefined;
   if (!pick) {
-    if (selection.kind !== 'text' || !RangeApi.isCollapsed(selection)) {
+    if (selection.kind !== 'text' || !rangeIsCollapsed(selection)) {
       return undefined;
     }
     const point = selection.focus;
     const edge = up
       ? editor.read.points.start(anchor, root)
       : editor.read.points.end(anchor, root);
-    if (
-      !edge ||
-      !PathApi.equals(point.path.slice(0, -1), edge.path.slice(0, -1))
-    ) {
+    if (!edge || !pathEquals(point.path.slice(0, -1), edge.path.slice(0, -1))) {
       return undefined;
     }
     const caret = Array.from(
@@ -258,7 +255,7 @@ export function navigateTable(
       ) {
         return undefined;
       }
-    } else if (!PointApi.equals(point, edge)) return undefined;
+    } else if (!pointEquals(point, edge)) return undefined;
     x = caret?.left;
   }
   const cell = editor.plugin(BaseTablePlugin).api.cell(anchor);

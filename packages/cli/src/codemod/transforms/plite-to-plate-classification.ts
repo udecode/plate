@@ -490,17 +490,17 @@ export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
   isEditor:
     'Do not replace plitejs/dom isEditor with core isEditor from platejs: plitejs/dom isEditor was a removed DOM node marker check, not an editor instance check.',
   isElement:
-    'isElement was removed from public plitejs/dom (it checked a DOM marker attribute, not ElementApi.isElement); check data-editor-node directly or use ElementApi.isElement for model nodes.',
+    'isElement was removed from public plitejs/dom (it checked a DOM marker attribute, not a model node); check data-editor-node directly or use isElementNode from platejs for model nodes.',
   isGeckoDOMHost:
     'isGeckoDOMHost was removed from public plitejs/dom; rely on browser behavior or inspect navigator.userAgent directly.',
   isLeaf:
     'isLeaf was removed from public plitejs/dom; check data-editor-leaf directly if needed.',
   isNode:
-    'isNode was removed from public plitejs/dom (it checked Plite DOM marker attributes, not NodeApi.isNode); check data-editor-node, data-editor-leaf, data-editor-string, or data-editor-void directly, or use NodeApi.isNode for model nodes.',
+    'isNode was removed from public plitejs/dom (it checked Plite DOM marker attributes, not a model node); check data-editor-node, data-editor-leaf, data-editor-string, or data-editor-void directly, or use isNode from platejs for model nodes.',
   isString:
     'isString was removed from public plitejs/dom; check data-editor-string directly if needed.',
   isText:
-    'isText was removed from public plitejs/dom (it checked a DOM marker attribute, not TextApi.isText); check data-editor-node="text" directly or use TextApi.isText for model nodes.',
+    'isText was removed from public plitejs/dom (it checked a DOM marker attribute, not a model node); check data-editor-node="text" directly or use isTextNode from platejs for model nodes.',
   isVoid:
     'isVoid was removed from public plitejs/dom; check data-editor-void directly if needed.',
   keyToDataAttribute:

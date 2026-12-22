@@ -247,7 +247,7 @@ export const noSelectionRootCopy = {
         "Code outside plitejs asks Plite which root a selection edits instead of reading it from the selection's points.",
     },
     messages: {
-      copy: "This reads a selection's root from its anchor or focus (baselined in this file: {{baselined}}), which copies Plite's root rule. `SelectionApi.root` in packages/plitejs/src/interfaces/selection.ts owns it: it takes the root either point names and refuses a range whose points name different roots. Call `SelectionApi.root(range)`.",
+      copy: "This reads a selection's root from its anchor or focus (baselined in this file: {{baselined}}), which copies Plite's root rule. `selectionRoot` in packages/platejs/src/core/tree-selection.ts owns it: it takes the root either point names and refuses a range whose points name different roots. Call `selectionRoot(range)`.",
     },
     type: 'problem',
   },
@@ -257,7 +257,7 @@ const DOM_RESOLVERS = new Set(['resolvePoint', 'resolveRange']);
 
 const RANGE_ENDPOINTS = new Set(['anchor', 'focus']);
 
-const EQUALS_OWNERS = new Set(['PointApi', 'RangeApi']);
+const EQUALS_HELPERS = new Set(['pointEquals', 'rangeEquals']);
 
 const FUNCTION_SCOPES = new Set([
   'ArrowFunctionExpression',
@@ -323,16 +323,15 @@ export const noResolvedPointEquals = {
       },
       CallExpression(node) {
         const { callee } = node;
-        if (
-          memberName(callee) !== 'equals' ||
-          !EQUALS_OWNERS.has(callee.object?.name)
-        ) {
+        const helperName =
+          callee.type === 'Identifier' ? callee.name : memberName(callee);
+        if (!EQUALS_HELPERS.has(helperName)) {
           return;
         }
         const [left, right] = node.arguments;
         if (fromDOM(left) !== fromDOM(right)) {
           context.report({
-            data: { owner: callee.object.name },
+            data: { helper: helperName },
             messageId: 'implicitRoot',
             node,
           });
@@ -352,7 +351,7 @@ export const noResolvedPointEquals = {
     },
     messages: {
       implicitRoot:
-        "`{{owner}}.equals` compares a point or range resolved from the DOM with one that was not (baselined in this file: {{baselined}}). A resolved point leaves the view's own root implicit, while a child root's stored selection names it, so the two never match there. Compare points with `samePliteRootPoint(point, other, viewRoot)` from packages/plitejs/src/react/view-boundary-graph.ts, and a range by its anchor and focus.",
+        "`{{helper}}` compares a point or range resolved from the DOM with one that was not (baselined in this file: {{baselined}}). A resolved point leaves the view's own root implicit, while a child root's stored selection names it, so the two never match there. Compare points with `samePliteRootPoint(point, other, viewRoot)` from packages/plitejs/src/react/view-boundary-graph.ts, and a range by its anchor and focus.",
     },
     type: 'problem',
   },

@@ -1,6 +1,14 @@
 import * as React from 'react';
 
 import {
+  isElementNode,
+  isTextNode,
+  pathCompare,
+  pathEquals,
+  pathIsDescendant,
+  rangeEdges,
+} from '../../../core';
+import {
   type InkStrokeTextBinding,
   inkStrokeTextBindingIndex,
   inkStrokeTextBindingsIndex,
@@ -19,16 +27,12 @@ import {
   unbindInkStrokeView,
 } from './inkStrokePlayback.internal';
 import {
-  ElementApi,
   type Descendant,
   type NodeEntry,
   type NodeKey,
   type Path,
-  PathApi,
-  RangeApi,
   subscribeEditorViewState,
   type TextNode,
-  TextApi,
   type Editor,
   useEditableRef,
   type InlineReplaceDecoration,
@@ -73,7 +77,7 @@ const collectNonVoidTextLeaves = (
   let offset = 0;
 
   const walk = (node: Descendant, path: Path) => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const start = offset;
       const end = start + node.text.length;
 
@@ -82,7 +86,7 @@ const collectNonVoidTextLeaves = (
 
       return;
     }
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
     if (schema.isInline(node) && schema.isVoid(node)) return;
 
     for (let index = 0; index < node.children.length; index += 1) {
@@ -90,7 +94,7 @@ const collectNonVoidTextLeaves = (
     }
   };
 
-  if (ElementApi.isElement(block)) {
+  if (isElementNode(block)) {
     for (let index = 0; index < block.children.length; index += 1) {
       walk(block.children[index], [...blockPath, index]);
     }
@@ -221,20 +225,20 @@ const isBlockTargetedBySelection = (
 
   if (!selection) return false;
 
-  const [start, end] = RangeApi.edges(selection);
+  const [start, end] = rangeEdges(selection);
 
   if (
-    PathApi.equals(start.path, blockPath) ||
-    PathApi.isDescendant(start.path, blockPath) ||
-    PathApi.equals(end.path, blockPath) ||
-    PathApi.isDescendant(end.path, blockPath)
+    pathEquals(start.path, blockPath) ||
+    pathIsDescendant(start.path, blockPath) ||
+    pathEquals(end.path, blockPath) ||
+    pathIsDescendant(end.path, blockPath)
   ) {
     return true;
   }
 
   return (
-    PathApi.compare(start.path, blockPath) < 0 &&
-    PathApi.compare(end.path, blockPath) > 0
+    pathCompare(start.path, blockPath) < 0 &&
+    pathCompare(end.path, blockPath) > 0
   );
 };
 
@@ -243,18 +247,18 @@ const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] =>
     const keys: NodeKey[] = [];
     const block = state.nodes.get(blockPath)?.[0];
 
-    if (!block || !ElementApi.isElement(block)) return keys;
+    if (!block || !isElementNode(block)) return keys;
 
     const { schema } = editor.read;
     const walk = (node: Descendant) => {
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         const key = state.key(node);
 
         if (key) keys.push(key);
 
         return;
       }
-      if (!ElementApi.isElement(node)) return;
+      if (!isElementNode(node)) return;
       if (schema.isInline(node) && schema.isVoid(node)) return;
 
       for (const child of node.children) walk(child);
@@ -629,7 +633,7 @@ export const createInkStrokeTextDecoration = () => ({
     editor: Editor;
     entry: NodeEntry;
   }>): ReadonlyArray<InlineReplaceDecoration<React.ReactNode>> => {
-    if (!TextApi.isText(node) || node.text.length === 0 || path.length < 2) {
+    if (!isTextNode(node) || node.text.length === 0 || path.length < 2) {
       return EMPTY_DECORATIONS;
     }
 
@@ -646,7 +650,7 @@ export const createInkStrokeTextDecoration = () => ({
       const ancestorPath = path.slice(0, depth);
       const ancestor = editor.read.nodes.get(ancestorPath)?.[0];
 
-      if (!ancestor || !ElementApi.isElement(ancestor)) {
+      if (!ancestor || !isElementNode(ancestor)) {
         return EMPTY_DECORATIONS;
       }
       if (schema.isInline(ancestor) && schema.isVoid(ancestor)) {
@@ -694,7 +698,7 @@ export const createInkStrokeTextDecoration = () => ({
 
     if (!primaryPath) return EMPTY_DECORATIONS;
 
-    const isPrimaryLeaf = PathApi.equals(path, primaryPath);
+    const isPrimaryLeaf = pathEquals(path, primaryPath);
 
     return [
       {

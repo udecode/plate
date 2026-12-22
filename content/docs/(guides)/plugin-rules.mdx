@@ -368,7 +368,7 @@ After (reset):
 **Code block with custom empty handling:**
 
 ```tsx
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
@@ -377,7 +377,7 @@ const plugins = [
     rules: {
       delete: {
         empty: ({ node }) =>
-          NodeApi.string(node).length === 0 ? 'reset' : undefined,
+          nodeText(node).length === 0 ? 'reset' : undefined,
       },
     },
   }),
@@ -605,7 +605,7 @@ contributor decide it. Boolean `false` is a terminal value for boolean leaves.
 Use a resolver on the exact behavior that needs a condition:
 
 ```tsx
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
@@ -614,7 +614,7 @@ const plugins = [
     rules: {
       delete: {
         empty: ({ node }) =>
-          NodeApi.string(node).length === 0 ? 'reset' : undefined,
+          nodeText(node).length === 0 ? 'reset' : undefined,
       },
       merge: {
         removeEmpty: ({ node }) =>

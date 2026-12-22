@@ -4,20 +4,15 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor as CoreEditor,
-  ElementApi,
   type ElementNode,
   isElementNode,
   isSafeObjectKey,
-  NodeApi,
   type NodeKey,
   type Path,
-  PathApi,
   type Point,
   type Range as EditorRange,
-  RangeApi,
   relocateTextQuoteAnchorInNodes,
   type Step,
-  TextApi,
   type TextNode,
   type TextQuoteAnchor,
   type Transaction,
@@ -28,8 +23,6 @@ import {
   isEditorViewProposeOnly,
 } from '../../core/scope';
 import { getActiveViewCaretActor } from '../../core/view-carets';
-
-export { ElementApi, NodeApi, PathApi, RangeApi, TextApi };
 
 export type {
   CoreEditor as Editor,

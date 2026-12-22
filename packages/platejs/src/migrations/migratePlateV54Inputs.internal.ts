@@ -1,14 +1,14 @@
 import {
   type Descendant,
-  ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
-  NodeApi,
   type Path,
   type Point,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isNodeSelection,
+  isRange,
+  isTextNode,
+  nodeText,
 } from '../core';
 import type { DocumentMigrationContext } from './document-migrations';
 import type { AuthoredMark } from './documentMigrationAuthored.internal';
@@ -64,7 +64,7 @@ const drawingData = (drawing: ElementNode): Record<string, unknown> => {
 };
 
 const hasContent = (input: ElementNode) =>
-  input.children.some((child) => !TextApi.isText(child) || child.text !== '');
+  input.children.some((child) => !isTextNode(child) || child.text !== '');
 
 const lettersBefore = (
   children: readonly Descendant[],
@@ -72,10 +72,10 @@ const lettersBefore = (
 ): number => {
   const before = children
     .slice(0, index)
-    .reduce((length, child) => length + NodeApi.string(child).length, 0);
+    .reduce((length, child) => length + nodeText(child).length, 0);
   const child = children[index];
 
-  return inner.length > 0 && ElementApi.isElement(child)
+  return inner.length > 0 && isElementNode(child)
     ? before + lettersBefore(child.children, inner)
     : before;
 };
@@ -118,7 +118,7 @@ export const migratePlateV54Inputs = ({
           ? migratePlateV54DrawingCodeText(input, shown(record.code, ''))
           : migratePlateV54ReplacementText(
               input.children,
-              NodeApi.string(input),
+              nodeText(input),
               location
             ),
       ],
@@ -141,7 +141,7 @@ export const migratePlateV54Inputs = ({
     const prefix =
       stored === '[^' &&
       previous !== undefined &&
-      TextApi.isText(previous) &&
+      isTextNode(previous) &&
       previous.text.endsWith('[')
         ? '^'
         : stored;
@@ -170,7 +170,7 @@ export const migratePlateV54Inputs = ({
 
       if (
         drawingTarget &&
-        ElementApi.isElement(child) &&
+        isElementNode(child) &&
         child.type === 'code_drawing'
       ) {
         const location = [
@@ -188,7 +188,7 @@ export const migratePlateV54Inputs = ({
                 caret: start,
                 elementIndex: at,
                 endEdge: start,
-                startEdge: { offset: NodeApi.string(next[at]).length, path },
+                startEdge: { offset: nodeText(next[at]).length, path },
               }
             : {
                 caret: start,
@@ -204,18 +204,18 @@ export const migratePlateV54Inputs = ({
         return;
       }
 
-      const trigger = ElementApi.isElement(child)
+      const trigger = isElementNode(child)
         ? LEGACY_INPUT_TRIGGERS.get(child.type)
         : undefined;
 
-      if (trigger !== undefined && ElementApi.isElement(child)) {
+      if (trigger !== undefined && isElementNode(child)) {
         const text = literal(child, trigger, next.at(-1));
         const last = text.at(-1);
 
         next.push(...text);
 
         const end = {
-          offset: last && TextApi.isText(last) ? last.text.length : 0,
+          offset: last && isTextNode(last) ? last.text.length : 0,
           path: [...to, next.length - 1],
         };
 
@@ -242,7 +242,7 @@ export const migratePlateV54Inputs = ({
       mapping.push(at);
       if (at !== index) changed = true;
 
-      if (TextApi.isText(child)) {
+      if (isTextNode(child)) {
         next.push(child);
 
         return;
@@ -342,14 +342,14 @@ export const migratePlateV54Inputs = ({
     mapRange: createRangeMapper(mapPoint),
     mapSelection: (selection) => {
       if (!selection) return selection;
-      if (RangeApi.isRange(selection)) {
+      if (isRange(selection)) {
         return {
           ...selection,
           anchor: mapPoint(selection.anchor, 'caret'),
           focus: mapPoint(selection.focus, 'caret'),
         };
       }
-      if (SelectionApi.isNode(selection)) {
+      if (isNodeSelection(selection)) {
         return mapNodeSelectionPaths(selection, mapElementPath);
       }
 

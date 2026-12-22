@@ -8,7 +8,7 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react';
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { BaseInkPlugin, type InkTool } from 'platejs/ink';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import {
@@ -107,9 +107,7 @@ export const seedSteerMarkup = (
     return false;
   }
   const [history, now] = [options?.history ?? 'skip', Date.now()];
-  const text = NodeApi.string(
-    editor.read.nodes.byId(CUT_ID)?.node ?? { text: '' }
-  );
+  const text = nodeText(editor.read.nodes.byId(CUT_ID)?.node ?? { text: '' });
   const lines = (cut.lineBoxes ?? []).flatMap((line) => {
     const raw = text.slice(line.startOffset ?? 0, line.endOffset ?? 0);
     const start =

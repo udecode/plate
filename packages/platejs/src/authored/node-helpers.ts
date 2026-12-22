@@ -9,11 +9,12 @@ import {
   isSafeObjectKey,
   isTextNode,
   type Path,
-  PathApi,
   type Point,
   sameValue,
   type Selection,
   type TextNode,
+  pathHasPrevious,
+  pathPrevious,
 } from '../core';
 import { isPlainRecord, isReviewMarkKey } from './verdict-helpers';
 
@@ -45,12 +46,12 @@ export function compositionPoint(
   root?: string
 ) {
   if (
-    !PathApi.hasPrevious(point.path) ||
+    !pathHasPrevious(point.path) ||
     !isStruckNode(editor.read.node(point.path, root))
   ) {
     return point;
   }
-  const path = PathApi.previous(point.path);
+  const path = pathPrevious(point.path);
   const before = editor.read.node(path, root);
   if (!isTextNode(before) || isStruckNode(before)) return point;
   const source = before.text + text;

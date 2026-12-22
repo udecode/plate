@@ -11,8 +11,8 @@ import {
   type Path,
   type PluginInputRule,
   type Point,
-  SelectionApi,
   type Transaction,
+  selectionRoot,
 } from '../../core';
 import {
   installEquationHtmlRuntime,
@@ -517,7 +517,7 @@ const buildMathCommandMiddlewares = (
       sel.focus.path[1] === 0 &&
       sel.anchor.path[0] > 0
     ) {
-      const selRoot = SelectionApi.root(sel);
+      const selRoot = selectionRoot(sel);
       const prevIdx = sel.anchor.path[0] - 1;
       const prevBlock = cmdEditor.read.node([prevIdx], selRoot);
       if (

@@ -2,13 +2,13 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
-  NodeApi,
-  PathApi,
   sameValue,
-  SelectionApi,
   type TextNode,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeText,
+  pathParent,
+  selectionRoot as plateSelectionRoot,
 } from '../../../core';
 import {
   type AIVisibilityLens,
@@ -95,14 +95,14 @@ export const coalesceInlineNodes = (
   const result: Descendant[] = [];
 
   for (const node of nodes) {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       if (node.text.length === 0) continue;
 
       const previous = result.at(-1);
 
       if (
         previous &&
-        TextApi.isText(previous) &&
+        isTextNode(previous) &&
         sameTextMarks(normalizeTextMarks(previous), normalizeTextMarks(node))
       ) {
         result[result.length - 1] = {
@@ -133,7 +133,7 @@ const getInlineNodePlainText = (
   node: Descendant,
   footnoteType = 'footnoteReference'
 ): string => {
-  if (TextApi.isText(node)) return node.text;
+  if (isTextNode(node)) return node.text;
 
   const record = node as Readonly<Record<string, unknown>>;
 
@@ -266,7 +266,7 @@ export const preserveIntermediateTrailingSpace = (
 
   if (
     lastNode &&
-    TextApi.isText(lastNode) &&
+    isTextNode(lastNode) &&
     lastNode.text.endsWith(trailingSpaces)
   ) {
     return nodes;
@@ -303,7 +303,7 @@ export const splitNextSuggestionWord = (
 
     if (
       candidate &&
-      TextApi.isText(candidate) &&
+      isTextNode(candidate) &&
       WHITESPACE_ONLY_RE.test(candidate.text)
     ) {
       leadingWhitespace.push(candidate);
@@ -330,7 +330,7 @@ export const splitNextSuggestionWord = (
 
   const tail = items.slice(index + 1);
 
-  if (ElementApi.isElement(head)) {
+  if (isElementNode(head)) {
     if (options?.holdTrailing && tail.length === 0) {
       return { accepted: [], remaining: items };
     }
@@ -394,7 +394,7 @@ export const matchCopilotTypeAhead = (
   while (remainingInput.length > 0) {
     const candidate = items[index];
 
-    if (!candidate || !TextApi.isText(candidate)) return null;
+    if (!candidate || !isTextNode(candidate)) return null;
 
     if (!sameTextMarks(normalizeTextMarks(candidate), activeMarks)) {
       return null;
@@ -447,12 +447,12 @@ export const subtractConsumedInlineNodes = (
   let fullTextOffset = 0;
 
   for (const piece of consumed) {
-    if (ElementApi.isElement(piece)) {
+    if (isElementNode(piece)) {
       if (fullTextOffset !== 0) return null;
 
       const candidate = full[fullIndex];
 
-      if (!candidate || !ElementApi.isElement(candidate)) return null;
+      if (!candidate || !isElementNode(candidate)) return null;
       if (!sameValue(candidate, piece)) return null;
 
       fullIndex += 1;
@@ -465,7 +465,7 @@ export const subtractConsumedInlineNodes = (
     while (pieceOffset < piece.text.length) {
       const candidate = full[fullIndex];
 
-      if (!candidate || !TextApi.isText(candidate)) return null;
+      if (!candidate || !isTextNode(candidate)) return null;
       if (!sameTextMarks(normalizeTextMarks(candidate), pieceMarks)) {
         return null;
       }
@@ -496,7 +496,7 @@ export const subtractConsumedInlineNodes = (
   if (fullIndex < full.length) {
     const first = full[fullIndex];
 
-    if (first && fullTextOffset > 0 && TextApi.isText(first)) {
+    if (first && fullTextOffset > 0 && isTextNode(first)) {
       remaining.push({ ...first, text: first.text.slice(fullTextOffset) });
       remaining.push(...full.slice(fullIndex + 1));
     } else if (first) {
@@ -543,7 +543,7 @@ export const buildCopilotFIMPrompt = (
 
   if (!rawSelection) return '';
 
-  const selectionRoot = SelectionApi.root(rawSelection);
+  const selectionRoot = plateSelectionRoot(rawSelection);
   const rootScoped =
     selectionRoot !== undefined && selectionRoot !== editor.read.view.root()
       ? createEditorView(editor, { root: selectionRoot })
@@ -569,15 +569,15 @@ export const buildCopilotFIMPrompt = (
     return '';
   }
 
-  const parentPath = PathApi.parent(currentPath);
+  const parentPath = pathParent(currentPath);
   const parentEntry =
     parentPath.length === 0
       ? null
-      : view.read.nodes.get(parentPath, { match: ElementApi.isElement });
+      : view.read.nodes.get(parentPath, { match: isElementNode });
   const parentChildren =
     parentPath.length === 0
       ? view.read.children()
-      : parentEntry && ElementApi.isElement(parentEntry[0])
+      : parentEntry && isElementNode(parentEntry[0])
         ? parentEntry[0].children
         : [];
   const currentIndex = currentPath.at(-1) ?? -1;
@@ -591,7 +591,7 @@ export const buildCopilotFIMPrompt = (
   ) {
     const sibling = parentChildren[idx];
 
-    if (!sibling || !ElementApi.isElement(sibling)) continue;
+    if (!sibling || !isElementNode(sibling)) continue;
 
     const siblingPath = [...parentPath, idx];
 
@@ -614,7 +614,7 @@ export const buildCopilotFIMPrompt = (
   ) {
     const sibling = parentChildren[idx];
 
-    if (!sibling || !ElementApi.isElement(sibling)) continue;
+    if (!sibling || !isElementNode(sibling)) continue;
 
     const siblingPath = [...parentPath, idx];
 
@@ -648,15 +648,13 @@ export const buildCopilotFIMPrompt = (
   return `<prefix>\n${prefix}\n</prefix>`;
 };
 
-/** Return the plain-text string for a list of inline nodes via `NodeApi.string`. */
+/** Return the plain-text string for a list of inline nodes via `nodeText`. */
 export const isSingleWordPlainMatch = (
   previewNodes: readonly Descendant[],
   finishedNodes: readonly Descendant[]
 ): boolean => {
-  const previewText = previewNodes.map((node) => NodeApi.string(node)).join('');
-  const finishedText = finishedNodes
-    .map((node) => NodeApi.string(node))
-    .join('');
+  const previewText = previewNodes.map((node) => nodeText(node)).join('');
+  const finishedText = finishedNodes.map((node) => nodeText(node)).join('');
 
   return previewText === finishedText;
 };

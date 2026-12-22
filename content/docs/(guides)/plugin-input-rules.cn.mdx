@@ -467,9 +467,7 @@ import {
   BaseListPlugin,
   defineInputRule,
   matchBlockStart,
-  PathApi,
-  type InsertTextInputRuleReadContext,
-} from 'platejs';
+  type InsertTextInputRuleReadContext, pathParent } from 'platejs';
 
 export const BulletedListRules = {
   markdown: ({
@@ -488,7 +486,7 @@ export const BulletedListRules = {
       priority,
       resolve: (context) => matchBlockStart(context, { match: variant }),
       apply: ({ decline, tx }, match) => {
-        const blockPath = PathApi.parent(match.range.anchor.path);
+        const blockPath = pathParent(match.range.anchor.path);
         tx.text.delete({ at: match.range });
         if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();
       },
@@ -598,7 +596,7 @@ export const LiteralPlugin = definePlugin('literal', {
 `insertData` 规则可以声明 `followUp` 来替代 `apply`。后续规则不会干预粘贴本身，而是在粘贴之后作为独立的撤销步骤运行。撤销一次会撤回后续操作并保留粘贴内容；当两次操作之间历史记录未保存其他内容时，再次撤销会撤回粘贴。`platejs/media` 中的 `MediaEmbedRules.autoEmbed` 就是这样一条规则；请参阅[媒体](/cn/docs/media#mediaembedrulesautoembed)。
 
 ```ts
-import { defineInputRule, NodeApi } from 'platejs';
+import { defineInputRule, nodeText } from 'platejs';
 
 const spaceAfterPastedLink = defineInputRule({
   target: 'insertData',
@@ -607,7 +605,7 @@ const spaceAfterPastedLink = defineInputRule({
   followUp: ({ tx }, link) => {
     const block = tx.nodes.block();
 
-    if (!block || !NodeApi.string(block[0]).endsWith(link)) return;
+    if (!block || !nodeText(block[0]).endsWith(link)) return;
 
     tx.text.insert(' ', { at: tx.points.end(block[1]) });
   },

@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import type { UnistNode, Position } from '../mdast';
 import type {
   MarkdownDiagnostic,
@@ -8,7 +9,7 @@ import type {
   MarkdownWarningDiagnostic,
 } from '../types';
 import { partitionErrorFirstDiagnostics } from './conversionLaws';
-import { ElementApi, type Descendant } from './coreCompat';
+import type { Descendant } from './coreCompat';
 
 export const reportMarkdownByteLimit = (
   byteLength: number,
@@ -173,7 +174,7 @@ export const createMarkdownModelLocator = (
           ...(root === undefined ? {} : { root }),
         })
       );
-      if (ElementApi.isElement(node)) visit(node.children, nodePath, root);
+      if (isElementNode(node)) visit(node.children, nodePath, root);
     });
   };
 

@@ -7,11 +7,12 @@ import {
   isElementNode,
   type NodeKey,
   type Path,
-  PointApi,
-  RangeApi,
   type Selection,
-  SelectionApi,
   type Transaction,
+  pointEquals,
+  rangeEdges,
+  selectionGrid,
+  selectionRoot,
 } from '../../core';
 import {
   clearTableCellsInTx,
@@ -164,19 +165,14 @@ export function aroundTableInsertBreak({
   ) {
     return next();
   }
-  const root = SelectionApi.root(selection) ?? undefined;
+  const root = selectionRoot(selection) ?? undefined;
   if (getNodeAtDoc(tx.getValue(), [0], root)?.type !== 'table') {
     return next();
   }
-  const [start, end] = RangeApi.edges(selection);
+  const [start, end] = rangeEdges(selection);
   const first = tx.points.start([], root);
   const last = tx.points.end([], root);
-  if (
-    first &&
-    last &&
-    PointApi.equals(first, start) &&
-    PointApi.equals(last, end)
-  ) {
+  if (first && last && pointEquals(first, start) && pointEquals(last, end)) {
     tx.slice.delete();
   }
   return next();
@@ -438,7 +434,7 @@ export function aroundTableDelete({
     const pathOf = (key: NodeKey) =>
       view.cells.find(([cell]) => editor.key(cell) === key)?.[1];
     tx.setSelection(
-      SelectionApi.grid({
+      selectionGrid({
         anchorCellPath: pathOf(view.anchor) ?? view.cells[0][1],
         focusCellPath:
           pathOf(view.focus) ?? view.cells.at(-1)?.[1] ?? view.cells[0][1],

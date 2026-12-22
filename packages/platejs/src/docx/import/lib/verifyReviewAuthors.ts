@@ -1,4 +1,4 @@
-import { ElementApi, TextApi, type Descendant } from '../../../core';
+import { type Descendant, isElementNode, isTextNode } from '../../../core';
 import type {
   EditorDocumentValue,
   EditorStateSchemaApi,
@@ -333,7 +333,7 @@ export const verifyReviewAuthorInvariants = <V extends Value>({
           addFromOver(entry.over);
         }
       }
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         collectAuthoredAuthors(node.children, excludeKinds, out);
       }
     }
@@ -424,7 +424,7 @@ export const verifyReviewAuthorInvariants = <V extends Value>({
           ? new Set([...ancestorFormatAuthors, ...ownFormat])
           : ancestorFormatAuthors;
 
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         if (node.text.length > 0) {
           for (const author of insAuthors) {
             pushText(out.touchedText, author, node.text);
@@ -624,7 +624,7 @@ export const verifyReviewAuthorInvariants = <V extends Value>({
           } else if (kind === 'delete') hasDel = true;
         }
       }
-      if (TextApi.isText(node)) {
+      if (isTextNode(node)) {
         if (hasIns && hasDel) {
           if (node.text.length > 0) {
             out.text += node.text;
@@ -643,7 +643,7 @@ export const verifyReviewAuthorInvariants = <V extends Value>({
           !isVoidOrObj &&
           hasIns &&
           hasDel &&
-          node.children.every((c) => TextApi.isText(c) && c.text.length === 0);
+          node.children.every((c) => isTextNode(c) && c.text.length === 0);
 
         if ((isVoidOrObj && hasIns && hasDel) || isEmptyDualBlock) {
           out.blocks += 1;
@@ -685,7 +685,7 @@ export const verifyReviewAuthorInvariants = <V extends Value>({
     return true;
   };
   const reserveNodeHasUnbackedContent = (node: Descendant): boolean => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       return node.text.length > 0;
     }
     if (editorSchema.isVoid(node) || editorSchema.isObject(node)) {
@@ -714,7 +714,7 @@ export const verifyReviewAuthorInvariants = <V extends Value>({
           }
         }
       }
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         collectReserveNodes(node.children, out);
       }
     }

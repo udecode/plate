@@ -1,6 +1,6 @@
+import { nodeText } from '../../../core';
 import {
   getRecordSetVersion,
-  NodeApi,
   type NodeKey,
   readRecord,
   readShownRecords,
@@ -107,7 +107,7 @@ const resolveBindingFromRecord = (
 
   if (!entry) return null;
 
-  const liveText = NodeApi.string(entry.node);
+  const liveText = nodeText(entry.node);
   const textSnapshot =
     typeof record.textSnapshot === 'string' ? record.textSnapshot : '';
   const mode: InkStrokeTextMode = record.mode === 'text' ? 'text' : 'stroke';
@@ -196,7 +196,7 @@ export const inkStrokeTextBindingIndex = {
 
     if (!entry) return null;
 
-    const liveText = NodeApi.string(entry.node);
+    const liveText = nodeText(entry.node);
     const textSnapshot =
       typeof record.textSnapshot === 'string' ? record.textSnapshot : '';
 

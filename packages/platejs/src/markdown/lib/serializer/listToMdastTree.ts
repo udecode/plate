@@ -1,8 +1,5 @@
-import {
-  type ElementNode,
-  TextApi,
-  failInvariant,
-} from '../internal/coreCompat';
+import { isTextNode } from '../../../core';
+import { type ElementNode, failInvariant } from '../internal/coreCompat';
 import { getDocumentListOrdinal } from '../internal/listHelpers';
 import { encodeMarkdownParagraph } from '../internal/markdownIntrinsics';
 import { setMarkdownStructureKeys } from '../internal/markdownMappingsValidate';
@@ -537,7 +534,7 @@ export const listToMdastTree = (
       listItem.checked === null &&
       listItem.children[1]?.type === 'list' &&
       node.type === paragraphType &&
-      node.children.every((child) => TextApi.isText(child) && !child.text)
+      node.children.every((child) => isTextNode(child) && !child.text)
     ) {
       listItem.children.shift();
     }

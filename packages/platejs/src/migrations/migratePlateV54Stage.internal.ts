@@ -1,17 +1,20 @@
 import {
   type Descendant,
   type DocumentValue,
-  ElementApi,
   MAIN_ROOT_KEY,
   type NodeSelection,
   type Path,
-  PathApi,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pathCompare,
+  pathEquals,
+  pathIsAncestor,
+  rangeIsBackward,
+  selectionNodes,
+  selectionRoot as plateSelectionRoot,
 } from '../core';
 import { deriveDocumentValue, type Value } from './migration-schema.internal';
 
@@ -41,10 +44,10 @@ export const edgeTextPoint = (
     const node = current[index];
 
     path.push(index);
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       return { offset: edge === 'first' ? 0 : node.text.length, path };
     }
-    if (!ElementApi.isElement(node)) break;
+    if (!isElementNode(node)) break;
     current = node.children;
   }
 
@@ -57,10 +60,10 @@ const findEdgeTextInNode = (
   edge: 'first' | 'last'
 ): ReplacementPoint | null => {
   if (!node) return null;
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     return { offset: edge === 'first' ? 0 : node.text.length, path };
   }
-  if (!ElementApi.isElement(node)) return null;
+  if (!isElementNode(node)) return null;
 
   const { children } = node;
 
@@ -98,7 +101,7 @@ const childrenAtPath = (
   for (const index of parentPath) {
     const node = current[index];
 
-    if (!node || !ElementApi.isElement(node)) return [];
+    if (!node || !isElementNode(node)) return [];
     current = node.children;
   }
 
@@ -182,7 +185,7 @@ export const mapDocumentRoots = (
 export const createRangeMapper =
   (mapPoint: (point: Point, edge: PointEdge) => Point | null) =>
   (range: Range): Range | null => {
-    const backward = RangeApi.isBackward(range);
+    const backward = rangeIsBackward(range);
     const anchor = mapPoint(range.anchor, backward ? 'end' : 'start');
     const focus = mapPoint(range.focus, backward ? 'start' : 'end');
 
@@ -193,7 +196,7 @@ export const mapNodeSelectionPaths = (
   selection: NodeSelection,
   resolvePath: (root: string, path: Path) => Path | null
 ): Selection | null => {
-  const selectionRoot = SelectionApi.root(selection);
+  const selectionRoot = plateSelectionRoot(selection);
   const root = selectionRoot ?? MAIN_ROOT_KEY;
   const mappedEntries = selection.paths.map((source) => ({
     mapped: resolvePath(root, source),
@@ -208,27 +211,26 @@ export const mapNodeSelectionPaths = (
 
   const rootOptions =
     selectionRoot === undefined ? ({} as const) : { root: selectionRoot };
-  const canonical = SelectionApi.nodes([first, ...paths.slice(1)], {
+  const canonical = selectionNodes([first, ...paths.slice(1)], {
     mode: 'block',
     ...rootOptions,
   });
   const anchorSource = selection.anchorPath ?? selection.paths[0];
   const focusSource =
     selection.focusPath ?? selection.paths.at(-1) ?? anchorSource;
-  const backward = PathApi.compare(anchorSource, focusSource) > 0;
+  const backward = pathCompare(anchorSource, focusSource) > 0;
   const firstPath = canonical.paths[0];
   const lastPath = canonical.paths.at(-1) ?? firstPath;
   const resolveEndpoint = (source: Path, fallback: Path) => {
     const mapped = mappedEntries.find(({ source: candidate }) =>
-      PathApi.equals(candidate, source)
+      pathEquals(candidate, source)
     )?.mapped;
 
     if (!mapped) return fallback;
 
     return (
       canonical.paths.find(
-        (path) =>
-          PathApi.equals(path, mapped) || PathApi.isAncestor(path, mapped)
+        (path) => pathEquals(path, mapped) || pathIsAncestor(path, mapped)
       ) ?? fallback
     );
   };

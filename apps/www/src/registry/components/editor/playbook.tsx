@@ -12,7 +12,7 @@ import {
   MapPinIcon,
   MessageSquareTextIcon,
 } from 'lucide-react';
-import { ElementApi, TextApi } from 'platejs';
+import { isElementNode, isTextNode } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { BaseCommentsPlugin } from 'platejs/comments';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -461,9 +461,7 @@ const getClauseHeading = (
 
   const candidate = block.type === CLAUSE_TYPE ? block.children[0] : block;
 
-  return ElementApi.isElement(candidate) && isHeading(candidate)
-    ? candidate
-    : null;
+  return isElementNode(candidate) && isHeading(candidate) ? candidate : null;
 };
 
 const SECTION_NUMBER_RE =
@@ -480,12 +478,12 @@ const keepSectionNumber = (
   const number =
     heading && SECTION_NUMBER_RE.exec(extractPlaybookNodeText(heading))?.[0];
   const [title, ...body] = replacement.children;
-  if (!number || !ElementApi.isElement(title) || !isHeading(title)) {
+  if (!number || !isElementNode(title) || !isHeading(title)) {
     return replacement;
   }
 
   const [text, ...rest] = title.children;
-  if (!TextApi.isText(text)) return replacement;
+  if (!isTextNode(text)) return replacement;
 
   return {
     ...replacement,
@@ -703,12 +701,12 @@ const collectOwnLockedKeys = (editor: Editor, blockIds: readonly string[]) => {
  */
 const readPlainBody = (blocks: readonly unknown[]) => {
   const first = blocks[0];
-  const index = ElementApi.isElement(first) && isHeading(first) ? 1 : 0;
+  const index = isElementNode(first) && isHeading(first) ? 1 : 0;
   const body = blocks[index];
 
   if (
     blocks.length !== index + 1 ||
-    !ElementApi.isElement(body) ||
+    !isElementNode(body) ||
     body.type !== 'paragraph' ||
     body.authored
   ) {
@@ -716,7 +714,7 @@ const readPlainBody = (blocks: readonly unknown[]) => {
   }
 
   const leaves = body.children.filter(
-    (child) => TextApi.isText(child) && !child.authored
+    (child) => isTextNode(child) && !child.authored
   );
 
   return leaves.length === body.children.length
@@ -842,9 +840,7 @@ export function applyFallbackSwap(
       const blocks = paths.map((index) => tx.value().children[index]);
       const [first] = blocks;
       const container =
-        ElementApi.isElement(first) &&
-        first.type === CLAUSE_TYPE &&
-        !first.authored
+        isElementNode(first) && first.type === CLAUSE_TYPE && !first.authored
           ? first
           : null;
       const body = isSingleParagraph(targetPosition)

@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { createKit } from '../../../core';
+import { createKit, isElementNode } from '../../../core';
 import { BaseBoardPlugin } from '../../../features/board';
 import {
   arrowEndsOf,
@@ -22,7 +22,6 @@ import {
   type BasePluginInput,
   createEditorView,
   type Editor,
-  ElementApi,
   type ElementNode as EditorElement,
   getPluginNodeClass,
 } from './boardCompat.internal';
@@ -84,7 +83,7 @@ function PictureShapes({
 }>) {
   const ids = shapes.read
     .children()
-    .map((node) => (ElementApi.isElement(node) ? shapeIdOf(node) : ''));
+    .map((node) => (isElementNode(node) ? shapeIdOf(node) : ''));
 
   return (
     <div
@@ -914,7 +913,7 @@ export const drawBoardPicture = async (
   if (drawings.length === 0) return null;
 
   for (const node of shapes.read.children()) {
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
 
     const id = shapeIdOf(node);
 

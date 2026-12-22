@@ -13,8 +13,8 @@ import {
   type Point,
   type Range,
   type Selection,
-  SelectionApi,
   type SessionHost,
+  selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import { registerCollabHistory } from '../../history/rebase';
@@ -416,7 +416,7 @@ export const CommentsPlugin = definePlugin({
       for (const thread of rangeThreads) {
         const att = commentsApi.attachment(thread.id);
         if (!att || att.status !== 'attached' || att.type !== 'range') continue;
-        const attRawRoot = SelectionApi.root(att.range);
+        const attRawRoot = selectionRoot(att.range);
         const attNormRoot =
           typeof attRawRoot === 'string' && attRawRoot.length > 0
             ? attRawRoot

@@ -13,7 +13,13 @@ import {
   TriangleAlertIcon,
   WrapTextIcon,
 } from 'lucide-react';
-import { CodeBlockRules, type ElementNode, ElementApi, NodeApi } from 'platejs';
+import {
+  CodeBlockRules,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  nodeText,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -417,7 +423,7 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
 
   if (
     block !== element ||
-    !ElementApi.isElement(block) ||
+    !isElementNode(block) ||
     block.type !== editor.plugin(CodeBlockPlugin).schema.type ||
     block.language !== 'json' ||
     block.children.length !== 1
@@ -427,7 +433,7 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
 
   const [child] = block.children;
 
-  if (!NodeApi.isText(child)) return;
+  if (!isTextNode(child)) return;
 
   const { text } = child;
   let formatted: string;
@@ -583,13 +589,13 @@ function CodeBlockCopyButton({
         const path = editor.read.nodes.path(element);
         if (!path) return '';
         const node = editor.read.nodes.get(path)?.[0];
-        if (!node || !ElementApi.isElement(node)) {
+        if (!node || !isElementNode(node)) {
           return editor.read.text.string(path);
         }
         let text = '';
         for (const child of node.children) {
           if (editor.read.nodes.isContent(child)) {
-            text += NodeApi.string(child);
+            text += nodeText(child);
           }
         }
         return text;

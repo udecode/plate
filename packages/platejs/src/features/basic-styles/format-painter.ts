@@ -6,12 +6,13 @@ import {
   type Path,
   pathEquals,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
-  SelectionApi,
   type StateStore,
   type TextNode,
+  pointEquals,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import {
   applyFormattingSnapshot,
@@ -218,11 +219,10 @@ const BaseFormatPainterPluginCore = definePlugin({
     if (!brush || brush.armed === 'off' || !brush.copied) return false;
 
     const sel = editor.read.selection();
-    const activeRoot =
-      SelectionApi.root(overrideTarget) ?? SelectionApi.root(sel);
+    const activeRoot = selectionRoot(overrideTarget) ?? selectionRoot(sel);
     const range = overrideTarget ?? (sel?.kind === 'text' ? sel : null);
     if (!range) return false;
-    const collapsed = RangeApi.isCollapsed(range);
+    const collapsed = rangeIsCollapsed(range);
     const target = collapsed
       ? resolveWordRangeAtCaret(
           editor,
@@ -234,9 +234,9 @@ const BaseFormatPainterPluginCore = definePlugin({
 
     const sourceRange = brush.source?.resolve();
     if (sourceRange) {
-      const [sStart, sEnd] = RangeApi.edges(sourceRange);
-      const [tStart, tEnd] = RangeApi.edges(target);
-      if (PointApi.equals(sStart, tStart) && PointApi.equals(sEnd, tEnd)) {
+      const [sStart, sEnd] = rangeEdges(sourceRange);
+      const [tStart, tEnd] = rangeEdges(target);
+      if (pointEquals(sStart, tStart) && pointEquals(sEnd, tEnd)) {
         return false;
       }
     }

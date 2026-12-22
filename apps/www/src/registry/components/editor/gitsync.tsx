@@ -17,9 +17,9 @@ import {
 import {
   createEditor,
   type EditorDocumentValue,
-  ElementApi,
-  TextApi,
   TrailingBlockPlugin,
+  isElementNode,
+  isTextNode,
 } from 'platejs';
 import {
   type CommentThread,
@@ -280,9 +280,9 @@ const anchorReviewComment = (
   review: GitSyncReviewComment
 ): SavedComments | null => {
   for (const [blockIndex, block] of doc.children.entries()) {
-    if (!ElementApi.isElement(block)) continue;
+    if (!isElementNode(block)) continue;
     for (const [leafIndex, leaf] of block.children.entries()) {
-      if (!TextApi.isText(leaf)) continue;
+      if (!isTextNode(leaf)) continue;
       const offset = leaf.text.indexOf(review.phrase);
       if (offset === -1) continue;
       const anchor = encodeCommentAnchor(createEditor({ initialValue: doc }), {

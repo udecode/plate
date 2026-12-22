@@ -8,9 +8,9 @@ import {
   pathEquals,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
-  SelectionApi,
+  rangeEdges,
+  selectionRoot,
 } from '../../core';
 import {
   encodeCommentAnchorFromStream,
@@ -186,7 +186,7 @@ export function findCommentIdsAt(
       if (!att || att.status !== 'attached' || att.type !== 'range') {
         continue;
       }
-      if (toDocRoot(SelectionApi.root(att.range)) !== (root ?? undefined)) {
+      if (toDocRoot(selectionRoot(att.range)) !== (root ?? undefined)) {
         continue;
       }
       const [attStart, attEnd] = orderRangeEndpoints(att.range);
@@ -223,8 +223,8 @@ export function findCommentIdsAt(
           : undefined
       );
     } else if ('anchor' in location && location.anchor) {
-      const root = SelectionApi.root(location);
-      const [start, end] = RangeApi.edges(location);
+      const root = selectionRoot(location);
+      const [start, end] = rangeEdges(location);
       for (const leaf of collectTextLeavesInDoc(getRootNodes(ctx.ed, root))) {
         if (
           pathCompare(leaf.path, start.path) >= 0 &&

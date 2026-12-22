@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import type {
   BoardFrameEntry,
   BoardMemberEntry,
@@ -51,11 +52,7 @@ import {
   createSpatialTree,
   type SpatialEntry,
 } from '../../../spatial';
-import {
-  ElementApi,
-  type ElementNode,
-  type NodeKey,
-} from './boardCompat.internal';
+import type { ElementNode, NodeKey } from './boardCompat.internal';
 import { INK_SLOP_PX, onInk } from './boardInk.internal';
 
 export type BoardBox = BoardPlace & BoardSize;
@@ -351,7 +348,7 @@ const hollow = (
   node !== undefined &&
   node.type === geoType &&
   (node.fill ?? 'none') === 'none' &&
-  node.children.every((block) => ElementApi.isElement(block) && isEmpty(block));
+  node.children.every((block) => isElementNode(block) && isEmpty(block));
 
 const reaches = (layout: BoardShapeLayout, at: BoardPlace, zoom: number) => {
   switch (layout.kind) {

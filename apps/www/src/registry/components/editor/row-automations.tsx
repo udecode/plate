@@ -8,7 +8,7 @@ import {
   MessageSquareTextIcon,
   XIcon,
 } from 'lucide-react';
-import { type Descendant, ElementApi, NodeApi } from 'platejs';
+import { type Descendant, isElementNode, nodeText } from 'platejs';
 import {
   evaluateCronRules,
   evaluateRowTriggers,
@@ -70,14 +70,14 @@ const parseCell = (
 };
 
 const findTable = (children: readonly Descendant[]) =>
-  children.find((node) => ElementApi.isElement(node) && node.type === 'table');
+  children.find((node) => isElementNode(node) && node.type === 'table');
 
 const isHeaderRow = (tr: Descendant): boolean =>
-  ElementApi.isElement(tr) &&
+  isElementNode(tr) &&
   tr.children.length > 0 &&
   tr.children.every(
     (cell) =>
-      ElementApi.isElement(cell) &&
+      isElementNode(cell) &&
       (cell.type === 'th' || Boolean((cell as { header?: boolean }).header))
   );
 
@@ -88,20 +88,17 @@ const readTableValues = (
 ) => {
   const values = new Map<string, RowValues>();
 
-  if (!table || !ElementApi.isElement(table)) return values;
+  if (!table || !isElementNode(table)) return values;
 
   for (const tr of table.children) {
-    if (!ElementApi.isElement(tr) || typeof tr.id !== 'string') continue;
+    if (!isElementNode(tr) || typeof tr.id !== 'string') continue;
     if (isHeaderRow(tr)) continue;
 
     const row: Record<string, RowScalarValue> = {};
 
     columns.forEach((column, index) => {
       const cell = tr.children[index];
-      row[column.key] = parseCell(
-        column.kind,
-        cell ? NodeApi.string(cell) : ''
-      );
+      row[column.key] = parseCell(column.kind, cell ? nodeText(cell) : '');
     });
     values.set(tr.id, row);
   }
@@ -586,7 +583,7 @@ export function RowAutomationsWorkbench({
       for (const [before, after] of pairs) {
         const entry = tx.nodes.byId(after.id);
 
-        if (!entry || !ElementApi.isElement(entry.node)) {
+        if (!entry || !isElementNode(entry.node)) {
           missingTarget = true;
           return;
         }

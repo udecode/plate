@@ -1,11 +1,13 @@
 import {
-  ElementApi,
   type Descendant,
   type Path,
-  PathApi,
   type Range,
-  RangeApi,
-  SelectionApi,
+  isElementNode,
+  isNodeSelection,
+  isRange,
+  pathEquals,
+  pathIsAncestor,
+  rangeEdges,
 } from '../../../core';
 import type {
   InkBrush,
@@ -87,7 +89,7 @@ const collectLeafInkNodes = (
     [];
   const walk = (list: readonly Descendant[]) => {
     for (const node of list) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       if (isLeafInkBlock(schema, node)) {
         if (requireId && typeof node.id !== 'string') continue;
         const read = inkText(schema, node);
@@ -309,13 +311,13 @@ export const collectSelectedInkBlocks = (
   >();
   const rangedNodes: Descendant[] = [];
 
-  if (at && RangeApi.isRange(at)) {
-    const [edgeStart, edgeEnd] = RangeApi.edges(at);
+  if (at && isRange(at)) {
+    const [edgeStart, edgeEnd] = rangeEdges(at);
 
     for (const [node, path] of state.nodes.blocks({ at, mode: 'lowest' })) {
       rangedNodes.push(node);
       if (
-        !ElementApi.isElement(node) ||
+        !isElementNode(node) ||
         typeof node.id !== 'string' ||
         !isLeafInkBlock(state.schema, node)
       ) {
@@ -324,14 +326,13 @@ export const collectSelectedInkBlocks = (
       const full = inkText(state.schema, node);
       const start = isVoidOrObjectBlock(state.schema, node)
         ? null
-        : PathApi.equals(path, edgeStart.path) ||
-            PathApi.isAncestor(path, edgeStart.path)
+        : pathEquals(path, edgeStart.path) ||
+            pathIsAncestor(path, edgeStart.path)
           ? pointOffsetInBlock(state.schema, node, path, edgeStart)
           : 0;
       const end = isVoidOrObjectBlock(state.schema, node)
         ? null
-        : PathApi.equals(path, edgeEnd.path) ||
-            PathApi.isAncestor(path, edgeEnd.path)
+        : pathEquals(path, edgeEnd.path) || pathIsAncestor(path, edgeEnd.path)
           ? pointOffsetInBlock(state.schema, node, path, edgeEnd)
           : full.text.length;
       const sliceRange =
@@ -385,7 +386,7 @@ export const collectSelectedInkBlocks = (
   if (fromSlice.length > 0) return fromSlice.map((block) => withMeta(block));
   if (!at) return [];
 
-  const sourceNodes = SelectionApi.isNode(at)
+  const sourceNodes = isNodeSelection(at)
     ? at.paths.flatMap((path) => {
         const entry = state.nodes.get(path);
 
@@ -401,7 +402,7 @@ export const collectSelectedInkBlocks = (
     sliceFragments.length === 0 &&
     sourceNodes.length === 1 &&
     sliceContent.length > 0 &&
-    ElementApi.isElement(sourceNodes[0])
+    isElementNode(sourceNodes[0])
   ) {
     const fragment = inkText(state.schema, {
       ...sourceNodes[0],

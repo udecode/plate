@@ -3,13 +3,15 @@
 import { cn } from 'cn';
 import { Minus, Plus } from 'lucide-react';
 import {
-  ElementApi,
   type ElementNode,
   type Path,
-  PathApi,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pathEquals,
+  pathLevels,
+  rangeEdges,
+  rangeIsExpanded,
+  selectionRoot as plateSelectionRoot,
 } from 'platejs';
 import {
   FontSizePlugin,
@@ -194,17 +196,17 @@ function MountedFontSizeToolbarButton() {
       if (!selection) return null;
 
       const portal = innerEditor.plugin(FontSizePlugin);
-      const selectionRoot = SelectionApi.root(selection);
+      const selectionRoot = plateSelectionRoot(selection);
       const readChain = (path: Path) =>
-        PathApi.levels(path).flatMap((at) => {
+        pathLevels(path).flatMap((at) => {
           const node = innerEditor.read.nodes.get(at, {
             root: selectionRoot,
           })?.[0];
 
-          return node && ElementApi.isElement(node) ? [node] : [];
+          return node && isElementNode(node) ? [node] : [];
         });
 
-      if (!RangeApi.isExpanded(selection)) {
+      if (!rangeIsExpanded(selection)) {
         const fontSize = portal.installed ? portal.read.value() : undefined;
         const entry = fontSize ? undefined : innerEditor.read.nodes.block();
 
@@ -216,8 +218,8 @@ function MountedFontSizeToolbarButton() {
         };
       }
 
-      const [start, end] = RangeApi.edges(selection);
-      const crossesTexts = !PathApi.equals(start.path, end.path);
+      const [start, end] = rangeEdges(selection);
+      const crossesTexts = !pathEquals(start.path, end.path);
       const blocks: ElementNode[] = [];
       const chains: Array<readonly ElementNode[]> = [];
       const sizes: string[] = [];
@@ -225,16 +227,16 @@ function MountedFontSizeToolbarButton() {
 
       for (const [text, path] of innerEditor.read.nodes.entries({
         at: selection,
-        match: TextApi.isText,
+        match: isTextNode,
       })) {
         if (scanned >= MAX_SCANNED_TEXTS) break;
         scanned += 1;
 
         if (
           crossesTexts &&
-          ((PathApi.equals(path, start.path) &&
+          ((pathEquals(path, start.path) &&
             start.offset === text.text.length) ||
-            (PathApi.equals(path, end.path) && end.offset === 0))
+            (pathEquals(path, end.path) && end.offset === 0))
         ) {
           continue;
         }

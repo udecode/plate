@@ -3,8 +3,9 @@ import {
   type Editor,
   type EditorDocumentValue,
   type ElementNode,
-  ElementApi,
-  NodeApi,
+  isElementNode,
+  nodeText,
+  nodeTexts,
 } from 'platejs';
 import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -471,7 +472,7 @@ export const zKey = (i: number) => {
 };
 const frameH = (n: number) => 150 * Math.max(3, n) - 40;
 const elOf = (e: { node: unknown } | null | undefined) =>
-  e && ElementApi.isElement(e.node) ? e.node : null;
+  e && isElementNode(e.node) ? e.node : null;
 
 const heading = (id: string, text: string, level: 1 | 2) => ({
   children: [{ text }],
@@ -562,7 +563,7 @@ const isDel = (ed: Editor, n: unknown) => {
   );
 };
 const visText = (ed: Editor, n: ElementNode) =>
-  [...NodeApi.texts(n)].filter(([l]) => !isDel(ed, l));
+  [...nodeTexts(n)].filter(([l]) => !isDel(ed, l));
 const titleOf = (ed: Editor, n: ElementNode) => {
   let bold = '';
   let all = '';
@@ -578,7 +579,7 @@ export const readSpecModel = (editor: Editor) => {
   const items: Array<{ id: string; laneId: MorphLaneId; title: string }> = [];
   let laneId: MorphLaneId | null = null;
   for (const n of editor.read.value().children) {
-    if (!ElementApi.isElement(n)) continue;
+    if (!isElementNode(n)) continue;
     if (typeof n.id === 'string' && n.id in LANE_META) {
       laneId = n.id as MorphLaneId;
     } else if (n.type === 'heading') {
@@ -679,7 +680,7 @@ export const captureBaseline = (editor: Editor) => {
       items[id] = {
         laneId,
         shapeId: e.id,
-        text: NodeApi.string(e.node).trim(),
+        text: nodeText(e.node).trim(),
       };
     }
   }
@@ -712,7 +713,7 @@ export const detectSpatialEdits = (
   const textEdits: TextEdit[] = [];
   const addedNotes: ItemBase[] = [];
   for (const e of board.notes) {
-    const text = NodeApi.string(e.node).trim();
+    const text = nodeText(e.node).trim();
     const id = itemIdForShape(e.id);
     const prev = baseline.items[id];
     const laneId = board.laneByShape[e.id];
@@ -771,14 +772,14 @@ export const promoteItemToShipNow = (editor: Editor, itemId: string) => {
 };
 
 const topIdx = (kids: readonly unknown[], id: string) =>
-  kids.findIndex((n) => ElementApi.isElement(n) && n.id === id);
+  kids.findIndex((n) => isElementNode(n) && n.id === id);
 const laneEnd = (kids: readonly unknown[], laneId: MorphLaneId) => {
   const s = topIdx(kids, laneId);
   if (s === -1) return -1;
   const e = kids.findIndex(
     (n, i) =>
       i > s &&
-      ElementApi.isElement(n) &&
+      isElementNode(n) &&
       (n.type === 'heading' || n.id === MORPH_BOARD_ID)
   );
   return e === -1 ? kids.length : e;
@@ -830,7 +831,7 @@ export const foldSpatialEditsIntoDoc = (
       const node = elOf(tx.nodes.byId(id));
       if (!node) continue;
       const before =
-        id === 'spec-intro' ? NodeApi.string(node) : titleOf(editor, node);
+        id === 'spec-intro' ? nodeText(node) : titleOf(editor, node);
       for (const h of [...spansToHunks(diffWords(before, after))].reverse()) {
         const e = tx.nodes.byId(id);
         if (!e) continue;

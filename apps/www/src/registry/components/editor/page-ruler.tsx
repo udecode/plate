@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { ElementApi, type NodeKey, PLUGINS, type ElementNode } from 'platejs';
+import {
+  type NodeKey,
+  PLUGINS,
+  type ElementNode,
+  isElementNode,
+} from 'platejs';
 import {
   DEFAULT_PAGE_SETTINGS,
   normalizePageMargins,
@@ -142,7 +147,7 @@ type RulerBarBounds = Readonly<{
 }>;
 
 const isTableCellNode = (node: unknown): node is ElementNode =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   (node.type === PLUGINS.tableCell || node.type === 'tableHeaderCell');
 
 type PageMarginSide = 'bottom' | 'left' | 'right' | 'top';
@@ -282,24 +287,23 @@ export function PageRuler({
         : [];
       const fallbackChild = current.read.children()[0];
       const targetBlock =
-        blocks[0]?.[0] ??
-        (ElementApi.isElement(fallbackChild) ? fallbackChild : null);
+        blocks[0]?.[0] ?? (isElementNode(fallbackChild) ? fallbackChild : null);
       const cellEntry = selection
         ? current.read.nodes.above({ match: isTableCellNode })
         : undefined;
       const tableCellKey =
-        cellEntry && ElementApi.isElement(cellEntry[0])
+        cellEntry && isElementNode(cellEntry[0])
           ? current.key(cellEntry[0])
           : null;
       const targetBlockKey =
-        targetBlock && ElementApi.isElement(targetBlock)
+        targetBlock && isElementNode(targetBlock)
           ? current.key(targetBlock)
           : null;
       const topIndex = selection?.focus?.path?.[0];
       const topLevelBlockKey =
         typeof topIndex === 'number'
           ? (current.read((state) => state.key([topIndex])) ?? null)
-          : ElementApi.isElement(fallbackChild)
+          : isElementNode(fallbackChild)
             ? current.key(fallbackChild)
             : null;
       const hasIndent = current.plugin(IndentPlugin).installed;
@@ -308,7 +312,7 @@ export function PageRuler({
         : { indentMax: null, offset: 24 };
       const offsetPx = typeof offset === 'number' && offset > 0 ? offset : 24;
 
-      if (!targetBlock || !ElementApi.isElement(targetBlock)) {
+      if (!targetBlock || !isElementNode(targetBlock)) {
         return {
           rawTabStops: undefined,
           firstLineOffsetPx: 0,

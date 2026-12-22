@@ -2,9 +2,9 @@ import {
   type Descendant,
   type DocumentValue,
   type EditorJsonValue,
-  ElementApi,
   type ElementNode,
   type TextNode,
+  isElementNode,
 } from '../core';
 import type { AuthoredMark } from './documentMigrationAuthored.internal';
 import { deriveDocumentValue } from './migration-schema.internal';
@@ -343,7 +343,7 @@ export const migratePlateV54Suggestions = (
     const own = data[0];
 
     if (own) {
-      if (own.isLineBreak && !ElementApi.isElement(node)) {
+      if (own.isLineBreak && !isElementNode(node)) {
         throw new Error(
           `Plate v54 migration cannot convert line-break suggestion "${own.id}" on non-element ${location}.`
         );
@@ -355,7 +355,7 @@ export const migratePlateV54Suggestions = (
 
     const descendants = new Set<string>();
 
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       node.children.forEach((child, index) => {
         inspectNode(child, `${location}.children.${index}`).forEach((id) =>
           descendants.add(id)
@@ -386,7 +386,7 @@ export const migratePlateV54Suggestions = (
       if (!data?.isLineBreak) return;
       const next = children[index + 1];
 
-      if (!next || !ElementApi.isElement(next)) {
+      if (!next || !isElementNode(next)) {
         throw new Error(
           `Plate v54 migration cannot convert line-break suggestion "${data.id}" at ${location}.${index}: the following sibling must be an element.`
         );
@@ -468,7 +468,7 @@ export const migratePlateV54Suggestions = (
         });
       }
     }
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       result.children = reviewChildren(node.children, carried);
     }
 
@@ -549,7 +549,7 @@ export const migratePlateV54ReplacementText = (
         `Plate v54 migration cannot merge the texts at ${location} into one source text without losing their review marks.`
       );
     }
-    if (ElementApi.isElement(node)) node.children.forEach(visit);
+    if (isElementNode(node)) node.children.forEach(visit);
   };
 
   nodes.forEach(visit);

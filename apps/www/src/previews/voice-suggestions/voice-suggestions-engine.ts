@@ -1,10 +1,10 @@
 import {
-  ElementApi,
-  NodeApi,
   type Path,
   type Point,
   type Range,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeText,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -202,15 +202,15 @@ const applyBlockAction = (
   let changeId: string | null = null;
   editor.update((tx) => {
     const entry = tx.nodes.byId(blockId);
-    if (!entry || !ElementApi.isElement(entry.node)) return;
+    if (!entry || !isElementNode(entry.node)) return;
 
     const { node, path } = entry;
-    const text = NodeApi.string(node);
+    const text = nodeText(node);
     const propose = () =>
       tx.plugin(AuthoredPlugin).propose({ data: { reason: action.reason } });
     const pointAfter = (offset: number) => {
       const next = tx.nodes.byId(blockId);
-      return next && ElementApi.isElement(next.node)
+      return next && isElementNode(next.node)
         ? toPoint(next.node, next.path, offset)
         : null;
     };
@@ -244,7 +244,7 @@ const applyBlockAction = (
         action.kind === 'format' && action.mark === 'italic'
           ? { italic: true }
           : { bold: true },
-        { at: range, match: TextApi.isText, split: true }
+        { at: range, match: isTextNode, split: true }
       );
       if (action.kind === 'flag') {
         const at = pointAfter(span.end);
@@ -276,8 +276,7 @@ const applyBoardFrameAction = (
   let changeId: string | null = null;
   editor.update((tx) => {
     const entry = tx.nodes.byId(target.boardId);
-    const key =
-      entry && ElementApi.isElement(entry.node) ? tx.key(entry.path) : null;
+    const key = entry && isElementNode(entry.node) ? tx.key(entry.path) : null;
     if (!key) return;
     const board = tx.plugin(BaseBoardPlugin);
     const frame = board.shape(target.frameId);
@@ -285,7 +284,7 @@ const applyBoardFrameAction = (
 
     if (action.kind === 'board-add-note') {
       const fn = editor.read.nodes.get(frame.key)?.[0];
-      const place = ElementApi.isElement(fn)
+      const place = isElementNode(fn)
         ? (fn.place as { x?: number; y?: number } | undefined)
         : undefined;
       const n = board
@@ -329,7 +328,7 @@ export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
   let paragraphs = 0;
 
   editor.read.value().children.forEach((node, index) => {
-    if (!ElementApi.isElement(node) || typeof node.id !== 'string') return;
+    if (!isElementNode(node) || typeof node.id !== 'string') return;
     if (node.type === 'board' && board.installed) {
       const key = editor.key([index]);
       if (!key) return;
@@ -337,9 +336,7 @@ export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
         if (s.kind !== 'frame') continue;
         const fn = editor.read.nodes.get(s.key)?.[0];
         const name =
-          ElementApi.isElement(fn) &&
-          typeof fn.name === 'string' &&
-          fn.name.trim()
+          isElementNode(fn) && typeof fn.name === 'string' && fn.name.trim()
             ? fn.name.trim()
             : 'Board Frame';
         targets.push({
@@ -352,7 +349,7 @@ export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
       }
       return;
     }
-    const text = NodeApi.string(node).trim();
+    const text = nodeText(node).trim();
     if (!text) return;
     const isH = node.type === 'heading';
     if (!isH) paragraphs += 1;
@@ -380,7 +377,7 @@ export const resolveVoiceTarget = (
     const actions = parseSpokenFeedback(transcript, target);
     if (target.kind === 'board-frame') return actions.some(isBoardAction);
     const node = editor.read.nodes.byId(target.blockId)?.node;
-    const text = node ? NodeApi.string(node) : '';
+    const text = node ? nodeText(node) : '';
     return actions.some((action) => findActionSpan(text, action) !== null);
   };
   return (
@@ -447,10 +444,7 @@ export const applyVoiceFeedbackToEditor = async (
       !firstId && target.kind === 'block'
         ? editor.read.nodes.byId(target.blockId)
         : null;
-    const text =
-      entry && ElementApi.isElement(entry.node)
-        ? NodeApi.string(entry.node)
-        : '';
+    const text = entry && isElementNode(entry.node) ? nodeText(entry.node) : '';
     const range =
       entry && text.trim()
         ? toRange(entry.node, entry.path, 0, Math.min(text.length, 48))
@@ -555,9 +549,9 @@ type VoiceDocPlan = Readonly<{
 const findActionBlockId = (doc: DocEditor, action: VoiceClauseAction) => {
   for (const node of doc.read.value().children) {
     if (
-      ElementApi.isElement(node) &&
+      isElementNode(node) &&
       typeof node.id === 'string' &&
-      findActionSpan(NodeApi.string(node), action)
+      findActionSpan(nodeText(node), action)
     ) {
       return node.id;
     }

@@ -10,7 +10,13 @@ import {
   ShieldCheckIcon,
   SquareIcon,
 } from 'lucide-react';
-import { type Path, type Point, ElementApi, NodeApi, TextApi } from 'platejs';
+import {
+  type Path,
+  type Point,
+  isElementNode,
+  isTextNode,
+  nodeText,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
   type MeetingConsentMode,
@@ -156,10 +162,10 @@ const COMMAND_TARGET: VoiceTarget = {
 type TextRun = Readonly<{ end: number; path: Path; start: number }>;
 
 const collectRuns = (node: unknown, path: Path, runs: TextRun[] = []) => {
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     const start = runs.at(-1)?.end ?? 0;
     runs.push({ end: start + node.text.length, path, start });
-  } else if (ElementApi.isElement(node)) {
+  } else if (isElementNode(node)) {
     node.children.forEach((child, index) => {
       collectRuns(child, [...path, index], runs);
     });
@@ -288,10 +294,10 @@ export function MeetingNotesWorkspace({
     for (const item of plan.enhancements) {
       editor.update((tx) => {
         const entry = tx.nodes.byId(item.blockId);
-        if (!entry || !ElementApi.isElement(entry.node)) return;
+        if (!entry || !isElementNode(entry.node)) return;
         const cited = entry.node.children.some(
           (child) =>
-            ElementApi.isElement(child) && child.type === MEETING_CITATION_TYPE
+            isElementNode(child) && child.type === MEETING_CITATION_TYPE
         );
         const end = tx.points.end(entry.path);
         if (cited || !end) return;
@@ -388,10 +394,10 @@ export function MeetingNotesWorkspace({
       const index = blocks.findIndex(
         (block) =>
           block.locked !== true &&
-          findSpokenSpanInText(NodeApi.string(block), action.find) !== null
+          findSpokenSpanInText(nodeText(block), action.find) !== null
       );
       const block = blocks[index];
-      const blockText = block ? NodeApi.string(block) : '';
+      const blockText = block ? nodeText(block) : '';
       const span = block && findSpokenSpanInText(blockText, action.find);
       if (!block || !span) continue;
       // A spoken delete takes its leading space so no double space remains.
@@ -410,7 +416,7 @@ export function MeetingNotesWorkspace({
             action.mark === 'bold' ? { bold: true } : { italic: true },
             {
               at: { anchor, focus },
-              match: TextApi.isText,
+              match: isTextNode,
               split: true,
             }
           );

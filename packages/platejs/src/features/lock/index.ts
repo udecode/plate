@@ -26,11 +26,11 @@ import {
   pathStartsWith,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
-  SelectionApi,
   type Step,
   type Transaction,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import {
   getRawDocumentValue as rawValue,
@@ -1153,7 +1153,7 @@ function extractRootFromTarget(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
   }
-  const fromSel = SelectionApi.root(value as Selection);
+  const fromSel = selectionRoot(value as Selection);
   if (typeof fromSel === 'string' && fromSel.length > 0) return fromSel;
   const rec = value as { readonly root?: unknown };
   return typeof rec.root === 'string' && rec.root.length > 0
@@ -2271,7 +2271,7 @@ export const LockPlugin = definePlugin({
   commands: ({ around }) => [
     around('insertBreak', ({ editor: cmdEditor, next }) => {
       const sel = cmdEditor.read.selection();
-      if (!sel || sel.kind !== 'text' || !RangeApi.isCollapsed(sel)) {
+      if (!sel || sel.kind !== 'text' || !rangeIsCollapsed(sel)) {
         return next();
       }
       const root = sel.root && sel.root !== 'main' ? sel.root : undefined;

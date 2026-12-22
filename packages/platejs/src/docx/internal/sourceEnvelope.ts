@@ -1,4 +1,4 @@
-import { ElementApi, type Descendant } from '../../core';
+import { type Descendant, isElementNode } from '../../core';
 import type { BoundedDocxPackage } from './docxPackage';
 import { decodeXml, readRelationships } from './packageParts';
 import type { EditorDocumentValue } from './plateAdapter.internal';
@@ -90,7 +90,7 @@ export const collectStoredAuthorIds = (
           }
         }
       }
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         visit(node.children);
       }
     }

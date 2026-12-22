@@ -4,10 +4,12 @@ import {
   BaseListPlugin,
   BaseParagraphPlugin,
   defineCommand,
-  SelectionApi,
   type ElementNode,
   type ListType,
   type PluginTransaction,
+  isTextSelection,
+  selectionNodes,
+  selectionRoot,
 } from 'platejs';
 import type { Editor } from 'platejs/react';
 
@@ -92,8 +94,7 @@ export const readBlocks = (
 
   if (
     !selection ||
-    (SelectionApi.isText(selection) &&
-      !editor.read.selection.isValid(selection))
+    (isTextSelection(selection) && !editor.read.selection.isValid(selection))
   ) {
     return [];
   }
@@ -150,7 +151,7 @@ export const applyLeafFormat = (
 
     if (!selection) return false;
 
-    const root = SelectionApi.root(selection);
+    const root = selectionRoot(selection);
     const [first, ...rest] = tx.nodes
       .blocks({ mode: 'lowest' })
       .map(([, path]) => path);
@@ -158,7 +159,7 @@ export const applyLeafFormat = (
     if (
       first &&
       !tx.blocks.reset({
-        at: SelectionApi.nodes([first, ...rest], {
+        at: selectionNodes([first, ...rest], {
           mode: 'block',
           ...(root ? { root } : {}),
         }),

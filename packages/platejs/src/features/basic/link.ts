@@ -13,10 +13,11 @@ import {
   pluginNodeType,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
   type TextNode,
   type Transaction,
+  rangeEdges,
+  rangeIsCollapsed,
 } from '../../core';
 import { hasSameLeafMarks } from '../../core/clone';
 import { inputStages } from '../../core/input-stages';
@@ -72,8 +73,8 @@ function editLinkRange(
     | { select: boolean; target?: string; text?: string; url: string }
     | { split?: boolean }
 ) {
-  const [start, end] = RangeApi.edges(range);
-  const expanded = !RangeApi.isCollapsed(range);
+  const [start, end] = rangeEdges(range);
+  const expanded = !rangeIsCollapsed(range);
   const blocks = tx.nodes.blocks({ at: { ...range, kind: 'text' }, root });
   const wrapping = 'url' in options;
   let changed = false;
@@ -528,7 +529,7 @@ const BaseLinkPluginDef =
 
           const range = tx.ranges.get(targetLoc, undefined, locRoot);
           if (!range) return undefined;
-          if (!RangeApi.isCollapsed(range)) {
+          if (!rangeIsCollapsed(range)) {
             return (
               editLinkRange(tx, range, locRoot, {
                 select: at === undefined,
@@ -613,11 +614,7 @@ export const LinkPlugin =
     commands: ({ around }) => [
       around('insertText', ({ editor, input, next, tx }) => {
         const sel = tx.selection();
-        if (
-          !input?.text ||
-          sel?.kind !== 'text' ||
-          !RangeApi.isCollapsed(sel)
-        ) {
+        if (!input?.text || sel?.kind !== 'text' || !rangeIsCollapsed(sel)) {
           return next();
         }
         const caret = insertTextExitingInlineLink(tx, sel.focus, input.text, {

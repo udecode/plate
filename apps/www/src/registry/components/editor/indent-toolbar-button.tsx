@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronDownIcon, IndentIcon, OutdentIcon } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import {
   IndentPlugin,
   useEditor,
@@ -72,7 +72,7 @@ export function IndentToolbarButton(
         : [];
       const elementBlocks = blocks
         .map(([node]) => node)
-        .filter((node) => ElementApi.isElement(node));
+        .filter((node) => isElementNode(node));
       const first = elementBlocks[0];
 
       if (!first) {

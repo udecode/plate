@@ -3,12 +3,13 @@
 import { cn } from 'cn';
 import {
   createEditorView,
-  ElementApi,
-  NodeApi,
-  PointApi,
   type ElementNode,
   type Path,
   type Point,
+  isElementNode,
+  nodeText,
+  nodeTexts,
+  pointCompare,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import type { PageLayoutPage } from 'platejs/pagination';
@@ -150,7 +151,7 @@ export function blockPoint(
   let remaining = offset;
   let lastPoint: Point | null = null;
 
-  for (const [leaf, relPath] of NodeApi.texts(block)) {
+  for (const [leaf, relPath] of nodeTexts(block)) {
     const path: Path = [blockIndex, ...relPath];
 
     if (remaining <= leaf.text.length) return { offset: remaining, path };
@@ -170,9 +171,9 @@ export function proposeBookRewrite(
 ) {
   const block = valueChildren(editor.read.value())[blockIndex];
 
-  if (!block || !ElementApi.isElement(block)) return false;
+  if (!block || !isElementNode(block)) return false;
 
-  const hunk = buildRewriteHunk(NodeApi.string(block), after);
+  const hunk = buildRewriteHunk(nodeText(block), after);
 
   if (!hunk) return false;
 
@@ -353,7 +354,7 @@ export function cloneBookPage(
 export function blockCharOffset(block: ElementNode, point: Point): number {
   let total = 0;
 
-  for (const [leaf, relPath] of NodeApi.texts(block)) {
+  for (const [leaf, relPath] of nodeTexts(block)) {
     const matches =
       relPath.length === point.path.length - 1 &&
       relPath.every((part, idx) => part === point.path[idx + 1]);
@@ -552,9 +553,9 @@ export function resolvePointInBlocks(
 
   const modelBlock = valueChildren(editor.read.value())[blockIndex];
 
-  if (!modelBlock || !ElementApi.isElement(modelBlock)) return null;
+  if (!modelBlock || !isElementNode(modelBlock)) return null;
 
-  const plainText = NodeApi.string(modelBlock);
+  const plainText = nodeText(modelBlock);
 
   if (clientY < bestRect.top - 4 && bestBlock === blocks[0]) {
     return blockPoint(modelBlock, blockIndex, 0);
@@ -736,13 +737,13 @@ function MirrorSelectionHighlight({
       !host ||
       !editorFocused ||
       !selection ||
-      PointApi.compare(selection.anchor, selection.focus) === 0
+      pointCompare(selection.anchor, selection.focus) === 0
     ) {
       setRects((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
-    const forward = PointApi.compare(selection.anchor, selection.focus) <= 0;
+    const forward = pointCompare(selection.anchor, selection.focus) <= 0;
     const startPt = forward ? selection.anchor : selection.focus;
     const endPt = forward ? selection.focus : selection.anchor;
     const startBlock = startPt.path[0] ?? 0;
@@ -773,8 +774,8 @@ function MirrorSelectionHighlight({
       }
       const modelBlock = children[idx];
 
-      if (!modelBlock || !ElementApi.isElement(modelBlock)) continue;
-      const plainLen = NodeApi.string(modelBlock).length;
+      if (!modelBlock || !isElementNode(modelBlock)) continue;
+      const plainLen = nodeText(modelBlock).length;
       const fromChar =
         idx === startBlock ? blockCharOffset(modelBlock, startPt) : 0;
       const toChar =
@@ -1747,13 +1748,13 @@ export function findBookMatches(
   let total = 0;
 
   valueChildren(value).forEach((node, blockIndex) => {
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
 
     let visibleText = '';
     const offsetMap: number[] = [];
     let fullOffset = 0;
 
-    for (const [leaf] of NodeApi.texts(node)) {
+    for (const [leaf] of nodeTexts(node)) {
       const isDeleted = authoredRead
         .reviewOf(leaf)
         .marks.some((mark) => mark.kind === 'delete');

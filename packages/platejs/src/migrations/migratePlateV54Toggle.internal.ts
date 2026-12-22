@@ -1,4 +1,4 @@
-import { type Descendant, type ElementNode, TextApi } from '../core';
+import { type Descendant, type ElementNode, isTextNode } from '../core';
 import type { NodeContext } from './migratePlateV54Ownership.internal';
 
 const DETAILS_STYLE_PROPERTIES = new Set([
@@ -31,7 +31,7 @@ export const consumeLegacyEnclosureDepth = (
   input: Descendant,
   location: string
 ): Descendant => {
-  if (TextApi.isText(input)) return input;
+  if (isTextNode(input)) return input;
 
   const children = input.children.map((child, index) =>
     consumeLegacyEnclosureDepth(child, `${location}.children.${index}`)

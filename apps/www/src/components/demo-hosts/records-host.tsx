@@ -8,7 +8,7 @@ import {
   RotateCcwIcon,
   TableIcon,
 } from 'lucide-react';
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import type {
   DataSourceDefinition,
   PortalAccessRule,
@@ -407,9 +407,7 @@ function AutomationStatusPill({
 function AutomationTableCellElement(
   props: EditorElementProps<typeof TableCellPlugin>
 ) {
-  const text = !props.element.header
-    ? NodeApi.string(props.element).trim()
-    : '';
+  const text = !props.element.header ? nodeText(props.element).trim() : '';
   const tone = text ? ROW_STATUS_TONE[text] : undefined;
 
   if (!tone) {

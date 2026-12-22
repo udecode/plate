@@ -6,7 +6,6 @@ import {
   type ElementNode,
   isElementNode,
   isTextNode,
-  NodeApi,
   type Path,
   pathCompare,
   pathEquals,
@@ -14,6 +13,7 @@ import {
   type Point,
   type Range,
   sameValue,
+  nodeFindTextRanges,
 } from '../../core';
 
 /** A replacement option on a finding, with an optional UI button label. */
@@ -1063,7 +1063,7 @@ export const BaseLintPlugin: PluginHandle<
           if (tx.steps.some((step) => step.kind !== 'setSelection')) {
             const controller = new AbortController();
             try {
-              ranges = NodeApi.findTextRanges(
+              ranges = nodeFindTextRanges(
                 tx.children(),
                 (text, [block]) => {
                   if (!isElementNode(block)) return [];

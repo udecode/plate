@@ -2,14 +2,14 @@ import { projectAuthoredDocument } from '../../../authored';
 import {
   type AnyPlugin,
   type Descendant,
-  ElementApi,
   type ElementNode as EditorElement,
   type Path,
   type Point,
-  PointApi,
   type Range,
   type SchemaIdentity,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pointCompare,
 } from '../../../core';
 import { PAGE_SETTINGS_FIELD_KEY } from '../../../pagination';
 import { abortReason, throwIfDocxAborted } from '../../internal/abort';
@@ -56,13 +56,11 @@ import {
 } from '../../internal/pageLayout';
 import {
   dequal,
-  SelectionApi,
   type Value,
   type CompiledEditorSchema,
   deriveDocumentValue,
   EditorSchemaValidationError,
   type InternalEditorSchemaApi,
-  mapDetachedSelectionThroughChange,
   readAttachedDocumentRecords,
   getPlateNodeMappingContributions,
   getCompiledPlateModel,
@@ -460,12 +458,12 @@ const coalesceAdjacentTextWithPoints = (
       const oldPath = [...parentPath, index];
       const oldKey = JSON.stringify(oldPath);
 
-      if (TextApi.isText(item)) {
+      if (isTextNode(item)) {
         const previous = out.at(-1);
 
         if (
           previous &&
-          TextApi.isText(previous) &&
+          isTextNode(previous) &&
           dequal(textFormatOf(previous), textFormatOf(item))
         ) {
           const baseOffset = previous.text.length;
@@ -517,13 +515,13 @@ const withoutKeys = (
   keys: ReturnType<typeof generatedKeysOf>
 ): Descendant[] =>
   nodes.map((node) => {
-    const own = TextApi.isText(node) ? keys.text : keys.element;
+    const own = isTextNode(node) ? keys.text : keys.element;
     const kept = Object.fromEntries(
       Object.entries(node).filter(([key]) => !own.has(key))
     );
 
     return (
-      ElementApi.isElement(node)
+      isElementNode(node)
         ? { ...kept, children: withoutKeys(node.children, keys) }
         : kept
     ) as Descendant;
@@ -960,7 +958,7 @@ const compileDocxImportTarget = <V extends Value>(
             if (extra.length === 0) return node;
             const marked = mergeAuthoredMarks(node, extra);
 
-            if (!ElementApi.isElement(marked)) return marked;
+            if (!isElementNode(marked)) return marked;
 
             return {
               ...marked,
@@ -1068,7 +1066,7 @@ const compileDocxImportTarget = <V extends Value>(
             node: Descendant,
             props: DocxImportBlockProps | undefined
           ): Descendant => {
-            if (!props || !ElementApi.isElement(node)) return node;
+            if (!props || !isElementNode(node)) return node;
             const next: Record<string, unknown> = { ...node };
             const report = makeReport();
             let claimedAlign = false;
@@ -1216,7 +1214,7 @@ const compileDocxImportTarget = <V extends Value>(
           const findFirstTextLeaf = (
             node: Descendant
           ): Descendant | undefined => {
-            if (TextApi.isText(node)) return node;
+            if (isTextNode(node)) return node;
             for (const child of node.children) {
               const found = findFirstTextLeaf(child);
 
@@ -1229,7 +1227,7 @@ const compileDocxImportTarget = <V extends Value>(
           const findLastTextLeaf = (
             node: Descendant
           ): Descendant | undefined => {
-            if (TextApi.isText(node)) return node;
+            if (isTextNode(node)) return node;
             for (let i = node.children.length - 1; i >= 0; i -= 1) {
               const found = findLastTextLeaf(node.children[i]);
 
@@ -1254,7 +1252,7 @@ const compileDocxImportTarget = <V extends Value>(
             let lastTextLeaf: Descendant | undefined;
 
             const pushInlineVoid = (node: Descendant) => {
-              if (out.length === 0 || !TextApi.isText(out.at(-1))) {
+              if (out.length === 0 || !isTextNode(out.at(-1))) {
                 const before: Descendant = { text: '' };
 
                 if (pendingStarts.length > 0) {
@@ -1264,7 +1262,7 @@ const compileDocxImportTarget = <V extends Value>(
               } else if (
                 pendingStarts.length > 0 &&
                 lastTextLeaf &&
-                TextApi.isText(lastTextLeaf)
+                isTextNode(lastTextLeaf)
               ) {
                 flushPendingStartsOnto(lastTextLeaf, lastTextLeaf.text.length);
               }
@@ -1297,7 +1295,7 @@ const compileDocxImportTarget = <V extends Value>(
               ) {
                 const anchorKind = inline.kind === 'commentEnd' ? 'end' : 'ref';
 
-                if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
+                if (lastTextLeaf && isTextNode(lastTextLeaf)) {
                   addAnchor(lastTextLeaf, {
                     id: inline.id,
                     kind: anchorKind,
@@ -1585,7 +1583,7 @@ const compileDocxImportTarget = <V extends Value>(
                   const unwrapped = decodeWordInlines(inline.children);
 
                   out.push(...unwrapped);
-                  lastTextLeaf = unwrapped.findLast((n) => TextApi.isText(n));
+                  lastTextLeaf = unwrapped.findLast((n) => isTextNode(n));
                   continue;
                 }
                 let decodedLinkChildren: Descendant[] | undefined;
@@ -1631,7 +1629,7 @@ const compileDocxImportTarget = <V extends Value>(
                 const unwrapped = getLinkChildren();
 
                 out.push(...unwrapped);
-                lastTextLeaf = unwrapped.findLast((n) => TextApi.isText(n));
+                lastTextLeaf = unwrapped.findLast((n) => isTextNode(n));
               }
             }
 
@@ -1643,7 +1641,7 @@ const compileDocxImportTarget = <V extends Value>(
             } else if (
               pendingStarts.length > 0 &&
               lastTextLeaf &&
-              TextApi.isText(lastTextLeaf)
+              isTextNode(lastTextLeaf)
             ) {
               flushPendingStartsOnto(lastTextLeaf, lastTextLeaf.text.length);
             }
@@ -1752,12 +1750,12 @@ const compileDocxImportTarget = <V extends Value>(
             const isInlineBearingBlock = (
               node: Descendant
             ): node is EditorElement =>
-              ElementApi.isElement(node) &&
+              isElementNode(node) &&
               !editorSchema.isVoid(node) &&
               !editorSchema.isObject(node) &&
               (node.children.length === 0 ||
                 node.children.every(
-                  (c) => TextApi.isText(c) || editorSchema.isInline(c)
+                  (c) => isTextNode(c) || editorSchema.isInline(c)
                 ));
 
             const attachAuthoredMark = (
@@ -1919,11 +1917,7 @@ const compileDocxImportTarget = <V extends Value>(
             ): Descendant | readonly Descendant[] => {
               const fmt = block.formatRevision;
 
-              if (
-                !fmt ||
-                Array.isArray(decoded) ||
-                !ElementApi.isElement(decoded)
-              ) {
+              if (!fmt || Array.isArray(decoded) || !isElementNode(decoded)) {
                 return decoded;
               }
               const dummyChildren: Descendant[] = [{ text: '' }];
@@ -1950,8 +1944,8 @@ const compileDocxImportTarget = <V extends Value>(
 
               if (
                 prevMatch?.decoded &&
-                (ElementApi.isElement(prevMatch.decoded) ||
-                  TextApi.isText(prevMatch.decoded))
+                (isElementNode(prevMatch.decoded) ||
+                  isTextNode(prevMatch.decoded))
               ) {
                 prevNode = prevMatch.decoded;
               }
@@ -1965,10 +1959,7 @@ const compileDocxImportTarget = <V extends Value>(
                 ? applyBlockProps(decoded, block.props)
                 : decoded;
 
-              if (
-                !ElementApi.isElement(prevNode) ||
-                !ElementApi.isElement(newWithProps)
-              ) {
+              if (!isElementNode(prevNode) || !isElementNode(newWithProps)) {
                 return decoded;
               }
               if (mode === 'review') {
@@ -2370,7 +2361,7 @@ const compileDocxImportTarget = <V extends Value>(
                     if (
                       mode === 'review' &&
                       !Array.isArray(decoded) &&
-                      ElementApi.isElement(decoded) &&
+                      isElementNode(decoded) &&
                       decoded.children.length === visibleRows.length
                     ) {
                       const firstRowRev = visibleRows[0]?.revision;
@@ -2419,7 +2410,7 @@ const compileDocxImportTarget = <V extends Value>(
 
                           if (
                             visibleRow &&
-                            ElementApi.isElement(markedRow) &&
+                            isElementNode(markedRow) &&
                             markedRow.children.length ===
                               visibleRow.cells.length
                           ) {
@@ -2447,7 +2438,7 @@ const compileDocxImportTarget = <V extends Value>(
 
                                     if (
                                       visibleCell?.propertyRevision &&
-                                      ElementApi.isElement(markedCell)
+                                      isElementNode(markedCell)
                                     ) {
                                       const cellRec = markedCell as Record<
                                         string,
@@ -2533,7 +2524,7 @@ const compileDocxImportTarget = <V extends Value>(
                           }
                           if (
                             visibleRow?.propertyRevision &&
-                            ElementApi.isElement(markedRow)
+                            isElementNode(markedRow)
                           ) {
                             const rowRec = markedRow as Record<string, unknown>;
                             const prevH =
@@ -2632,7 +2623,7 @@ const compileDocxImportTarget = <V extends Value>(
                         }
                       }
 
-                      if (tablePropRev && ElementApi.isElement(tableWithRows)) {
+                      if (tablePropRev && isElementNode(tableWithRows)) {
                         const tblRec = tableWithRows as Record<string, unknown>;
                         const oldTblProps: Record<string, unknown> = {};
                         const newTblProps: Record<string, unknown> = {};
@@ -2901,7 +2892,7 @@ const compileDocxImportTarget = <V extends Value>(
                   const props = 'props' in block ? block.props : undefined;
                   const withProps = props
                     ? list.map((item) =>
-                        ElementApi.isElement(item)
+                        isElementNode(item)
                           ? applyBlockProps(item, props)
                           : item
                       )
@@ -2961,7 +2952,7 @@ const compileDocxImportTarget = <V extends Value>(
                   endpoints.set(anchor.id, entry);
                 }
               }
-              if (ElementApi.isElement(node)) {
+              if (isElementNode(node)) {
                 collectEndpoints(node.children, path);
               }
             });
@@ -3137,30 +3128,7 @@ const compileDocxImportTarget = <V extends Value>(
             const nextRanges = new Map<string, Range>();
 
             if (commentRanges && commentRanges.size > 0) {
-              if (repaired.change.empty) {
-                commentRanges.forEach((range, id) => nextRanges.set(id, range));
-              } else {
-                const internalSchema = editorSchema as InternalEditorSchemaApi;
-
-                commentRanges.forEach((range, id) => {
-                  const mapped = mapDetachedSelectionThroughChange(
-                    internalSchema,
-                    SelectionApi.text(range),
-                    repaired.change,
-                    document,
-                    repaired.document,
-                    SelectionApi.root(range) ?? 'main',
-                    { association: 'backward', preferPositionMapping: true }
-                  );
-
-                  if (mapped && SelectionApi.isText(mapped)) {
-                    nextRanges.set(id, {
-                      anchor: mapped.anchor,
-                      focus: mapped.focus,
-                    });
-                  }
-                });
-              }
+              commentRanges.forEach((range, id) => nextRanges.set(id, range));
             }
 
             return Object.freeze({
@@ -4347,7 +4315,7 @@ const importBoundedDocx = async <V extends Value>(
       for (const index of path) {
         node = current[index];
         if (!node) return undefined;
-        if (ElementApi.isElement(node)) {
+        if (isElementNode(node)) {
           current = node.children;
         }
       }
@@ -4361,7 +4329,7 @@ const importBoundedDocx = async <V extends Value>(
     ): Range | null => {
       const node = getNodeAt(path, root);
 
-      if (!node || !TextApi.isText(node) || node.text.length === 0) {
+      if (!node || !isTextNode(node) || node.text.length === 0) {
         return null;
       }
       const { text } = node;
@@ -4401,7 +4369,7 @@ const importBoundedDocx = async <V extends Value>(
     const parentPath = point.path.slice(0, -1);
     const parent = getNodeAt(parentPath, pointRoot);
 
-    if (!parent || !ElementApi.isElement(parent)) return null;
+    if (!parent || !isElementNode(parent)) return null;
     const startIdx = point.path.at(-1) ?? 0;
 
     for (let dist = 1; dist < parent.children.length; dist += 1) {
@@ -4409,7 +4377,7 @@ const importBoundedDocx = async <V extends Value>(
         if (idx < 0 || idx >= parent.children.length) continue;
         const child = parent.children[idx];
 
-        if (TextApi.isText(child) && child.text.length > 0) {
+        if (isTextNode(child) && child.text.length > 0) {
           return snapTextLeaf(
             [...parentPath, idx],
             idx < startIdx ? child.text.length : 0,
@@ -4425,9 +4393,9 @@ const importBoundedDocx = async <V extends Value>(
   let importedComments = [...comments.metadataById.values()].map((metadata) => {
     const rawRange = resultCommentRanges.get(metadata.id);
     const resolvedRange =
-      rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) < 0
+      rawRange && pointCompare(rawRange.anchor, rawRange.focus) < 0
         ? rawRange
-        : rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) === 0
+        : rawRange && pointCompare(rawRange.anchor, rawRange.focus) === 0
           ? expandCollapsedCommentPoint(rawRange.anchor)
           : null;
     const commentTarget: Readonly<{ range: Range }> | null = resolvedRange

@@ -3,8 +3,8 @@ import {
   type Editor as PlateEditor,
   type EditorDocumentValue,
   type ElementNode,
-  ElementApi,
   type NodeKey,
+  isElementNode,
 } from 'platejs';
 import type {
   MarkdownSliceParseResult,
@@ -190,7 +190,7 @@ const snapshotNodes = (
 };
 
 const toBlocks = (nodes: readonly Descendant[]) =>
-  nodes.filter((node): node is ElementNode => ElementApi.isElement(node));
+  nodes.filter((node): node is ElementNode => isElementNode(node));
 
 const emptyAdapter = (): LiveAdapterState => ({
   keys: [],
@@ -800,9 +800,9 @@ function applyStreamSnapshot(
     const currentBlock = currentChildren[start];
 
     if (
-      ElementApi.isElement(prevBlock) &&
-      ElementApi.isElement(nextBlock) &&
-      ElementApi.isElement(currentBlock) &&
+      isElementNode(prevBlock) &&
+      isElementNode(nextBlock) &&
+      isElementNode(currentBlock) &&
       sameElementProps(prevBlock, nextBlock) &&
       currentBlock.type === nextBlock.type &&
       currentBlock.children.length === prev.rowKeys.length &&
@@ -853,7 +853,7 @@ function applyStreamSnapshot(
   return {
     keys: nextChildren.map((child) => editor.key(child)),
     nodes,
-    rowKeys: ElementApi.isElement(lastChild)
+    rowKeys: isElementNode(lastChild)
       ? lastChild.children.map((row) => editor.key(row))
       : [],
     stream: owner,

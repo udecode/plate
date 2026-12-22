@@ -36,13 +36,14 @@ import {
 } from 'lucide-react';
 import {
   type ElementNode,
-  ElementApi,
   type NodeKey,
   type NodeSelection,
-  PathApi,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pathNext,
+  rangeIsCollapsed,
+  rangeIsExpanded,
+  selectionNodes,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -138,7 +139,7 @@ const ALIGNMENTS = [
 const readPrimaryBlock = (editor: Editor): ElementNode | null => {
   const node = readMenuBlocks(editor)[0]?.[0];
 
-  return ElementApi.isElement(node) ? node : null;
+  return isElementNode(node) ? node : null;
 };
 
 const readBlockSelection = (editor: Editor): NodeSelection | null => {
@@ -158,7 +159,7 @@ const readBlockSelection = (editor: Editor): NodeSelection | null => {
       return path ? [path] : [];
     });
 
-  return first ? SelectionApi.nodes([first, ...rest], { mode: 'block' }) : null;
+  return first ? selectionNodes([first, ...rest], { mode: 'block' }) : null;
 };
 
 type MobileBlockActionsSnapshot = Readonly<{
@@ -181,7 +182,7 @@ const readMobileBlockActions = (
   const blocks = readMenuBlocks(editor);
   const primary = blocks[0]?.[0];
 
-  if (!ElementApi.isElement(primary)) return null;
+  if (!isElementNode(primary)) return null;
 
   const dnd = editor.plugin(BaseDndPlugin);
   const lock = editor.plugin(BaseLockPlugin);
@@ -271,10 +272,9 @@ const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
 
   editor.update((tx) => {
     const path = tx.nodes.get(key)?.[1];
-    const block =
-      path && tx.schema.createDefaultChild({ at: PathApi.next(path) });
+    const block = path && tx.schema.createDefaultChild({ at: pathNext(path) });
 
-    if (ElementApi.isElement(block)) {
+    if (isElementNode(block)) {
       tx.blocks.insert(block, { after: key, select: true });
     }
   });
@@ -376,10 +376,10 @@ function MobileMentionToolbarButton() {
         const selection = editor.read.selection();
         let needsLeadingSpace = false;
 
-        if (selection && RangeApi.isCollapsed(selection)) {
+        if (selection && rangeIsCollapsed(selection)) {
           const node = editor.read.nodes.get(selection.focus.path)?.[0];
 
-          if (TextApi.isText(node) && selection.focus.offset > 0) {
+          if (isTextNode(node) && selection.focus.offset > 0) {
             const prev = node.text[selection.focus.offset - 1] ?? '';
 
             needsLeadingSpace = prev !== '' && !/[\s"']/.test(prev);
@@ -514,7 +514,7 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
     (current) => {
       const selection = current.read.selection();
 
-      return !!selection && RangeApi.isExpanded(selection);
+      return !!selection && rangeIsExpanded(selection);
     },
     { dependsOn: 'selection' }
   );
@@ -531,7 +531,7 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
     const range = editor.read.selection();
     const comments = editor.plugin(CommentsPlugin);
 
-    if (!range || !RangeApi.isExpanded(range) || !comments.installed) return;
+    if (!range || !rangeIsExpanded(range) || !comments.installed) return;
 
     const result = await comments.api.createThread({
       body: createCommentValue(emoji),
@@ -659,7 +659,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   );
   const align = useSelectionFragmentProp({
     getProp: (node) =>
-      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+      isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
   const syncReadOnly =
     syncApi !== null &&
@@ -1004,9 +1004,7 @@ function MobileKeyboardToolbarButtons() {
 
       if (nodes.length > 0 && !hasTableCellSelection(current)) {
         const first = nodes[0]?.[0];
-        const primaryKey = ElementApi.isElement(first)
-          ? current.key(first)
-          : null;
+        const primaryKey = isElementNode(first) ? current.key(first) : null;
 
         return {
           hasBlock: primaryKey !== null,
@@ -1023,7 +1021,7 @@ function MobileKeyboardToolbarButtons() {
       return {
         hasBlock: primaryKey !== null,
         mode:
-          selection && RangeApi.isExpanded(selection)
+          selection && rangeIsExpanded(selection)
             ? ('format' as const)
             : ('block' as const),
         primaryKey,
@@ -1448,7 +1446,7 @@ function FloatingMoreToolbarButton({
     (current) => {
       const selection = current.read.selection();
 
-      return !!selection && RangeApi.isExpanded(selection);
+      return !!selection && rangeIsExpanded(selection);
     },
     { dependsOn: 'selection' }
   );
@@ -1475,7 +1473,7 @@ function FloatingMoreToolbarButton({
   );
   const align = useSelectionFragmentProp({
     getProp: (node) =>
-      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+      isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
   const syncReadOnly =
     syncApi !== null &&
@@ -1509,7 +1507,7 @@ function FloatingMoreToolbarButton({
     const range = editor.read.selection();
     const comments = editor.plugin(CommentsPlugin);
 
-    if (!range || !RangeApi.isExpanded(range) || !comments.installed) return;
+    if (!range || !rangeIsExpanded(range) || !comments.installed) return;
 
     const result = await comments.api.createThread({
       body: createCommentValue(emoji),

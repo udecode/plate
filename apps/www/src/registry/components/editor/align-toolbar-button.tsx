@@ -6,7 +6,7 @@ import {
   AlignLeftIcon,
   AlignRightIcon,
 } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import {
   TextAlignPlugin,
   useEditor,
@@ -44,7 +44,7 @@ export function AlignToolbarButton() {
   );
   const selectedValue = useSelectionFragmentProp({
     getProp: (node) =>
-      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+      isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
   const block = useEditorSelector(
     (current) => {
@@ -77,7 +77,7 @@ export function AlignToolbarButton() {
 
   const value = hasSelection
     ? selectedValue
-    : block && ElementApi.isElement(block)
+    : block && isElementNode(block)
       ? (block.textAlign ?? 'default')
       : undefined;
   const explicit = items.find((item) => item.value === value)?.value;

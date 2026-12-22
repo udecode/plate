@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import { mdastToSlate } from '../deserializer/mdastToSlate';
 import type {
   List,
@@ -20,7 +21,7 @@ import {
   resolveLossPolicy,
   resolveTextParseLimits,
 } from './conversionLaws';
-import { type ElementNode, ElementApi } from './coreCompat';
+import type { ElementNode } from './coreCompat';
 import {
   checkMarkdownTreeLimits,
   createMarkdownSourceLocation,
@@ -462,9 +463,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
       Object.freeze({
         kind: 'nodes',
         nodes: Object.freeze(
-          blocks.filter((node): node is ElementNode =>
-            ElementApi.isElement(node)
-          )
+          blocks.filter((node): node is ElementNode => isElementNode(node))
         ),
       })
     );

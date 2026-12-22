@@ -8,7 +8,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { ElementApi, type NodeKey, type Path } from 'platejs';
+import { type NodeKey, type Path, isElementNode } from 'platejs';
 import {
   canAddInlineTab,
   INLINE_TABS_MAX_COUNT,
@@ -52,7 +52,7 @@ const firstTextPath = (
   for (let entry = editor.read.nodes.get(current); entry;) {
     const [node] = entry;
 
-    if (!ElementApi.isElement(node)) return current;
+    if (!isElementNode(node)) return current;
     if (node.children.length === 0) return undefined;
     current.push(0);
     entry = editor.read.nodes.get([...current]);

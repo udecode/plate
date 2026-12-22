@@ -1,3 +1,4 @@
+import { isElementNode } from '../../../core';
 import { mdastToSlate } from '../deserializer/mdastToSlate';
 import type { Nodes, Root } from '../mdast';
 import type {
@@ -24,7 +25,6 @@ import {
   type EditorDocumentValue,
   EditorSchemaValidationError,
   type ElementNode,
-  ElementApi,
   type RootKey,
   type Value,
   createValidatedContentSlice,
@@ -400,7 +400,7 @@ export const findMarkdownParagraph = (
   path: readonly number[]
 ): readonly number[] | undefined => {
   for (const [index, node] of nodes.entries()) {
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
     if (node.type === UNLANDED_MARKDOWN_PARAGRAPH_TYPE) return [...path, index];
 
     const found = findMarkdownParagraph(node.children, [...path, index]);
@@ -439,7 +439,7 @@ const landMarkdownParagraphs = (
       !fallback ||
       node.children.some(
         (child) =>
-          ElementApi.isElement(child) &&
+          isElementNode(child) &&
           !schema.allowsElementType(fallback.type, child.type)
       )
     ) {

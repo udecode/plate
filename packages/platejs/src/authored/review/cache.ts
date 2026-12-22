@@ -5,7 +5,7 @@ import {
   type Editor,
   isTextNode,
   type Range,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
@@ -101,7 +101,7 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
     const fallbackRangeByIdAndRoot = new Map<string, Map<string, Range>>();
     for (const entry of inlineCollected) {
       const r = resolveNodeLeafRange(entry.node, entry.path, entry.root);
-      const rRoot = SelectionApi.root(r) ?? 'main';
+      const rRoot = selectionRoot(r) ?? 'main';
       if (isTextNode(entry.node)) {
         let byRoot = leafSpanByIdAndRoot.get(entry.id);
         if (!byRoot) {

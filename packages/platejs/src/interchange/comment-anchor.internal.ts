@@ -1,14 +1,16 @@
 import {
-  ElementApi,
-  type NamedRootKey,
-  type Range,
-  PathApi,
-  PointApi,
-  RangeApi,
-  SelectionApi,
-  TextApi,
-} from '../core/tree-api';
+  isElementNode,
+  isTextNode,
+  pathCompare,
+  pathEquals,
+  pathIsAncestor,
+  pointCompare,
+  rangeEdges,
+} from '../core/tree';
+import type { NamedRootKey, Range } from '../core/tree-api';
+import { selectionRoot } from '../core/tree-selection';
 import type { Descendant, ElementNode, Path, Point } from '../core/types';
+
 /** Sentinel character representing an inline or block void element in comment quote streams. */
 const COMMENT_VOID_SENTINEL = '\uFFFC';
 
@@ -220,8 +222,8 @@ const firstTextPathIn = (node: ElementNode, path: Path): Path | undefined => {
     const child = node.children[index];
     const childPath = [...path, index];
 
-    if (TextApi.isText(child)) return childPath;
-    if (ElementApi.isElement(child)) {
+    if (isTextNode(child)) return childPath;
+    if (isElementNode(child)) {
       const nested = firstTextPathIn(child, childPath);
 
       if (nested) return nested;
@@ -243,11 +245,11 @@ const isLeafTextBearingBlock = (
     return false;
   }
 
-  const hasTextChild = element.children.some((child) => TextApi.isText(child));
+  const hasTextChild = element.children.some((child) => isTextNode(child));
 
   for (const child of element.children) {
     if (
-      ElementApi.isElement(child) &&
+      isElementNode(child) &&
       !schema.isInline(child) &&
       !(hasTextChild && schema.isOpaqueUnknown?.(child))
     ) {
@@ -277,7 +279,7 @@ const collectInlineSegments = (
     const child = children[index];
     const childPath = [...parentPath, index];
 
-    if (TextApi.isText(child)) {
+    if (isTextNode(child)) {
       const localStart = offsetState.local;
       const localEnd = localStart + child.text.length;
 
@@ -293,7 +295,7 @@ const collectInlineSegments = (
         })
       );
       offsetState.local = localEnd;
-    } else if (ElementApi.isElement(child)) {
+    } else if (isElementNode(child)) {
       if (schema.isVoid(child) || schema.isOpaqueUnknown?.(child)) {
         const localStart = offsetState.local;
         const localEnd = localStart + 1;
@@ -338,7 +340,7 @@ const appendSubtreeBlocks = (
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index];
 
-    if (!ElementApi.isElement(node)) continue;
+    if (!isElementNode(node)) continue;
 
     const path = [...basePath, startIndex + index];
 
@@ -470,12 +472,12 @@ const findBlockForPoint = (
     const block = blocks[mid];
 
     if (
-      PathApi.equals(block.path, point.path) ||
-      PathApi.isAncestor(block.path, point.path)
+      pathEquals(block.path, point.path) ||
+      pathIsAncestor(block.path, point.path)
     ) {
       return block;
     }
-    if (PathApi.compare(block.path, point.path) < 0) {
+    if (pathCompare(block.path, point.path) < 0) {
       low = mid + 1;
     } else {
       high = mid - 1;
@@ -500,7 +502,7 @@ const pointToBlockPosition = (
   }
 
   for (const segment of block.segments) {
-    if (segment.kind === 'text' && PathApi.equals(segment.path, point.path)) {
+    if (segment.kind === 'text' && pathEquals(segment.path, point.path)) {
       const clamped = Math.max(
         0,
         Math.min(point.offset, segment.localEnd - segment.localStart)
@@ -513,8 +515,8 @@ const pointToBlockPosition = (
     }
     if (
       segment.kind === 'void' &&
-      (PathApi.equals(segment.path, point.path) ||
-        PathApi.isAncestor(segment.path, point.path))
+      (pathEquals(segment.path, point.path) ||
+        pathIsAncestor(segment.path, point.path))
     ) {
       const localOffset =
         side === 'start' ? segment.localStart : segment.localEnd;
@@ -682,9 +684,9 @@ export const encodeCommentAnchorFromStream = (
   range: Range,
   options: Readonly<{ revision?: string; root?: NamedRootKey }> = {}
 ): CommentAnchor | null => {
-  const [start, end] = RangeApi.edges(range);
+  const [start, end] = rangeEdges(range);
 
-  if (PointApi.compare(start, end) >= 0) return null;
+  if (pointCompare(start, end) >= 0) return null;
 
   const startBlock = findBlockForPoint(stream.blocks, start);
   const endBlock = findBlockForPoint(stream.blocks, end);
@@ -721,7 +723,7 @@ export const encodeCommentAnchorFromStream = (
     Math.min(stream.text.length, endPos.streamOffset + CONTEXT_LENGTH)
   );
 
-  const root = options.root ?? SelectionApi.root(range);
+  const root = options.root ?? selectionRoot(range);
 
   return Object.freeze({
     end: Object.freeze({
@@ -851,7 +853,7 @@ const decodeStreamSpan = (
     root
   );
 
-  if (!startPoint || !endPoint || PointApi.compare(startPoint, endPoint) >= 0) {
+  if (!startPoint || !endPoint || pointCompare(startPoint, endPoint) >= 0) {
     return null;
   }
 
@@ -988,7 +990,7 @@ export const resolveCommentAnchor = (
             if (
               startPoint &&
               endPoint &&
-              PointApi.compare(startPoint, endPoint) < 0 &&
+              pointCompare(startPoint, endPoint) < 0 &&
               streamSpanCoversContent(stream.blocks, streamStart, streamEnd)
             ) {
               return {

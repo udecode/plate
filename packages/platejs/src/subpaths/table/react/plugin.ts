@@ -1,4 +1,10 @@
-import { type Editor, isElementNode, type Path, PathApi } from '../../../core';
+import {
+  type Editor,
+  isElementNode,
+  type Path,
+  pathCompare,
+  pathEquals,
+} from '../../../core';
 import { usesAppleDOMHotkeys, writeDOMSelectionRange } from '../../../dom';
 import {
   BaseTableCellPlugin,
@@ -204,7 +210,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
           const isWholeTableBlockSel =
             sel.kind === 'node' &&
             tableSel !== null &&
-            sel.paths.some((p) => PathApi.equals(p, tableSel.table[1]));
+            sel.paths.some((p) => pathEquals(p, tableSel.table[1]));
           if (
             tableSel &&
             !isWholeTableBlockSel &&
@@ -273,7 +279,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
               const atBoundary = Boolean(
                 boundaryPt &&
                 boundaryPt.offset === sel.focus.offset &&
-                PathApi.equals(boundaryPt.path, sel.focus.path)
+                pathEquals(boundaryPt.path, sel.focus.path)
               );
               const dr = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
               const dc =
@@ -374,7 +380,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         if (selected?.rectangular && selected.cells.length > 1) {
           const gridPaths = selected.cells
             .map(([, path]) => path)
-            .sort(PathApi.compare);
+            .sort(pathCompare);
           const editable =
             (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ??
             null;
@@ -475,7 +481,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
           const isWholeTableBlockSel =
             sel.kind === 'node' &&
             view !== null &&
-            sel.paths.some((p) => PathApi.equals(p, view.table[1]));
+            sel.paths.some((p) => pathEquals(p, view.table[1]));
           if (view?.rectangular && !isWholeTableBlockSel) {
             editor.update.text.insert(event.key);
             // native-override: grid selections clear the native DOM range, so printable keys must route through insertText

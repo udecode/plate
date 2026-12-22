@@ -1,3 +1,4 @@
+import { nodeText, pathCompare } from '../../../core';
 import { recordInkDigitization } from '../../../core/ink-admission';
 import {
   inkNanoid as nanoid,
@@ -5,8 +6,6 @@ import {
   getRecordSetVersion,
   getValueRecords,
   type InkSchemaLike,
-  NodeApi,
-  PathApi,
   readEditorAuthor,
   readRecord,
   readShownElementById,
@@ -530,7 +529,7 @@ export const createBaseInkRead = (editor: Editor) => {
 
       out.sort((a, b) => {
         if (a.path && b.path) {
-          const cmp = PathApi.compare(a.path, b.path);
+          const cmp = pathCompare(a.path, b.path);
 
           if (cmp !== 0) return cmp;
         } else if (a.path || b.path) {
@@ -632,7 +631,7 @@ const createBaseInkTxMethods = (
         );
       }
 
-      const textSnapshot = input.textSnapshot ?? NodeApi.string(entry.node);
+      const textSnapshot = input.textSnapshot ?? nodeText(entry.node);
       const id = input.id ?? input.blockId;
 
       tx.records.put(INK_STROKE_TEXT_RECORD_SET, id, {

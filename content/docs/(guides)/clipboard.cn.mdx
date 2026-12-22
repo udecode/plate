@@ -134,7 +134,7 @@ Plate 写入 plain text、HTML 与 internal Plate fragment payload。Fragment MI
 参阅 [Serializing](/docs/serializing)。
 
 ```ts
-import { ContentSlice, NodeApi, definePlugin } from 'platejs';
+import { ContentSlice, definePlugin, nodeText } from 'platejs';
 
 const MAX_NOTES_LENGTH = 1_000_000;
 
@@ -170,7 +170,7 @@ export const NotesTransferPlugin = definePlugin('notesTransfer', {
       },
       encode: ({ slice }) => {
         const notes = slice.content
-          .map((node) => NodeApi.string(node))
+          .map((node) => nodeText(node))
           .filter(Boolean);
 
         if (notes.length === 0) return null;

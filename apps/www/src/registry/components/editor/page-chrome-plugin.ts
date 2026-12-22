@@ -3,7 +3,6 @@ import {
   BasePageFlowPlugin as PlateBasePageFlowPlugin,
   BaseParagraphPlugin,
   PLUGINS,
-  SelectionApi,
   createEditorView,
   type DocxBlock,
   type DocxImportInline,
@@ -16,6 +15,7 @@ import {
   definePlugin,
   property,
   schema,
+  selectionRoot as plateSelectionRoot,
 } from 'platejs';
 import {
   type CrossRefFormat,
@@ -709,7 +709,7 @@ const resolveSectionBodyRoot = (
   const candidate =
     explicitRoot ??
     editor.read.view.root() ??
-    (selection ? SelectionApi.root(selection) : undefined) ??
+    (selection ? plateSelectionRoot(selection) : undefined) ??
     'main';
 
   return isSectionBodyRoot(candidate) ? candidate : null;
@@ -871,7 +871,7 @@ export function insertSectionBreak(
     const hadMainBreaks = targetRoot === 'main' && hasSectionBreak(children);
     const selection = tx.selection();
     const selectionRoot = selection
-      ? (SelectionApi.root(selection) ?? 'main')
+      ? (plateSelectionRoot(selection) ?? 'main')
       : null;
     const at =
       selection && selectionRoot === targetRoot

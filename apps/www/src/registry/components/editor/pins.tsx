@@ -13,13 +13,15 @@ import {
 import {
   type Anchor,
   captureTextQuoteAnchor,
-  NodeApi,
-  PointApi,
   type Range,
-  RangeApi,
   relocateTextQuoteAnchor,
-  TextApi,
   type TextQuoteAnchor,
+  isTextNode,
+  nodeText,
+  pointCompare,
+  rangeEdges,
+  rangeIntersection,
+  rangeIsCollapsed,
 } from 'platejs';
 import {
   definePlugin,
@@ -183,7 +185,7 @@ const buildSnapshot = (
   runtime.entries.map((entry) => {
     const resolved = entry.anchor?.resolve(runtime.editor) ?? null;
     const validRange =
-      resolved && !RangeApi.isCollapsed(resolved) ? resolved : null;
+      resolved && !rangeIsCollapsed(resolved) ? resolved : null;
 
     return {
       pin: entry.pin,
@@ -220,7 +222,7 @@ const ensureCommitSubscription = (runtime: PinStoreRuntime) => {
 
       const live = entry.anchor.resolve(runtime.editor);
 
-      if (!live || RangeApi.isCollapsed(live)) {
+      if (!live || rangeIsCollapsed(live)) {
         // Terminal drop: mark orphaned without silently jumping onto another match.
         entry.anchor.release();
         entry.anchor = null;
@@ -249,14 +251,14 @@ const createTrackedPin = (
     status?: PinResolutionStatus;
   }>
 ): TrackedPin => {
-  if (options?.liveRange && !RangeApi.isCollapsed(options.liveRange)) {
+  if (options?.liveRange && !rangeIsCollapsed(options.liveRange)) {
     const anchor = editor.anchor(options.liveRange, {
       association: 'inward',
       deletion: 'drop',
     });
     const resolved = anchor.resolve(editor);
 
-    if (resolved && !RangeApi.isCollapsed(resolved)) {
+    if (resolved && !rangeIsCollapsed(resolved)) {
       return {
         anchor,
         pin,
@@ -271,10 +273,7 @@ const createTrackedPin = (
       options?.maxErrorRatio ?? (pin.source === 'agent' ? 0 : undefined),
   });
 
-  if (
-    relocated.status === 'orphaned' ||
-    RangeApi.isCollapsed(relocated.range)
-  ) {
+  if (relocated.status === 'orphaned' || rangeIsCollapsed(relocated.range)) {
     return { anchor: null, pin, status: 'orphaned' };
   }
 
@@ -406,8 +405,8 @@ export const resolvePinnableRange = (
 
   if (!candidate) return null;
 
-  if (!RangeApi.isCollapsed(candidate)) {
-    const [start, end] = RangeApi.edges(candidate);
+  if (!rangeIsCollapsed(candidate)) {
+    const [start, end] = rangeEdges(candidate);
 
     return { anchor: start, focus: end };
   }
@@ -421,11 +420,11 @@ export const resolvePinnableRange = (
 
   const [blockNode, blockPath] = blockEntry;
 
-  if (!NodeApi.string(blockNode).trim()) return null;
+  if (!nodeText(blockNode).trim()) return null;
 
   const blockRange = editor.read.ranges.get(blockPath);
 
-  if (!blockRange || RangeApi.isCollapsed(blockRange)) return null;
+  if (!blockRange || rangeIsCollapsed(blockRange)) return null;
 
   return blockRange;
 };
@@ -630,7 +629,7 @@ export const PinsPlugin = definePlugin('pins', {
       };
     },
     read: ({ editor: view, entry: [node, path] }) => {
-      if (!TextApi.isText(node)) return EMPTY_DECORATIONS;
+      if (!isTextNode(node)) return EMPTY_DECORATIONS;
 
       const runtime = pinRuntimesById.get(view.id);
 
@@ -650,11 +649,11 @@ export const PinsPlugin = definePlugin('pins', {
 
         const resolved = entry.anchor.resolve(view);
 
-        if (!resolved || RangeApi.isCollapsed(resolved)) continue;
+        if (!resolved || rangeIsCollapsed(resolved)) continue;
 
-        const intersection = RangeApi.intersection(resolved, textRange);
+        const intersection = rangeIntersection(resolved, textRange);
 
-        if (!intersection || RangeApi.isCollapsed(intersection)) continue;
+        if (!intersection || rangeIsCollapsed(intersection)) continue;
 
         const isActive = runtime.activePinId === entry.pin.id;
         const meta = PIN_COLOR_META[entry.pin.color];
@@ -672,13 +671,13 @@ export const PinsPlugin = definePlugin('pins', {
         });
       }
 
-      if (runtime.draftPin && !RangeApi.isCollapsed(runtime.draftPin.range)) {
-        const intersection = RangeApi.intersection(
+      if (runtime.draftPin && !rangeIsCollapsed(runtime.draftPin.range)) {
+        const intersection = rangeIntersection(
           runtime.draftPin.range,
           textRange
         );
 
-        if (intersection && !RangeApi.isCollapsed(intersection)) {
+        if (intersection && !rangeIsCollapsed(intersection)) {
           const meta = PIN_COLOR_META[runtime.draftPin.color];
 
           decorations.push({
@@ -756,10 +755,7 @@ export const pinQuoteFromText = (
     { maxErrorRatio: input.maxErrorRatio ?? 0 }
   );
 
-  if (
-    relocated.status === 'orphaned' ||
-    RangeApi.isCollapsed(relocated.range)
-  ) {
+  if (relocated.status === 'orphaned' || rangeIsCollapsed(relocated.range)) {
     return null;
   }
 
@@ -796,7 +792,7 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
 
   const resolved = pins.api.getPins().find((item) => item.pin.id === pinId);
 
-  if (!resolved || !resolved.range || RangeApi.isCollapsed(resolved.range)) {
+  if (!resolved || !resolved.range || rangeIsCollapsed(resolved.range)) {
     return false;
   }
 
@@ -1104,13 +1100,13 @@ const comparePinsByDocumentOrder = (
   b: ResolvedDocumentPin
 ): number => {
   if (a.range && b.range) {
-    const [aStart, aEnd] = RangeApi.edges(a.range);
-    const [bStart, bEnd] = RangeApi.edges(b.range);
-    const startDiff = PointApi.compare(aStart, bStart);
+    const [aStart, aEnd] = rangeEdges(a.range);
+    const [bStart, bEnd] = rangeEdges(b.range);
+    const startDiff = pointCompare(aStart, bStart);
 
     if (startDiff !== 0) return startDiff;
 
-    const endDiff = PointApi.compare(aEnd, bEnd);
+    const endDiff = pointCompare(aEnd, bEnd);
 
     if (endDiff !== 0) return endDiff;
   } else if (a.range) {

@@ -8,8 +8,8 @@ import {
   isElementNode,
   isTextNode,
   type Path,
-  SelectionApi,
   type Transaction,
+  selectionRoot,
 } from '../../core';
 import { comparePoints } from '../../core/clone';
 import {
@@ -23,8 +23,7 @@ import { ParagraphPlugin } from './paragraph';
 
 function wrapQuote(tx: Transaction, opts?: { at?: Path; root?: string }) {
   const selection = tx.selection();
-  const root =
-    opts?.root ?? (selection ? SelectionApi.root(selection) : undefined);
+  const root = opts?.root ?? (selection ? selectionRoot(selection) : undefined);
   const blocks = selectedBlocks(tx, opts?.at, root).filter(
     ([, path]) => !tx.nodes.above({ at: path, root, type: 'blockquote' })
   );

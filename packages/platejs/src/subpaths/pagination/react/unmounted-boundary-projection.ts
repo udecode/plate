@@ -1,13 +1,13 @@
 import {
   DOMHostPort,
   isElementNode,
-  NodeApi,
   type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
   type TextSelection,
+  nodeTexts,
 } from '../../../core';
 import type { MountedBlockSlotView } from '../../../dom';
 import {
@@ -473,10 +473,10 @@ export function createSelectionProjection(
     const [from, to] = orderedSelectionPoints(sel);
     let excluded = false;
     const chunks = new Map<number, string>();
-    for (const [leaf, path] of NodeApi.texts(
-      editor.read.children(normViewRoot),
-      { from: from.path, to: to.path }
-    )) {
+    for (const [leaf, path] of nodeTexts(editor.read.children(normViewRoot), {
+      from: from.path,
+      to: to.path,
+    })) {
       if (env.findBoundary(path)?.copyPolicy === 'exclude') {
         excluded = true;
         continue;

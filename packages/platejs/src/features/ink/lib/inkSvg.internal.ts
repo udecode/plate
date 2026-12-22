@@ -1,13 +1,11 @@
+import { isElementNode, isTextNode, rangeEnd, rangeStart } from '../../../core';
 import {
   type Editor,
-  ElementApi,
   isRelativeAnchorOffset,
   type Descendant,
   type Path,
-  RangeApi,
   readShownElementById,
   relocateTextQuoteAnchor,
-  TextApi,
   type TextQuoteAnchor,
 } from '../headlessCompat.internal';
 import type { InkCopy, InkLine, InkMark, InkPassage } from '../types';
@@ -152,9 +150,9 @@ const collectInlineVoidLabels = (
   let offset = 0;
 
   const walk = (node: Descendant) => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       offset += node.text.length;
-    } else if (ElementApi.isElement(node)) {
+    } else if (isElementNode(node)) {
       if (schema.isInline(node) && schema.isVoid(node)) {
         labels.set(offset, voidLabelOf(node));
         offset += 1;
@@ -164,7 +162,7 @@ const collectInlineVoidLabels = (
     }
   };
 
-  if (ElementApi.isElement(block)) {
+  if (isElementNode(block)) {
     for (const child of block.children) walk(child);
   }
 
@@ -386,7 +384,7 @@ const resolveHeadlessBlock = ({
   const isVoidBlock =
     savedCopy !== undefined &&
     savedCopy.lines.length === 0 &&
-    ElementApi.isElement(node) &&
+    isElementNode(node) &&
     (editor.read.schema.isVoid(node) ||
       Boolean(
         (
@@ -537,13 +535,13 @@ const relocateMarkViaTextQuote = (
     editor.read.schema,
     holder.node,
     holder.path,
-    RangeApi.start(relocated.range)
+    rangeStart(relocated.range)
   );
   const endOffset = pointOffsetInBlock(
     editor.read.schema,
     holder.node,
     holder.path,
-    RangeApi.end(relocated.range)
+    rangeEnd(relocated.range)
   );
   const firstSample = mark.samples[0];
 
@@ -1092,7 +1090,7 @@ export function overlayInkOnStaticHtmlFor(
     at: [],
     mode: 'lowest',
   })) {
-    if (ElementApi.isElement(node) && typeof node.id === 'string') {
+    if (isElementNode(node) && typeof node.id === 'string') {
       pathByBlockId.set(node.id, path.join(','));
     }
   }

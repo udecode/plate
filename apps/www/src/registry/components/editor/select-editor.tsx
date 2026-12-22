@@ -7,16 +7,19 @@ import {
   BaseLinkPlugin,
   type Descendant,
   editorCommands,
-  ElementApi,
   getLinkHref,
   linkUrlValidation,
   type Path,
-  PathApi,
   type PluginTransaction,
   property,
   type TextNode,
-  TextApi,
   txLocate,
+  isElementNode,
+  isElementType,
+  isTextNode,
+  pathEquals,
+  pathIsBefore,
+  pathNext,
 } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { CollabHistoryPlugin } from 'platejs/history';
@@ -179,7 +182,7 @@ const isTag = (
   node: Descendant,
   type: string
 ): node is Descendant & { url?: string; value: string } =>
-  ElementApi.isElementType(node, type) && typeof node.value === 'string';
+  isElementType(node, type) && typeof node.value === 'string';
 
 const hasPrecedingTag = (
   siblings: readonly Descendant[] | undefined,
@@ -191,7 +194,7 @@ const hasPrecedingTag = (
   for (let index = (path.at(-1) ?? 0) - 1; index >= 0; index -= 1) {
     const sibling = siblings[index];
 
-    if (TextApi.isText(sibling)) {
+    if (isTextNode(sibling)) {
       if (sibling.text.length === 0) continue;
 
       return false;
@@ -286,7 +289,7 @@ const sameItems = (a: readonly SelectItem[], b: readonly SelectItem[]) =>
   );
 
 const isSearchText = (node: Descendant): node is TextNode =>
-  TextApi.isText(node) && node.text.length > 0;
+  isTextNode(node) && node.text.length > 0;
 
 const deleteTextEntries = (
   tx: Pick<PluginTransaction, 'text'>,
@@ -315,16 +318,16 @@ const removeStraySearch = (
 ) => {
   const selection = tx.selection();
   const selected = selection
-    ? Array.from(
-        tx.nodes.entries({ at: selection, match: TextApi.isText })
-      ).map(([, path]) => path)
+    ? Array.from(tx.nodes.entries({ at: selection, match: isTextNode })).map(
+        ([, path]) => path
+      )
     : [];
   const entries = Array.from(
     tx.nodes.entries({
       at: [],
       match: (node, path): node is TextNode =>
         isSearchText(node) &&
-        !selected.some((selectedPath) => PathApi.equals(selectedPath, path)),
+        !selected.some((selectedPath) => pathEquals(selectedPath, path)),
     })
   );
 
@@ -416,12 +419,12 @@ export const SelectTagPlugin = TagPlugin.extend(
             const isDuplicate = (candidate: Descendant, candidatePath: Path) =>
               isTag(candidate, type) &&
               tagKey(candidate.value) === key &&
-              !PathApi.equals(candidatePath, path);
+              !pathEquals(candidatePath, path);
             const hasEarlierDuplicate = tx.nodes.some({
               at: [],
               match: (candidate, candidatePath) =>
                 isDuplicate(candidate, candidatePath) &&
-                PathApi.isBefore(candidatePath, path),
+                pathIsBefore(candidatePath, path),
             });
 
             if (hasEarlierDuplicate) {
@@ -521,9 +524,7 @@ export const SelectTagPlugin = TagPlugin.extend(
           clampedTarget > fromIndex ? clampedTarget - 1 : clampedTarget;
         const targetEntry = remaining[insertSlot];
         const root = tx.nodes.get([0])?.[0];
-        const childCount = ElementApi.isElement(root)
-          ? root.children.length
-          : 0;
+        const childCount = isElementNode(root) ? root.children.length : 0;
         const insertAt = targetEntry ? targetEntry[1] : [0, childCount];
 
         tx.nodes.insert(
@@ -538,7 +539,7 @@ export const SelectTagPlugin = TagPlugin.extend(
         const placed = after[insertSlot];
 
         if (placed) {
-          const nextPath = PathApi.next(placed[1]);
+          const nextPath = pathNext(placed[1]);
 
           if (tx.nodes.get(nextPath)) {
             tx.selection.set({
@@ -563,7 +564,7 @@ export const SelectTagPlugin = TagPlugin.extend(
           tx.nodes.entries({ at: [], type: plugin })
         ).find(([node]) => node.id === tagId);
         if (placed) {
-          const nextPath = PathApi.next(placed[1]);
+          const nextPath = pathNext(placed[1]);
           if (tx.nodes.get(nextPath)) {
             tx.selection.set({
               anchor: { offset: 0, path: nextPath },
@@ -637,9 +638,7 @@ export const SelectTagPlugin = TagPlugin.extend(
           }
 
           const root = tx.nodes.get([0])?.[0];
-          const childCount = ElementApi.isElement(root)
-            ? root.children.length
-            : 0;
+          const childCount = isElementNode(root) ? root.children.length : 0;
           const insertAt = currentEntry ? currentEntry[1] : [0, childCount];
 
           tx.nodes.insert(
@@ -763,7 +762,7 @@ const projectItems = (
   const visit = (nodes: readonly Descendant[]) => {
     for (const node of nodes) {
       if (isTag(node, type)) items.push(toItem(node));
-      else if (ElementApi.isElement(node)) visit(node.children);
+      else if (isElementNode(node)) visit(node.children);
     }
   };
 

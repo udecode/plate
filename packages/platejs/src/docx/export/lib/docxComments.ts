@@ -1,11 +1,13 @@
 import {
   type Descendant,
   type Editor,
-  ElementApi,
-  PointApi,
   type Range,
-  RangeApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pointCompare,
+  rangeEdges,
+  rangeEquals,
+  rangeIsCollapsed,
 } from '../../../core';
 import { BaseCommentsPlugin } from '../../../features/comments';
 import {
@@ -49,8 +51,8 @@ const deriveInitials = (name: string) =>
     .slice(0, 4);
 
 const compareRanges = (left: Range, right: Range) => {
-  const [leftStart, leftEnd] = RangeApi.edges(left);
-  const [rightStart, rightEnd] = RangeApi.edges(right);
+  const [leftStart, leftEnd] = rangeEdges(left);
+  const [rightStart, rightEnd] = rangeEdges(right);
   const leftRoot = leftStart.root ?? '';
   const rightRoot = rightStart.root ?? '';
 
@@ -61,9 +63,9 @@ const compareRanges = (left: Range, right: Range) => {
     return leftRoot.localeCompare(rightRoot);
   }
 
-  const startOrder = PointApi.compare(leftStart, rightStart);
+  const startOrder = pointCompare(leftStart, rightStart);
 
-  return startOrder !== 0 ? startOrder : PointApi.compare(leftEnd, rightEnd);
+  return startOrder !== 0 ? startOrder : pointCompare(leftEnd, rightEnd);
 };
 
 const isValidStoredRange = (
@@ -89,13 +91,13 @@ const isValidStoredRange = (
       }
       current = nodes[idx];
       if (i + 1 < point.path.length) {
-        if (!ElementApi.isElement(current)) return false;
+        if (!isElementNode(current)) return false;
         nodes = current.children;
       }
     }
     if (
       !current ||
-      !TextApi.isText(current) ||
+      !isTextNode(current) ||
       !Number.isSafeInteger(point.offset) ||
       point.offset < 0 ||
       point.offset > current.text.length
@@ -237,7 +239,7 @@ export const toDocxComments = (
       const sorted = [...attachment.ranges].sort(compareRanges);
 
       targetRange =
-        sorted.find((candidate) => !RangeApi.isCollapsed(candidate)) ?? null;
+        sorted.find((candidate) => !rangeIsCollapsed(candidate)) ?? null;
     }
 
     if (!targetRange) {
@@ -261,7 +263,7 @@ export const toDocxComments = (
       : null;
     const rootRangeUnchanged = Boolean(
       rootOriginal?.target?.range &&
-      RangeApi.equals(rootOriginal.target.range, targetRange)
+      rangeEquals(rootOriginal.target.range, targetRange)
     );
 
     thread.messages.forEach((message, index) => {

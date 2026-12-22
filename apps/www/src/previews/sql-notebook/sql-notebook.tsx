@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { DatabaseIcon, UploadIcon } from 'lucide-react';
-import { NodeApi } from 'platejs';
+import { nodeText } from 'platejs';
 import { EditorRoot, useCreateEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -87,7 +87,7 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
           if (sql !== undefined && sql !== n.sql) {
             tx.nodes.set({ sql }, { at: [i] });
           }
-          const text = NodeApi.string(n);
+          const text = nodeText(n);
           const role = written.get(text);
           if (!role || prose[role] === text) return;
           const start = editor.read.points.start([i]);

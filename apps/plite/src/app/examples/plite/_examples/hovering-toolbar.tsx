@@ -1,4 +1,4 @@
-import { RangeApi } from 'platejs';
+import { rangeIsCollapsed } from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -105,7 +105,7 @@ const HoveringToolbar = ({
     if (
       !selection ||
       !inFocus ||
-      RangeApi.isCollapsed(selection) ||
+      rangeIsCollapsed(selection) ||
       editor.read.text.string(selection) === '' ||
       !geometry?.visible
     ) {

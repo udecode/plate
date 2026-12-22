@@ -7,7 +7,7 @@ import {
   pathIsAncestor,
   pathStartsWith,
 } from './clone';
-import { isFunction, isNumber, isObj } from './plugin-utils';
+import { isFunction, isNumber, isObj, isString } from './plugin-utils';
 import type { Location, NodeEntry, PointEntry, Range } from './tree-api';
 import {
   type Descendant,
@@ -20,7 +20,7 @@ import {
   type TextNode,
 } from './types';
 
-export { isElementNode, isTextNode, pathCompare, pathIsAncestor };
+export { isElementNode, isTextNode, pathCompare, pathEquals, pathIsAncestor };
 
 /** Container object holding a `children` array of document descendants. */
 export interface NodeRootLike {
@@ -36,6 +36,19 @@ const isNonNegInt = (v: unknown): v is number =>
 /** Returns true when `value` is a valid `ElementNode` or `TextNode`. */
 export const isNode = (v: unknown): v is Descendant =>
   isElementNode(v) || isTextNode(v);
+
+/** Returns true when `value` is a list of valid `Descendant` nodes. */
+export const isNodeList = (
+  value: unknown,
+  options?: { readonly deep?: boolean }
+): value is readonly Descendant[] =>
+  Array.isArray(value) &&
+  value.every((item) =>
+    options?.deep
+      ? isTextNode(item) ||
+        (isElementNode(item) && isNodeList(item.children, options))
+      : isNode(item)
+  );
 
 /** Returns true when `value` is a valid document `Path` (array of non-negative integers). */
 export const pathIsPath = (v: unknown): v is Path =>
@@ -469,4 +482,290 @@ export function nodeText(node: NodeRoot): string {
   let out = '';
   for (const kid of childrenOf(node)) out += nodeText(kid);
   return out;
+}
+
+/** Returns a shallow copy of `node` without its content field (`children` or `text`). */
+export function nodeExtractProps(
+  node: Descendant
+): Readonly<Record<string, unknown>> {
+  if (isElementNode(node)) {
+    const { children: _children, ...props } = node;
+    return props;
+  }
+  const { text: _text, ...props } = node;
+  return props;
+}
+
+/** Returns true when `node` satisfies a predicate or partial property record. */
+export function nodeMatches(
+  node: Descendant,
+  match:
+    | ((node: Descendant, path: Path) => boolean)
+    | Partial<ElementNode>
+    | Partial<TextNode>,
+  path: Path = []
+): boolean {
+  if (isFunction(match)) return match(node, path);
+  if (isElementNode(node)) {
+    return elementMatches(node, match);
+  }
+  return textMatches(node, match);
+}
+
+/** Returns the `Descendant` at `path`, throwing if missing. */
+export const nodeDescendant = (root: NodeRoot, path: Path): Descendant =>
+  nodeAtOrThrow(root, path);
+
+/** Returns the `ElementNode` at `path`, throwing if missing or a text leaf. */
+export function nodeAncestor(root: NodeRoot, path: Path): ElementNode {
+  const node = nodeAtOrThrow(root, path);
+  if (!isElementNode(node)) {
+    throw new TypeError(`Node at [${path.join(',')}] is not an ElementNode`);
+  }
+  return node;
+}
+
+/** Returns the parent `ElementNode` of `path` inside `root`. */
+export function nodeParent(root: NodeRoot, path: Path): ElementNode {
+  return nodeAncestor(root, pathParent(path));
+}
+
+/** Returns the common ancestor `[Descendant, Path]` of `path` and `another`. */
+export function nodeCommon(
+  root: NodeRoot,
+  path: Path,
+  another: Path
+): NodeEntry {
+  const commonPath = pathCommon(path, another);
+  return [nodeAtOrThrow(root, commonPath), commonPath];
+}
+
+/** Iterates ancestor `[ElementNode, Path]` entries strictly above `path`. */
+export function* nodeAncestors(
+  root: NodeRoot,
+  path: Path,
+  options?: { readonly reverse?: boolean }
+): Generator<NodeEntry<ElementNode>, void, undefined> {
+  for (const ancPath of pathAncestors(path, options)) {
+    const node = nodeAt(root, ancPath);
+    if (isElementNode(node)) yield [node, ancPath];
+  }
+}
+
+/** Iterates `[Descendant, Path]` entries from root down to `path` (or reversed). */
+export function* nodeLevels(
+  root: NodeRoot,
+  path: Path,
+  options?: { readonly reverse?: boolean }
+): Generator<NodeEntry, void, undefined> {
+  for (const levelPath of pathLevels(path, options)) {
+    const node = nodeAt(root, levelPath);
+    if (node) yield [node, levelPath];
+  }
+}
+
+/** Extracts the cloned sub-tree fragment covered by `range` inside `root`. */
+export function nodeFragment(root: NodeRoot, range: Range): Descendant[] {
+  const [start, end] = rangeEdges(range);
+  const sliceNodes = (
+    nodes: readonly Descendant[],
+    prefix: Path
+  ): Descendant[] => {
+    const out: Descendant[] = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const path = [...prefix, i];
+      const cmpStart = pathCompare(path, start.path);
+      const cmpEnd = pathCompare(path, end.path);
+      const startInside = pathIsAncestor(path, start.path);
+      const endInside = pathIsAncestor(path, end.path);
+      if (cmpStart < 0 && !startInside) continue;
+      if (cmpEnd > 0 && !endInside) break;
+      if (isTextNode(node)) {
+        const from = cmpStart === 0 ? start.offset : 0;
+        const to = cmpEnd === 0 ? end.offset : node.text.length;
+        out.push({ ...node, text: node.text.slice(from, to) });
+      } else if (startInside || endInside) {
+        out.push({ ...node, children: sliceNodes(node.children, path) });
+      } else {
+        out.push(node);
+      }
+    }
+    return out;
+  };
+  return sliceNodes(childrenOf(root), []);
+}
+
+export type LeafSpan = {
+  readonly end: number;
+  readonly path: Path;
+  readonly start: number;
+};
+
+/** Flattens text leaves into concatenated text plus per-leaf character spans. */
+export function flattenLeaves(leaves: Iterable<NodeEntry<TextNode>>) {
+  let fullText = '';
+  const spans: LeafSpan[] = [];
+  for (const [leaf, path] of leaves) {
+    const start = fullText.length;
+    fullText += leaf.text;
+    spans.push({ end: fullText.length, path, start });
+  }
+  return { fullText, spans };
+}
+
+/** Finds text match ranges inside a node, editor, or transaction root. */
+export function nodeFindTextRanges(
+  root:
+    | NodeRoot
+    | {
+        readonly children?:
+          | readonly Descendant[]
+          | (() => readonly Descendant[]);
+        readonly kit?: {
+          readonly schema: Pick<
+            import('./schema').CompiledSchema,
+            'isInline' | 'isVoid'
+          >;
+        };
+        readonly read?: { readonly children: () => readonly Descendant[] };
+      },
+  query:
+    | string
+    | RegExp
+    | ((
+        text: string,
+        entry: readonly [unknown, Path]
+      ) => Iterable<{ readonly end: number; readonly start: number }>),
+  options?: {
+    readonly at?: Path;
+    readonly basePath?: Path;
+    readonly caseSensitive?: boolean;
+    readonly content?: boolean;
+    readonly schema?: Pick<
+      import('./schema').CompiledSchema,
+      'isInline' | 'isVoid'
+    >;
+    readonly [key: string]: unknown;
+  }
+): Range[] {
+  const ranges: Range[] = [];
+  const regex =
+    query instanceof RegExp
+      ? new RegExp(
+          query.source,
+          query.flags.includes('g') ? query.flags : `${query.flags}g`
+        )
+      : isString(query) && query && options?.caseSensitive === false
+        ? new RegExp(query.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu')
+        : null;
+  const matchText = (text: string, entry: readonly [unknown, Path]) => {
+    if (regex) {
+      return Array.from(text.matchAll(regex)).flatMap((m) =>
+        m[0].length && m.index !== undefined
+          ? [{ end: m.index + m[0].length, start: m.index }]
+          : []
+      );
+    }
+    if (isString(query)) {
+      const out: Array<{ readonly end: number; readonly start: number }> = [];
+      for (
+        let idx = query ? text.indexOf(query) : -1;
+        idx !== -1;
+        idx = text.indexOf(query, idx + query.length)
+      ) {
+        out.push({ end: idx + query.length, start: idx });
+      }
+      return out;
+    }
+    return typeof query === 'function'
+      ? Array.from(query(text, entry)).filter(
+          (m) =>
+            isNonNegInt(m.start) &&
+            Number.isInteger(m.end) &&
+            m.end > m.start &&
+            m.end <= text.length
+        )
+      : [];
+  };
+  const emit = (
+    leaves: ReadonlyArray<NodeEntry<TextNode>>,
+    owner: readonly [unknown, Path]
+  ) => {
+    if (!leaves.length) return;
+    const { fullText, spans } = flattenLeaves(leaves);
+    for (const m of matchText(fullText, owner)) {
+      let anchor: Point | null = null;
+      let focus: Point | null = null;
+      for (const s of spans) {
+        if (!anchor && m.start >= s.start && m.start < s.end) {
+          anchor = { offset: m.start - s.start, path: s.path };
+        }
+        if (m.end > s.start && m.end <= s.end) {
+          focus = { offset: m.end - s.start, path: s.path };
+          break;
+        }
+      }
+      if (anchor && focus) ranges.push({ anchor, focus });
+    }
+  };
+  const schema =
+    options?.schema ??
+    (!isNode(root) && isObj(root) && 'kit' in root
+      ? (
+          root as {
+            kit?: {
+              schema?: Pick<
+                import('./schema').CompiledSchema,
+                'isInline' | 'isVoid'
+              >;
+            };
+          }
+        ).kit?.schema
+      : undefined);
+  const hidden = (node: Descendant) =>
+    Boolean(
+      options?.content &&
+      Array.isArray(node.authored) &&
+      node.authored.some((mark) => mark?.kind === 'delete')
+    );
+  const visit = (node: unknown, path: Path) => {
+    if (!isObj(node)) return;
+    if (isTextNode(node)) {
+      if (!hidden(node)) emit([[node, path]], [node, path]);
+      return;
+    }
+    if (isElementNode(node) && (hidden(node) || schema?.isVoid(node.type))) {
+      return;
+    }
+    let leaves: Array<NodeEntry<TextNode>> = [];
+    const flush = () => {
+      if (leaves.length) emit(leaves, [node, path]);
+      leaves = [];
+    };
+    const collect = (kids: readonly Descendant[], prefix: Path) => {
+      kids.forEach((child, i) => {
+        const at = [...prefix, i];
+        if (hidden(child)) return;
+        if (isTextNode(child)) leaves.push([child, at]);
+        else if (schema?.isInline(child.type) && !schema.isVoid(child.type)) {
+          collect(child.children, at);
+        } else {
+          flush();
+          visit(child, at);
+        }
+      });
+    };
+    collect(childrenOf(node), path);
+    flush();
+  };
+  if (options?.at !== undefined) {
+    const { at } = options;
+    const base = options.basePath ?? [];
+    const target = at.length ? nodeAtOrThrow(root as NodeRoot, at) : root;
+    visit(target, [...base, ...at]);
+    return ranges;
+  }
+  visit(root, options?.basePath ?? []);
+  return ranges;
 }

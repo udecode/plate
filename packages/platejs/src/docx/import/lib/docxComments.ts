@@ -2,10 +2,11 @@ import {
   cloneValue,
   type Descendant,
   type Editor,
-  ElementApi,
   type Point,
   type Range,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeText,
 } from '../../../core';
 import {
   BaseCommentsPlugin,
@@ -20,7 +21,6 @@ import {
   getStoredDocxCommentEditor,
 } from '../../internal/docxComments';
 import { readCommentExcerpt } from '../../internal/listAndTableHelpers.internal';
-import { NodeApi } from '../../internal/plateAdapter.internal';
 import type { DocxComment, DocxCommentReaction } from '../../internal/types';
 
 export type { DocxCommentReaction, DocxCommentUser };
@@ -41,7 +41,7 @@ export type ImportedDocxComments = Readonly<{
 
 const hasInlineVoidContent = (nodes: readonly Descendant[]): boolean =>
   nodes.some((node) => {
-    if (!ElementApi.isElement(node)) return false;
+    if (!isElementNode(node)) return false;
     if (typeof (node as Record<string, unknown>).ref === 'string') return true;
 
     return hasInlineVoidContent(node.children);
@@ -49,7 +49,7 @@ const hasInlineVoidContent = (nodes: readonly Descendant[]): boolean =>
 
 const docxCommentHasContent = (comment: DocxComment) =>
   comment.body
-    .map((node) => NodeApi.string(node))
+    .map((node) => nodeText(node))
     .join('\n')
     .trim().length > 0 || hasInlineVoidContent(comment.body);
 
@@ -182,7 +182,7 @@ export const fromDocxComments = (
       const leaf = storedEditor.read.node(pt.path, pt.root);
       return Boolean(
         leaf &&
-        TextApi.isText(leaf) &&
+        isTextNode(leaf) &&
         Number.isInteger(pt.offset) &&
         pt.offset >= 0 &&
         pt.offset <= leaf.text.length

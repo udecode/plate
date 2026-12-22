@@ -3,11 +3,12 @@
 import { cn } from 'cn';
 import { ChevronDown, ChevronRight, ChevronUp, Search, X } from 'lucide-react';
 import {
-  NodeApi,
   type Point,
   type Range,
-  RangeApi,
-  SelectionApi,
+  nodeText,
+  rangeIsCollapsed,
+  rangeStart,
+  selectionRoot,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
@@ -281,7 +282,7 @@ const scrollMatchIntoView = ({
   scrollMarginTop?: number;
   viewRoot: ReturnType<Editor['read']['view']['root']>;
 }) => {
-  const matchRoot = SelectionApi.root(range) ?? 'main';
+  const matchRoot = selectionRoot(range) ?? 'main';
   const local = matchRoot === (viewRoot ?? 'main');
   const presentation = getMountedPresentations(barEditor)?.get(
     barEditor.plugin(FindBarPlugin).viewStore.get('presentationId')
@@ -336,7 +337,7 @@ const getSelectedText = (editor: Editor) => {
 
   return editor.read
     .fragment(selection)
-    .map((node) => NodeApi.string(node))
+    .map((node) => nodeText(node))
     .join('\n');
 };
 
@@ -979,7 +980,7 @@ function FindRoot({
 
         let matchView: Editor | null = null;
         if (activeMatch) {
-          const matchRoot = SelectionApi.root(activeMatch.range);
+          const matchRoot = selectionRoot(activeMatch.range);
           const targetRootAttr = matchRoot ?? 'main';
           const localRootAttr =
             editableRef.current?.getAttribute('data-editor-root') ?? 'main';
@@ -1322,8 +1323,8 @@ function FindRoot({
     let point: Point | null = null;
 
     if (range) {
-      point = RangeApi.start(range);
-    } else if (selection && RangeApi.isCollapsed(selection)) {
+      point = rangeStart(range);
+    } else if (selection && rangeIsCollapsed(selection)) {
       point = selection.anchor;
     }
     if (!point) return;

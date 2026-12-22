@@ -1,8 +1,8 @@
 import {
   type Descendant,
-  ElementApi,
   sameValue as fastJsonEqual,
-  TextApi,
+  isElementNode,
+  isTextNode,
 } from '../core';
 import {
   domStyle,
@@ -155,7 +155,7 @@ export const coalesceAdjacentText = <T extends Descendant>(
   for (let i = 0; i < descendants.length; i += 1) {
     const node = descendants[i];
     let norm: T = node;
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       const kids = coalesceAdjacentText(node.children);
       if (kids !== node.children) norm = { ...node, children: kids };
     }
@@ -164,11 +164,7 @@ export const coalesceAdjacentText = <T extends Descendant>(
       : i > 0
         ? descendants[i - 1]
         : undefined;
-    if (
-      TextApi.isText(prev) &&
-      TextApi.isText(norm) &&
-      sameTextMarks(prev, norm)
-    ) {
+    if (isTextNode(prev) && isTextNode(norm) && sameTextMarks(prev, norm)) {
       result ??= descendants.slice(0, i);
       result[result.length - 1] = { ...prev, text: prev.text + norm.text };
       continue;

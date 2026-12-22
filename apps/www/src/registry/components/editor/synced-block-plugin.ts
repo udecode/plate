@@ -7,14 +7,15 @@ import {
   type Editor,
   editorReads,
   type ElementNode,
-  ElementApi,
-  NodeApi,
   PLUGINS,
   property,
-  SelectionApi,
   schema,
   target,
   type Value,
+  isElementNode,
+  isNodeSelection,
+  nodeText,
+  selectionRoot,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { domCommands } from 'platejs/dom';
@@ -223,7 +224,7 @@ export function writeSyncedBlockSlice(
       ? `${state.componentData.title} (${summarizeVotingTable(state.componentData).totalVotes} votes)`
       : `${state.componentData.title} (${summarizeStatusTracker(state.componentData).completionPercent}% complete)`
     : bodyRoot
-      ? bodyRoot.map((node) => NodeApi.string(node)).join('\n')
+      ? bodyRoot.map((node) => nodeText(node)).join('\n')
       : '';
   const html =
     plainText.length > 0
@@ -240,7 +241,7 @@ export function writeSyncedBlockSlice(
 }
 
 const isTableNode = (node: ElementNode): boolean =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   (node.type === PLUGINS.table ||
     node.type === PLUGINS.tableCell ||
     node.type === PLUGINS.tableRow);
@@ -261,7 +262,7 @@ const mustUnwrapAtSelection = (
 ): boolean => {
   if (isEditorProposing(editor)) return true;
   if (!selection) return false;
-  const root = SelectionApi.root(selection);
+  const root = selectionRoot(selection);
   if (root !== undefined && parseTransclusionRootKey(root) !== null) {
     return true;
   }
@@ -270,7 +271,7 @@ const mustUnwrapAtSelection = (
 
 const mustUnwrapInEditor = (editor: Editor): boolean =>
   mustUnwrapAtSelection(editor, editor.read.selection(), (selection) => {
-    const at = SelectionApi.isNode(selection) ? selection.paths[0] : selection;
+    const at = isNodeSelection(selection) ? selection.paths[0] : selection;
     if (!at) return false;
     return Boolean(editor.read.nodes.above({ at, match: isTableNode }));
   });
@@ -973,7 +974,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
           editor,
           state.selection(),
           (selection) => {
-            const at = SelectionApi.isNode(selection)
+            const at = isNodeSelection(selection)
               ? selection.paths[0]
               : selection;
             if (!at) return false;
@@ -1114,7 +1115,7 @@ const findTopLevelBlockById = (
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
     if (
-      ElementApi.isElement(child) &&
+      isElementNode(child) &&
       (child as Record<string, unknown>).id === blockId
     ) {
       return { index: i, node: child };
@@ -1318,7 +1319,7 @@ const replacePlainTextSpanInChildren = (
     }
     const type = typeof child.type === 'string' ? child.type : '';
     if (Array.isArray(child.children)) {
-      const textLen = NodeApi.string(child).length;
+      const textLen = nodeText(child).length;
       cursor += textLen;
       if (LINK_LIKE_TYPES.has(type)) continue;
     }
@@ -1437,7 +1438,7 @@ export function convertUnlinkedMentionToLink(
     if (targetIndex === -1) return false;
 
     const targetBlock = clonedRoot[targetIndex];
-    if (!ElementApi.isElement(targetBlock)) return false;
+    if (!isElementNode(targetBlock)) return false;
 
     const replaced = replacePlainTextSpanInChildren(
       targetBlock.children,
@@ -1473,7 +1474,7 @@ export function convertUnlinkedMentionToLink(
   if (!blockPath) return false;
 
   const entry = editor.read.nodes.get(blockPath);
-  if (!entry || !ElementApi.isElement(entry[0])) return false;
+  if (!entry || !isElementNode(entry[0])) return false;
 
   const replaced = replacePlainTextSpanInChildren(
     entry[0].children,

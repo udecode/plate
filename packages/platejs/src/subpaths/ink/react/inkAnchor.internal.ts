@@ -1,4 +1,10 @@
-import { DOMHostPort } from '../../../core';
+import {
+  DOMHostPort,
+  isElementNode,
+  isTextNode,
+  rangeEnd,
+  rangeStart,
+} from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { VIEW_LOCAL_PORTS } from '../../../core/view-local-ports';
 import {
@@ -30,17 +36,14 @@ import {
 import {
   captureTextQuoteAnchor,
   type EditorUpdatePolicy,
-  ElementApi,
   isRelativeAnchorOffset,
   type Descendant,
   type Path,
   type Point,
   type Range,
-  RangeApi,
   readShownPreview,
   type RelativeAnchorOffset,
   relocateTextQuoteAnchor,
-  TextApi,
   type TextQuoteAnchor,
   type TextQuoteSelector,
   type AnchorGeometry,
@@ -165,7 +168,7 @@ const blockOffsetsToRange = (
 
   const walk = (node: Descendant, path: Path) => {
     if (anchor && focus) return;
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const next = offset + node.text.length;
 
       if (
@@ -183,7 +186,7 @@ const blockOffsetsToRange = (
 
       return;
     }
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
     if (schema.isInline(node) && schema.isVoid(node)) {
       offset += 1;
 
@@ -194,7 +197,7 @@ const blockOffsetsToRange = (
     }
   };
 
-  if (ElementApi.isElement(block)) {
+  if (isElementNode(block)) {
     for (let index = 0; index < block.children.length; index++) {
       walk(block.children[index], [...blockPath, index]);
     }
@@ -305,13 +308,13 @@ const resolveTargetRange = (
     editor.read.schema,
     blockNode,
     blockPath,
-    RangeApi.start(relocated.range)
+    rangeStart(relocated.range)
   );
   const endOffset = pointOffsetInBlock(
     editor.read.schema,
     blockNode,
     blockPath,
-    RangeApi.end(relocated.range)
+    rangeEnd(relocated.range)
   );
 
   if (startOffset === null || endOffset === null || endOffset <= startOffset) {
@@ -432,10 +435,10 @@ const measureInkAnchorInternal = (
     if (relocated.status === 'orphaned') return null;
 
     relocatedDocRange = relocated.range;
-    const startPoint = RangeApi.start(relocatedDocRange);
+    const startPoint = rangeStart(relocatedDocRange);
     const lowest = view.read.nodes.above({
       at: startPoint.path,
-      match: (node) => ElementApi.isElement(node) && !schema.isInline(node),
+      match: (node) => isElementNode(node) && !schema.isInline(node),
       mode: 'lowest',
     });
 
@@ -443,7 +446,7 @@ const measureInkAnchorInternal = (
 
     const [lowestNode] = lowest;
     const foundId =
-      ElementApi.isElement(lowestNode) && typeof lowestNode.id === 'string'
+      isElementNode(lowestNode) && typeof lowestNode.id === 'string'
         ? lowestNode.id
         : '';
 
@@ -602,13 +605,13 @@ const measureInkAnchorInternal = (
       schema,
       entry.node,
       entry.path,
-      RangeApi.start(relocatedDocRange)
+      rangeStart(relocatedDocRange)
     );
     const e = pointOffsetInBlock(
       schema,
       entry.node,
       entry.path,
-      RangeApi.end(relocatedDocRange)
+      rangeEnd(relocatedDocRange)
     );
 
     if (s === null || e === null || e <= s) return null;

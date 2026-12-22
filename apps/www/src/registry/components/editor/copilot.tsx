@@ -1,6 +1,6 @@
 'use client';
 
-import { type Descendant, ElementApi, PLUGINS, TextApi } from 'platejs';
+import { type Descendant, PLUGINS, isElementNode, isTextNode } from 'platejs';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { BaseFootnotePlugin } from 'platejs/footnote';
 import { useOptionalEditor, usePluginStore } from 'platejs/react';
@@ -61,10 +61,10 @@ function renderGhostLeaf(node: Descendant & { text: string }): React.ReactNode {
 }
 
 function getGhostNodeBaseKey(node: Descendant): string {
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     return `t:${node.text}`;
   }
-  if (!ElementApi.isElement(node)) return 'other';
+  if (!isElementNode(node)) return 'other';
 
   const record = node as Readonly<Record<string, unknown>>;
   const detail =
@@ -109,11 +109,11 @@ function renderGhostNode(
   node: Descendant,
   footnoteType = 'footnoteReference'
 ): React.ReactNode {
-  if (TextApi.isText(node)) {
+  if (isTextNode(node)) {
     return renderGhostLeaf(node);
   }
 
-  if (!ElementApi.isElement(node)) return null;
+  if (!isElementNode(node)) return null;
 
   const record = node as Readonly<Record<string, unknown>>;
 

@@ -8,7 +8,7 @@ import {
   MessageSquareTextIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { createEditorView, NodeApi } from 'platejs';
+import { createEditorView, nodeText } from 'platejs';
 import type { EditorAgentAccess } from 'platejs/ai';
 import { useEditorAgent } from 'platejs/ai/react';
 import {
@@ -137,11 +137,11 @@ function createSeededAIValue() {
     const claim = 'dropped by half';
     const blocks = seedEditor.read.value().children;
     const blockIndex = blocks.findIndex((block) =>
-      NodeApi.string(block).includes(claim)
+      nodeText(block).includes(claim)
     );
     if (blockIndex === -1) return seedEditor.read.value();
 
-    const blockText = NodeApi.string(blocks[blockIndex]);
+    const blockText = nodeText(blocks[blockIndex]);
     const from = blockText.indexOf(claim);
     if (from === -1) return seedEditor.read.value();
 
@@ -169,9 +169,7 @@ function createSeededAIValue() {
       updatedBlock &&
       'children' in updatedBlock &&
       Array.isArray(updatedBlock.children)
-        ? updatedBlock.children.findIndex(
-            (leaf) => NodeApi.string(leaf) === claim
-          )
+        ? updatedBlock.children.findIndex((leaf) => nodeText(leaf) === claim)
         : -1;
 
     if (leafIndex !== -1) {

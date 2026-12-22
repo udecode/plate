@@ -16,10 +16,10 @@ import {
   HtmlPlugin,
   LinkRules,
   linkUrlValidation,
-  NodeApi,
   PLUGINS,
   schema,
   type Value,
+  nodeText,
 } from 'platejs';
 import { exportDocx } from 'platejs/docx';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
@@ -503,7 +503,7 @@ const runLinkRulesAndWrapFamily = (
         );
       }
       const block0 = editor.read.nodes.get([0])?.[0];
-      const pText = block0 ? NodeApi.string(block0) : '';
+      const pText = block0 ? nodeText(block0) : '';
       if (!pText.endsWith(tc.expectedTail)) {
         push(
           'link-rules:autolink-punctuation-and-www',
@@ -542,10 +542,10 @@ const runLinkRulesAndWrapFamily = (
         'link-rules:markdown-emoji-and-balanced-parens',
         `markdown rule failed on emoji+formatted+balanced parens (${input}): ${JSON.stringify(linkEntry?.[0])}`
       );
-    } else if (NodeApi.string(linkEntry[0]) !== '🎉 bold link') {
+    } else if (nodeText(linkEntry[0]) !== '🎉 bold link') {
       push(
         'link-rules:markdown-emoji-and-balanced-parens',
-        `markdown label corrupted: ${JSON.stringify(NodeApi.string(linkEntry[0]))}`
+        `markdown label corrupted: ${JSON.stringify(nodeText(linkEntry[0]))}`
       );
     }
 
@@ -728,7 +728,7 @@ const runLinkRulesAndWrapFamily = (
       );
     }
     const block0 = editor.read.nodes.get([0])?.[0];
-    const text = block0 ? NodeApi.string(block0) : '';
+    const text = block0 ? nodeText(block0) : '';
     if (text !== `hi ${token} `) {
       push(
         caseId,

@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { createFilesClient } from 'files-sdk/client';
 import { AudioLines, FileUp, Film, ImageIcon, LinkIcon } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { isElementNode } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   BaseAudioPlugin,
@@ -294,7 +294,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       if (
         disabled ||
         !entry ||
-        !ElementApi.isElement(entry[0]) ||
+        !isElementNode(entry[0]) ||
         entry[0].type !== element.type
       ) {
         return;

@@ -23,7 +23,7 @@ Connect `EditorRoot` to `react-hook-form` with `<Controller>` so registration, v
 
 ```tsx showLineNumbers
 import { Controller, useForm } from 'react-hook-form';
-import { type EditorDocumentValue, NodeApi } from 'platejs';
+import { type EditorDocumentValue, nodeText } from 'platejs';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 type FormData = {
@@ -54,7 +54,7 @@ export function RHFEditorForm() {
         name="content"
         rules={{
           validate: (value) =>
-            value.children.some((node) => NodeApi.string(node).trim().length > 0) ||
+            value.children.some((node) => nodeText(node).trim().length > 0) ||
             'Content is required',
         }}
         render={({ field }) => (
@@ -315,7 +315,7 @@ Validate the complete `EditorDocumentValue` with Zod and wire `EditorField` into
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { type EditorDocumentValue, NodeApi } from 'platejs';
+import { type EditorDocumentValue, isNodeList, nodeText } from 'platejs';
 import {
   Field,
   FieldDescription,
@@ -328,8 +328,8 @@ const hasDocumentText = (value: unknown): value is EditorDocumentValue =>
   typeof value === 'object' &&
   value !== null &&
   'children' in value &&
-  NodeApi.isNodeList(value.children, { deep: true }) &&
-  value.children.some((node) => NodeApi.string(node).trim().length > 0);
+  isNodeList(value.children, { deep: true }) &&
+  value.children.some((node) => nodeText(node).trim().length > 0);
 
 const FormSchema = z.object({
   bio: z.custom<EditorDocumentValue>(hasDocumentText, {

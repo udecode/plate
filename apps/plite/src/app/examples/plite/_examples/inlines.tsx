@@ -5,9 +5,9 @@ import {
   type Descendant,
   editorCommands,
   type EditorTransactionSpecBuilder,
-  NodeApi,
-  RangeApi,
   schema,
+  isElementNode,
+  rangeIsCollapsed,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
@@ -97,7 +97,7 @@ const InlinesExample = () => {
     // Here we modify the behavior to unit:'offset'.
     // This lets the user step into and out of the inline without stepping over characters.
     // You may wish to customize this further to only use unit:'offset' in specific cases.
-    if (selection && RangeApi.isCollapsed(selection)) {
+    if (selection && rangeIsCollapsed(selection)) {
       if (isHotkey('left', event)) {
         editor.update.selection.move({ unit: 'offset', reverse: true });
         return true;
@@ -158,7 +158,7 @@ const inline = () =>
 
           if (!currentSelection) return;
 
-          const isCollapsed = RangeApi.isCollapsed(currentSelection);
+          const isCollapsed = rangeIsCollapsed(currentSelection);
           const link: LinkElement = {
             type: 'link',
             url: text,
@@ -168,13 +168,12 @@ const inline = () =>
           if (isCollapsed) {
             if (
               tx.nodes.some({
-                match: (node) =>
-                  NodeApi.isElement(node) && node.type === 'link',
+                match: (node) => isElementNode(node) && node.type === 'link',
               })
             ) {
               tx.nodes.unwrap({
                 match: (node: Descendant) =>
-                  NodeApi.isElement(node) && node.type === 'link',
+                  isElementNode(node) && node.type === 'link',
               });
             }
             tx.nodes.insert(link);
@@ -191,7 +190,7 @@ const inline = () =>
         if (!selection) return false;
         const segments = isUrl(input.text)
           ? [{ text: input.text, url: true }]
-          : RangeApi.isCollapsed(selection)
+          : rangeIsCollapsed(selection)
             ? splitLinkedTextSegments(input.text)
             : null;
         if (!segments) return false;
@@ -282,7 +281,7 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
 
   if (!selection) return;
 
-  const isCollapsed = RangeApi.isCollapsed(selection);
+  const isCollapsed = rangeIsCollapsed(selection);
   const link: LinkElement = {
     type: 'link',
     url,
@@ -292,11 +291,11 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
   if (isCollapsed) {
     if (
       tx.nodes.some({
-        match: (n) => NodeApi.isElement(n) && n.type === 'link',
+        match: (n) => isElementNode(n) && n.type === 'link',
       })
     ) {
       tx.nodes.unwrap({
-        match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'link',
+        match: (n: Descendant) => isElementNode(n) && n.type === 'link',
       });
     }
     tx.nodes.insert(link);
@@ -311,12 +310,12 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
 
 const isLinkActive = (editor: Editor): boolean =>
   editor.read.nodes.some({
-    match: (n) => NodeApi.isElement(n) && n.type === 'link',
+    match: (n) => isElementNode(n) && n.type === 'link',
   });
 
 const unwrapLink = (editor: Editor) => {
   editor.update.nodes.unwrap({
-    match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'link',
+    match: (n: Descendant) => isElementNode(n) && n.type === 'link',
   });
 };
 
@@ -326,7 +325,7 @@ const wrapLink = (editor: Editor, url: string) => {
 
     if (!selection) return;
 
-    const isCollapsed = RangeApi.isCollapsed(selection);
+    const isCollapsed = rangeIsCollapsed(selection);
     const link: LinkElement = {
       type: 'link',
       url,
@@ -336,12 +335,12 @@ const wrapLink = (editor: Editor, url: string) => {
     if (isCollapsed) {
       if (
         tx.nodes.some({
-          match: (node) => NodeApi.isElement(node) && node.type === 'link',
+          match: (node) => isElementNode(node) && node.type === 'link',
         })
       ) {
         tx.nodes.unwrap({
           match: (node: Descendant) =>
-            NodeApi.isElement(node) && node.type === 'link',
+            isElementNode(node) && node.type === 'link',
         });
       }
       tx.nodes.insert(link);
@@ -358,11 +357,11 @@ const wrapButton = (editor: Editor) => {
   editor.update((tx) => {
     if (
       tx.nodes.some({
-        match: (n) => NodeApi.isElement(n) && n.type === 'button',
+        match: (n) => isElementNode(n) && n.type === 'button',
       })
     ) {
       tx.nodes.unwrap({
-        match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'button',
+        match: (n: Descendant) => isElementNode(n) && n.type === 'button',
       });
 
       return;
@@ -372,7 +371,7 @@ const wrapButton = (editor: Editor) => {
 
     if (!selection) return;
 
-    const isCollapsed = RangeApi.isCollapsed(selection);
+    const isCollapsed = rangeIsCollapsed(selection);
     const button: ButtonElement = {
       type: 'button',
       children: isCollapsed ? [{ text: 'Edit me!' }] : [],

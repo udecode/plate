@@ -9,16 +9,21 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
   type MarkDecoration,
   type Path,
-  PathApi,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
-  TextApi,
   txSelection,
+  isElementNode,
+  isRange,
+  isTextNode,
+  pathEquals,
+  pathIsDescendant,
+  pointIsAfter,
+  rangeEnd,
+  rangeEquals,
+  rangeIsCollapsed,
+  rangeStart,
 } from 'platejs';
 import { applyDiagnosticActions } from 'platejs/diagnostics';
 import { BaseLintPlugin, type LintFinding, type LintRule } from 'platejs/lint';
@@ -259,14 +264,14 @@ export function LintPopover({
       const currentFindings = currentLint.api.at();
       const expanded =
         selection !== null &&
-        RangeApi.isRange(selection) &&
-        !RangeApi.isCollapsed(selection);
+        isRange(selection) &&
+        !rangeIsCollapsed(selection);
       const matched =
         expanded &&
         currentFindings.some((item) => {
           const itemRange = currentLint.api.range(item.id);
 
-          return itemRange !== null && RangeApi.equals(selection, itemRange);
+          return itemRange !== null && rangeEquals(selection, itemRange);
         });
 
       return {
@@ -508,8 +513,8 @@ export function LintPopover({
       const selection = editor.read.selection();
       if (
         selection !== null &&
-        RangeApi.isRange(selection) &&
-        !RangeApi.isCollapsed(selection)
+        isRange(selection) &&
+        !rangeIsCollapsed(selection)
       ) {
         resetHover();
       }
@@ -1567,7 +1572,7 @@ type CachedBlockSentences = Readonly<{
 }>;
 
 const isInlineSubtree = (editor: Editor, node: Descendant): boolean => {
-  if (TextApi.isText(node)) return true;
+  if (isTextNode(node)) return true;
   if (!editor.read.schema.isInline(node)) return false;
   if (editor.read.schema.isVoid(node)) return true;
 
@@ -1594,7 +1599,7 @@ const projectSentenceBlock = (
       const child = children[index];
       const relativePath = [...parent, index];
 
-      if (TextApi.isText(child)) {
+      if (isTextNode(child)) {
         if (!editor.read.nodes.isContent(child)) continue;
 
         const start = offset;
@@ -1653,12 +1658,12 @@ const offsetInSentenceProjection = (
   blockPath: Path,
   point: Point
 ): number | null => {
-  if (!PathApi.isDescendant(point.path, blockPath)) return null;
+  if (!pathIsDescendant(point.path, blockPath)) return null;
 
   const relative = point.path.slice(blockPath.length);
 
   for (const leaf of projection.leaves) {
-    if (PathApi.equals(leaf.relativePath, relative)) {
+    if (pathEquals(leaf.relativePath, relative)) {
       return leaf.start + point.offset;
     }
   }
@@ -2050,7 +2055,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
       for (let index = 0; index < nodes.length; index += 1) {
         const node = nodes[index];
 
-        if (!ElementApi.isElement(node)) continue;
+        if (!isElementNode(node)) continue;
 
         const path = [...parentPath, index];
 
@@ -2149,16 +2154,16 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
     if (!selection) return matches[0];
 
     const exactIndex = matches.findIndex((entry) =>
-      RangeApi.equals(selection, entry.range)
+      rangeEquals(selection, entry.range)
     );
 
     if (exactIndex !== -1) {
       return matches[(exactIndex + 1) % matches.length];
     }
 
-    const selectionEnd = RangeApi.end(selection);
+    const selectionEnd = rangeEnd(selection);
     const nextAfter = matches.find((entry) =>
-      PointApi.isAfter(RangeApi.start(entry.range), selectionEnd)
+      pointIsAfter(rangeStart(entry.range), selectionEnd)
     );
 
     return nextAfter ?? matches[0];
@@ -2186,7 +2191,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
         if (
           atCache.revision === current.revision &&
           atCache.selection !== null &&
-          RangeApi.equals(atCache.selection, selection)
+          rangeEquals(atCache.selection, selection)
         ) {
           return atCache.item;
         }
@@ -2277,7 +2282,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
         const mode = pluginStore.get('mode');
 
         if (mode === 'off') return EMPTY_SENTENCE_DECORATIONS;
-        if (!ElementApi.isElement(node) || !isProseTextElement(view, node)) {
+        if (!isElementNode(node) || !isProseTextElement(view, node)) {
           return EMPTY_SENTENCE_DECORATIONS;
         }
 
@@ -2533,13 +2538,13 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
       const activeSentence = currentLens.api.at();
       const expanded =
         selection !== null &&
-        RangeApi.isRange(selection) &&
-        !RangeApi.isCollapsed(selection);
+        isRange(selection) &&
+        !rangeIsCollapsed(selection);
       const sentenceRange = activeSentence
         ? currentLens.api.range(activeSentence.id)
         : null;
       const matched = Boolean(
-        expanded && sentenceRange && RangeApi.equals(selection, sentenceRange)
+        expanded && sentenceRange && rangeEquals(selection, sentenceRange)
       );
 
       return {

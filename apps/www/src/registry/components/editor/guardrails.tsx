@@ -8,9 +8,11 @@ import {
   defineIndex,
   definePlugin,
   type Editor,
-  RangeApi,
   txLocate,
   type Value,
+  isRange,
+  rangeEquals,
+  rangeIsCollapsed,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -963,14 +965,14 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       const currentGuardrails = current.plugin(BaseGuardrailsPlugin);
       const expanded =
         selection !== null &&
-        RangeApi.isRange(selection) &&
-        !RangeApi.isCollapsed(selection);
+        isRange(selection) &&
+        !rangeIsCollapsed(selection);
       const matched =
         expanded &&
         currentGuardrails.api.at().some((item) => {
           const itemRange = currentGuardrails.api.range(item.id);
 
-          return itemRange !== null && RangeApi.equals(selection, itemRange);
+          return itemRange !== null && rangeEquals(selection, itemRange);
         });
 
       return {
@@ -1223,8 +1225,8 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       const selection = editor.read.selection();
       if (
         selection !== null &&
-        RangeApi.isRange(selection) &&
-        !RangeApi.isCollapsed(selection)
+        isRange(selection) &&
+        !rangeIsCollapsed(selection)
       ) {
         resetHover();
       }

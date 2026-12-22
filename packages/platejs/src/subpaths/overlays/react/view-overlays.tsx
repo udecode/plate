@@ -15,7 +15,6 @@ import {
   HistoryReplayPort,
   isElementNode,
   isTextNode,
-  NodeApi,
   type NodeKey,
   type Path,
   pathCompare,
@@ -23,6 +22,9 @@ import {
   type Point,
   type TextNode,
   type TextSelection,
+  nodeElements,
+  nodeNodes,
+  nodeTexts,
 } from '../../../core';
 import {
   asObject,
@@ -540,7 +542,7 @@ function compileStructuralDecorations(
     if (ext) getOrInit(externalDecorationsByLeafPath, key, () => []).push(ext);
   };
 
-  for (const [node, path] of NodeApi.nodes(children)) {
+  for (const [node, path] of nodeNodes(children)) {
     for (const source of sources) {
       if (typeof source.read !== 'function') continue;
       let items: readonly StructuralDecorationItem[] | void;
@@ -669,7 +671,7 @@ function compileStructuralDecorations(
   }
 
   for (const mark of pending) {
-    for (const [leaf, path] of NodeApi.texts(children, {
+    for (const [leaf, path] of nodeTexts(children, {
       from: mark.start.path,
       to: mark.end.path,
     })) {
@@ -930,7 +932,7 @@ function DecoratedBlockPortal({
     );
   } else if (hasInline) {
     const inlineChildren: React.ReactNode[] = [];
-    for (const [leaf, path] of NodeApi.texts(hole.node.children)) {
+    for (const [leaf, path] of nodeTexts(hole.node.children)) {
       const key = path.join(',');
       const entry = blockDeco.inlineByRelPath.get(key);
       inlineChildren.push(
@@ -2008,7 +2010,7 @@ function createNativeInjectController(ctx: {
       if (syncKeyed) {
         const visit = (entries: Injection[], target: typeof desired | null) => {
           if (!entries.length) return;
-          for (const [n, p] of NodeApi.elements(editor.read.children(root))) {
+          for (const [n, p] of nodeElements(editor.read.children(root))) {
             collect(target, n, p, entries);
           }
         };

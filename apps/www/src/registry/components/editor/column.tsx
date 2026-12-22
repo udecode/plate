@@ -10,7 +10,7 @@ import {
   Trash2Icon,
   UngroupIcon,
 } from 'lucide-react';
-import { type ElementNode, type NodeKey, type Path, PathApi } from 'platejs';
+import { type ElementNode, type NodeKey, type Path, pathParent } from 'platejs';
 import {
   BaseColumnGroupPlugin,
   BaseColumnItemPlugin,
@@ -74,7 +74,7 @@ const readGroupColumns = (editor: Editor, element: ElementNode) => {
   if (!entry) return null;
 
   const [, path] = entry;
-  const group = editor.read.nodes.get(PathApi.parent(path), {
+  const group = editor.read.nodes.get(pathParent(path), {
     type: BaseColumnGroupPlugin,
   })?.[0];
 

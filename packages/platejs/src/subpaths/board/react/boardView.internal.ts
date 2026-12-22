@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { isElementNode, pathIsAncestor, selectionRoot } from '../../../core';
 import {
   BaseBoardFramePlugin,
   BaseBoardGeoPlugin,
@@ -36,7 +37,6 @@ import {
   deselectEditor,
   type Editor,
   type EditorHistoryController,
-  ElementApi,
   type ElementNode,
   findUniqueShapeHolder,
   getViewPresentation,
@@ -48,9 +48,7 @@ import {
   isElementFocused,
   mountBoardLiveRegion,
   type NodeKey,
-  PathApi,
   readAuthoredView,
-  SelectionApi,
   subscribeEditorViewState,
   type Transaction,
   writeEditableDOMSelection,
@@ -545,7 +543,7 @@ const findBoardOwnerKey = (
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
 
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
 
       const path = [...pathPrefix, i];
 
@@ -752,7 +750,7 @@ export const createBoardView = (
         shownView.read
           .children()
           .map((node, at) => [
-            ElementApi.isElement(node) ? shapeIdOf(node) : '',
+            isElementNode(node) ? shapeIdOf(node) : '',
             shownView.key([at]),
           ])
       );
@@ -773,7 +771,7 @@ export const createBoardView = (
     nodeOf: (key) => {
       const node = mounted.read.nodes.get(key)?.[0];
 
-      return ElementApi.isElement(node) ? node : undefined;
+      return isElementNode(node) ? node : undefined;
     },
     previewCleared: (cleared) => textFit.previewCleared(cleared),
     takesText: (node) =>
@@ -813,7 +811,7 @@ export const createBoardView = (
   };
 
   const shownLayoutOf = (node: Descendant | undefined) =>
-    ElementApi.isElement(node) ? index.byId(shapeIdOf(node)) : undefined;
+    isElementNode(node) ? index.byId(shapeIdOf(node)) : undefined;
 
   const selectedNodes = () =>
     editor.read.selection.nodeMode() ? editor.read.selection.nodes() : [];
@@ -1069,7 +1067,7 @@ export const createBoardView = (
   const withShownNode = (entry: BoardMemberEntry) => {
     const node = mounted.read.nodes.get(entry.key)?.[0];
 
-    return ElementApi.isElement(node) && node !== entry.node
+    return isElementNode(node) && node !== entry.node
       ? { ...entry, node }
       : entry;
   };
@@ -1409,10 +1407,10 @@ export const createBoardView = (
       if (!range || !editor.read.selection.isCollapsed()) return false;
 
       const path = createEditorView(editor, {
-        root: SelectionApi.root(range),
+        root: selectionRoot(range),
       }).read.nodes.path(board);
 
-      return !!path && PathApi.isAncestor(path, range.anchor.path);
+      return !!path && pathIsAncestor(path, range.anchor.path);
     },
     cancelInteraction,
     clearErasing: () => {
@@ -1856,7 +1854,7 @@ export const createBoardView = (
             for (let at = start; at <= end; at += 1) {
               const node = nodes[at];
 
-              if (!ElementApi.isElement(node)) continue;
+              if (!isElementNode(node)) continue;
 
               const id = shapeIdOf(node);
 

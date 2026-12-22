@@ -1,4 +1,5 @@
-import { dequal, type Descendant, ElementApi } from '../internal/coreCompat';
+import { isElementNode } from '../../../core';
+import { dequal, type Descendant } from '../internal/coreCompat';
 import { isMarkdownPropertyPreserved } from '../internal/markdownPreservedProperties';
 import type { SerializeMdContext } from '../types';
 
@@ -14,7 +15,7 @@ export const reportOmittedProperties = (
   options: SerializeMdContext,
   owner: string
 ) => {
-  if (!ElementApi.isElement(node)) return;
+  if (!isElementNode(node)) return;
 
   for (const [key, value] of Object.entries(node)) {
     if (

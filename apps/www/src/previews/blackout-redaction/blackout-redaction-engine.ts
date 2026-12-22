@@ -6,12 +6,14 @@ import {
   type EditorDocumentValue,
   type EditorLens,
   type ElementNode,
-  ElementApi,
   HistoryPlugin,
-  NodeApi,
   type Path,
   property,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  nodeAt,
+  nodeText,
+  nodeTexts,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
@@ -159,7 +161,7 @@ const PATTERN_RULES: ReadonlyArray<
 ];
 
 const isRedacted = (node: Descendant): boolean =>
-  TextApi.isText(node) && node[REDACTION_MARK] === true;
+  isTextNode(node) && node[REDACTION_MARK] === true;
 
 const trimToken = (token: string): string =>
   token.replace(LEADING_PUNCTUATION, '').replace(TRAILING_PUNCTUATION, '');
@@ -167,7 +169,7 @@ const trimToken = (token: string): string =>
 export const isFullyRedactedBlock = (block: ElementNode): boolean => {
   let redacted = 0;
   let visible = 0;
-  for (const [leaf] of NodeApi.texts(block)) {
+  for (const [leaf] of nodeTexts(block)) {
     const count = leaf.text.replace(/\s/gu, '').length;
     if (isRedacted(leaf)) redacted += count;
     else visible += count;
@@ -193,7 +195,7 @@ const collapseRedactedChildren = (
 ): Descendant[] => {
   const out: Descendant[] = [];
   for (const child of children) {
-    if (ElementApi.isElement(child)) {
+    if (isElementNode(child)) {
       out.push({
         ...child,
         children: collapseRedactedChildren(child.children),
@@ -213,8 +215,7 @@ const collapseRedactedChildren = (
 export const createRedactionVisibilityLens = (): EditorLens =>
   defineLens({
     blocks: {
-      where: (block) =>
-        !ElementApi.isElement(block) || !isFullyRedactedBlock(block),
+      where: (block) => !isElementNode(block) || !isFullyRedactedBlock(block),
     },
     name: 'blackout-client',
     projectMeta: (meta) =>
@@ -223,7 +224,7 @@ export const createRedactionVisibilityLens = (): EditorLens =>
       ),
     projectNodes: (nodes) =>
       nodes.map((node) =>
-        ElementApi.isElement(node)
+        isElementNode(node)
           ? { ...node, children: collapseRedactedChildren(node.children) }
           : node
       ),
@@ -241,7 +242,7 @@ export const projectClientDocument = (
   const projected = CLIENT_REDACTION_LENS.projectValue(document);
   let redactedSpanCount = 0;
   for (const block of projected.children) {
-    for (const [leaf] of NodeApi.texts(block)) {
+    for (const [leaf] of nodeTexts(block)) {
       if (isRedacted(leaf)) redactedSpanCount += 1;
     }
   }
@@ -268,7 +269,7 @@ export const verifyClientZeroLeak = (
 
   for (const block of sourceDocument.children) {
     let run = '';
-    for (const [leaf] of NodeApi.texts(block)) {
+    for (const [leaf] of nodeTexts(block)) {
       if (isRedacted(leaf)) {
         run += leaf.text;
       } else {
@@ -284,7 +285,7 @@ export const verifyClientZeroLeak = (
 
   const visibleText = visible.join('\n');
   const clientText = clientDocument.children
-    .map((block) => NodeApi.string(block))
+    .map((block) => nodeText(block))
     .join('\n');
   const leakedTokens = [
     ...new Set(
@@ -305,7 +306,7 @@ export const serializeClientPlainText = (
 ): string =>
   clientDocument.children
     .map((block) =>
-      [...NodeApi.texts(block)]
+      [...nodeTexts(block)]
         .map(([leaf]) =>
           isRedacted(leaf) ? `[${REDACTION_SENTINEL}]` : leaf.text
         )
@@ -347,12 +348,12 @@ export const scanSensitiveSpans = (
   const spans: SensitiveSpan[] = [];
 
   for (const block of document.children) {
-    if (!ElementApi.isElement(block) || typeof block.id !== 'string') continue;
+    if (!isElementNode(block) || typeof block.id !== 'string') continue;
 
     const blockId = block.id;
-    const text = NodeApi.string(block);
+    const text = nodeText(block);
     const covered: boolean[] = [];
-    for (const [leaf] of NodeApi.texts(block)) {
+    for (const [leaf] of nodeTexts(block)) {
       covered.push(...Array.from(leaf.text, () => isRedacted(leaf)));
     }
 
@@ -557,14 +558,14 @@ export const redactSensitiveSpans = (
   editor.update((tx) => {
     for (const span of spans) {
       const entry = tx.nodes.byId(span.blockId);
-      if (!entry || !ElementApi.isElement(entry.node)) continue;
+      if (!entry || !isElementNode(entry.node)) continue;
       const anchor = pointAtOffset(entry.node, entry.path, span.start);
       const focus = pointAtOffset(entry.node, entry.path, span.end);
       if (!anchor || !focus) continue;
 
       tx.nodes.set(
         { [REDACTION_MARK]: true },
-        { at: { anchor, focus }, match: TextApi.isText, split: true }
+        { at: { anchor, focus }, match: isTextNode, split: true }
       );
       applied += 1;
     }
@@ -599,8 +600,8 @@ export const clearRedactionAt = (
   parentPath: Path,
   text: object
 ): boolean => {
-  const parent = NodeApi.get(editor.read.value(), parentPath);
-  if (!parent || !ElementApi.isElement(parent)) return false;
+  const parent = nodeAt(editor.read.value(), parentPath);
+  if (!parent || !isElementNode(parent)) return false;
 
   const siblings = parent.children;
   const index = (siblings as readonly object[]).indexOf(text);
@@ -617,11 +618,11 @@ export const clearRedactionAt = (
       at: {
         anchor: { offset: 0, path: [...parentPath, first] },
         focus: {
-          offset: TextApi.isText(lastNode) ? lastNode.text.length : 0,
+          offset: isTextNode(lastNode) ? lastNode.text.length : 0,
           path: [...parentPath, last],
         },
       },
-      match: TextApi.isText,
+      match: isTextNode,
       split: true,
     });
   });

@@ -1,10 +1,10 @@
 import {
   type Descendant,
   type Editor,
-  ElementApi,
   type ElementNode,
   type Path,
-  RangeApi,
+  isElementNode,
+  rangeEdges,
 } from '../../../core';
 import type {
   DocxBlockProps,
@@ -246,7 +246,7 @@ export const indexStoryTree = (
     const path = [...parentPath, index];
 
     nodeLocations.set(node, { path, root });
-    if (ElementApi.isElement(node)) {
+    if (isElementNode(node)) {
       indexStoryTree(
         node.children,
         root,
@@ -491,7 +491,7 @@ export const createDocxStoryRuntime = (
             const range = getReaderRange(decoration.range, root);
 
             if (!range) continue;
-            const [start, end] = RangeApi.edges(range);
+            const [start, end] = rangeEdges(range);
 
             if (
               start.path.join(',') === end.path.join(',') &&
@@ -527,7 +527,7 @@ export const createDocxStoryRuntime = (
               if (direct) return direct;
               const viewNode = loc ? state.nodes.get(loc.path)?.[0] : undefined;
 
-              if (ElementApi.isElement(viewNode)) {
+              if (isElementNode(viewNode)) {
                 const rawPath = state.key(viewNode);
                 const viaPath =
                   rawPath !== null && rawPath !== undefined
@@ -536,7 +536,7 @@ export const createDocxStoryRuntime = (
                 if (viaPath) return viaPath;
               }
               if (
-                ElementApi.isElement(target) &&
+                isElementNode(target) &&
                 typeof target.id === 'string' &&
                 target.id.length > 0
               ) {

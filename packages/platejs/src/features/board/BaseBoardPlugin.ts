@@ -9,8 +9,8 @@ import {
   type NodeKey,
   type Path,
   type PluginHandle,
-  SelectionApi,
   type Transaction,
+  selectionRoot,
 } from '../../core';
 import { collectNodeText } from '../../core/node-query';
 import type { SpatialRect } from '../../spatial';
@@ -1479,7 +1479,7 @@ export const BaseBoardPlugin: PluginHandle<
                 return selected.childRoots?.[BOARD_SHAPES_SLOT];
               }
             }
-            return input.root ?? SelectionApi.root(at);
+            return input.root ?? selectionRoot(at);
           };
           const boardRoot = resolveBoardRoot();
           if (

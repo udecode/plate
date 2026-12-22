@@ -54,15 +54,21 @@ import {
   BaseParagraphPlugin,
   editorCommands,
   type ElementNode,
-  ElementApi,
   type Path,
-  PathApi,
   type PluginTransaction,
-  PointApi,
   type Range,
-  RangeApi,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isElementType,
+  isNodeSelection,
+  isPoint,
+  isRange,
+  isTextNode,
+  pathCompare,
+  pathNext,
+  pointEquals,
+  rangeEquals,
+  rangeStart,
+  selectionRoot,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { BaseBoardPlugin } from 'platejs/board';
@@ -508,8 +514,8 @@ export const applyToggleHeading = (
   const before = tx.selection();
   // Wrapping selected blocks puts the details block where the first one was.
   const firstSelectedPath =
-    before && SelectionApi.isNode(before)
-      ? [...before.paths].sort(PathApi.compare)[0]
+    before && isNodeSelection(before)
+      ? [...before.paths].sort(pathCompare)[0]
       : undefined;
   const details = tx.plugin(BaseDetailsPlugin);
   const applied =
@@ -520,15 +526,12 @@ export const applyToggleHeading = (
   const detailsType = editor.plugin(BaseDetailsPlugin).schema.type;
   const after = tx.selection();
   const detailsPath = firstSelectedPath
-    ? ElementApi.isElementType(
-        tx.nodes.get(firstSelectedPath)?.[0],
-        detailsType
-      )
+    ? isElementType(tx.nodes.get(firstSelectedPath)?.[0], detailsType)
       ? firstSelectedPath
       : undefined
-    : after && !SelectionApi.isNode(after)
+    : after && !isNodeSelection(after)
       ? tx.nodes.above({
-          at: RangeApi.start(after),
+          at: rangeStart(after),
           type: BaseDetailsPlugin,
         })?.[1]
       : undefined;
@@ -537,7 +540,7 @@ export const applyToggleHeading = (
 
   const summaryPath: Path = [...detailsPath, 0];
 
-  if (!ElementApi.isElementType(tx.nodes.get(summaryPath)?.[0], summaryType)) {
+  if (!isElementType(tx.nodes.get(summaryPath)?.[0], summaryType)) {
     return false;
   }
 
@@ -1220,8 +1223,7 @@ const groups: Group[] = [
             if (
               tx.nodes.some({
                 at: [],
-                match: (node) =>
-                  ElementApi.isElementType(node, BREADCRUMB_BLOCK_TYPE),
+                match: (node) => isElementType(node, BREADCRUMB_BLOCK_TYPE),
               })
             ) {
               return;
@@ -1798,7 +1800,7 @@ const isBlockEmptyAfterDelete = (
   blockPath: Path,
   matchRange?: Range | null
 ) => {
-  if (block.children.some((child) => ElementApi.isElement(child))) {
+  if (block.children.some((child) => isElementNode(child))) {
     return false;
   }
 
@@ -1845,8 +1847,8 @@ const computeRefusedSlashLabels = (
     Boolean(matchRange) ||
     !selection ||
     editor.can((tx) => {
-      if (!SelectionApi.isNode(selection)) {
-        tx.text.insert(' ', { at: RangeApi.start(selection) });
+      if (!isNodeSelection(selection)) {
+        tx.text.insert(' ', { at: rangeStart(selection) });
       } else {
         tx.nodes.remove({ at: entry[1] });
       }
@@ -1867,10 +1869,10 @@ const computeRefusedSlashLabels = (
     return refused;
   }
 
-  const root = selection ? SelectionApi.root(selection) : undefined;
+  const root = selection ? selectionRoot(selection) : undefined;
   const blockNode = entry?.[0];
   const blockPath = entry?.[1];
-  const nextPath = blockPath ? PathApi.next(blockPath) : undefined;
+  const nextPath = blockPath ? pathNext(blockPath) : undefined;
   const summaryPlugin = editor.plugin(BaseDetailsSummaryPlugin);
   const inSummary = Boolean(
     blockNode &&
@@ -2137,7 +2139,7 @@ const insertImageFallback = (
 
         if (queryRange) {
           tx.text.delete({ at: queryRange });
-          tx.selection.set(RangeApi.start(queryRange));
+          tx.selection.set(rangeStart(queryRange));
         }
       } else if (request.selectionAnchor) {
         const selectionRange = request.selectionAnchor.resolve(editor);
@@ -2256,7 +2258,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
               try {
                 editor.update({ history: 'new-batch' }, (tx) => {
                   tx.text.delete({ at: range });
-                  tx.selection.set(RangeApi.start(range));
+                  tx.selection.set(rangeStart(range));
 
                   if (current.item.onRun?.(editor, tx, values) === false) {
                     throw SLASH_RUN_REFUSED;
@@ -2977,8 +2979,8 @@ export const SlashPlugin = definePlugin('slashCommand', {
       if (
         at !== undefined &&
         !(
-          (RangeApi.isRange(at) && RangeApi.equals(at, selection)) ||
-          (PointApi.isPoint(at) && PointApi.equals(at, selection.anchor))
+          (isRange(at) && rangeEquals(at, selection)) ||
+          (isPoint(at) && pointEquals(at, selection.anchor))
         )
       ) {
         return next();
@@ -3001,7 +3003,7 @@ export const SlashPlugin = definePlugin('slashCommand', {
       // `**and/**` formatted and closed.
       if (
         state.text.string(blockPath) !== '' ||
-        !blockNode.children.every((child) => TextApi.isText(child))
+        !blockNode.children.every((child) => isTextNode(child))
       ) {
         return next();
       }

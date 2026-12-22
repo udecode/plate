@@ -1,8 +1,6 @@
 import {
   type NodeInsertOptions,
   type TextNode,
-  PathApi,
-  TextApi,
   defineIndex,
   definePlugin,
   locateAt,
@@ -10,6 +8,11 @@ import {
   schema,
   target,
   txLocate,
+  isTextNode,
+  pathEquals,
+  pathIsDescendant,
+  pathNext,
+  pathParent,
 } from 'platejs';
 import {
   type CitationDocumentLike,
@@ -376,7 +379,7 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
             const decodedChildren = decode(node.children, marks);
             const leaves: TextNode[] = [];
             for (const child of decodedChildren) {
-              if (TextApi.isText(child) && child.text.length > 0) {
+              if (isTextNode(child) && child.text.length > 0) {
                 leaves.push(child);
               }
             }
@@ -441,7 +444,7 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
 
           const firstChild = node.children?.[0];
           const leaf =
-            firstChild && TextApi.isText(firstChild)
+            firstChild && isTextNode(firstChild)
               ? { ...firstChild, text: label }
               : { text: label };
 
@@ -496,7 +499,7 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
 
         const caret = tx.selection();
         if (!caret) return;
-        const inlinePath = PathApi.parent(caret.anchor.path);
+        const inlinePath = pathParent(caret.anchor.path);
         const inlineNode = tx.nodes.get(inlinePath)?.[0] as
           | { type?: unknown }
           | undefined;
@@ -508,16 +511,16 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
           Boolean(trailingSpace) &&
           blockPath !== undefined &&
           (!after ||
-            !PathApi.isDescendant(after.path, blockPath) ||
+            !pathIsDescendant(after.path, blockPath) ||
             tx.points.isEnd(after, blockPath));
 
         if (
           after &&
-          PathApi.equals(PathApi.parent(after.path), PathApi.parent(inlinePath))
+          pathEquals(pathParent(after.path), pathParent(inlinePath))
         ) {
           tx.selection.set({ anchor: after, focus: after });
         } else {
-          const point = { offset: 0, path: PathApi.next(inlinePath) };
+          const point = { offset: 0, path: pathNext(inlinePath) };
           tx.nodes.insert({ text: '' }, { at: point.path });
           tx.selection.set({ anchor: point, focus: point });
         }

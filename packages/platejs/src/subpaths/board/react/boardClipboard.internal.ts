@@ -1,4 +1,4 @@
-import { ContentSlice, type ElementNode } from '../../../core';
+import { ContentSlice, type ElementNode, isElementNode } from '../../../core';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -28,7 +28,6 @@ import {
   captureDOMSelection,
   clearEditableDOMSelection,
   type DOMSelectionSnapshot,
-  ElementApi,
   hasEditableTarget,
   isComposingKeyEvent,
   isDOMNode,
@@ -348,13 +347,13 @@ export const attachBoardClipboard = (
     const isPictureBlock = (
       block: unknown
     ): block is ElementNode & { readonly url: string } =>
-      ElementApi.isElement(block) &&
+      isElementNode(block) &&
       holds.includes(block.type) &&
       typeof block.url === 'string';
     const blocks = parsed.slice.content.filter(
       (block: unknown) =>
         isPictureBlock(block) ||
-        !(ElementApi.isElement(block) && editor.read.nodes.isEmpty(block))
+        !(isElementNode(block) && editor.read.nodes.isEmpty(block))
     );
     const pictures = blocks.flatMap((block: unknown) => {
       if (!isPictureBlock(block)) return [];
@@ -407,7 +406,7 @@ export const attachBoardClipboard = (
       const blocks: ElementNode[] = [];
 
       for (const item of parsed.slice.content) {
-        if (ElementApi.isElement(item)) blocks.push(item);
+        if (isElementNode(item)) blocks.push(item);
         else blocks.push({ children: [item], type: 'paragraph' });
       }
 
@@ -486,11 +485,11 @@ export const attachBoardClipboard = (
         const rawPic = parsed?.ok
           ? parsed.slice?.content.find(
               (item: unknown) =>
-                ElementApi.isElement(item) && typeof item.url === 'string'
+                isElementNode(item) && typeof item.url === 'string'
             )
           : undefined;
         const pic =
-          rawPic && ElementApi.isElement(rawPic)
+          rawPic && isElementNode(rawPic)
             ? installedImageType &&
               (rawPic.type === 'img' || rawPic.type === 'image') &&
               rawPic.type !== installedImageType

@@ -6,9 +6,9 @@ import {
   pathEquals,
   type Point,
   type Range,
-  RangeApi,
   sameValue,
   type Transaction,
+  rangeEdges,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -410,7 +410,7 @@ export function encodeCommentAnchor(
     return JSON.stringify(editorOrAnchor);
   }
   const editor = editorOrAnchor as Editor;
-  const [start, end] = RangeApi.edges(range);
+  const [start, end] = rangeEdges(range);
   const root = toDocRoot(start.root ?? end.root);
   const scopedRoot = toDocRoot(editor.read.view.root());
   if (

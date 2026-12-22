@@ -3,7 +3,7 @@ import {
   isElementNode,
   type Path,
   type Selection,
-  SelectionApi,
+  selectionRoot,
 } from '../../core';
 import {
   buildTableSlotGrid,
@@ -24,7 +24,7 @@ export function readTableSelectionInfo(
   sel: Selection | null = editor.read.selection()
 ): TableSelection | null {
   if (!sel) return null;
-  const root = SelectionApi.root(sel) ?? editor.read.view.root();
+  const root = selectionRoot(sel) ?? editor.read.view.root();
 
   if (sel.kind === 'node' || sel.kind === 'grid') {
     const rawGridPaths: readonly Path[] = (() => {

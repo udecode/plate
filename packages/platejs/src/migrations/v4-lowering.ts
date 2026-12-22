@@ -8,13 +8,15 @@ import {
   isTextNode,
   mapSelection,
   type Point,
-  RangeApi,
   type Selection,
-  SelectionApi,
   pathEquals,
   pathIsAncestor,
   sameValue,
   type Step,
+  isRange,
+  rangeIsBackward,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../core';
 import {
   lowerPatchRecordStep,
@@ -650,7 +652,7 @@ function mapPendingStep(
   inward: boolean
 ): Selection | null {
   if (
-    !RangeApi.isRange(selection) ||
+    !isRange(selection) ||
     step.kind !== 'spliceChildren' ||
     (op.op !== 'insert_text' &&
       op.op !== 'delete_text' &&
@@ -659,7 +661,7 @@ function mapPendingStep(
     return mapSelection(selection, step, -1);
   }
 
-  if ((SelectionApi.root(selection) ?? 'main') !== (step.root ?? 'main')) {
+  if ((selectionRoot(selection) ?? 'main') !== (step.root ?? 'main')) {
     return selection;
   }
   const width = (node: Descendant) => (isTextNode(node) ? node.text.length : 1);
@@ -689,8 +691,8 @@ function mapPendingStep(
     }
     return null;
   };
-  const backward = RangeApi.isBackward(selection);
-  const expanded = inward && !RangeApi.isCollapsed(selection);
+  const backward = rangeIsBackward(selection);
+  const expanded = inward && !rangeIsCollapsed(selection);
   const anchor = map(selection.anchor, expanded && !backward);
   const focus = map(selection.focus, expanded && backward);
   return anchor && focus ? { ...selection, anchor, focus } : null;

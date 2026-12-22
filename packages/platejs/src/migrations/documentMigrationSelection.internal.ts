@@ -1,15 +1,19 @@
 import {
   type Descendant,
   type DocumentValue,
-  ElementApi,
   type Path,
-  PathApi,
   type Point,
   type Range,
-  RangeApi,
   type Selection,
-  SelectionApi,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pathEquals,
+  pathIsAfter,
+  pathIsAncestor,
+  pathIsCommon,
+  rangeEdges,
+  rangeIsBackward,
+  selectionRoot,
 } from '../core';
 import {
   assertDetachedSelectionSupported,
@@ -30,10 +34,10 @@ export const textAt = (children: readonly Descendant[], path: Path) => {
   for (const index of path) {
     node = nodes[index];
     if (!node) return undefined;
-    nodes = ElementApi.isElement(node) ? node.children : [];
+    nodes = isElementNode(node) ? node.children : [];
   }
 
-  return node && TextApi.isText(node) ? node : undefined;
+  return node && isTextNode(node) ? node : undefined;
 };
 
 export const historicalSelectionGeometry = (
@@ -59,7 +63,7 @@ export const landSelectionMarks = (
         ...selection,
         marks: schema.landTextPropertiesAt(marks, {
           path: selection.focus.path,
-          root: SelectionApi.root(selection) ?? 'main',
+          root: selectionRoot(selection) ?? 'main',
           value,
         }),
       });
@@ -84,7 +88,7 @@ export const assertHistoricalSelection = (
     schema,
     historicalSelectionGeometry(selection),
     document,
-    SelectionApi.root(selection) ?? 'main'
+    selectionRoot(selection) ?? 'main'
   );
 };
 
@@ -102,7 +106,7 @@ export const mapDetachedStepSelection = (
     change,
     before,
     after,
-    SelectionApi.root(selection) ?? 'main',
+    selectionRoot(selection) ?? 'main',
     { association: 'backward', preferPositionMapping: true }
   );
 
@@ -121,11 +125,11 @@ const rangeCoversContent = (
   range: Range,
   schema?: Pick<CompiledMigrationSchema, 'isVoid'>
 ): boolean => {
-  const [start, end] = RangeApi.edges(range);
+  const [start, end] = rangeEdges(range);
   let covered = false;
   const visit = (nodes: readonly Descendant[], parent: readonly number[]) => {
     if (covered) return;
-    const first = PathApi.isCommon(parent, start.path)
+    const first = pathIsCommon(parent, start.path)
       ? (start.path[parent.length] ?? 0)
       : 0;
 
@@ -134,25 +138,23 @@ const rangeCoversContent = (
       const node = nodes[index];
       const path = [...parent, index];
 
-      if (PathApi.isAfter(path, end.path)) return;
-      if (ElementApi.isElement(node)) {
+      if (pathIsAfter(path, end.path)) return;
+      if (isElementNode(node)) {
         if (
           schema?.isVoid(node) &&
-          !PathApi.isAncestor(path, start.path) &&
-          !PathApi.isAncestor(path, end.path) &&
-          !PathApi.equals(path, start.path) &&
-          !PathApi.equals(path, end.path)
+          !pathIsAncestor(path, start.path) &&
+          !pathIsAncestor(path, end.path) &&
+          !pathEquals(path, start.path) &&
+          !pathEquals(path, end.path)
         ) {
           covered = true;
 
           return;
         }
         visit(node.children, path);
-      } else if (TextApi.isText(node)) {
-        const from = PathApi.equals(path, start.path) ? start.offset : 0;
-        const to = PathApi.equals(path, end.path)
-          ? end.offset
-          : node.text.length;
+      } else if (isTextNode(node)) {
+        const from = pathEquals(path, start.path) ? start.offset : 0;
+        const to = pathEquals(path, end.path) ? end.offset : node.text.length;
 
         if (to > from) {
           covered = true;
@@ -194,7 +196,7 @@ const readRange = (value: unknown, label: string): Range | null => {
 };
 
 const rootHolding = (document: DocumentValue, range: Range) => {
-  const root = SelectionApi.root(range);
+  const root = selectionRoot(range);
   const roots = document.roots ?? {};
   const children =
     root === undefined
@@ -245,8 +247,8 @@ export const readCoveringRange = (
 
 export const uncrossedRange = (source: Range, range: Range | null) =>
   range &&
-  RangeApi.isBackward(range) === RangeApi.isBackward(source) &&
-  SelectionApi.root(range) === SelectionApi.root(source)
+  rangeIsBackward(range) === rangeIsBackward(source) &&
+  selectionRoot(range) === selectionRoot(source)
     ? range
     : null;
 
@@ -267,7 +269,7 @@ export const mapRangesThroughChange = (
       change,
       before,
       after,
-      SelectionApi.root(range) ?? 'main',
+      selectionRoot(range) ?? 'main',
       { association: 'backward', preferPositionMapping: true }
     );
     const nextRange =
@@ -368,7 +370,7 @@ const edgePoint = (
           path: Object.freeze(path),
         });
       }
-      if (ElementApi.isElement(node)) {
+      if (isElementNode(node)) {
         const point = visit(node.children, path);
 
         if (point) return point;

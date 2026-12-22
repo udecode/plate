@@ -1,4 +1,4 @@
-import { type DocumentValue, type Selection, TextApi } from '../core';
+import { type DocumentValue, type Selection, isTextNode } from '../core';
 import type {
   DocumentMigrationContext,
   DocumentMigrationTarget,
@@ -83,7 +83,7 @@ export const migratePlateV54RetiredMarks = ({
       : (next as unknown as T);
   };
   const migrateNode = (node: unknown, context: NodeContext): unknown => {
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       return withoutKeys(
         node,
         retired.filter((key) => !changedByLegacyUpdate(node, key))

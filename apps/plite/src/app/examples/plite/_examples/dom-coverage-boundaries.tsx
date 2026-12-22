@@ -4,11 +4,12 @@ import {
   definePlugin,
   definePluginCompartment,
   editorCommands,
-  NodeApi,
-  PathApi,
-  RangeApi,
   schema,
   type ElementNode,
+  isElementNode,
+  nodeText,
+  pathNext,
+  rangeIsCollapsed,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -81,21 +82,21 @@ const exitHiddenSectionOnEnter = (hidden: HiddenBoundaryState) =>
       handle(editorCommands.insertBreak, ({ state }) => {
         const selection = state.selection();
 
-        if (!selection || !RangeApi.isCollapsed(selection)) return false;
+        if (!selection || !rangeIsCollapsed(selection)) return false;
 
         const summary = state.nodes.above({
-          match: (node) => NodeApi.isElement(node) && node.type === 'summary',
+          match: (node) => isElementNode(node) && node.type === 'summary',
         });
         const section = summary && state.nodes.parent(summary[1]);
         const hiddenKey =
-          section && NodeApi.isElement(section[0])
+          section && isElementNode(section[0])
             ? sectionBodyHidden[section[0].type]
             : undefined;
 
         if (!section || !hiddenKey || !hidden[hiddenKey]) return false;
 
         return state.transaction((tx) => {
-          const nextPath = PathApi.next(section[1]);
+          const nextPath = pathNext(section[1]);
           const point = tx.nodes.get(nextPath)
             ? tx.points.start(nextPath)
             : undefined;
@@ -273,7 +274,7 @@ const DomCoverageBoundariesExample = () => {
     editor.update.selection.set({
       anchor: { offset: 0, path: [0, 0] },
       focus: {
-        offset: NodeApi.string(editor.read.children()[4]).length,
+        offset: nodeText(editor.read.children()[4]).length,
         path: [4, 0],
       },
     });

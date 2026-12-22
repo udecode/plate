@@ -11,12 +11,13 @@ import {
 } from 'lucide-react';
 import {
   defineIndex,
-  ElementApi,
   type ElementNode,
   type Path,
-  PathApi,
   type Range,
-  TextApi,
+  isElementNode,
+  isTextNode,
+  pathEquals,
+  pathParent,
 } from 'platejs';
 import {
   type BibliographyEntry,
@@ -223,10 +224,10 @@ function resolveCorrections(
  * inside a table cell, otherwise the run between the previous pin and this one.
  */
 function readClaim(block: ElementNode, finding: GroundingFinding) {
-  const blockPath = PathApi.parent(finding.path);
+  const blockPath = pathParent(finding.path);
   const pinIndex = finding.path.at(-1) ?? 0;
   const pins = block.children.flatMap((child, index) =>
-    ElementApi.isElement(child) && child.type === 'reference' ? [index] : []
+    isElementNode(child) && child.type === 'reference' ? [index] : []
   );
   let prevPin = -1;
   for (const index of pins) {
@@ -244,8 +245,8 @@ function readClaim(block: ElementNode, finding: GroundingFinding) {
     const child = block.children[index];
     const start = text.length;
 
-    text += TextApi.isText(child) ? child.text : ' ';
-    if (TextApi.isText(child)) {
+    text += isTextNode(child) ? child.text : ' ';
+    if (isTextNode(child)) {
       leaves.push({ end: text.length, path: [...blockPath, index], start });
     }
   }
@@ -348,25 +349,25 @@ export const CitationGroundingPlugin = definePlugin('citationGrounding', {
     }): readonly ReactDecoration[] => {
       const marks = store.get('marks');
 
-      if (marks.length === 0 || !TextApi.isText(node)) return EMPTY_DECORATIONS;
+      if (marks.length === 0 || !isTextNode(node)) return EMPTY_DECORATIONS;
 
-      const blockPath = PathApi.parent(path);
+      const blockPath = pathParent(path);
       const root = view.read((state) => state.view.root()) ?? 'main';
       const blockMarks = marks.filter(
         ({ finding }) =>
           finding.root === root &&
-          PathApi.equals(PathApi.parent(finding.path), blockPath)
+          pathEquals(pathParent(finding.path), blockPath)
       );
       const block =
         blockMarks.length > 0 ? view.read.nodes.get(blockPath)?.[0] : undefined;
 
-      if (!ElementApi.isElement(block)) return EMPTY_DECORATIONS;
+      if (!isElementNode(block)) return EMPTY_DECORATIONS;
 
       return blockMarks
         .flatMap((mark) => paintGroundingMark(mark, block))
         .filter(
           ({ range }) =>
-            range !== undefined && PathApi.equals(range.anchor.path, path)
+            range !== undefined && pathEquals(range.anchor.path, path)
         );
     },
     static: false,
@@ -555,7 +556,7 @@ export function CitationWorkspaceProvider({
     (finding: GroundingFinding, bottom: number) => {
       if (finding.path.length === 0) return;
 
-      editor.api.dom.scrollIntoView(PathApi.parent(finding.path), {
+      editor.api.dom.scrollIntoView(pathParent(finding.path), {
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
           ? 'auto'
           : 'smooth',
@@ -597,10 +598,10 @@ export function CitationWorkspaceProvider({
       const corrections = resolveCorrections(finding);
       const block =
         finding.path.length > 0
-          ? editor.read.nodes.get(PathApi.parent(finding.path))?.[0]
+          ? editor.read.nodes.get(pathParent(finding.path))?.[0]
           : undefined;
 
-      if (!corrections || !ElementApi.isElement(block)) return;
+      if (!corrections || !isElementNode(block)) return;
 
       const claim = readClaim(block, finding);
       // Right to left, so no replacement shifts a range still to be written.

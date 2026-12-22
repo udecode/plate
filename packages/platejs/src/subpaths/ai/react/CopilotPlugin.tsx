@@ -7,16 +7,19 @@ import {
   type Descendant,
   type ElementNode,
   getNodeAtDoc,
-  NodeApi,
   type NodeKey,
-  PathApi,
   type PluginHandle,
   type Point,
-  PointApi,
   type Range,
-  RangeApi,
-  SelectionApi,
   subscribeEditorViewState,
+  isPoint,
+  isRange,
+  nodeText,
+  pathEquals,
+  pointEquals,
+  rangeEquals,
+  rangeIsCollapsed,
+  selectionRoot as plateSelectionRoot,
 } from '../../../core';
 import { ContentSlice } from '../../../core/tree-api';
 import { isEditorViewComposing } from '../../../core/view-composition';
@@ -211,7 +214,7 @@ const insertCopilotInlineNodes = (
 ): void => {
   if (nodes.length === 0) return;
   const sel = tx.selection();
-  if (!sel || !RangeApi.isRange(sel)) {
+  if (!sel || !isRange(sel)) {
     tx.slice.replace(ContentSlice.closed(nodes));
     return;
   }
@@ -224,9 +227,9 @@ const insertCopilotInlineNodes = (
           (k) => k !== 'text' && (n as Record<string, unknown>)[k] !== undefined
         ))
   );
-  const isCollapsed = RangeApi.isCollapsed(sel);
+  const isCollapsed = rangeIsCollapsed(sel);
   const selLeaf = isCollapsed
-    ? getNodeAtDoc(tx.getValue(), sel.anchor.path, SelectionApi.root(sel))
+    ? getNodeAtDoc(tx.getValue(), sel.anchor.path, plateSelectionRoot(sel))
     : null;
   const canInsertPlainDirectly =
     !hasRichNodes &&
@@ -249,12 +252,12 @@ const insertCopilotInlineNodes = (
     return;
   }
 
-  if (!RangeApi.isCollapsed(sel)) {
+  if (!rangeIsCollapsed(sel)) {
     tx.text.delete();
   }
   const curSel = tx.selection();
-  if (!curSel || !RangeApi.isRange(curSel)) return;
-  const root = SelectionApi.root(curSel);
+  if (!curSel || !isRange(curSel)) return;
+  const root = plateSelectionRoot(curSel);
   const { offset, path } = curSel.anchor;
   const parentPath = path.slice(0, -1);
   const leafIndex = path.at(-1) ?? 0;
@@ -438,7 +441,7 @@ const initialState: CopilotPluginState = {
       !!block &&
       !isCopilotCodeBlock(editor, block[0]) &&
       !editor.read.nodes.isEmpty(block[0]) &&
-      NodeApi.string(block[0]).at(-1) === ' '
+      nodeText(block[0]).at(-1) === ' '
     );
   },
   getPrompt: ({ editor }) => {
@@ -457,7 +460,7 @@ const initialState: CopilotPluginState = {
       return false;
     }
 
-    const selectionRoot = SelectionApi.root(selection);
+    const selectionRoot = plateSelectionRoot(selection);
     const view =
       selectionRoot !== undefined && selectionRoot !== editor.read.view.root()
         ? createEditorView(editor, { root: selectionRoot })
@@ -762,7 +765,7 @@ const BaseCopilotPlugin = definePlugin({
       existingSnap &&
       existingSnap.status === 'active' &&
       existingSnap.anchor?.kind === 'point' &&
-      PointApi.equals(existingSnap.anchor.at, point) &&
+      pointEquals(existingSnap.anchor.at, point) &&
       (existingSnap.anchor.root ?? 'main') === targetRoot;
 
     if (rt.activeLane && samePoint) {
@@ -943,7 +946,7 @@ const BaseCopilotPlugin = definePlugin({
 
     const liveSelection = session.rootView.read.selection();
     const resolvedPoint =
-      liveSelection && RangeApi.isCollapsed(liveSelection)
+      liveSelection && rangeIsCollapsed(liveSelection)
         ? liveSelection.anchor
         : session.point;
 
@@ -1268,7 +1271,7 @@ const BaseCopilotPlugin = definePlugin({
     stop();
 
     const selection = commandEditor.read.selection();
-    const selectionRoot = selection ? SelectionApi.root(selection) : undefined;
+    const selectionRoot = selection ? plateSelectionRoot(selection) : undefined;
     const rootView =
       selectionRoot !== undefined &&
       selectionRoot !== commandEditor.read.view.root()
@@ -1292,7 +1295,7 @@ const BaseCopilotPlugin = definePlugin({
         mode: 'inline',
       }),
       point:
-        selection && RangeApi.isCollapsed(selection)
+        selection && rangeIsCollapsed(selection)
           ? selection.anchor
           : block
             ? (rootView.read.points.end(block[1]) ?? null)
@@ -1711,7 +1714,7 @@ const BaseCopilotPlugin = definePlugin({
             docSteps.length === 1 &&
             docSteps[0]?.kind === 'spliceText' &&
             docSteps[0].removed === '' &&
-            PathApi.equals(docSteps[0].path, snap.anchor.at.path) &&
+            pathEquals(docSteps[0].path, snap.anchor.at.path) &&
             docSteps[0].offset === snap.anchor.at.offset &&
             typeof docSteps[0].insert === 'string' &&
             docSteps[0].insert.length > 0
@@ -1933,7 +1936,7 @@ const BaseCopilotPlugin = definePlugin({
               : (tx.nodes.get(blockKey)?.[1] ?? block?.[1]);
           const resolvedPoint =
             liveSelection &&
-            RangeApi.isCollapsed(liveSelection) &&
+            rangeIsCollapsed(liveSelection) &&
             liveBlockKey === blockKey
               ? liveSelection.anchor
               : targetBlockPath
@@ -2044,13 +2047,13 @@ const BaseCopilotPlugin = definePlugin({
               ((docSteps[0]?.kind === 'spliceText' &&
                 docSteps[0].removed === '' &&
                 Array.isArray(docSteps[0].path) &&
-                PathApi.equals(docSteps[0].path, pendingTA.prevAnchor.path) &&
+                pathEquals(docSteps[0].path, pendingTA.prevAnchor.path) &&
                 docSteps[0].offset === pendingTA.prevAnchor.offset) ||
                 (docSteps[0]?.kind === 'spliceChildren' &&
                   Array.isArray(docSteps[0].removed) &&
                   docSteps[0].removed.length === 0 &&
                   Array.isArray(docSteps[0].path) &&
-                  PathApi.equals(docSteps[0].path, parentPath) &&
+                  pathEquals(docSteps[0].path, parentPath) &&
                   Array.isArray(docSteps[0].insert) &&
                   docSteps[0].insert.length > 0 &&
                   docSteps[0].insert.every(
@@ -2060,7 +2063,7 @@ const BaseCopilotPlugin = definePlugin({
                       typeof (n as { text?: unknown }).text === 'string' &&
                       !('children' in n)
                   )));
-            if (isDirectTextInsert && selNow && RangeApi.isCollapsed(selNow)) {
+            if (isDirectTextInsert && selNow && rangeIsCollapsed(selNow)) {
               appliedTypeAhead = true;
               if (rt.activeStream) {
                 rt.activeStream.consumedNodes = coalesceInlineNodes([
@@ -2106,7 +2109,7 @@ const BaseCopilotPlugin = definePlugin({
         if (
           selection &&
           (!rt.previousSelection ||
-            !RangeApi.equals(rt.previousSelection, selection)) &&
+            !rangeEquals(rt.previousSelection, selection)) &&
           !isEditorViewComposing(context.editor) &&
           context.store.get().autoTriggerQuery?.({ editor: context.editor }) &&
           (!rt.mounted || isMountedViewFocused())
@@ -2133,8 +2136,8 @@ const BaseCopilotPlugin = definePlugin({
           !state.selection.isCollapsed() ||
           (at !== undefined &&
             !(
-              (RangeApi.isRange(at) && RangeApi.equals(at, selection)) ||
-              (PointApi.isPoint(at) && PointApi.equals(at, selection.anchor))
+              (isRange(at) && rangeEquals(at, selection)) ||
+              (isPoint(at) && pointEquals(at, selection.anchor))
             ))
         ) {
           return next();

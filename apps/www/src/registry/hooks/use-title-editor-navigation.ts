@@ -1,6 +1,13 @@
 'use client';
 
-import { NodeApi, type Point, PointApi, RangeApi, SelectionApi } from 'platejs';
+import {
+  type Point,
+  isNodeSelection,
+  isRange,
+  nodeText,
+  pointEquals,
+  rangeIsCollapsed,
+} from 'platejs';
 import { useEditor } from 'platejs/react';
 import type * as React from 'react';
 
@@ -438,7 +445,7 @@ const resolveFirstLinePointAtX = (
 
   if (!startPoint) return null;
 
-  if (NodeApi.string(firstChild).length === 0) return startPoint;
+  if (nodeText(firstChild).length === 0) return startPoint;
 
   const firstBlockEl = editor.api.dom.resolveDOMNode(firstChild);
   const startRect = resolveCollapsedPointRect(editor, startPoint);
@@ -680,7 +687,7 @@ export const handleEditorBoundaryKeyDown = (
 
   if (!selection) return;
 
-  if (SelectionApi.isNode(selection)) {
+  if (isNodeSelection(selection)) {
     if (selection.paths[0]?.[0] !== 0) return;
 
     event.preventDefault();
@@ -710,7 +717,7 @@ export const handleEditorBoundaryKeyDown = (
     return;
   }
 
-  if (!RangeApi.isRange(selection) || !RangeApi.isCollapsed(selection)) {
+  if (!isRange(selection) || !rangeIsCollapsed(selection)) {
     return;
   }
 
@@ -731,7 +738,7 @@ export const handleEditorBoundaryKeyDown = (
   if (!startPoint) return;
 
   if (event.key === 'ArrowLeft') {
-    if (!PointApi.equals(selection.anchor, startPoint)) return;
+    if (!pointEquals(selection.anchor, startPoint)) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -743,7 +750,7 @@ export const handleEditorBoundaryKeyDown = (
 
   const firstChild = editor.read.value().children[0];
   const isEmptyFirstBlock = firstChild
-    ? NodeApi.string(firstChild).length === 0
+    ? nodeText(firstChild).length === 0
     : false;
   const startRect = resolveCollapsedPointRect(editor, startPoint);
   const caretRect = getActiveEditorCaretRect(editor, selection.anchor);

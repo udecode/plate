@@ -7,7 +7,7 @@ import {
   type DecorationSource,
   editorCommands,
   schema,
-  TextApi,
+  isTextNode,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -453,7 +453,7 @@ const ExternalTextExample = () => {
             {
               id: 'external-text-example-decorations',
               read: ({ entry: [node, path] }) =>
-                TextApi.isText(node) && node.text.length > 0
+                isTextNode(node) && node.text.length > 0
                   ? [0, 1].map((index) => ({
                       key: `decoration:${path.join('.')}:${index}`,
                       attributes: {

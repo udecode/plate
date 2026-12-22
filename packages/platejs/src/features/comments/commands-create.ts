@@ -5,10 +5,12 @@ import {
   type Path,
   type Point,
   type Range,
-  RangeApi,
   sameValue,
-  SelectionApi,
   type TextNode,
+  isRange,
+  rangeEdges,
+  rangeIsCollapsed,
+  selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import {
@@ -101,7 +103,7 @@ export async function createThreadImpl(
       input.target.type === 'element'
         ? input.target.root
         : input.target.type === 'range'
-          ? SelectionApi.root(
+          ? selectionRoot(
               input.target.range ??
                 sessionState.pendingRangeState ??
                 ctx.ed.read.selection()
@@ -132,13 +134,13 @@ export async function createThreadImpl(
     targetRange =
       input.target.range ??
       sessionState.pendingRangeState ??
-      (RangeApi.isRange(rawSel) ? rawSel : null);
+      (isRange(rawSel) ? rawSel : null);
     if (!targetRange) return inv('anchor-unavailable');
-    const [start, end] = RangeApi.edges(targetRange);
+    const [start, end] = rangeEdges(targetRange);
     if (toDocRoot(start.root) !== toDocRoot(end.root)) {
       return inv('invalid-range');
     }
-    if (RangeApi.isCollapsed(targetRange)) return inv('empty-range');
+    if (rangeIsCollapsed(targetRange)) return inv('empty-range');
     const encoded = encodeCommentAnchor(ctx.ed, targetRange);
     if (!encoded) {
       const points = [targetRange.anchor, targetRange.focus];
@@ -442,17 +444,17 @@ export function beginPendingComment(
   const rawSel = ctx.ed.read.selection();
   let range =
     (opts && 'anchor' in opts && 'focus' in opts ? opts : opts?.range) ??
-    (RangeApi.isRange(rawSel) ? rawSel : null);
+    (isRange(rawSel) ? rawSel : null);
   if (!range) return false;
   const scopedRoot = ctx.ed.read.view.root();
-  if (scopedRoot && scopedRoot !== 'main' && !SelectionApi.root(range)) {
+  if (scopedRoot && scopedRoot !== 'main' && !selectionRoot(range)) {
     range = {
       anchor: { ...range.anchor, root: scopedRoot },
       focus: { ...range.focus, root: scopedRoot },
     };
   }
-  if (RangeApi.isCollapsed(range) || !encodeCommentAnchor(ctx.ed, range)) {
-    const root = toDocRoot(SelectionApi.root(range));
+  if (rangeIsCollapsed(range) || !encodeCommentAnchor(ctx.ed, range)) {
+    const root = toDocRoot(selectionRoot(range));
     let blockPath: Path = range.anchor.path.slice(0, -1);
     while (blockPath.length > 1) {
       const candidate = ctx.ed.read.node(blockPath, root);

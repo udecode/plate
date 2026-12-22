@@ -14,7 +14,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { RangeApi } from 'platejs';
+import { rangeIsExpanded } from 'platejs';
 import {
   AUTHORED_COLOR_COUNT,
   type AuthoredChangeGroup,
@@ -1201,7 +1201,7 @@ export function SuggestionHoverActions({
 
       return (
         (authored.installed && 'preview' in authored.read.view()) ||
-        (!!selection && RangeApi.isExpanded(selection))
+        (!!selection && rangeIsExpanded(selection))
       );
     },
     { dependsOn: ['selection', 'authored'] }

@@ -7,9 +7,9 @@ import {
   type Editor,
   type EditorDocumentValue,
   type InitialValue,
-  NodeApi,
   type PluginReference,
   type Value,
+  nodeText,
 } from 'platejs';
 import {
   type ApplyDiffResult,
@@ -58,9 +58,7 @@ const formatPropertyValue = (value: unknown): string => {
 
 const extractRegionsText = (regions: readonly MergeRegion[]): string =>
   regions
-    .flatMap((region) =>
-      region.content.content.map((node) => NodeApi.string(node))
-    )
+    .flatMap((region) => region.content.content.map((node) => nodeText(node)))
     .join('\n');
 
 const buildCustomSlice = (

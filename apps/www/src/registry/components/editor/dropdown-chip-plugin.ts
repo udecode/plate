@@ -2,13 +2,13 @@ import {
   type ElementOf,
   type NodeInsertOptions,
   type Path,
-  ElementApi,
-  PathApi,
-  TextApi,
   definePlugin,
   locateAt,
   property,
   txLocate,
+  isElementNode,
+  isTextNode,
+  pathEquals,
 } from 'platejs';
 import {
   type DropdownChipNodeData,
@@ -213,7 +213,7 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
           const chip = resolveDropdownChip(node);
           const text = formatDropdownChipText(chip);
           const first = node.children[0];
-          const leaf = TextApi.isText(first) ? { ...first, text } : { text };
+          const leaf = isTextNode(first) ? { ...first, text } : { text };
           const portable = toPortableChipData(chip);
           if (!portable) return encodePhrasing([leaf]);
           preserve('selectedValue');
@@ -288,14 +288,13 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
 
         const block = tx.nodes.above({
           at: after,
-          match: (node) =>
-            ElementApi.isElement(node) && tx.schema.isBlock(node),
+          match: (node) => isElementNode(node) && tx.schema.isBlock(node),
         });
         const blockEnd = block && tx.points.end(block[0]);
         if (
           trailingSpace &&
           blockEnd &&
-          PathApi.equals(after.path, blockEnd.path) &&
+          pathEquals(after.path, blockEnd.path) &&
           after.offset === blockEnd.offset
         ) {
           tx.text.insert(' ');

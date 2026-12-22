@@ -1,7 +1,7 @@
 'use client';
 
 import { TypeIcon } from 'lucide-react';
-import { RangeApi, type TextCapitalization } from 'platejs';
+import { type TextCapitalization, rangeIsCollapsed } from 'platejs';
 import {
   FormattingPlugin,
   useEditor,
@@ -60,7 +60,7 @@ function MountedCapitalizationToolbarButton(
 
       const selection = current.read.selection();
 
-      return !!selection && !RangeApi.isCollapsed(selection);
+      return !!selection && !rangeIsCollapsed(selection);
     },
     { dependsOn: ['selection'] }
   );

@@ -3,9 +3,9 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  ElementApi,
   type Path,
-  TextApi,
+  isElementNode,
+  isTextNode,
 } from '../../core';
 import type {
   BaseInkPlugin,
@@ -190,7 +190,7 @@ const extractPassageSuggestions = (
       reviewKindOf(node)
     );
 
-    if (TextApi.isText(node)) {
+    if (isTextNode(node)) {
       const len = node.text.length;
 
       if (len > 0) {
@@ -203,11 +203,11 @@ const extractPassageSuggestions = (
       return;
     }
 
-    if (!ElementApi.isElement(node)) return;
+    if (!isElementNode(node)) return;
 
     for (const child of node.children) {
       if (
-        ElementApi.isElement(child) &&
+        isElementNode(child) &&
         editor.read.schema.isInline(child) &&
         editor.read.schema.isVoid(child)
       ) {

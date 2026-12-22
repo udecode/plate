@@ -5,7 +5,6 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
-  ElementApi,
   getNodeAtDoc,
   getPlainText,
   getProjectedNodeOrigin,
@@ -13,11 +12,13 @@ import {
   type NodeEntry,
   type NodeKey,
   type Path,
-  PathApi,
   type Point,
-  RangeApi,
   sameValue,
   type Transaction,
+  isElementNode,
+  isRange,
+  pathParent,
+  rangeEdges,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -152,14 +153,14 @@ export const projectBlocksProposed = (
   const out: ElementNode[] = [];
   for (const [fallback, path] of entries) {
     const candidate = getNodeAtDoc(projectedDoc, path, normalizedRoot);
-    if (candidate && ElementApi.isElement(candidate)) {
+    if (candidate && isElementNode(candidate)) {
       out.push(candidate);
     } else {
       const projected = projectAuthoredDocument(
         { children: [fallback] },
         { projection: 'proposed' }
       ).document.children[0];
-      if (projected && ElementApi.isElement(projected)) {
+      if (projected && isElementNode(projected)) {
         out.push(projected);
       } else {
         out.push(fallback);
@@ -174,13 +175,13 @@ export const projectSingleBlockProposed = (block: ElementNode): ElementNode => {
     { children: [block] },
     { projection: 'proposed' }
   ).document.children[0];
-  return projected && ElementApi.isElement(projected) ? projected : block;
+  return projected && isElementNode(projected) ? projected : block;
 };
 
 const hasLockedFlagRecursive = (
   node: Descendant | null | undefined
 ): boolean => {
-  if (!node || !ElementApi.isElement(node)) return false;
+  if (!node || !isElementNode(node)) return false;
   if ((node as { readonly locked?: unknown }).locked === true) return true;
   return node.children.some((child) => hasLockedFlagRecursive(child));
 };
@@ -232,7 +233,7 @@ export const hasNonWritableAt = (
       origin = next;
     }
     const targetId =
-      ElementApi.isElement(projected) &&
+      isElementNode(projected) &&
       typeof projected.id === 'string' &&
       projected.id.length > 0
         ? projected.id
@@ -245,8 +246,8 @@ export const hasNonWritableAt = (
         const n = nodes[i];
         const p = [...prefix, i];
         if (n === origin || n === projected) return p;
-        if (targetId && ElementApi.isElement(n) && n.id === targetId) return p;
-        if (ElementApi.isElement(n)) {
+        if (targetId && isElementNode(n) && n.id === targetId) return p;
+        if (isElementNode(n)) {
           const nested = search(n.children, p);
           if (nested) return nested;
         }
@@ -265,7 +266,7 @@ export const hasNonWritableAt = (
         if (hasLockedFlagRecursive(node)) return true;
       } else if (
         node &&
-        ElementApi.isElement(node) &&
+        isElementNode(node) &&
         (node as { readonly locked?: unknown }).locked === true
       ) {
         return true;
@@ -331,8 +332,8 @@ export const hasNonWritableAt = (
       return edges.some((p) => checkPath(p, root));
     }
     if (Array.isArray(sel.path)) return checkPath(sel.path, root);
-    if (RangeApi.isRange(target)) {
-      const [start, end] = RangeApi.edges(target);
+    if (isRange(target)) {
+      const [start, end] = rangeEdges(target);
       return checkPath(start.path, root) || checkPath(end.path, root);
     }
   }
@@ -340,7 +341,7 @@ export const hasNonWritableAt = (
 };
 
 const countDescendantElements = (node: Descendant): number => {
-  if (!ElementApi.isElement(node)) return 0;
+  if (!isElementNode(node)) return 0;
   let total = 1;
   for (const child of node.children) {
     total += countDescendantElements(child);
@@ -356,7 +357,7 @@ export const isLensPathPrunedContainer = (
   if (!isEditorLensView(editor)) return false;
   const normalizedRoot = root && root !== 'main' ? root : undefined;
   const visibleNode = editor.read.node(path, normalizedRoot);
-  if (!visibleNode || !ElementApi.isElement(visibleNode)) return false;
+  if (!visibleNode || !isElementNode(visibleNode)) return false;
 
   let origin: unknown = visibleNode;
   const seen = new WeakSet<object>();
@@ -366,7 +367,7 @@ export const isLensPathPrunedContainer = (
     if (!parentOrigin || parentOrigin === origin) break;
     origin = parentOrigin;
   }
-  if (origin && origin !== visibleNode && ElementApi.isElement(origin)) {
+  if (origin && origin !== visibleNode && isElementNode(origin)) {
     const rawEl = origin;
     if (rawEl.children.length > visibleNode.children.length) return true;
     if (countDescendantElements(rawEl) > countDescendantElements(visibleNode)) {
@@ -390,7 +391,7 @@ export const isLensPathPrunedContainer = (
   if (visibleId && rawChildren) {
     const findById = (nodes: readonly Descendant[]): ElementNode | null => {
       for (const n of nodes) {
-        if (!ElementApi.isElement(n)) continue;
+        if (!isElementNode(n)) continue;
         if (n.id === visibleId) return n;
         const nested = findById(n.children);
         if (nested) return nested;
@@ -433,7 +434,7 @@ const authoredChangeSpan = (nodes: readonly Descendant[], changeId: string) => {
       end = index;
       matches.push(node);
     }
-    if (ElementApi.isElement(node)) node.children.forEach(visit);
+    if (isElementNode(node)) node.children.forEach(visit);
   };
   nodes.forEach(visit);
 
@@ -483,7 +484,7 @@ export const isListItem = (
   node: unknown
 ): node is ElementNode &
   (Readonly<{ listType: string }> | Readonly<{ listStyleType: string }>) =>
-  ElementApi.isElement(node) &&
+  isElementNode(node) &&
   (typeof node.listType === 'string' ||
     typeof (node as { readonly listStyleType?: unknown }).listStyleType ===
       'string');
@@ -546,7 +547,7 @@ const readNodeChildren = (
     return typeof state.children === 'function' ? state.children() : [];
   }
   const entry = state.nodes.get(at);
-  return entry && ElementApi.isElement(entry[0]) ? entry[0].children : [];
+  return entry && isElementNode(entry[0]) ? entry[0].children : [];
 };
 
 export type ListLanding =
@@ -577,7 +578,7 @@ export const landListContent = <N extends Descendant>(
   let first: ElementNode | undefined;
   const scan = (nodes: readonly Descendant[], top: boolean) => {
     for (const node of nodes) {
-      if (!ElementApi.isElement(node)) continue;
+      if (!isElementNode(node)) continue;
       if (isListItem(node)) {
         const source = sourceOf(node);
         if (!heads.has(source)) heads.set(source, node);
@@ -621,12 +622,12 @@ export const landListContent = <N extends Descendant>(
   if (first) {
     if (landing.kind === 'line') {
       const linePath = landing.line[1];
-      const parentPath = linePath.length > 0 ? PathApi.parent(linePath) : [];
+      const parentPath = linePath.length > 0 ? pathParent(linePath) : [];
       const lineIdx = linePath.at(-1) ?? 0;
       const siblings = readNodeChildren(state, parentPath);
       for (let i = lineIdx - 1; i >= 0 && lineIdx - i <= 64; i -= 1) {
         const sib = siblings[i];
-        if (!sib || !ElementApi.isElement(sib) || !isListItem(sib)) break;
+        if (!sib || !isElementNode(sib) || !isListItem(sib)) break;
         if (isCompatibleList(sib, first)) {
           anchor = sib;
           break;
@@ -648,7 +649,7 @@ export const landListContent = <N extends Descendant>(
 
   const landElement = (node: ElementNode, top: boolean): ElementNode => {
     const children = node.children.map((child) =>
-      ElementApi.isElement(child) ? landElement(child, false) : child
+      isElementNode(child) ? landElement(child, false) : child
     );
     if (!isListItem(node)) {
       return { ...node, children };
@@ -674,7 +675,7 @@ export const landListContent = <N extends Descendant>(
   };
 
   return content.map((node) =>
-    ElementApi.isElement(node) ? landElement(node, true) : node
+    isElementNode(node) ? landElement(node, true) : node
   );
 };
 
@@ -899,8 +900,8 @@ export const getEditorAuthoredDocumentCapability = (editor: Editor) => {
       cur = orig;
     }
     if (
-      ElementApi.isElement(projected) &&
-      ElementApi.isElement(raw) &&
+      isElementNode(projected) &&
+      isElementNode(raw) &&
       typeof raw.id === 'string' &&
       raw.id.length > 0 &&
       projected.id === raw.id
@@ -910,7 +911,7 @@ export const getEditorAuthoredDocumentCapability = (editor: Editor) => {
     return false;
   };
   const isWholeBlockPendingDelete = (node: Descendant): boolean => {
-    if (!ElementApi.isElement(node)) return false;
+    if (!isElementNode(node)) return false;
     const rawAuthored = (node as { readonly authored?: unknown }).authored;
     if (!Array.isArray(rawAuthored)) return false;
     return rawAuthored.some(
@@ -1056,14 +1057,12 @@ export const evaluateMutationBudget = (
     const afterById = new Map<string, Descendant>();
     for (let i = 0; i < beforeChildren.length; i += 1) {
       const n = beforeChildren[i];
-      const id =
-        ElementApi.isElement(n) && typeof n.id === 'string' ? n.id : `#${i}`;
+      const id = isElementNode(n) && typeof n.id === 'string' ? n.id : `#${i}`;
       beforeById.set(id, n);
     }
     for (let i = 0; i < afterChildren.length; i += 1) {
       const n = afterChildren[i];
-      const id =
-        ElementApi.isElement(n) && typeof n.id === 'string' ? n.id : `#${i}`;
+      const id = isElementNode(n) && typeof n.id === 'string' ? n.id : `#${i}`;
       afterById.set(id, n);
     }
     for (const [id, bNode] of beforeById) {

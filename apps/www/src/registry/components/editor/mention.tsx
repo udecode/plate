@@ -13,8 +13,10 @@ import {
   type NodeKey,
   type PluginTransaction,
   IS_APPLE,
-  RangeApi,
-  SelectionApi,
+  isGridSelection,
+  isNodeSelection,
+  rangeEnd,
+  rangeStart,
 } from 'platejs';
 import { formatDateValue, DatePlugin } from 'platejs/date';
 import { isComposingKeyEvent } from 'platejs/dom';
@@ -224,8 +226,8 @@ function registerMentionPreview(
 
         if (
           !selection ||
-          SelectionApi.isNode(selection) ||
-          SelectionApi.isGrid(selection)
+          isNodeSelection(selection) ||
+          isGridSelection(selection)
         ) {
           return;
         }
@@ -1045,12 +1047,12 @@ function MentionComboboxContent({
   const clearPostTriggerQuery = React.useCallback(() => {
     if (!match || !match.query) return;
 
-    const triggerStart = RangeApi.start(match.range);
+    const triggerStart = rangeStart(match.range);
     const queryStart = {
       offset: triggerStart.offset + match.trigger.length,
       path: triggerStart.path,
     };
-    const queryEnd = RangeApi.end(match.range);
+    const queryEnd = rangeEnd(match.range);
 
     editor.update({ history: 'skip' }, (tx) => {
       tx.text.delete({ at: { anchor: queryStart, focus: queryEnd } });

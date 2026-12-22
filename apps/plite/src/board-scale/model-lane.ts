@@ -369,7 +369,7 @@ if ((mode === 'production' ? 'production' : undefined) !== modeRead) {
 }
 
 const stub = await import('./stub-board.ts');
-const { NodeApi, createEditorView } = await import('platejs');
+const { createEditorView, nodeText } = await import('platejs');
 const { sync } = await import('platejs/sync');
 const { createSyncServer, loopbackTransport, memoryStorage } =
   await import('platejs/sync/server');
@@ -567,7 +567,7 @@ const plantWork = (
   work: { frozenEntries: number; stringChars: number }
 ) => {
   if (!target) return;
-  if (arm === 'plant-string') work.stringChars += NodeApi.string(target).length;
+  if (arm === 'plant-string') work.stringChars += nodeText(target).length;
   else work.frozenEntries += Object.freeze([...target.children]).length;
 };
 
