@@ -233,14 +233,16 @@ export const openExample = async (
     editor: 'visible',
   };
   const rootSelector = surface?.scope
-    ? `${surface.scope} [role="textbox"][data-editor="true"]`
+    ? `${surface.scope}[role="textbox"][data-editor="true"], ${surface.scope} [role="textbox"][data-editor="true"]`
     : '[role="textbox"][data-editor="true"]';
+  const readyText =
+    typeof normalizedReady.text === 'string' ? normalizedReady.text : null;
   const canVerifyReadyInline =
     !surface?.frame &&
     normalizedReady.editor === 'visible' &&
     !normalizedReady.placeholder &&
     !normalizedReady.selector &&
-    !normalizedReady.text &&
+    (normalizedReady.text === undefined || readyText !== null) &&
     !normalizedReady.selection;
 
   let remountedInPage = false;
@@ -258,6 +260,7 @@ export const openExample = async (
       .evaluate(
         async ({
           checkReady,
+          expectedText,
           handleKey,
           hasQuery,
           selector,
@@ -265,6 +268,7 @@ export const openExample = async (
           url,
         }: {
           checkReady: boolean;
+          expectedText: string | null;
           handleKey: string;
           hasQuery: boolean;
           selector: string;
@@ -315,6 +319,12 @@ export const openExample = async (
               return false;
             }
             if (
+              expectedText !== null &&
+              !(element.textContent ?? '').includes(expectedText)
+            ) {
+              return false;
+            }
+            if (
               element.getAttribute('data-editor-portals-pending') === 'true'
             ) {
               return false;
@@ -339,6 +349,14 @@ export const openExample = async (
           if (isReady()) {
             return { ready: true, remounted: true };
           }
+          for (let tick = 0; tick < 2; tick += 1) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 0);
+            });
+            if (isReady()) {
+              return { ready: true, remounted: true };
+            }
+          }
           await new Promise<void>((resolve) => {
             requestAnimationFrame(() => resolve());
           });
@@ -346,6 +364,7 @@ export const openExample = async (
         },
         {
           checkReady: canVerifyReadyInline,
+          expectedText: readyText,
           handleKey: BROWSER_HANDLE_KEY,
           hasQuery: Boolean(query),
           selector: rootSelector,

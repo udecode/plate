@@ -1,7 +1,8 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import { type ComponentType, createElement, useSyncExternalStore } from 'react';
+
+import ExternalTextExample from './_examples/external-text';
 
 type PliteExampleLoaderComponent = ComponentType & {
   preload: () => Promise<void>;
@@ -96,10 +97,7 @@ export const pliteExampleComponents = {
     () => import('./_examples/editable-voids')
   ),
   embeds: createPliteExampleLoader(() => import('./_examples/embeds')),
-  'external-text': dynamic(() => import('./_examples/external-text'), {
-    loading: () => null,
-    ssr: true,
-  }),
+  'external-text': ExternalTextExample,
   'focus-render': createPliteExampleLoader(
     () => import('./_examples/focus-render')
   ),

@@ -71,13 +71,11 @@ export const assertCollapsedModelDOMSelectionExpectation = async (
   try {
     await expect
       .poll(async () => {
-        const [model, dom, domLocation, domResolved] = await Promise.all([
-          takeSelectionSnapshotForRoot(root),
-          takeDOMSelectionSnapshotForRoot(root),
-          takeDOMSelectionLocationSnapshotForRoot(root),
-          takeResolvedDOMSelection(root),
-        ]);
-        latest.actual = { dom, domLocation, domResolved, model };
+        const snapshot = await evaluateBrowserOp(root, {
+          op: 'collapsedModelDOMSelection',
+        });
+        const { dom, domLocation, domResolved, model } = snapshot;
+        latest.actual = snapshot;
         if (!model || !dom) return false;
 
         const collapsed =
@@ -177,26 +175,28 @@ export const assertDOMCaretExpectation = async (
   expected: { offset: number; text: string }
 ) => {
   await expect
-    .poll(() =>
-      root.evaluate((element: HTMLElement) => {
-        const rootNode = element.getRootNode() as Document | ShadowRoot;
-        const sel =
-          'getSelection' in rootNode
-            ? rootNode.getSelection()
-            : element.ownerDocument.getSelection();
-        return {
-          anchorOffset: sel?.anchorOffset ?? null,
-          anchorText: sel?.anchorNode?.textContent ?? null,
-          insideRoot: Boolean(
-            sel?.anchorNode &&
-            sel.focusNode &&
-            element.contains(sel.anchorNode) &&
-            element.contains(sel.focusNode)
-          ),
-          isCollapsed: sel?.isCollapsed ?? null,
-          isTextNode: sel?.anchorNode?.nodeType === Node.TEXT_NODE,
-        };
-      })
+    .poll(
+      () =>
+        root.evaluate((element: HTMLElement) => {
+          const rootNode = element.getRootNode() as Document | ShadowRoot;
+          const sel =
+            'getSelection' in rootNode
+              ? rootNode.getSelection()
+              : element.ownerDocument.getSelection();
+          return {
+            anchorOffset: sel?.anchorOffset ?? null,
+            anchorText: sel?.anchorNode?.textContent ?? null,
+            insideRoot: Boolean(
+              sel?.anchorNode &&
+              sel.focusNode &&
+              element.contains(sel.anchorNode) &&
+              element.contains(sel.focusNode)
+            ),
+            isCollapsed: sel?.isCollapsed ?? null,
+            isTextNode: sel?.anchorNode?.nodeType === Node.TEXT_NODE,
+          };
+        }),
+      FAST_POLL_OPTIONS
     )
     .toEqual({
       anchorOffset: expected.offset,
@@ -270,11 +270,4 @@ export const waitForSelectionSync = async (
         `${error instanceof Error ? error.message : String(error)}\nSelection sync state:\n${JSON.stringify(state, null, 2)}`
       );
     });
-  // Sandboxed iframes without allow-scripts block rAF callbacks inside root.evaluate.
-  await root.page().evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve());
-      })
-  );
 };

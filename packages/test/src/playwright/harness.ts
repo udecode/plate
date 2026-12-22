@@ -242,9 +242,13 @@ export const createEditorHarness = (
         const fastDOMSet = await evaluateBrowserOp(root, {
           op: 'selectDOM',
           selection,
-        }).catch(() => false);
+        }).catch(() => 'failed' as const);
 
-        if (fastDOMSet) {
+        if (fastDOMSet === 'matched') {
+          return;
+        }
+
+        if (fastDOMSet === 'pending') {
           // Yield on Node's clock (not in-page setTimeout) so paused page.clock
           // or sandboxed iframes without allow-scripts never stall.
           await page.waitForTimeout(0);
@@ -396,31 +400,64 @@ export const createEditorHarness = (
     click: async () => {
       await root.click();
 
-      const state = await readRootInteractionState(root);
+      const state = await evaluateBrowserOp(root, {
+        op: 'clickSyncState',
+      }).catch(() => null);
+
+      if (!state) {
+        await harness.focus();
+        return;
+      }
 
       if (!state.hasUsableKeyboardFocus) {
         await harness.focus();
         return;
       }
 
-      if (state.hasDOMSelection) {
+      if (state.hasDOMSelection && !state.synced) {
         await waitForSelectionSync(root).catch(async () => {
           await harness.focus();
         });
       }
     },
     type: async (text: string) => {
-      const state = await readRootInteractionState(root);
+      const ensured = await evaluateBrowserOp(root, {
+        op: 'ensureInteractionState',
+      }).catch(() => null);
+      const ready = ensured?.done
+        ? true
+        : ensured && 'hasDOMSelection' in (ensured as Record<string, unknown>)
+          ? Boolean(
+              (ensured as unknown as RootInteractionState).hasDOMSelection &&
+              (ensured as unknown as RootInteractionState)
+                .hasUsableKeyboardFocus
+            )
+          : false;
 
-      if (!state.hasDOMSelection || !state.hasUsableKeyboardFocus) {
+      if (!ready) {
         await harness.focus();
       }
       await page.keyboard.type(text);
     },
     press: async (key: string) => {
-      let state = await readRootInteractionState(root);
+      const ensured = await evaluateBrowserOp(root, {
+        op: 'ensureInteractionState',
+      }).catch(() => null);
+      let state: RootInteractionState;
 
-      if (!state.hasDOMSelection || !state.hasUsableKeyboardFocus) {
+      if (ensured?.done && ensured.interactionState) {
+        state = ensured.interactionState;
+      } else if (
+        ensured &&
+        'hasDOMSelection' in (ensured as Record<string, unknown>)
+      ) {
+        state = ensured as unknown as RootInteractionState;
+        if (!state.hasDOMSelection || !state.hasUsableKeyboardFocus) {
+          state =
+            (await focusAndReadState()) ??
+            (await readRootInteractionState(root));
+        }
+      } else {
         state =
           (await focusAndReadState()) ?? (await readRootInteractionState(root));
       }

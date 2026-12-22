@@ -109,7 +109,11 @@ export const mutateTextDOM = async (
   await waitForPendingNativeTextInputRepair(root);
 };
 
-const toPagePoint = async (root: Locator, point: { x: number; y: number }) => {
+const toPagePoint = async (
+  root: Locator,
+  point: { isTopFrame?: boolean; x: number; y: number }
+) => {
+  if (point.isTopFrame) return point;
   const frameRect = await root.evaluate((element: HTMLElement) => {
     const view = element.ownerDocument.defaultView;
     if (!view || view === view.top) return null;

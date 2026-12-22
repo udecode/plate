@@ -54,6 +54,7 @@ type FastSelectAllResult = {
 
 type BrowserOpPayload =
   | { op: 'blockTexts' }
+  | { op: 'clickSyncState' }
   | { offset: number; op: 'clickTextOffsetPoint'; path: number[] }
   | {
       endOffset: number;
@@ -62,10 +63,12 @@ type BrowserOpPayload =
       startOffset: number;
       xAffinity: NonNullable<BrowserTextPathRangeClickOptions['xAffinity']>;
     }
+  | { op: 'collapsedModelDOMSelection' }
   | { op: 'dispatchSelectionChange' }
   | { op: 'displayedSelection' }
   | { op: 'domSelection' }
   | { op: 'domSelectionLocation' }
+  | { op: 'ensureInteractionState' }
   | { op: 'focus' }
   | { op: 'focusOwner' }
   | { op: 'handleSelectionMatches'; selection: SelectionSnapshot }
@@ -74,7 +77,7 @@ type BrowserOpPayload =
   | { op: 'interactionState' }
   | { op: 'modelSelection' }
   | { op: 'placeholderShape'; selector?: string }
-  | { op: 'renderedBlocks' }
+  | { blockIndex?: number; op: 'renderedBlocks' }
   | {
       align?: 'center' | 'end' | 'nearest' | 'start';
       op: 'scrollAndCheckMaterialized';
@@ -90,17 +93,25 @@ type BrowserOpPayload =
       op: 'selectionSync';
     }
   | { op: 'setDOMSelection'; selection: SelectionSnapshot }
-  | { op: 'snapshot' }
+  | { includeRenderedBlocks?: boolean; op: 'snapshot' }
   | { op: 'supportsRootScoped' };
 
 type BrowserOpResultMap = {
   blockTexts: string[];
-  clickTextOffsetPoint: { x: number; y: number };
-  clickTextPathRangePoint: { x: number; y: number };
+  clickSyncState: RootInteractionState & { synced: boolean };
+  clickTextOffsetPoint: { isTopFrame: boolean; x: number; y: number };
+  clickTextPathRangePoint: { isTopFrame: boolean; x: number; y: number };
+  collapsedModelDOMSelection: {
+    dom: DOMSelectionSnapshot | null;
+    domLocation: DOMSelectionLocationSnapshot | null;
+    domResolved: SelectionSnapshot | null;
+    model: SelectionSnapshot | null;
+  };
   dispatchSelectionChange: void;
   displayedSelection: BrowserDisplayedSelectionSnapshot;
   domSelection: DOMSelectionSnapshot | null;
   domSelectionLocation: DOMSelectionLocationSnapshot | null;
+  ensureInteractionState: FastFocusResult;
   focus: FastFocusResult;
   focusOwner: FocusOwnerSnapshot;
   handleSelectionMatches: boolean;
@@ -113,7 +124,7 @@ type BrowserOpResultMap = {
   scrollAndCheckMaterialized: boolean;
   select: FastSelectResult;
   selectAll: FastSelectAllResult;
-  selectDOM: boolean;
+  selectDOM: 'failed' | 'matched' | 'pending';
   selectedText: string;
   selectionSync: SelectionSyncState;
   setDOMSelection: boolean;
@@ -516,6 +527,23 @@ export function runEditorBrowserOp(
         return true;
       })
       .map((block) => {
+        const lengthStrings = block.querySelectorAll(
+          '[data-editor-string][data-editor-length]'
+        );
+        let needsTruncate = false;
+        for (const str of lengthStrings) {
+          const len = Number.parseInt(
+            str.getAttribute('data-editor-length') ?? '',
+            10
+          );
+          if (Number.isFinite(len) && (str.textContent ?? '').length > len) {
+            needsTruncate = true;
+            break;
+          }
+        }
+        if (!needsTruncate) {
+          return normalizeText(block.textContent ?? '');
+        }
         const clone = block.cloneNode(true) as Element;
         clone
           .querySelectorAll('[data-editor-string][data-editor-length]')
@@ -530,56 +558,70 @@ export function runEditorBrowserOp(
           });
         return normalizeText(clone.textContent ?? '');
       });
-  const readRenderedBlocks = (): RenderedBlockDOMShapeSnapshot[] =>
-    Array.from(element.querySelectorAll('[data-editor-node="element"]'))
-      .filter((block) => {
-        if (block.closest('[data-editor-node="value"]') !== element) {
-          return false;
+  const readRenderedBlocks = (
+    targetIndex?: number
+  ): RenderedBlockDOMShapeSnapshot[] => {
+    const blocks = Array.from(
+      element.querySelectorAll('[data-editor-node="element"]')
+    ).filter((block) => {
+      if (block.closest('[data-editor-node="value"]') !== element) {
+        return false;
+      }
+      const parent = block.parentElement?.closest(
+        '[data-editor-node="element"]'
+      );
+      return (
+        !parent || parent.closest('[data-editor-node="value"]') !== element
+      );
+    });
+    const mapBlock = (
+      block: Element,
+      index: number
+    ): RenderedBlockDOMShapeSnapshot => {
+      const range = block.ownerDocument.createRange();
+      range.selectNodeContents(block);
+      const tops = new Set<number>();
+      for (const rect of Array.from(range.getClientRects())) {
+        if (rect.width !== 0 || rect.height !== 0) {
+          tops.add(Math.round(rect.top));
         }
-        const parent = block.parentElement?.closest(
-          '[data-editor-node="element"]'
-        );
-        return (
-          !parent || parent.closest('[data-editor-node="value"]') !== element
-        );
-      })
-      .map((block, index) => {
-        const range = block.ownerDocument.createRange();
-        range.selectNodeContents(block);
-        const tops = new Set<number>();
-        for (const rect of Array.from(range.getClientRects())) {
-          if (rect.width !== 0 || rect.height !== 0) {
-            tops.add(Math.round(rect.top));
-          }
-        }
-        const textContent = normalizeText(block.textContent ?? '');
-        const innerText = normalizeText(
-          block instanceof HTMLElement
-            ? (block.innerText ?? block.textContent ?? '')
-            : (block.textContent ?? '')
-        );
-        const zeroWidthNodes = Array.from(
-          block.querySelectorAll('[data-editor-zero-width]')
-        ).map((zw, zwIndex) => ({
-          hasBr: Boolean(zw.querySelector('br')),
-          hasFEFF: zw.textContent?.includes('\uFEFF') ?? false,
-          html: zw.innerHTML,
-          index: zwIndex,
-          kind: zw.getAttribute('data-editor-zero-width'),
-          length: zw.getAttribute('data-editor-length'),
-          textContent: zw.textContent ?? '',
-        }));
-        return {
-          index,
-          innerText,
-          lineBoxCount: tops.size,
-          textContent,
-          unexpectedZeroWidthBreaks: zeroWidthNodes.filter(
-            (zw) => textContent !== '' && zw.hasBr
-          ),
-          zeroWidthNodes,
-        };
-      });
+      }
+      const textContent = normalizeText(block.textContent ?? '');
+      const innerText = normalizeText(
+        block instanceof HTMLElement
+          ? (block.innerText ?? block.textContent ?? '')
+          : (block.textContent ?? '')
+      );
+      const zeroWidthNodes = Array.from(
+        block.querySelectorAll('[data-editor-zero-width]')
+      ).map((zw, zwIndex) => ({
+        hasBr: Boolean(zw.querySelector('br')),
+        hasFEFF: zw.textContent?.includes('\uFEFF') ?? false,
+        html: zw.innerHTML,
+        index: zwIndex,
+        kind: zw.getAttribute('data-editor-zero-width'),
+        length: zw.getAttribute('data-editor-length'),
+        textContent: zw.textContent ?? '',
+      }));
+      return {
+        index,
+        innerText,
+        lineBoxCount: tops.size,
+        textContent,
+        unexpectedZeroWidthBreaks: zeroWidthNodes.filter(
+          (zw) => textContent !== '' && zw.hasBr
+        ),
+        zeroWidthNodes,
+      };
+    };
+
+    if (typeof targetIndex === 'number') {
+      const block = blocks[targetIndex];
+      return block ? [mapBlock(block, targetIndex)] : [];
+    }
+
+    return blocks.map(mapBlock);
+  };
   const readFocusOwner = (): FocusOwnerSnapshot => {
     const active = getActiveElement();
     if (!active) {
@@ -622,6 +664,15 @@ export function runEditorBrowserOp(
   switch (arg.op) {
     case 'blockTexts': {
       return readBlockTexts();
+    }
+    case 'clickSyncState': {
+      const state = readInteractionState(getSelection());
+      return {
+        ...state,
+        synced: state.hasDOMSelection
+          ? readSelectionSyncState(false, undefined).synced
+          : true,
+      };
     }
     case 'clickTextOffsetPoint': {
       const resolvedPoint = handle?.resolveDOMPoint?.({
@@ -692,7 +743,9 @@ export function runEditorBrowserOp(
               Math.min(Math.max(probeRect.width * 0.25, 1), probeRect.width / 2)
             : probeRect.left
           : rect.left + Math.min(Math.max(rect.width / 2, 1), 4);
-      return { x, y: rect.top + rect.height / 2 };
+      const view = element.ownerDocument.defaultView;
+      const isTopFrame = !view || view === view.top;
+      return { isTopFrame, x, y: rect.top + rect.height / 2 };
     }
     case 'clickTextPathRangePoint': {
       const textElement = findTextElement(arg.path);
@@ -710,7 +763,10 @@ export function runEditorBrowserOp(
           `Text range has no selectable rect: ${arg.path.join('.')} ${arg.startOffset}-${arg.endOffset}`
         );
       }
+      const view = element.ownerDocument.defaultView;
+      const isTopFrame = !view || view === view.top;
       return {
+        isTopFrame,
         x:
           arg.xAffinity === 'center'
             ? rect.left + rect.width / 2
@@ -719,6 +775,36 @@ export function runEditorBrowserOp(
               : rect.left,
         y: rect.top + rect.height / 2,
       };
+    }
+    case 'collapsedModelDOMSelection': {
+      const selection = getSelection();
+      const model = readModelSelection(selection);
+      const dom = readDOMSelection(selection);
+      let domLocation: DOMSelectionLocationSnapshot | null = null;
+      if (selection?.anchorNode && element.contains(selection.anchorNode)) {
+        const { anchorNode } = selection;
+        const anchorEl =
+          anchorNode.nodeType === Node.TEXT_NODE
+            ? anchorNode.parentElement
+            : anchorNode instanceof HTMLElement
+              ? anchorNode
+              : null;
+        const textEl = anchorEl?.closest('[data-editor-node="text"]');
+        domLocation = {
+          anchorOffset: selection.anchorOffset ?? null,
+          anchorPath: textEl ? resolveOwnerPath(textEl, false) : null,
+          anchorText: anchorNode.textContent ?? null,
+          isCollapsed: selection.isCollapsed ?? null,
+        };
+      }
+      const sel = handle?.getDOMSelection?.();
+      const domResolved = sel
+        ? {
+            anchor: { offset: sel.anchor.offset, path: [...sel.anchor.path] },
+            focus: { offset: sel.focus.offset, path: [...sel.focus.path] },
+          }
+        : null;
+      return { dom, domLocation, domResolved, model };
     }
     case 'dispatchSelectionChange': {
       dispatchSelectionChange();
@@ -815,6 +901,56 @@ export function runEditorBrowserOp(
         isCollapsed: selection.isCollapsed ?? null,
       };
     }
+    case 'ensureInteractionState': {
+      const currentState = readInteractionState(getSelection());
+      if (currentState.hasDOMSelection && currentState.hasUsableKeyboardFocus) {
+        return {
+          done: true,
+          focused: true,
+          interactionState: currentState,
+          selectionBeforeFocus: null,
+        };
+      }
+      const selectionBeforeFocus = handle?.getSelection?.() ?? null;
+      if (!handle?.selectRange || !handle.focus) {
+        return {
+          done: false,
+          focused: false,
+          interactionState: currentState,
+          selectionBeforeFocus,
+        };
+      }
+      handle.focus();
+      const active = getActiveElement();
+      const hasFocus =
+        active === element || (Boolean(active) && element.contains(active));
+      const handleSelection = handle.getSelection?.() ?? null;
+      const isEmptyRoot = handle.getBlockTexts?.().length === 0;
+      if (!hasFocus || (!handleSelection && !isEmptyRoot)) {
+        return {
+          done: false,
+          focused: true,
+          interactionState: null,
+          selectionBeforeFocus,
+        };
+      }
+      const interactionState = readInteractionState(getSelection());
+      if (!interactionState.hasDOMSelection) {
+        return {
+          done: true,
+          focused: true,
+          interactionState,
+          selectionBeforeFocus,
+        };
+      }
+      const { synced } = readSelectionSyncState(false, undefined);
+      return {
+        done: synced,
+        focused: true,
+        interactionState: synced ? interactionState : null,
+        selectionBeforeFocus,
+      };
+    }
     case 'focus': {
       const selectionBeforeFocus = handle?.getSelection?.() ?? null;
       if (!handle?.selectRange || !handle.focus) {
@@ -879,7 +1015,7 @@ export function runEditorBrowserOp(
       return readPlaceholderShape(arg.selector);
     }
     case 'renderedBlocks': {
-      return readRenderedBlocks();
+      return readRenderedBlocks(arg.blockIndex);
     }
     case 'scrollAndCheckMaterialized': {
       handle?.scrollPathIntoView?.(arg.path, arg.align ?? 'center');
@@ -935,19 +1071,21 @@ export function runEditorBrowserOp(
         !handle.importDOMSelection ||
         !handle.getSelection
       ) {
-        return false;
+        return 'failed';
       }
       let domSet = false;
       try {
         domSet = Boolean(handle.setNativeDOMSelection(arg.selection));
       } catch {
-        return false;
+        return 'failed';
       }
-      if (!domSet) return false;
+      if (!domSet) return 'failed';
       dispatchSelectionChange();
-      if (!getSelection()?.rangeCount) return false;
+      if (!getSelection()?.rangeCount) return 'failed';
       handle.importDOMSelection();
-      return true;
+      return selectionsEqual(handle.getSelection(), arg.selection)
+        ? 'matched'
+        : 'pending';
     }
     case 'selectedText': {
       return normalizeText(getSelection()?.toString() ?? '');
@@ -995,7 +1133,8 @@ export function runEditorBrowserOp(
         kernelTrace: handle?.getKernelTrace ? handle.getKernelTrace() : [],
         lastCommit: handle?.getLastCommit ? handle.getLastCommit() : null,
         placeholderShape: readPlaceholderShape(),
-        renderedBlocks: readRenderedBlocks(),
+        renderedBlocks:
+          arg.includeRenderedBlocks === false ? [] : readRenderedBlocks(),
         selectedText: normalizeText(selection?.toString() ?? ''),
         selection: readModelSelection(selection),
         text: element.textContent ?? '',

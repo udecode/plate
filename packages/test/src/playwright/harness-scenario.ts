@@ -3,7 +3,12 @@ import { dirname } from 'node:path';
 
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { BROWSER_HANDLE_KEY, FAST_POLL_OPTIONS } from './constants';
+import { evaluateBrowserOp } from './browser-ops';
+import {
+  BROWSER_HANDLE_KEY,
+  FAST_POLL_OPTIONS,
+  getFastPollIntervals,
+} from './constants';
 import { dropHtml } from './dom-text';
 import { clickTextOffset, mutateTextDOM } from './dom-text-actions';
 import {
@@ -386,27 +391,29 @@ export const createEditorHarnessScenario = ({
             }
 
             await expect
-              .poll(() =>
-                root.evaluate(
-                  (
-                    element: HTMLElement,
-                    {
-                      key,
-                      nodeKey: innerNodeKey,
-                    }: { key: string; nodeKey: string }
-                  ) => {
-                    const handle = (element as Record<string, any>)[key];
+              .poll(
+                () =>
+                  root.evaluate(
+                    (
+                      element: HTMLElement,
+                      {
+                        key,
+                        nodeKey: innerNodeKey,
+                      }: { key: string; nodeKey: string }
+                    ) => {
+                      const handle = (element as Record<string, any>)[key];
 
-                    if (!handle?.getPathByNodeKey) {
-                      throw new Error(
-                        'This editor surface does not expose getPathByNodeKey'
-                      );
-                    }
+                      if (!handle?.getPathByNodeKey) {
+                        throw new Error(
+                          'This editor surface does not expose getPathByNodeKey'
+                        );
+                      }
 
-                    return handle.getPathByNodeKey(innerNodeKey);
-                  },
-                  { key: BROWSER_HANDLE_KEY, nodeKey }
-                )
+                      return handle.getPathByNodeKey(innerNodeKey);
+                    },
+                    { key: BROWSER_HANDLE_KEY, nodeKey }
+                  ),
+                FAST_POLL_OPTIONS
               )
               .toEqual(step.path);
             break;
@@ -462,25 +469,40 @@ export const createEditorHarnessScenario = ({
           case 'assertBlockTexts': {
             const blockTexts = await getHarness().get.blockTexts();
             const actualBlockTexts = blockTexts.slice(step.startIndex ?? 0);
+            const matches =
+              actualBlockTexts.length === step.texts.length &&
+              actualBlockTexts.every(
+                (text, index) => text === step.texts[index]
+              );
 
-            expect(
-              actualBlockTexts,
-              JSON.stringify({
+            if (!matches) {
+              const [domSelection, inputState, kernelTrace, selection] =
+                await Promise.all([
+                  getHarness().get.domSelection(),
+                  root.evaluate(
+                    (element: HTMLElement, { key }: { key: string }) => {
+                      const handle = (element as Record<string, any>)[key];
+
+                      return handle?.getInputState?.() ?? null;
+                    },
+                    { key: BROWSER_HANDLE_KEY }
+                  ),
+                  getHarness().get.kernelTrace(),
+                  getHarness().selection.get(),
+                ]);
+
+              expect(
                 actualBlockTexts,
-                domSelection: await getHarness().get.domSelection(),
-                expectedBlockTexts: step.texts,
-                inputState: await root.evaluate(
-                  (element: HTMLElement, { key }: { key: string }) => {
-                    const handle = (element as Record<string, any>)[key];
-
-                    return handle?.getInputState?.() ?? null;
-                  },
-                  { key: BROWSER_HANDLE_KEY }
-                ),
-                kernelTrace: await getHarness().get.kernelTrace(),
-                selection: await getHarness().selection.get(),
-              })
-            ).toEqual(step.texts);
+                JSON.stringify({
+                  actualBlockTexts,
+                  domSelection,
+                  expectedBlockTexts: step.texts,
+                  inputState,
+                  kernelTrace,
+                  selection,
+                })
+              ).toEqual(step.texts);
+            }
             break;
           }
           case 'assertRenderedDOMShape': {
@@ -657,6 +679,7 @@ export const createEditorHarnessScenario = ({
                 try {
                   await expect
                     .poll(() => getHarness().get.selectedText(), {
+                      intervals: getFastPollIntervals(),
                       timeout: 1500,
                     })
                     .toBe(step.selectedText);
@@ -763,14 +786,17 @@ export const createEditorHarnessScenario = ({
             break;
           }
           case 'settle': {
-            await page.waitForTimeout(0);
+            const timeoutMs = step.timeoutMs ?? 25;
             await page.evaluate(
-              () =>
+              (ms) =>
                 new Promise<void>((resolve) => {
-                  requestAnimationFrame(() => resolve());
-                })
+                  requestAnimationFrame(() => {
+                    if (ms > 0) setTimeout(resolve, ms);
+                    else resolve();
+                  });
+                }),
+              timeoutMs
             );
-            await page.waitForTimeout(step.timeoutMs ?? 25);
             break;
           }
           case 'snapshot': {
@@ -815,8 +841,31 @@ export const createEditorHarnessScenario = ({
         }
 
         runtimeErrors?.assertNone();
+        const isLastStep = stepIndex === steps.length - 1;
+        const canReusePreviousSnapshot =
+          stepIndex > 0 &&
+          !isLastStep &&
+          (step.kind.startsWith('assert') ||
+            (step.kind === 'settle' &&
+              steps[stepIndex + 1]?.kind.startsWith('assert')));
+        const previousSnapshot = trace.at(-1)?.snapshot;
+        const label = step.label ?? step.kind;
+
         trace.push(
-          await getHarness().trace.snapshot(step.label ?? step.kind, stepIndex)
+          canReusePreviousSnapshot && previousSnapshot
+            ? {
+                label,
+                snapshot: previousSnapshot,
+                stepIndex,
+              }
+            : {
+                label,
+                snapshot: await evaluateBrowserOp(root, {
+                  includeRenderedBlocks: isLastStep || step.kind === 'snapshot',
+                  op: 'snapshot',
+                }),
+                stepIndex,
+              }
         );
       }
 
@@ -830,7 +879,7 @@ export const createEditorHarnessScenario = ({
 
       if (options.tracePath) {
         mkdirSync(dirname(options.tracePath), { recursive: true });
-        writeFileSync(options.tracePath, JSON.stringify(result, null, 2));
+        writeFileSync(options.tracePath, JSON.stringify(result));
       }
 
       return result;

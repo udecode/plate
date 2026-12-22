@@ -2,7 +2,14 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 
 import type {
@@ -29,8 +36,15 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'check-lists',
   'code-highlighting',
   'comment-mode',
+  'content-completion',
+  'custom-placeholder',
+  'decorations-async',
+  'document-state',
+  'dom-coverage-boundaries',
   'editable-voids',
   'embeds',
+  'external-text',
+  'focus-render',
   'forced-layout',
   'hidden-content-blocks',
   'hovering-toolbar',
@@ -38,6 +52,7 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'images',
   'inlines',
   'linting',
+  'markdown-preview',
   'markdown-shortcuts',
   'mentions',
   'multi-root-document',
@@ -45,11 +60,18 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'paste-html',
   'persistent-annotation-anchors',
   'plaintext',
+  'plate-schema-descriptors',
+  'read-only',
+  'render-contract',
   'richtext',
+  'schema-reconfiguration',
   'search-highlighting',
+  'styling',
   'sync-collaboration',
   'synced-blocks',
   'tables',
+  'unknown-preserve',
+  'widget-replace-decorations',
 ]);
 
 function SearchParamsMirror({
@@ -140,8 +162,8 @@ export function PliteExampleClient({
 
           if (currentRelative !== nextRelative) {
             window.history.replaceState(null, '', nextRelative);
+            window.dispatchEvent(new PopStateEvent('popstate'));
           }
-          window.dispatchEvent(new PopStateEvent('popstate'));
 
           if (observedSearchRef.current !== targetSearch) {
             await new Promise<void>((resolve) => {
@@ -226,7 +248,7 @@ export function PliteExampleClient({
   );
 }
 
-function PliteExampleNavigation({
+function PliteExampleNavigationBase({
   activeExample,
 }: {
   activeExample: PliteExampleId;
@@ -247,6 +269,9 @@ function PliteExampleNavigation({
     </>
   );
 }
+
+const PliteExampleNavigation = memo(PliteExampleNavigationBase);
+PliteExampleNavigation.displayName = 'PliteExampleNavigation';
 
 function PliteExampleLinks({
   activeExample,

@@ -1,6 +1,7 @@
 import type { Frame, Page } from '@playwright/test';
 
 import { BROWSER_HANDLE_KEY } from './constants';
+import { getWarmCdpSession } from './warm-pool';
 
 type CompositionSurface = Page | Frame;
 type SyntheticCompositionEventType =
@@ -603,7 +604,8 @@ export const composeText = async (
     return;
   }
 
-  const client = await page.context().newCDPSession(page);
+  const client =
+    getWarmCdpSession(page) ?? (await page.context().newCDPSession(page));
 
   for (const text of steps) {
     await client.send('Input.imeSetComposition', {

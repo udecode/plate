@@ -22,8 +22,11 @@ const getRenderedBlockDOMShape = async (
   root: EditorRoot,
   blockIndex: number
 ): Promise<RenderedBlockDOMShapeSnapshot> => {
-  const shapes = await getRenderedBlockDOMShapes(root);
-  const shape = shapes[blockIndex];
+  const shapes = await evaluateBrowserOp(root, {
+    blockIndex,
+    op: 'renderedBlocks',
+  });
+  const shape = shapes[0];
 
   if (!shape) {
     throw new Error(`Missing rendered block DOM shape for index ${blockIndex}`);
@@ -65,9 +68,13 @@ export const assertRenderedDOMShape = async (
   readDOMSelectionLocation?: DOMSelectionLocationReader
 ) => {
   const blockIndex = expected.blockIndex ?? 0;
+  let capturedShape: RenderedBlockDOMShapeSnapshot | undefined;
 
   await expect
-    .poll(() => getRenderedBlockDOMShape(root, blockIndex), FAST_POLL_OPTIONS)
+    .poll(async () => {
+      capturedShape = await getRenderedBlockDOMShape(root, blockIndex);
+      return capturedShape;
+    }, FAST_POLL_OPTIONS)
     .toEqual(
       expect.objectContaining({
         ...(expected.innerText == null
@@ -79,7 +86,8 @@ export const assertRenderedDOMShape = async (
       })
     );
 
-  const shape = await getRenderedBlockDOMShape(root, blockIndex);
+  const shape =
+    capturedShape ?? (await getRenderedBlockDOMShape(root, blockIndex));
 
   if (expected.zeroWidthCount != null) {
     expect(shape.zeroWidthNodes).toHaveLength(expected.zeroWidthCount);
@@ -91,7 +99,10 @@ export const assertRenderedDOMShape = async (
     );
   }
 
-  if (expected.noUnexpectedZeroWidthBreaks) {
+  if (
+    expected.noUnexpectedZeroWidthBreaks &&
+    shape.unexpectedZeroWidthBreaks.length > 0
+  ) {
     await assertNoUnexpectedZeroWidthBreaks(root, blockIndex);
   }
 

@@ -478,8 +478,11 @@ export const test: TestType<
       return;
     }
 
-    const { viewport: requestedViewport, ...warmKeyOptions } =
-      _combinedContextOptions;
+    const {
+      userAgent: _requestedUserAgent,
+      viewport: requestedViewport,
+      ...warmKeyOptions
+    } = _combinedContextOptions;
     const key = serializeWarmPoolKey({
       actionTimeout,
       hasViewport: requestedViewport !== null,

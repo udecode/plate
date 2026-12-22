@@ -18,6 +18,8 @@ export type WarmPageEntry = {
   cdpSession: CDPSession | null;
   context: BrowserContext;
   contextListeners: Map<string | symbol, Set<ListenerCallback>>;
+  currentUserAgent: string | null;
+  defaultUserAgent: string | null;
   defaultViewport: { height: number; width: number } | null;
   hasPageRoutes: boolean;
   heldKeys: Set<string>;
@@ -37,6 +39,9 @@ const warmEntriesByPage = new WeakMap<Page, WarmPageEntry>();
 
 export const isWarmPageTainted = (page: Page): boolean =>
   Boolean(warmEntriesByPage.get(page)?.tainted);
+
+export const getWarmCdpSession = (page: Page): CDPSession | null =>
+  warmEntriesByPage.get(page)?.cdpSession ?? null;
 
 export const registerWarmNewDocumentScript = async (
   page: Page,
@@ -395,7 +400,9 @@ export const acquireWarmPageEntry = async ({
     await pool.discard({ closePagesFirst: true });
   }
   if (!pool.entry) {
-    const context = await browser.newContext(options);
+    const { userAgent: _initialUserAgent, ...contextOptionsWithoutUa } =
+      options;
+    const context = await browser.newContext(contextOptionsWithoutUa);
     if (actionTimeout) {
       context.setDefaultTimeout(actionTimeout);
     }
@@ -405,22 +412,68 @@ export const acquireWarmPageEntry = async ({
     const page = await context.newPage();
     await page
       .addInitScript(() => {
+        const win = window as {
+          __EDITOR_CACHES_DIRTY__?: boolean;
+          __EDITOR_IDB_DIRTY__?: boolean;
+          __EDITOR_POINTER_DIRTY__?: boolean;
+          __EDITOR_STORAGE_TRACKED__?: boolean;
+          __EDITOR_SW_DIRTY__?: boolean;
+        };
+        win.__EDITOR_STORAGE_TRACKED__ = true;
         window.addEventListener(
           'pointermove',
           (event) => {
             if (event.clientX !== 0 || event.clientY !== 0) {
-              (
-                window as { __EDITOR_POINTER_DIRTY__?: boolean }
-              ).__EDITOR_POINTER_DIRTY__ = true;
+              win.__EDITOR_POINTER_DIRTY__ = true;
             }
           },
           { capture: true, passive: true }
         );
+        if (
+          typeof caches !== 'undefined' &&
+          typeof caches.open === 'function'
+        ) {
+          const origOpen = caches.open.bind(caches);
+          caches.open = (...args) => {
+            win.__EDITOR_CACHES_DIRTY__ = true;
+            return origOpen(...args);
+          };
+        }
+        if (
+          typeof indexedDB !== 'undefined' &&
+          typeof indexedDB.open === 'function'
+        ) {
+          const origOpen = indexedDB.open.bind(indexedDB);
+          indexedDB.open = (...args) => {
+            win.__EDITOR_IDB_DIRTY__ = true;
+            return origOpen(...args);
+          };
+        }
+        if (
+          'serviceWorker' in navigator &&
+          typeof navigator.serviceWorker?.register === 'function'
+        ) {
+          const origRegister = navigator.serviceWorker.register.bind(
+            navigator.serviceWorker
+          );
+          navigator.serviceWorker.register = (...args) => {
+            win.__EDITOR_SW_DIRTY__ = true;
+            return origRegister(...args);
+          };
+        }
       })
       .catch(() => {});
     const rawCdp = await context.newCDPSession(page).catch(() => null);
     const cdpSession =
       rawCdp && typeof rawCdp.send === 'function' ? rawCdp : null;
+    const realDefaultUserAgent = await page
+      .evaluate(() => navigator.userAgent)
+      .catch(() => null);
+    const defaultUserAgent =
+      typeof realDefaultUserAgent === 'string' &&
+      realDefaultUserAgent.length > 0
+        ? realDefaultUserAgent
+        : null;
     const resolvedViewport =
       options.viewport === undefined
         ? { height: 720, width: 1280 }
@@ -429,6 +482,8 @@ export const acquireWarmPageEntry = async ({
       cdpSession,
       context,
       contextListeners: new Map(),
+      currentUserAgent: defaultUserAgent,
+      defaultUserAgent,
       defaultViewport: resolvedViewport,
       hasPageRoutes: false,
       heldKeys: new Set(),
@@ -476,6 +531,76 @@ export const acquireWarmPageEntry = async ({
     options.viewport === undefined
       ? { height: 720, width: 1280 }
       : options.viewport;
+  const targetUserAgent =
+    typeof options.userAgent === 'string'
+      ? options.userAgent
+      : entry.defaultUserAgent;
+  const uaPlatformSignature = (ua: string | null) => {
+    if (!ua) return '';
+    return [
+      /Mac OS X|Macintosh|iPhone|iPad|iPod/i.test(ua) ? 'apple' : '',
+      /Android/i.test(ua) ? 'android' : '',
+      /iPhone|iPad|iPod/i.test(ua) ? 'ios' : '',
+      /Firefox/i.test(ua) ? 'firefox' : '',
+      /Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua) ? 'safari' : '',
+      /Windows/i.test(ua) ? 'win' : '',
+      /Linux/i.test(ua) && !/Android/i.test(ua) ? 'linux' : '',
+      /Mobile/i.test(ua) ? 'mobile' : '',
+    ].join(':');
+  };
+  if (targetUserAgent !== null && entry.currentUserAgent !== targetUserAgent) {
+    if (entry.cdpSession) {
+      try {
+        const previousUa = entry.currentUserAgent;
+        await entry.cdpSession.send('Emulation.setUserAgentOverride', {
+          userAgent: targetUserAgent,
+        });
+        entry.currentUserAgent = targetUserAgent;
+        // Module-level UA constants (e.g. IS_APPLE) cache navigator.userAgent
+        // per document realm; reset to about:blank only when platform flags
+        // change so same-OS version overrides keep the warm example document.
+        if (
+          entry.page.url() !== 'about:blank' &&
+          uaPlatformSignature(previousUa) !==
+            uaPlatformSignature(targetUserAgent)
+        ) {
+          await entry.page.goto('about:blank', { waitUntil: 'commit' });
+        }
+      } catch {
+        await pool.discard({ closePagesFirst: true });
+        return acquireWarmPageEntry({
+          actionTimeout,
+          browser,
+          key,
+          navigationTimeout,
+          options,
+          pool,
+        });
+      }
+    } else {
+      await pool.discard({ closePagesFirst: true });
+      return acquireWarmPageEntry({
+        actionTimeout,
+        browser,
+        key,
+        navigationTimeout,
+        options,
+        pool,
+      });
+    }
+  } else if (
+    targetUserAgent === null &&
+    entry.currentUserAgent !== null &&
+    entry.cdpSession
+  ) {
+    await entry.cdpSession
+      .send('Emulation.setUserAgentOverride', { userAgent: '' })
+      .catch(() => {});
+    entry.currentUserAgent = null;
+    if (entry.page.url() !== 'about:blank') {
+      await entry.page.goto('about:blank', { waitUntil: 'commit' });
+    }
+  }
   if (
     targetViewport &&
     (entry.defaultViewport?.width !== targetViewport.width ||
@@ -504,15 +629,26 @@ type ClearOriginResult = {
 const clearCurrentOriginStorage = (page: Page) =>
   page.evaluate(async (): Promise<ClearOriginResult> => {
     const win = window as {
+      __EDITOR_CACHES_DIRTY__?: boolean;
       __EDITOR_EXAMPLE_RESET__?: { unmount?: () => Promise<void> | void };
+      __EDITOR_IDB_DIRTY__?: boolean;
       __EDITOR_POINTER_DIRTY__?: boolean;
       __EDITOR_REACT_RENDER_PROFILER__?: unknown;
       __EDITOR_REACT_RENDER_PROFILER_RESET__?: unknown;
       __EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__?: unknown;
+      __EDITOR_STORAGE_TRACKED__?: boolean;
+      __EDITOR_SW_DIRTY__?: boolean;
       __HUGE_DOCUMENT_KEYDOWN_PROFILER__?: unknown;
     };
     const pointerDirty = Boolean(win.__EDITOR_POINTER_DIRTY__);
     win.__EDITOR_POINTER_DIRTY__ = false;
+    const tracked = Boolean(win.__EDITOR_STORAGE_TRACKED__);
+    const cachesDirty = !tracked || Boolean(win.__EDITOR_CACHES_DIRTY__);
+    const idbDirty = !tracked || Boolean(win.__EDITOR_IDB_DIRTY__);
+    const swDirty = !tracked || Boolean(win.__EDITOR_SW_DIRTY__);
+    win.__EDITOR_CACHES_DIRTY__ = false;
+    win.__EDITOR_IDB_DIRTY__ = false;
+    win.__EDITOR_SW_DIRTY__ = false;
     delete win.__EDITOR_REACT_RENDER_PROFILER__;
     delete win.__EDITOR_REACT_RENDER_PROFILER_RESET__;
     delete win.__EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__;
@@ -530,52 +666,55 @@ const clearCurrentOriginStorage = (page: Page) =>
     }
     if (window.localStorage.length > 0) window.localStorage.clear();
     if (window.sessionStorage.length > 0) window.sessionStorage.clear();
-    await Promise.all([
-      typeof caches === 'undefined'
-        ? Promise.resolve()
-        : caches
-            .keys()
-            .then((names) => Promise.all(names.map((n) => caches.delete(n)))),
-      typeof indexedDB === 'undefined' ||
-      typeof indexedDB.databases !== 'function'
-        ? Promise.resolve()
-        : indexedDB.databases().then((databases) => {
-            const dbs = databases
-              .map((db) => db.name)
-              .filter((name): name is string => typeof name === 'string');
-            return Promise.all(
-              dbs.map(
-                (name) =>
-                  new Promise<void>((resolve, reject) => {
-                    const req = indexedDB.deleteDatabase(name);
-                    req.addEventListener('success', () => resolve(), {
-                      once: true,
-                    });
-                    req.addEventListener(
-                      'error',
-                      () =>
-                        reject(
-                          req.error ??
-                            new Error(`IndexedDB ${name} delete failed`)
-                        ),
-                      { once: true }
-                    );
-                    req.addEventListener(
-                      'blocked',
-                      () =>
-                        reject(new Error(`IndexedDB ${name} delete blocked`)),
-                      { once: true }
-                    );
-                  })
-              )
-            );
-          }),
-      'serviceWorker' in navigator
-        ? navigator.serviceWorker
-            .getRegistrations()
-            .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
-        : Promise.resolve(),
-    ]);
+    if (cachesDirty || idbDirty || swDirty) {
+      await Promise.all([
+        !cachesDirty || typeof caches === 'undefined'
+          ? Promise.resolve()
+          : caches
+              .keys()
+              .then((names) => Promise.all(names.map((n) => caches.delete(n)))),
+        !idbDirty ||
+        typeof indexedDB === 'undefined' ||
+        typeof indexedDB.databases !== 'function'
+          ? Promise.resolve()
+          : indexedDB.databases().then((databases) => {
+              const dbs = databases
+                .map((db) => db.name)
+                .filter((name): name is string => typeof name === 'string');
+              return Promise.all(
+                dbs.map(
+                  (name) =>
+                    new Promise<void>((resolve, reject) => {
+                      const req = indexedDB.deleteDatabase(name);
+                      req.addEventListener('success', () => resolve(), {
+                        once: true,
+                      });
+                      req.addEventListener(
+                        'error',
+                        () =>
+                          reject(
+                            req.error ??
+                              new Error(`IndexedDB ${name} delete failed`)
+                          ),
+                        { once: true }
+                      );
+                      req.addEventListener(
+                        'blocked',
+                        () =>
+                          reject(new Error(`IndexedDB ${name} delete blocked`)),
+                        { once: true }
+                      );
+                    })
+                )
+              );
+            }),
+        !swDirty || !('serviceWorker' in navigator)
+          ? Promise.resolve()
+          : navigator.serviceWorker
+              .getRegistrations()
+              .then((regs) => Promise.all(regs.map((reg) => reg.unregister()))),
+      ]);
+    }
     return {
       hasCookies: document.cookie.length > 0,
       pointerDirty,

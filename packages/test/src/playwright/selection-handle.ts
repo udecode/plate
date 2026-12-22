@@ -100,13 +100,6 @@ export const waitForSelectionRange = async (root: Locator) => {
       { intervals: getFastPollIntervals() }
     )
     .toBe(true);
-  // Sandboxed iframes without allow-scripts block rAF callbacks inside root.evaluate.
-  await root.page().evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve());
-      })
-  );
 };
 
 export const waitForSelectionIfPresent = async (root: Locator) => {

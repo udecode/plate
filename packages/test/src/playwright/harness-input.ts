@@ -62,21 +62,60 @@ export const readProjectClipboardTransport = ():
 const PASTE_TRACKER_KEY = '__editorHarnessPasteTracker';
 const PASTE_LOCK_POLL_INTERVALS = [2, 5, 10, 20, 40];
 
-const preparePasteTracking = async (root: Locator, watchRoot: boolean) =>
+const preparePasteTracking = async (
+  root: Locator,
+  watchRoot: boolean,
+  tryFastFocus: boolean
+) =>
   root.evaluate(
     (
       element: HTMLElement,
       {
+        focusIfNeeded,
         handleKey,
         trackerKey,
         watch,
-      }: { handleKey: string; trackerKey: string; watch: boolean }
+      }: {
+        focusIfNeeded: boolean;
+        handleKey: string;
+        trackerKey: string;
+        watch: boolean;
+      }
     ) => {
       const store = element as Record<string, any>;
       const handle = store[handleKey];
 
       if (!handle?.clearKernelTrace) {
         throw new Error('This editor surface does not expose clearKernelTrace');
+      }
+
+      let focused = false;
+      if (focusIfNeeded) {
+        const rootNode = element.getRootNode?.() as
+          | Document
+          | ShadowRoot
+          | undefined;
+        const active =
+          rootNode && 'activeElement' in rootNode
+            ? rootNode.activeElement
+            : element.ownerDocument?.activeElement;
+        const hasFocus =
+          active === element ||
+          (Boolean(active) &&
+            typeof element.contains === 'function' &&
+            element.contains(active));
+        if (!hasFocus) {
+          handle.focus?.();
+        }
+        const nextActive =
+          rootNode && 'activeElement' in rootNode
+            ? rootNode.activeElement
+            : element.ownerDocument?.activeElement;
+        focused =
+          nextActive === element ||
+          (Boolean(nextActive) &&
+            typeof element.contains === 'function' &&
+            element.contains(nextActive));
       }
 
       handle.clearKernelTrace();
@@ -105,9 +144,10 @@ const preparePasteTracking = async (root: Locator, watchRoot: boolean) =>
         });
       }
 
-      return before as number | undefined;
+      return { before: before as number | undefined, focused };
     },
     {
+      focusIfNeeded: tryFastFocus,
       handleKey: BROWSER_HANDLE_KEY,
       trackerKey: PASTE_TRACKER_KEY,
       watch: watchRoot,
@@ -161,8 +201,20 @@ const readPasteStatus = async (
       const after = handle?.getLastPasteVersion?.();
       const applied = typeof after === 'number' && after !== beforeVersion;
       const reached = !checkRoot || store[trackerKey]?.reached === true;
+      let cleaned = false;
 
-      return { applied, reached };
+      if (checkRoot && reached && store[trackerKey]) {
+        const state = store[trackerKey] as { onPaste?: EventListener };
+        if (state.onPaste) {
+          element.removeEventListener('paste', state.onPaste, {
+            capture: true,
+          });
+        }
+        delete store[trackerKey];
+        cleaned = true;
+      }
+
+      return { applied, cleaned, reached };
     },
     {
       beforeVersion: before,
@@ -205,13 +257,16 @@ const pasteThroughTransport = async ({
   }
 
   const harness = getHarness();
-  await harness.focus();
   const checkReached = transport !== 'handle';
 
   // Clipboard inserts commit under the paste tag, and an applied paste changes
   // the document; a traced insert-data command only shows that the kernel
   // planned one, and a handler can still cancel it or only move the selection.
-  const before = await preparePasteTracking(root, checkReached);
+  const prepared = await preparePasteTracking(root, checkReached, true);
+  if (!prepared.focused) {
+    await harness.focus();
+  }
+  const { before } = prepared;
 
   if (before === undefined) {
     throw new Error(
@@ -223,6 +278,7 @@ const pasteThroughTransport = async ({
   const onPageError = (error: Error) => pageErrors.push(error);
 
   page.on('pageerror', onPageError);
+  let trackerCleaned = !checkReached;
 
   try {
     let appliedInLock = false;
@@ -232,6 +288,7 @@ const pasteThroughTransport = async ({
         .poll(
           async () => {
             const status = await readPasteStatus(root, before, checkReached);
+            if (status.cleaned) trackerCleaned = true;
             return status.applied && status.reached;
           },
           {
@@ -260,6 +317,7 @@ const pasteThroughTransport = async ({
           .poll(
             async () => {
               const status = await readPasteStatus(root, before, true);
+              if (status.cleaned) trackerCleaned = true;
               if (status.applied && status.reached) {
                 appliedInLock = true;
                 return true;
@@ -280,7 +338,7 @@ const pasteThroughTransport = async ({
     }
   } finally {
     page.off('pageerror', onPageError);
-    if (checkReached) {
+    if (!trackerCleaned) {
       await cleanupPasteTracking(root);
     }
   }
