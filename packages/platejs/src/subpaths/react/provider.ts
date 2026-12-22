@@ -536,7 +536,7 @@ export function EditorRoot(props: EditorRootProps): ReactElement {
       findContentRuntime(editor.kit)?.Root);
   if (Root) return createElement(Root, props);
   if (!editor) return createElement(Fragment, null, props.children);
-  if (props.lens || props.nested || authored || root) {
+  if (props.lens || props.nested || authored) {
     return createElement(ScopedEditorRoot, props);
   }
   return wrapProviders(
