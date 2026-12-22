@@ -47,6 +47,7 @@ const repairEmptyElementAt = (
     !parent ||
     !isElementNode(parent) ||
     draft.activeSchema.isVoid(parent.type) ||
+    draft.activeSchema.nodes.get(parent.type)?.contentMin === 0 ||
     parent.children.length > 0
   ) {
     return;

@@ -1,10 +1,13 @@
 import {
   AuthoredPolicyPort,
+  cloneValue,
   type ContentSlice,
+  type Descendant,
   definePlugin,
   type Editor,
   type ElementNode,
   isElementNode,
+  isTextNode,
   type NodeKey,
   type Path,
   type PluginExtendResult,
@@ -108,22 +111,184 @@ export const BaseTableRowPlugin = definePlugin({
   options: defaultTableOptions,
 });
 
+const isCellNode = (node: unknown): boolean => isCellElement(node);
+
+const isTableContainerNode = (node: unknown): node is ElementNode =>
+  isElementNode(node) &&
+  (node.type === 'table' ||
+    node.type === 'tbody' ||
+    node.type === 'thead' ||
+    node.type === 'tfoot');
+
+const isTextContainerNode = (editor: Editor, parent: ElementNode): boolean => {
+  const { schema } = editor.kit;
+  if (schema.isInline(parent.type)) return true;
+  const info = schema.element(parent.type) as
+    | { readonly groups?: readonly string[] }
+    | undefined;
+  return (
+    info?.groups?.includes('textBlock') === true ||
+    parent.type === 'paragraph' ||
+    parent.type === 'p'
+  );
+};
+
+function collectOrphanInlineReplacements(
+  editor: Editor,
+  parentType: string,
+  nodes: readonly Descendant[],
+  out: Descendant[]
+) {
+  for (const child of nodes) {
+    if (isTextNode(child)) {
+      if (child.text.length > 0) out.push(child);
+    } else if (isElementNode(child)) {
+      if (
+        editor.kit.schema.isInline(child.type) &&
+        editor.kit.schema.canPlace([child], { parentType })
+      ) {
+        out.push(child);
+      } else {
+        collectOrphanInlineReplacements(
+          editor,
+          parentType,
+          child.children,
+          out
+        );
+      }
+    }
+  }
+}
+
+function collectOrphanBlockReplacements(
+  editor: Editor,
+  nodes: readonly Descendant[],
+  out: Descendant[]
+) {
+  let inlineRun: Descendant[] = [];
+  const flushInlines = () => {
+    if (!inlineRun.length) return;
+    out.push({ children: inlineRun, type: 'paragraph' });
+    inlineRun = [];
+  };
+  for (const child of nodes) {
+    if (isTableRowNode(child) || isCellNode(child)) {
+      flushInlines();
+      collectOrphanBlockReplacements(
+        editor,
+        (child as ElementNode).children,
+        out
+      );
+    } else if (
+      isTextNode(child) ||
+      (isElementNode(child) && editor.kit.schema.isInline(child.type))
+    ) {
+      if (!isTextNode(child) || child.text.length > 0) {
+        inlineRun.push(child);
+      }
+    } else {
+      flushInlines();
+      out.push(child);
+    }
+  }
+  flushInlines();
+}
+
+function repairOrphanTableNode({
+  editor,
+  node,
+  parent,
+  path,
+  root,
+  tx,
+}: {
+  editor: Editor;
+  node: ElementNode;
+  parent: ElementNode | null;
+  path: Path;
+  root?: string;
+  tx: Transaction;
+}) {
+  const index = path.at(-1);
+  if (index === undefined) return;
+  const parentPath = path.slice(0, -1);
+  const replacements: Descendant[] = [];
+  if (parent && isTextContainerNode(editor, parent)) {
+    collectOrphanInlineReplacements(
+      editor,
+      parent.type,
+      node.children,
+      replacements
+    );
+  } else {
+    collectOrphanBlockReplacements(editor, node.children, replacements);
+  }
+  tx.removeNodes(parentPath, index, 1, root);
+  if (replacements.length > 0) {
+    tx.insertNodes(parentPath, index, cloneValue(replacements), root);
+  }
+}
+
 export function repairTableGrid({
+  editor,
   node,
   path,
   root,
   tx,
 }: {
+  editor: Editor;
   node: unknown;
   path: Path;
   root?: string;
   tx: Transaction;
 }) {
-  if (
-    !isElementNode(node) ||
-    node.type !== 'table' ||
-    isTableGridLocked(node as TableElement, true)
-  ) {
+  if (!isElementNode(node)) return;
+  if (isTableRowNode(node)) {
+    const parent =
+      path.length > 1
+        ? (tx.nodes.get(path.slice(0, -1), root)?.[0] ?? null)
+        : null;
+    if (!isTableContainerNode(parent)) {
+      repairOrphanTableNode({
+        editor,
+        node,
+        parent: isElementNode(parent) ? parent : null,
+        path,
+        root,
+        tx,
+      });
+    }
+    return;
+  }
+  if (isCellNode(node)) {
+    const parent =
+      path.length > 1
+        ? (tx.nodes.get(path.slice(0, -1), root)?.[0] ?? null)
+        : null;
+    if (isTableRowNode(parent)) return;
+    if (isTableContainerNode(parent)) {
+      const rowType =
+        node.type === 'td' || node.type === 'th' ? 'tr' : 'tableRow';
+      tx.nodes.replace(
+        { children: [cloneValue(node)], type: rowType },
+        {
+          at: path,
+          root,
+        }
+      );
+      return;
+    }
+    repairOrphanTableNode({
+      editor,
+      node,
+      parent: isElementNode(parent) ? parent : null,
+      path,
+      root,
+      tx,
+    });
+    return;
+  }
+  if (node.type !== 'table' || isTableGridLocked(node as TableElement, true)) {
     return;
   }
   const rows = node.children;

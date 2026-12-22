@@ -17,6 +17,7 @@ import {
   getAuthoredEntries,
   getMarkChangeId,
   isTableElement,
+  isTableRowElement,
   makeCollapsedTextSel,
 } from '../node-helpers';
 import { movedElementIds } from '../projection';
@@ -110,29 +111,120 @@ function selectionWasInsideTopBlock(
   return false;
 }
 
+function getDirectPhase1Removal(
+  ctx: DecideBatchContext,
+  node: Descendant
+): { readonly remove: boolean; readonly removedByAccept: boolean } {
+  const entries = getAuthoredEntries(node);
+  if (entries.length === 0) return { remove: false, removedByAccept: false };
+  const matched = entries.filter(ctx.matchesMark);
+  if (matched.length === 0) return { remove: false, removedByAccept: false };
+  const removedByAccept = matched.some(
+    (m) => ctx.actionForMark(m) === 'accept' && m.kind === 'delete'
+  );
+  const removedByReject = matched.some(
+    (m) => ctx.actionForMark(m) === 'reject' && m.kind === 'insert'
+  );
+  return {
+    remove: removedByAccept || removedByReject,
+    removedByAccept,
+  };
+}
+
 function collectPhase1Removals(
   ctx: DecideBatchContext,
   doc: DocumentValue
 ): {
   readonly rejectedInsertions: Set<string>;
+  readonly spannedEmptyRows: Set<ElementNode>;
   readonly toRemove: RemovalTarget[];
 } {
   const { actionForMark, intent, matchesMark, recordMatchedSubtree } = ctx;
   const rejectedInsertions = new Set<string>();
+  const emptiedRows = new Map<ElementNode, boolean>();
+  const spannedEmptyRows = new Set<ElementNode>();
   // Collect highest removable ancestors so deleting a table/row/cell removes its entire subtree once.
   const toRemove: RemovalTarget[] = [];
   walkDocPreOrder(doc, (node, path, root) => {
     if (
       isTableElement(node) &&
-      node.children.length &&
-      node.children.every((row) =>
-        getAuthoredEntries(row).some(
-          (m) => m.kind === 'delete' && actionForMark(m) === 'accept'
-        )
-      )
+      node.children.length > 0 &&
+      !getDirectPhase1Removal(ctx, node).remove
     ) {
+      const coveredRows = new Set<number>();
+      let hasAnyRemoval = false;
+      let anyAccept = false;
+      let hasSurvivingContent = false;
+      const candidateEmptied: Array<readonly [ElementNode, boolean]> = [];
+      const candidateSpanned: ElementNode[] = [];
+
+      for (let r = 0; r < node.children.length; r += 1) {
+        const row = node.children[r];
+        const rowDirect = getDirectPhase1Removal(ctx, row);
+        if (rowDirect.remove) {
+          hasAnyRemoval = true;
+          if (rowDirect.removedByAccept) anyAccept = true;
+          continue;
+        }
+        if (!isTableRowElement(row)) {
+          hasSurvivingContent = true;
+          continue;
+        }
+        if (row.children.length === 0) continue;
+
+        let allCellsRemoved = true;
+        let rowCellsAccept = false;
+        for (const cell of row.children) {
+          const cellDirect = getDirectPhase1Removal(ctx, cell);
+          if (cellDirect.remove) {
+            if (cellDirect.removedByAccept) rowCellsAccept = true;
+          } else {
+            allCellsRemoved = false;
+            const rawRowSpan = isElementNode(cell) ? cell.rowSpan : undefined;
+            if (
+              typeof rawRowSpan === 'number' &&
+              Number.isSafeInteger(rawRowSpan) &&
+              rawRowSpan > 1
+            ) {
+              const limit = Math.min(node.children.length, r + rawRowSpan);
+              for (let sr = r + 1; sr < limit; sr += 1) {
+                coveredRows.add(sr);
+              }
+            }
+          }
+        }
+        if (allCellsRemoved) {
+          hasAnyRemoval = true;
+          if (rowCellsAccept) anyAccept = true;
+          if (coveredRows.has(r)) {
+            candidateSpanned.push(row);
+          } else {
+            candidateEmptied.push([row, rowCellsAccept]);
+          }
+        } else {
+          hasSurvivingContent = true;
+        }
+      }
+
+      if (!hasSurvivingContent && hasAnyRemoval) {
+        recordMatchedSubtree(node);
+        toRemove.push({ path, removedByAccept: anyAccept, root });
+        return true;
+      }
+      for (const [row, accept] of candidateEmptied) {
+        emptiedRows.set(row, accept);
+      }
+      for (const row of candidateSpanned) {
+        spannedEmptyRows.add(row);
+      }
+    }
+    if (isElementNode(node) && emptiedRows.has(node)) {
       recordMatchedSubtree(node);
-      toRemove.push({ path, removedByAccept: true, root });
+      toRemove.push({
+        path,
+        removedByAccept: emptiedRows.get(node) ?? false,
+        root,
+      });
       return true;
     }
     const entries = getAuthoredEntries(node);
@@ -165,7 +257,7 @@ function collectPhase1Removals(
     }
     return false;
   });
-  return { rejectedInsertions, toRemove };
+  return { rejectedInsertions, spannedEmptyRows, toRemove };
 }
 
 function collectDonatedFirstIds(
@@ -256,7 +348,8 @@ function applyPhase1Removals(
   ctx: DecideBatchContext,
   tx: Transaction,
   toRemove: RemovalTarget[],
-  donatedFirstIds: ReadonlyMap<string, FirstIdDonation>
+  donatedFirstIds: ReadonlyMap<string, FirstIdDonation>,
+  spannedEmptyRows: ReadonlySet<ElementNode>
 ): void {
   const { editor, targetEditor } = ctx;
   // Apply removals in reverse document order so earlier indices stay valid.
@@ -312,7 +405,12 @@ function applyPhase1Removals(
       }
     } else {
       const parent = getNodeAtDoc(curDoc, parentPath, item.root);
-      if (parent && isElementNode(parent) && parent.children.length <= 1) {
+      if (
+        parent &&
+        isElementNode(parent) &&
+        parent.children.length <= 1 &&
+        !spannedEmptyRows.has(parent)
+      ) {
         if (isTextNode(target)) {
           if (target.text.length > 0) {
             tx.deleteText(item.path, 0, target.text.length, item.root);
@@ -610,10 +708,8 @@ export function runDecidePhase1And2(
   readonly replacementKey: (id: string, path: Path, root?: string) => string;
 } {
   const preRemoveDoc = tx.getValue();
-  const { rejectedInsertions, toRemove } = collectPhase1Removals(
-    ctx,
-    preRemoveDoc
-  );
+  const { rejectedInsertions, spannedEmptyRows, toRemove } =
+    collectPhase1Removals(ctx, preRemoveDoc);
   const movedIds = movedElementIds(
     preRemoveDoc.children,
     (mark) => ctx.actionForMark(mark) === 'accept'
@@ -624,7 +720,7 @@ export function runDecidePhase1And2(
     ctx.actionForMark
   );
 
-  applyPhase1Removals(ctx, tx, toRemove, donatedFirstIds);
+  applyPhase1Removals(ctx, tx, toRemove, donatedFirstIds, spannedEmptyRows);
   applyPostRemoveDonations(ctx, tx, movedIds, donatedFirstIds);
 
   // Phase 2: Pending join & keyed split/end boundary resolution (multi-author safe).

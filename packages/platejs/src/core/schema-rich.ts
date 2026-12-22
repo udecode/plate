@@ -318,23 +318,36 @@ function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
           });
   };
 
+  const resolveDefaultChildType = (parent: string): string | null => {
+    const def = map.get(parent);
+    if (def?.defaultChild === 'text') return null;
+    let type = def?.defaultChild;
+    if (!type) {
+      const rule = contentRules.get(parent);
+      if (!rule || (rule.allowText && !rule.allowBlocks)) {
+        return null;
+      }
+      const token = rule.firstConcreteToken;
+      if (token) type = groupMembers.get(token)?.values().next().value ?? token;
+    }
+    return type || 'paragraph';
+  };
+
   const createDefaultChild = (parentType?: string | ElementNode) => {
     const parent = resolveTypeName(parentType);
     if (!parent || parent === 'root') {
       return { children: [{ text: '' }], type: 'paragraph' };
     }
-    const def = map.get(parent);
-    if (def?.defaultChild === 'text') return { text: '' };
-    let type = def?.defaultChild;
-    if (!type) {
-      const rule = contentRules.get(parent);
-      if (!rule || (rule.allowText && !rule.allowBlocks)) {
-        return { text: '' };
+    const childType = resolveDefaultChildType(parent);
+    if (!childType) return { text: '' };
+    if (map.has(childType) && childType !== parent) {
+      try {
+        return createElement(childType, {}, [parent]);
+      } catch {
+        return { children: [{ text: '' }], type: childType };
       }
-      const token = rule.firstConcreteToken;
-      if (token) type = groupMembers.get(token)?.values().next().value ?? token;
     }
-    return { children: [{ text: '' }], type: type || 'paragraph' };
+    return { children: [{ text: '' }], type: childType };
   };
 
   const property = (
@@ -744,9 +757,9 @@ function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
       createElement(slot.type, slot.properties, next)
     );
     for (let i = 0; i < (rule?.min ?? (children.length ? 0 : 1)); i++) {
-      const child = createDefaultChild(type);
+      const childType = resolveDefaultChildType(type);
       children.push(
-        isElementNode(child) ? createElement(child.type, {}, next) : child
+        childType ? createElement(childType, {}, next) : { text: '' }
       );
     }
     return applyNodePropertyDefaults({ ...props, children, type });
