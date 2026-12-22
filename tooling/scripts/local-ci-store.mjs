@@ -46,14 +46,20 @@ export const readJsonSafe = (filePath, fallback = null) => {
   }
 };
 
-export const isGitAncestor = (cwd, ancestor, descendant, gitArgs = []) => {
+export const isGitAncestor = (
+  cwd,
+  ancestor,
+  descendant,
+  gitArgs = [],
+  env = process.env
+) => {
   if (!ancestor || !descendant) return false;
   if (ancestor === descendant) return true;
   return (
     spawnSync(
       'git',
       [...gitArgs, 'merge-base', '--is-ancestor', ancestor, descendant],
-      { cwd }
+      { cwd, env }
     ).status === 0
   );
 };
@@ -102,7 +108,7 @@ export const pushGreenRefs = (
   root,
   refs,
   tip,
-  { timeoutMs = DEFAULT_GREEN_REF_TIMEOUT_MS } = {}
+  { env = process.env, timeoutMs = DEFAULT_GREEN_REF_TIMEOUT_MS } = {}
 ) => {
   const uniqueRefs = [...new Set((refs ?? []).filter(Boolean))];
   if (uniqueRefs.length === 0) return { failed: [], ok: true, pushed: [] };
@@ -112,7 +118,7 @@ export const pushGreenRefs = (
     spawnSync('git', args, {
       cwd: root,
       encoding: 'utf-8',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: { ...env, GIT_TERMINAL_PROMPT: '0' },
       maxBuffer: 64 << 20,
       timeout: timeoutMs,
     });

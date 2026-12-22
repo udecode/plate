@@ -108,6 +108,99 @@ export const fetchGreenRef = (runner) => {
   return null;
 };
 
+export function syncOriginRefs(
+  runner,
+  { includeVersionBranch = false, tagVersion = null } = {}
+) {
+  const remoteRefs = ['refs/heads/next', GREEN_REF, LEGACY_GREEN_REF];
+  const expectedTagRef = tagVersion ? tagRef(tagVersion) : null;
+  if (expectedTagRef) remoteRefs.push(expectedTagRef);
+  const versionBranchRef = `refs/heads/${VERSION_BRANCH}`;
+  if (includeVersionBranch) remoteRefs.push(versionBranchRef);
+
+  const lsRes = runner.sh('git', ['ls-remote', 'origin', ...remoteRefs]);
+  if (lsRes.status !== 0) {
+    throw new Error(
+      `git ls-remote origin: ${(lsRes.stderr || lsRes.stdout).trim().split('\n')[0]}`
+    );
+  }
+  const remote = new Map();
+  for (const line of lsRes.stdout.split('\n')) {
+    if (!line) continue;
+    const [oid, ref] = line.split('\t');
+    if (oid && ref) remote.set(ref, oid);
+  }
+
+  const chosenGreenRef = remote.has(GREEN_REF)
+    ? GREEN_REF
+    : remote.has(LEGACY_GREEN_REF)
+      ? LEGACY_GREEN_REF
+      : null;
+
+  const desired = [
+    ['refs/heads/next', 'refs/remotes/origin/next'],
+    ...(chosenGreenRef ? [[chosenGreenRef, chosenGreenRef]] : []),
+    ...(expectedTagRef && remote.has(expectedTagRef)
+      ? [[expectedTagRef, expectedTagRef]]
+      : []),
+    ...(includeVersionBranch && remote.has(versionBranchRef)
+      ? [[versionBranchRef, `refs/remotes/origin/${VERSION_BRANCH}`]]
+      : []),
+  ];
+
+  const local = new Map();
+  if (desired.length > 0) {
+    const localRes = runner.sh('git', [
+      'for-each-ref',
+      '--format=%(objecttype) %(objectname) %(refname)',
+      ...desired.map(([, localRef]) => localRef),
+    ]);
+    if (localRes.status === 0) {
+      for (const line of localRes.stdout.split('\n')) {
+        if (!line) continue;
+        const [type, oid, ref] = line.split(' ');
+        if (type && oid && ref) local.set(ref, { oid, type });
+      }
+    }
+  }
+
+  const refspecs = [];
+  for (const [remoteRef, localRef] of desired) {
+    const remoteOid = remote.get(remoteRef);
+    if (!remoteOid) continue;
+    if (local.get(localRef)?.oid !== remoteOid) {
+      refspecs.push(`+${remoteRef}:${localRef}`);
+    }
+  }
+  if (refspecs.length > 0) {
+    runner.git('fetch', '--quiet', 'origin', ...refspecs);
+  }
+
+  const nextOid = remote.get('refs/heads/next') ?? null;
+  const localNext = local.get('refs/remotes/origin/next');
+  const nextSha =
+    nextOid && localNext?.oid === nextOid && localNext.type === 'commit'
+      ? nextOid
+      : runner.git('rev-parse', 'origin/next');
+
+  let green = null;
+  if (chosenGreenRef) {
+    const greenOid = remote.get(chosenGreenRef);
+    const localGreen = local.get(chosenGreenRef);
+    green =
+      greenOid && localGreen?.oid === greenOid && localGreen.type === 'commit'
+        ? greenOid
+        : runner.revParseCommit(chosenGreenRef);
+  }
+
+  return {
+    green,
+    hasTag: Boolean(expectedTagRef && remote.has(expectedTagRef)),
+    nextSha,
+    tagVersion,
+  };
+}
+
 export const versionAt = (runner, ref) =>
   JSON.parse(runner.git('show', `${ref}:packages/${PACKAGE}/package.json`))
     .version;
@@ -239,8 +332,6 @@ const resolveLastRelease = (ghRelease, npmBeta) => {
   return null;
 };
 
-const resolveGreenTip = (runner) => fetchGreenRef(runner);
-
 const consumedChangesetsAt = (runner, ref) => {
   const result = runner.sh('git', ['show', `${ref}:.changeset/pre.json`]);
   if (result.status !== 0) return new Set();
@@ -281,26 +372,50 @@ export const hasCommitsAhead = (runner, ref, publishedVersion) => {
   return result.status === 0 && Number(result.stdout.trim()) > 0;
 };
 
+const singleParentOf = (runner, sha) => {
+  const result = runner.sh('git', [
+    'rev-list',
+    '--parents',
+    '-n',
+    '1',
+    `${sha}^{commit}`,
+  ]);
+  if (result.status !== 0) return { found: false, parent: null };
+  const parts = result.stdout.trim().split(/\s+/u);
+  return {
+    found: true,
+    parent: parts.length === 2 ? parts[1] : null,
+  };
+};
+
 export const isPrPinnedToGreen = (runner, pr, green) => {
   if (!pr?.headRefOid || !green) return false;
   const marker = GREEN_TIP_MARKER_RE.exec(pr.body ?? '');
   if (marker && marker[1] !== green) return false;
-  runner.sh('git', ['fetch', '--quiet', 'origin', VERSION_BRANCH]);
-  if (!runner.revParseCommit(pr.headRefOid)) return false;
-  const parent = runner.revParseCommit(`${pr.headRefOid}^`);
-  const secondParent = runner.revParseCommit(`${pr.headRefOid}^2`);
-  return parent === green && secondParent === null;
+  let info = singleParentOf(runner, pr.headRefOid);
+  if (!info.found) {
+    runner.sh('git', ['fetch', '--quiet', 'origin', VERSION_BRANCH]);
+    info = singleParentOf(runner, pr.headRefOid);
+  }
+  return info.found && info.parent === green;
 };
 
 export function releaseDue({
   now = new Date(),
   repo = REPO,
   runner = makeRunner(),
+  synced: preSynced = null,
 } = {}) {
-  fetchNext(runner);
   const beta = published(runner);
   const pr = versionPr(runner, repo);
-  const green = resolveGreenTip(runner);
+  const synced =
+    preSynced && preSynced.tagVersion === beta.version
+      ? preSynced
+      : syncOriginRefs(runner, {
+          includeVersionBranch: Boolean(pr?.headRefOid),
+          tagVersion: beta.version,
+        });
+  const { green, hasTag, nextSha } = synced;
   const lastRelease = resolveLastRelease(latestBetaRelease(runner, repo), beta);
   const prSummary = pr
     ? { headRefOid: pr.headRefOid, number: pr.number, url: pr.url }
@@ -314,7 +429,7 @@ export function releaseDue({
     published: beta,
     stuck: false,
   };
-  if (!fetchTag(runner, beta.version)) {
+  if (!hasTag) {
     const missing = missingTagStatus(beta, now);
     return {
       ...facts,
@@ -323,7 +438,7 @@ export function releaseDue({
       why: missing.why,
     };
   }
-  const nextVersion = versionAt(runner, 'origin/next');
+  const nextVersion = versionAt(runner, nextSha);
   if (nextVersion !== beta.version && !onNpm(runner, nextVersion)) {
     return {
       ...facts,
@@ -338,14 +453,15 @@ export function releaseDue({
       why: 'Local CI has not recorded a green commit yet',
     };
   }
-  if (runner.contains(green, 'origin/next') !== 0) {
+  if (green !== nextSha && runner.contains(green, nextSha) !== 0) {
     return {
       ...facts,
       due: false,
       why: `Local CI green commit ${green.slice(0, 10)} is not on next`,
     };
   }
-  const greenVersion = versionAt(runner, green);
+  const greenVersion =
+    green === nextSha ? nextVersion : versionAt(runner, green);
   if (greenVersion !== beta.version) {
     return {
       ...facts,
@@ -515,9 +631,8 @@ const trigger = (
     log('Dispatched release.yml mode=sync-tags.');
     return 0;
   }
-  fetchNext(runner);
-  const green = fetchGreenRef(runner);
-  if (!green || runner.contains(green, 'origin/next') !== 0) {
+  const { green, nextSha } = syncOriginRefs(runner);
+  if (!green || (green !== nextSha && runner.contains(green, nextSha) !== 0)) {
     error(`origin has no ${GREEN_REF} commit on next to release.`);
     return 1;
   }

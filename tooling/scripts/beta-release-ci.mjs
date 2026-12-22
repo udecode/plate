@@ -15,7 +15,6 @@ import {
   BETA,
   checkNpmPackagePublished,
   checkNpmPublished,
-  fetchGreenRef,
   fetchNext,
   fetchTag,
   GREEN_REF,
@@ -28,6 +27,7 @@ import {
   publishedFacts,
   releaseDue,
   REPO,
+  syncOriginRefs,
   tagOf,
   unreleasedChangesetsAt,
   VERSION_BRANCH,
@@ -256,8 +256,12 @@ function planBetaRelease({
   }
 
   const publishedVersion = nextVersion;
-  fetchNext(runner);
-  if (!fetchTag(runner, publishedVersion)) {
+  const pr = versionPr(runner, repo);
+  const synced = syncOriginRefs(runner, {
+    includeVersionBranch: Boolean(pr?.headRefOid),
+    tagVersion: publishedVersion,
+  });
+  if (!synced.hasTag) {
     let publishedAt = null;
     try {
       const facts = publishedFacts(runner);
@@ -283,7 +287,7 @@ function planBetaRelease({
     };
   }
 
-  const green = fetchGreenRef(runner);
+  const { green, nextSha } = synced;
   if (!green) {
     return {
       action: 'noop',
@@ -294,7 +298,7 @@ function planBetaRelease({
       target_sha: '',
     };
   }
-  if (runner.contains(green, 'origin/next') !== 0) {
+  if (green !== nextSha && runner.contains(green, nextSha) !== 0) {
     return {
       action: 'noop',
       auto_merge: 'false',
@@ -304,7 +308,8 @@ function planBetaRelease({
       target_sha: '',
     };
   }
-  const greenVersion = versionAt(runner, green);
+  const greenVersion =
+    green === headSha ? nextVersion : versionAt(runner, green);
   if (greenVersion !== publishedVersion) {
     return {
       action: 'noop',
@@ -322,13 +327,12 @@ function planBetaRelease({
       : eventName === 'workflow_dispatch'
         ? inputMode || 'sync'
         : 'sync';
-  const pr = versionPr(runner, repo);
   const prPinned = isPrPinnedToGreen(runner, pr, green);
   const changesets = unreleasedChangesetsAt(runner, green, publishedVersion);
   const commitsAhead = hasCommitsAhead(runner, green, publishedVersion);
 
   if (requestedMode === 'auto') {
-    const decision = releaseDue({ now, repo, runner });
+    const decision = releaseDue({ now, repo, runner, synced });
     if (decision.due) {
       return {
         action: 'version',

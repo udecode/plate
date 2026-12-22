@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 
 export const cloneDirFast = (src, dst) => {
   mkdirSync(dst, { recursive: true });
@@ -140,4 +141,108 @@ export const getSharedTemplate = async (
   const fallback = mkdtempSync(join(tempRoot, `plate-tpl-${name}-`));
   await build(fallback);
   return publishTemplate(fallback, target);
+};
+
+export const registerWorkerHandler = (handler) => {
+  if (isMainThread || !parentPort) return;
+  parentPort.on('message', async ({ id, payload }) => {
+    try {
+      const result = await handler(payload);
+      parentPort.postMessage({ id, result }, []);
+    } catch (error) {
+      parentPort.postMessage(
+        {
+          error: {
+            message: error?.message ?? String(error),
+            stack: error?.stack ?? '',
+          },
+          id,
+        },
+        []
+      );
+    }
+  });
+};
+
+export const createWorkerPool = (
+  workerUrl,
+  { maxWorkers = 2, workerData = {} } = {}
+) => {
+  const workers = [];
+  const idle = [];
+  const queue = [];
+  let nextId = 1;
+
+  const dispatch = () => {
+    while (
+      queue.length > 0 &&
+      (idle.length > 0 || workers.length < maxWorkers)
+    ) {
+      let entry = idle.pop();
+      if (!entry) {
+        const worker = new Worker(workerUrl, { workerData });
+        entry = { current: null, worker };
+        workers.push(entry);
+        worker.on('message', (msg) => {
+          const active = entry.current;
+          entry.current = null;
+          worker.unref();
+          idle.push(entry);
+          if (active) {
+            if (msg.error) {
+              const err = new Error(msg.error.message);
+              if (msg.error.stack) err.stack = msg.error.stack;
+              active.reject(err);
+            } else {
+              active.resolve(msg.result);
+            }
+          }
+          dispatch();
+        });
+        worker.on('error', (error) => {
+          const idx = workers.indexOf(entry);
+          if (idx !== -1) workers.splice(idx, 1);
+          const idleIdx = idle.indexOf(entry);
+          if (idleIdx !== -1) idle.splice(idleIdx, 1);
+          const active = entry.current;
+          entry.current = null;
+          if (active) active.reject(error);
+          dispatch();
+        });
+        worker.on('exit', (code) => {
+          const idx = workers.indexOf(entry);
+          if (idx !== -1) workers.splice(idx, 1);
+          const idleIdx = idle.indexOf(entry);
+          if (idleIdx !== -1) idle.splice(idleIdx, 1);
+          const active = entry.current;
+          entry.current = null;
+          if (active) {
+            active.reject(new Error(`worker exited unexpectedly (${code})`));
+          }
+          dispatch();
+        });
+      }
+      const task = queue.shift();
+      entry.current = task;
+      entry.worker.ref();
+      entry.worker.postMessage({ id: task.id, payload: task.payload }, []);
+    }
+  };
+
+  return {
+    close: () =>
+      Promise.all(workers.splice(0).map((entry) => entry.worker.terminate())),
+    run: (payload) =>
+      new Promise((resolveTask, rejectTask) => {
+        const id = nextId;
+        nextId += 1;
+        queue.push({
+          id,
+          payload,
+          reject: rejectTask,
+          resolve: resolveTask,
+        });
+        dispatch();
+      }),
+  };
 };

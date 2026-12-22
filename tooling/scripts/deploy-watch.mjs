@@ -102,10 +102,11 @@ const isPlateOrigin = (cwd) => {
   );
 };
 
-const defaultRunGh = (args, cwd) =>
+const defaultRunGh = (args, cwd, env = process.env) =>
   spawnSync('gh', args, {
     cwd,
     encoding: 'utf-8',
+    env,
     maxBuffer: 16 << 20,
     timeout: 20_000,
   });
@@ -113,13 +114,14 @@ const defaultRunGh = (args, cwd) =>
 export const checkDeployBeta = ({
   dry = false,
   emit,
+  env = process.env,
   events,
   logsDir,
   main,
-  runGh = defaultRunGh,
+  runGh = (args, cwd) => defaultRunGh(args, cwd, env),
 }) => {
   if (dry) return { action: 'noop' };
-  if (process.env.LOCAL_CI_DEPLOY_WATCH !== '1' && !isPlateOrigin(main)) {
+  if (env.LOCAL_CI_DEPLOY_WATCH !== '1' && !isPlateOrigin(main)) {
     return { action: 'noop' };
   }
 
@@ -206,18 +208,19 @@ export const checkDeployBeta = ({
 export const maybeDispatchDeployBeta = ({
   dry = false,
   emit,
+  env = process.env,
   events = [],
   main,
   nextTip = null,
-  runGh = defaultRunGh,
+  runGh = (args, cwd) => defaultRunGh(args, cwd, env),
   wwwGreenTip = null,
 }) => {
   if (dry) return { action: 'noop', reason: 'dry' };
   if (!wwwGreenTip) return { action: 'noop', reason: 'no-www-green' };
-  if (process.env.LOCAL_CI_DEPLOY_WATCH !== '1' && !isPlateOrigin(main)) {
+  if (env.LOCAL_CI_DEPLOY_WATCH !== '1' && !isPlateOrigin(main)) {
     return { action: 'noop', reason: 'not-plate-origin' };
   }
-  if (nextTip && !isGitAncestor(main, wwwGreenTip, nextTip)) {
+  if (nextTip && !isGitAncestor(main, wwwGreenTip, nextTip, [], env)) {
     return { action: 'noop', reason: 'not-on-next' };
   }
   if (
