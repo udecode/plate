@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { DragEvent as ReactDragEvent, RefObject } from 'react';
 
 import {
   type AnyPluginHandle,
@@ -15,6 +15,7 @@ import { isObj } from '../../core/plugin-utils';
 import { isComposingKeyEvent } from '../../dom';
 import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
 import { historyKey } from '../../dom/input/android';
+import { isReactOwnedDomNode } from '../../react/widget-host';
 import type { EditorContentProps } from './content';
 import type {
   EditorControllerEntry,
@@ -103,9 +104,15 @@ function getHandlers(
   return byEvent;
 }
 
+export type DragBridge = (
+  kind: 0 | 1 | 2,
+  event: ReactDragEvent<HTMLDivElement>
+) => void;
+
 export type ContentBindings = {
   controller: EditorControllerStore | null;
   controllerEntry: EditorControllerEntry | null;
+  dragBridgeRef: RefObject<DragBridge | null>;
   editor: Editor | null;
   el: HTMLDivElement;
   getWidgetOwner?: (target?: EventTarget | null) => Editor | undefined;
@@ -145,6 +152,7 @@ export function bindContentEvents(
   const {
     controller,
     controllerEntry,
+    dragBridgeRef,
     editor,
     el,
     getWidgetOwner,
@@ -162,6 +170,8 @@ export function bindContentEvents(
   };
   const deferredStop = new WeakSet<Event>();
   const prevBeforeEd = new WeakSet<Event>();
+  const prevByEd = new WeakSet<Event>();
+  const handledDrag = new WeakSet<Event>();
   const toSynth = <T extends Event>(ev: T, flags = 0) => {
     let stopped = false;
     let prevented = false;
@@ -269,29 +279,66 @@ export function bindContentEvents(
       if (isOwned(ev.target)) dispatchOn(name, ev);
     };
 
-  const onDrag =
+  const isPortalTarget = (t: EventTarget | null): boolean => {
+    let cur = t instanceof Node ? t : null;
+    while (cur && cur !== el) {
+      if (isReactOwnedDomNode(cur)) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  };
+  const dispatchDrag = (
+    kind: 0 | 1 | 2,
+    ev: Event,
+    event: Event & {
+      readonly isDefaultPrevented: () => boolean;
+      readonly preventDefault: () => void;
+    },
+    byEd: boolean
+  ) => {
+    if (handledDrag.has(ev)) return;
+    handledDrag.add(ev);
+    if (kind > 0 && !isOwned(ev.target)) return;
+    let propPrev = false;
+    const arg =
+      kind === 1
+        ? proxyEvent(event, {
+            preventDefault() {
+              propPrev = true;
+              // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
+              event.preventDefault();
+            },
+          })
+        : event;
+    h()[DRAG_PROPS[kind]]?.(arg as unknown as ReactDragEvent<HTMLDivElement>, {
+      editor,
+    });
+    if (propPrev) return;
+    if (byEd) {
+      dispatchOn('dragOver', ev, toSynth(ev, 2));
+    } else if (!event.isDefaultPrevented() && !isDefPrev(ev)) {
+      dispatchOn(DRAG_EVENTS[kind], ev, event);
+    }
+  };
+  dragBridgeRef.current = (kind, event) =>
+    dispatchDrag(
+      kind,
+      event.nativeEvent,
+      event as unknown as Event & {
+        readonly isDefaultPrevented: () => boolean;
+        readonly preventDefault: () => void;
+      },
+      kind === 1 && prevByEd.has(event.nativeEvent)
+    );
+  const onNativeDrag =
     (kind: 0 | 1 | 2): EventListener =>
     (ev) => {
-      if (kind > 0 && !isOwned(ev.target)) return;
       const byEd = kind === 1 && !prevBeforeEd.has(ev) && isDefPrev(ev);
-      const synth = toSynth(ev, byEd ? 2 : 0);
-      let propPrev = false;
-      const arg =
-        kind === 1
-          ? proxyEvent(synth, {
-              preventDefault() {
-                propPrev = true;
-                // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
-                synth.preventDefault();
-              },
-            })
-          : synth;
-      h()[DRAG_PROPS[kind]]?.(arg as any, { editor });
-      if (propPrev) return;
-      if (byEd) {
-        dispatchOn('dragOver', ev, toSynth(ev, 2));
-      } else if (!synth.isDefaultPrevented() && !isDefPrev(ev)) {
-        dispatchOn(DRAG_EVENTS[kind], ev, synth);
+      // PlateView renders widget portals as fiber siblings of the editable, so React synthetic drag handlers on the editable skip portaled targets.
+      if (!ev.bubbles || isPortalTarget(ev.target)) {
+        dispatchDrag(kind, ev, toSynth(ev, byEd ? 2 : 0), byEd);
+      } else if (byEd) {
+        prevByEd.add(ev);
       }
     };
 
@@ -449,9 +496,9 @@ export function bindContentEvents(
       stop();
     }
   });
-  on('dragleave', onDrag(0));
-  on('dragover', onDrag(1));
-  on('drop', onDrag(2));
+  on('dragleave', onNativeDrag(0));
+  on('dragover', onNativeDrag(1));
+  on('drop', onNativeDrag(2));
   on('click', (ev) => {
     if (isOwned(ev.target) && !dispatchOn('click', ev)) pointer?.onClick(ev);
   });
@@ -491,6 +538,7 @@ export function bindContentEvents(
   return () => {
     pointer?.destroy();
     unbindCtrl?.();
+    dragBridgeRef.current = null;
     unregKd();
     unsubMove?.();
     if (moveOn) el.removeEventListener('mousemove', onMove);
