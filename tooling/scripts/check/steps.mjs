@@ -74,6 +74,10 @@ export const manualOnly = {
   'typecheck:all':
     'Typechecks every workspace, which the typecheck, plite-app-typecheck and www-typecheck steps cover.',
   'typecheck:watch': 'Watch mode.',
+  'www api-reference:check':
+    'Manual shortcut for api-reference; the api-reference step invokes apps/www/scripts/build-api-reference.mts --check directly with Bun.',
   'www typecheck':
     'Composite script whose sub-checks are covered by the www-editor-schema, www-registry, www-docs, and www steps.',
+  'www typecheck:docs':
+    'Manual shortcut for www-docs; the www-docs step invokes apps/www/scripts/check-docs-source-parity.mts --ensure-source --with-color-reads directly with Bun.',
 };
