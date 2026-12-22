@@ -89,10 +89,23 @@ export function useResizeGesture({
             handle.rowIndex
           ]?.getBoundingClientRect().height
         : 0;
-      const height = rawHeight ? rawHeight / scale.y : 0;
+      const height = rawHeight
+        ? Math.max(1, Math.round(rawHeight / scale.y))
+        : 0;
       if (isRow && !height) return false;
-      const widths = !isRow
+      const storedWidths = current.columnWidths ?? current.colSizes;
+      const measuredWidths = !isRow
         ? measureTableWidths(table, TableMap.get(current).width)
+        : null;
+      const widths = measuredWidths
+        ? measuredWidths.map((width, index) => {
+            const explicit = storedWidths?.[index];
+            return typeof explicit === 'number' &&
+              Number.isFinite(explicit) &&
+              explicit > 0
+              ? Math.max(1, Math.round(explicit))
+              : Math.max(1, Math.round(width));
+          })
         : null;
       const resize = plugin.api.createResize(
         current,
@@ -103,10 +116,11 @@ export function useResizeGesture({
       const rtl = !isRow && isRtlDomElement(table);
       const start = isRow ? event.clientY : event.clientX;
       const value = (ev: PointerEvent): TableResize => {
-        const delta =
+        const delta = Math.round(
           (((isRow ? ev.clientY : ev.clientX) - start) /
             (isRow ? scale.y : scale.x)) *
-          (rtl ? -1 : 1);
+            (rtl ? -1 : 1)
+        );
         const next = resize(delta);
         if (next.columns && widths && !current.columnWidths) {
           const used = new Set(next.columns.map((c) => c.colIndex));

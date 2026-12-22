@@ -796,6 +796,13 @@ function createInputPointerDragController(
     ) {
       ps.sawMarqueeDuringPointer = true;
       pendingBottomPaddingClick = { eligible: false };
+      if (!event.defaultPrevented && (event as MouseEvent).button === 0) {
+        inputFeatures(editor).table?.handleTableSidePaddingPointerDown(
+          ctx,
+          event,
+          event as MouseEvent
+        );
+      }
       return;
     }
     ctx.setLastInteractedEditable(editable);

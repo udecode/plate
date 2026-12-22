@@ -1066,7 +1066,9 @@ export function createDomReconcilerCore(
           let to: HTMLElement | null = target;
           for (; from && from !== shell && to && to !== el;) {
             if (from.tagName !== to.tagName) return undefined;
-            patchAttrs(to, from);
+            for (const { name, value } of from.attributes) {
+              syncAttr(to, name, value);
+            }
             from = from.parentElement;
             to = to.parentElement;
           }

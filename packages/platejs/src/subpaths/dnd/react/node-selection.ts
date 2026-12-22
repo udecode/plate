@@ -2183,6 +2183,22 @@ export function NodeSelectionDrag({
           })
         ) {
           cancelGesture();
+          const cur = editor.read.selection();
+          if (cur?.kind === 'grid' || cur?.kind === 'node') {
+            const clickCaret = nsResolveCaretAtClientPoint(
+              editor,
+              editable,
+              event.clientX,
+              event.clientY
+            );
+            if (clickCaret) {
+              editor.tx((tx) => tx.setSelection(clickCaret), {
+                origin: 'dom:selection',
+                save: false,
+              });
+              editor.api?.dom?.focus?.();
+            }
+          }
           return;
         }
         // native-override: finalize active marquee block selection without triggering native click or caret placement
