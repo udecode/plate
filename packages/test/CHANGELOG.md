@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.131
+
+### Patch Changes
+
+- [`d9c9eb8`](https://github.com/udecode/plate/commit/d9c9eb8a28b54b2ff6d2f7eda01e34bec78ebf56) by [@zbeyens](https://github.com/zbeyens) – Re-enable same-route warm-pool navigation reuse when `window.__EDITOR_EXAMPLE_RESET__` is present.
+
 ## 54.0.0-beta.130
 
 ### Patch Changes
