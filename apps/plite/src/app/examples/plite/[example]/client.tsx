@@ -82,6 +82,7 @@ export function PliteExampleClient({
     resolve: () => void;
     target: string;
   } | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const instanceRef = useRef(instance);
 
   useEffect(() => {
@@ -187,6 +188,12 @@ export function PliteExampleClient({
             return next;
           });
         });
+        const main = mainRef.current;
+        if (main) {
+          main.removeAttribute('style');
+          main.scrollTop = 0;
+          main.scrollLeft = 0;
+        }
       },
     };
     window.__EDITOR_EXAMPLE_RESET__ = controller;
@@ -203,6 +210,7 @@ export function PliteExampleClient({
       className="mx-auto flex max-w-5xl min-w-0 flex-col gap-6 px-6 py-8"
       data-editor-example={activeExampleId}
       data-editor-scope="proof-route"
+      ref={mainRef}
     >
       <Suspense fallback={null}>
         <SearchParamsMirror onSearchChange={handleSearchChange} />
