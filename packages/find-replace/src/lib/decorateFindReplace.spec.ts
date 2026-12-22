@@ -154,6 +154,30 @@ describe('decorateFindReplace', () => {
     ).toEqual(expected);
   });
 
+  it('keeps offsets aligned when lowercasing changes the text length', () => {
+    const expected = [
+      {
+        [FindReplacePlugin.key]: true,
+        anchor: {
+          offset: 0,
+          path: [0, 1],
+        },
+        focus: {
+          offset: 4,
+          path: [0, 1],
+        },
+        search: 'test',
+      },
+    ];
+
+    expect(
+      decorate({
+        children: [{ text: 'İİ ' }, { text: 'test' }],
+        search: 'test',
+      })
+    ).toEqual(expected);
+  });
+
   it('is wired into FindReplacePlugin.decorate', () => {
     const editor = createSlateEditor({
       plugins: [FindReplacePlugin],

@@ -4,6 +4,13 @@ import { ElementApi, TextApi } from 'platejs';
 
 import type { FindReplaceConfig } from './FindReplacePlugin';
 
+const toLowerCasePreservingLength = (text: string) =>
+  Array.from(text, (char) => {
+    const lower = char.toLowerCase();
+
+    return lower.length === char.length ? lower : char;
+  }).join('');
+
 export const decorateFindReplace: Decorate<FindReplaceConfig> = ({
   entry: [node, path],
   getOptions,
@@ -22,8 +29,8 @@ export const decorateFindReplace: Decorate<FindReplaceConfig> = ({
   }
 
   const texts = node.children.map((it) => it.text);
-  const str = texts.join('').toLowerCase();
-  const searchLower = search.toLowerCase();
+  const str = toLowerCasePreservingLength(texts.join(''));
+  const searchLower = toLowerCasePreservingLength(search);
 
   let start = 0;
   const matches: number[] = [];
