@@ -30,7 +30,8 @@ if (!definition || taskName !== 'test') {
 }
 
 const packageRoot = path.join(repoRoot, definition.packageRoot);
-const turboExecutable = path.join(repoRoot, 'node_modules/.bin/turbo');
+const turboExecutable =
+  process.env.PLATE_TURBO_BIN || path.join(repoRoot, 'node_modules/.bin/turbo');
 const run = (executable, args, cwd = packageRoot, extraEnv = null) => {
   const result = spawnSync(executable, args, {
     cwd,

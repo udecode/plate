@@ -65,7 +65,14 @@ export const isGitAncestor = (
 };
 
 const DEFAULT_GREEN_REF_TIMEOUT_MS = 30_000;
+const DEFAULT_GREEN_REF_RETRIES = 1;
 const PUSH_OK_FLAGS = new Set([' ', '+', '*', '=']);
+const TRANSIENT_GIT_NETWORK_RE =
+  /ETIMEDOUT|Operation timed out|Recv failure|Connection reset|Could not resolve host|RPC failed|HTTP 50[234]|TLS|SSL/iu;
+
+const isTransientGitFailure = (result, timeoutMs) =>
+  result.error?.code === 'ETIMEDOUT' ||
+  TRANSIENT_GIT_NETWORK_RE.test(formatGitError(result, timeoutMs));
 
 const formatGitError = (result, timeoutMs) => {
   const detail = (result.stderr || result.stdout || '').trim().split('\n')[0];
@@ -108,13 +115,17 @@ export const pushGreenRefs = (
   root,
   refs,
   tip,
-  { env = process.env, timeoutMs = DEFAULT_GREEN_REF_TIMEOUT_MS } = {}
+  {
+    env = process.env,
+    retries = DEFAULT_GREEN_REF_RETRIES,
+    timeoutMs = DEFAULT_GREEN_REF_TIMEOUT_MS,
+  } = {}
 ) => {
   const uniqueRefs = [...new Set((refs ?? []).filter(Boolean))];
   if (uniqueRefs.length === 0) return { failed: [], ok: true, pushed: [] };
   if (!root || !tip) return { failed: uniqueRefs, ok: false, pushed: [] };
 
-  const runGit = (args) =>
+  const runGitOnce = (args) =>
     spawnSync('git', args, {
       cwd: root,
       encoding: 'utf-8',
@@ -123,12 +134,30 @@ export const pushGreenRefs = (
       timeout: timeoutMs,
     });
 
+  const maxAttempts = Math.max(1, Math.trunc(retries) + 1);
+  const runGit = (args, { retryNetwork = false } = {}) => {
+    let result = runGitOnce(args);
+    if (!retryNetwork) return result;
+    for (
+      let attempt = 1;
+      attempt < maxAttempts &&
+      result.status !== 0 &&
+      isTransientGitFailure(result, timeoutMs);
+      attempt += 1
+    ) {
+      result = runGitOnce(args);
+    }
+    return result;
+  };
+
   let lastError = '';
   const recordError = (message) => {
     if (!lastError && message) lastError = message;
   };
 
-  const lsRemote = runGit(['ls-remote', 'origin', ...uniqueRefs]);
+  const lsRemote = runGit(['ls-remote', 'origin', ...uniqueRefs], {
+    retryNetwork: true,
+  });
   if (lsRemote.status !== 0) {
     const err = formatGitError(lsRemote, timeoutMs);
     recordError(err);
@@ -171,13 +200,10 @@ export const pushGreenRefs = (
   }
 
   if (missingRefs.length > 0) {
-    const fetched = runGit([
-      'fetch',
-      '--quiet',
-      '--no-tags',
-      'origin',
-      ...missingRefs,
-    ]);
+    const fetched = runGit(
+      ['fetch', '--quiet', '--no-tags', 'origin', ...missingRefs],
+      { retryNetwork: true }
+    );
     if (fetched.status === 0) {
       for (const ref of missingRefs) {
         const remote = remoteByRef.get(ref);
@@ -196,7 +222,10 @@ export const pushGreenRefs = (
     } else {
       for (let i = 0; i < missingRefs.length; i += 1) {
         const ref = missingRefs[i];
-        const single = runGit(['fetch', '--quiet', '--no-tags', 'origin', ref]);
+        const single = runGit(
+          ['fetch', '--quiet', '--no-tags', 'origin', ref],
+          { retryNetwork: true }
+        );
         if (single.status === 0) {
           const remote = remoteByRef.get(ref);
           if (remote) localCommitCache.delete(remote);
@@ -237,14 +266,25 @@ export const pushGreenRefs = (
   }
 
   if (toPush.length > 0) {
-    const batchPush = runGit([
-      'push',
-      '--porcelain',
-      '--no-progress',
-      ...toPush.map(({ ref, remote }) => `--force-with-lease=${ref}:${remote}`),
-      'origin',
-      ...toPush.map(({ ref }) => `${tip}:${ref}`),
-    ]);
+    const noVerifyArgs = toPush.every(({ ref }) =>
+      ref.startsWith('refs/pstack/')
+    )
+      ? ['--no-verify']
+      : [];
+    const batchPush = runGit(
+      [
+        'push',
+        ...noVerifyArgs,
+        '--porcelain',
+        '--no-progress',
+        ...toPush.map(
+          ({ ref, remote }) => `--force-with-lease=${ref}:${remote}`
+        ),
+        'origin',
+        ...toPush.map(({ ref }) => `${tip}:${ref}`),
+      ],
+      { retryNetwork: true }
+    );
     if (batchPush.status === 0) {
       for (const { ref } of toPush) pushedSet.add(ref);
     } else if (
@@ -294,13 +334,17 @@ export const pushGreenRefs = (
       }
       for (let i = 0; i < retryIndividually.length; i += 1) {
         const { ref, remote } = retryIndividually[i];
-        const single = runGit([
-          'push',
-          '--quiet',
-          `--force-with-lease=${ref}:${remote}`,
-          'origin',
-          `${tip}:${ref}`,
-        ]);
+        const single = runGit(
+          [
+            'push',
+            ...(ref.startsWith('refs/pstack/') ? ['--no-verify'] : []),
+            '--quiet',
+            `--force-with-lease=${ref}:${remote}`,
+            'origin',
+            `${tip}:${ref}`,
+          ],
+          { retryNetwork: true }
+        );
         if (single.status === 0) {
           pushedSet.add(ref);
         } else {
