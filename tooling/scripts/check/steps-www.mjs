@@ -97,7 +97,7 @@ export const steps = [
         'apps/www/src/previews/manifest.ts',
         'apps/www/src/registry/registry',
         'content/',
-        'docs/plite/reference/',
+        'docs/plite/references/',
         'packages/cli/src/codemod/',
         'packages/platejs/scripts/subpath-source-map.json',
         'skills/plate/',

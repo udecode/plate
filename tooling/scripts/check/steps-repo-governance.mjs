@@ -3,7 +3,6 @@ import { TEST, touches } from './affected.mjs';
 const UI_SLOP_ROOTS = [
   'apps/www/src/',
   'apps/plite/src/',
-  'private-apps/space/src/',
   'private-apps/space/apps/web/src/',
   'private-apps/paper/src/',
   'private-apps/agent/src/',

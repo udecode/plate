@@ -114,7 +114,6 @@ export const steps = [
               file.startsWith(prefix)
             )
           ) ||
-          file === 'private-apps/agent/tests/e2e/live-blocks.spec.ts' ||
           ((file.startsWith('packages/platejs/src/') ||
             file.startsWith('private-apps/space/') ||
             file.startsWith('private-apps/paper/') ||

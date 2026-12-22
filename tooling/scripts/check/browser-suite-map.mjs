@@ -69,9 +69,11 @@ const SUITE_EXTRA_TRIGGERS = {
   'details-voids-callout.spec.ts': [
     'apps/www/src/registry/components/editor/date.tsx',
     'apps/www/src/registry/components/editor/dnd.tsx',
-    'apps/www/src/registry/components/editor/equation.tsx',
+    'apps/www/src/registry/components/editor/equation-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/field.tsx',
     'apps/www/src/registry/components/editor/footnote.tsx',
+    'apps/www/src/registry/components/editor/math-static.tsx',
+    'apps/www/src/registry/components/editor/math.tsx',
     'apps/www/src/registry/components/editor/mention.tsx',
     'packages/platejs/src/features/dnd/',
     'packages/platejs/src/features/footnote/',
@@ -80,7 +82,6 @@ const SUITE_EXTRA_TRIGGERS = {
   ],
   'find-selection-menus.spec.ts': [
     'apps/www/src/registry/components/editor/block-menu.tsx',
-    'apps/www/src/registry/components/editor/block-context-menu.tsx',
     'apps/www/src/registry/components/editor/editor.tsx',
     'apps/www/src/registry/examples/editor-full-width.tsx',
   ],
@@ -95,7 +96,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/upload-demo.tsx',
     'apps/www/src/registry/examples/version-history-demo.tsx',
     'apps/www/tests/browser/suites/fields-tabbable/tabbable.ts',
-    'packages/platejs/src/tabbable/',
+    'packages/platejs/src/subpaths/tabbable/',
   ],
   'ink.spec.ts': [
     'apps/www/src/app/dev/ink-qa/',
@@ -107,7 +108,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/ink-dock.tsx',
     'apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx',
     'apps/www/src/registry/examples/ink-demo.tsx',
-    'content/docs/(plugins)/(ai)/ink.mdx',
+    'content/docs/(plugins)/(elements)/ink.mdx',
     'packages/platejs/src/features/ink/',
     'packages/platejs/src/subpaths/ink/react/',
   ],
@@ -440,4 +441,27 @@ export function selectAffectedBrowserSuites(
     }
   }
   return [...new Set(hit)].sort((a, b) => a.localeCompare(b));
+}
+
+export function validateBrowserSuiteTriggers(root = DEFAULT_ROOT) {
+  const browserDir = path.join(root, 'apps/www/tests/browser');
+  if (!existsSync(browserDir)) return [];
+
+  const errors = [];
+  for (const [specName, triggers] of Object.entries(SUITE_EXTRA_TRIGGERS)) {
+    if (!existsSync(path.join(browserDir, specName))) {
+      errors.push(
+        `browser-suite-map: SUITE_EXTRA_TRIGGERS references missing suite "apps/www/tests/browser/${specName}"`
+      );
+    }
+    for (const trigger of triggers) {
+      const target = trigger.replace(/\/$/u, '');
+      if (!existsSync(path.join(root, target))) {
+        errors.push(
+          `browser-suite-map: ${specName} trigger path does not exist: "${trigger}"`
+        );
+      }
+    }
+  }
+  return errors;
 }
