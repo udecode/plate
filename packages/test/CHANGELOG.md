@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.121
+
+### Patch Changes
+
+- [`8e1ad78`](https://github.com/udecode/plate/commit/8e1ad785ae0d4c4abe5411d69d0b986b93abc52a) by [@zbeyens](https://github.com/zbeyens) – Fix `@platejs/test/playwright` video recording, failure screenshot attachment, warm-page pool isolation and keying (`httpCredentials`, `proxy`, `clientCertificates`, held keys/buttons, clock/context mutators, storage teardown), collapsed `0x0` `waitForReady` visibility checks, and paste listener cleanup on prevented or timed-out pastes
+
 ## 54.0.0-beta.120
 
 ### Patch Changes
