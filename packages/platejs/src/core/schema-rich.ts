@@ -320,13 +320,18 @@ function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
 
   const createDefaultChild = (parentType?: string | ElementNode) => {
     const parent = resolveTypeName(parentType);
-    let type = parent && map.get(parent)?.defaultChild;
-    if (!type && parent) {
+    if (!parent || parent === 'root') {
+      return { children: [{ text: '' }], type: 'paragraph' };
+    }
+    const def = map.get(parent);
+    if (def?.defaultChild === 'text') return { text: '' };
+    let type = def?.defaultChild;
+    if (!type) {
       const rule = contentRules.get(parent);
-      if (rule?.allowText && !rule.allowBlocks && !rule.explicitTokens.size) {
+      if (!rule || (rule.allowText && !rule.allowBlocks)) {
         return { text: '' };
       }
-      const token = rule?.firstConcreteToken;
+      const token = rule.firstConcreteToken;
       if (token) type = groupMembers.get(token)?.values().next().value ?? token;
     }
     return { children: [{ text: '' }], type: type || 'paragraph' };
@@ -739,8 +744,7 @@ function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
       createElement(slot.type, slot.properties, next)
     );
     for (let i = 0; i < (rule?.min ?? (children.length ? 0 : 1)); i++) {
-      const child =
-        rule || def?.defaultChild ? createDefaultChild(type) : { text: '' };
+      const child = createDefaultChild(type);
       children.push(
         isElementNode(child) ? createElement(child.type, {}, next) : child
       );

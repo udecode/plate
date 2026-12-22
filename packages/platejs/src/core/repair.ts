@@ -26,18 +26,12 @@ export const createDefaultChildForElement = (
   draft: TxDraft,
   parentType: string
 ): Descendant => {
-  const def = draft.activeSchema.element(parentType) as
-    | { readonly content?: string; readonly defaultChild?: string }
+  const candidate = draft.activeSchema.createDefaultChild(parentType) as
+    | Descendant
     | undefined;
-  if (def?.defaultChild || def?.content) {
-    const candidate = draft.activeSchema.createDefaultChild(parentType) as
-      | Descendant
-      | undefined;
-    if (candidate && (isTextNode(candidate) || isElementNode(candidate))) {
-      return candidate;
-    }
-  }
-  return { text: '' };
+  return candidate && (isTextNode(candidate) || isElementNode(candidate))
+    ? candidate
+    : { text: '' };
 };
 
 const repairEmptyElementAt = (

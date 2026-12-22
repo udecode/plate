@@ -657,10 +657,15 @@ export function compileSchema(
     },
     createDefaultChild: (parentType?: string | ElementNode) => {
       const parent = resolveTypeName(parentType);
-      return {
-        children: [{ text: '' }],
-        type: (parent && map.get(parent)?.defaultChild) || 'paragraph',
-      };
+      const def = parent ? map.get(parent) : undefined;
+      const type =
+        !parent || parent === 'root'
+          ? 'paragraph'
+          : def?.defaultChild === 'text'
+            ? ''
+            : def?.defaultChild ||
+              (def?.content?.includes('block') ? 'paragraph' : '');
+      return type ? { children: [{ text: '' }], type } : { text: '' };
     },
     element: (typeOrPlugin: unknown) => {
       const type = resolveElementLookupKey(typeOrPlugin);

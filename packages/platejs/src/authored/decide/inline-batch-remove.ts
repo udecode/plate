@@ -207,13 +207,7 @@ function buildFallbackChildForEmptyParent(
   target: Descendant
 ): Descendant {
   const { schema } = targetEditor.kit;
-  const def = schema.element(parent.type) as
-    | {
-        readonly content?: string;
-        readonly defaultChild?: string;
-      }
-    | undefined;
-  if (def?.defaultChild || def?.content) {
+  if (schema.nodes.has(parent.type) || parent.type === 'paragraph') {
     const candidate = schema.createDefaultChild(parent.type) as
       | Descendant
       | undefined;
@@ -249,7 +243,10 @@ function buildFallbackChildForEmptyParent(
       type: 'td',
     };
   }
-  if (isBlockContainer || isElementNode(target)) {
+  if (
+    isBlockContainer ||
+    (isElementNode(target) && !schema.isInline(target.type))
+  ) {
     return { children: [{ text: '' }], type: 'paragraph' };
   }
   return { text: '' };
