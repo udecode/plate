@@ -172,6 +172,7 @@ function RemoteCursor({
     selectionKey: null,
   });
   const [compactExpanded, setCompactExpanded] = React.useState(false);
+  const [prevIsCompact, setPrevIsCompact] = React.useState(false);
   const revealTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
@@ -188,6 +189,14 @@ function RemoteCursor({
   const isCompact = Boolean(
     clipRect && clipRect.width < COMPACT_LABEL_MAX_WIDTH && !isAI
   );
+
+  if (prevIsCompact !== isCompact) {
+    setPrevIsCompact(isCompact);
+    if (!isCompact && compactExpanded) {
+      setCompactExpanded(false);
+    }
+  }
+
   const showLabel = !isCompact || compactExpanded;
   const selectionKey =
     clipRect && focusRect ? getSelectionKey(cursor?.selection ?? null) : null;
@@ -204,6 +213,13 @@ function RemoteCursor({
       setCompactExpanded(false);
     }, COMPACT_REVEAL_MS);
   }, []);
+
+  React.useEffect(() => {
+    if (!isCompact && revealTimerRef.current) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, [isCompact]);
 
   React.useEffect(() => {
     const prev = prevSelectionKeyRef.current;
@@ -360,6 +376,7 @@ function RemoteCursor({
             backgroundColor: color,
             transform: `translate3d(${capLeft}px, ${capTop}px, 0)`,
           }}
+          tabIndex={-1}
           title={name}
           type="button"
         />
