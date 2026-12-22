@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.124
+
+### Patch Changes
+
+- [`d6dc96a`](https://github.com/udecode/plate/commit/d6dc96aeedff7b53ce032b2fbbcbca5ee8b2710c) by [@zbeyens](https://github.com/zbeyens) – Refresh short-lived sync tokens proactively before `expiresAt` and recover once from expired-grant WebSocket auth closes (`4001`, `4003`, `4401`, `4403`) in `webSocketTransport` without dropping pending edits
+
 ## 54.0.0-beta.123
 
 ### Patch Changes
