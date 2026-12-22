@@ -1,5 +1,42 @@
 # platejs
 
+## 54.0.0-beta.126
+
+### Patch Changes
+
+- [`43c783e`](https://github.com/udecode/plate/commit/43c783ec763da5887ba535a755b09541d1c97cf0) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preserve plugin `plainText` format encoders on clipboard copy when `HtmlPlugin` is not installed
+  - Embed `data-editor-fragment` metadata in `text/html` copied from `EditorPreview`
+  - Restore `Mod+Shift+V` paste without formatting as plain lines without Markdown or rich-format decoding
+
+- [`c0ab39d`](https://github.com/udecode/plate/commit/c0ab39d8a07db8dbab3e0cd0b140c208a09ecfb9) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Upgrade object-selected blocks to block selection mode when `selectBlocks` is called in `DndPlugin`
+  - Deliver `EditorContent` `dragleave`, `dragover`, and `drop` events over React-portaled blocks via native DOM fallback while preserving React drag-event propagation for editable targets
+
+- [`5f7e96f`](https://github.com/udecode/plate/commit/5f7e96fa0621f0637d5771e9d980cc3e247bbd07) by [@zbeyens](https://github.com/zbeyens) – Fix multi-block comment anchors detaching when text edits modify an interior block
+
+- [`cc449ca`](https://github.com/udecode/plate/commit/cc449ca4f02ff8476063f224203bd8661097eb15) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `CopilotPlugin` inline acceptance leaking preceding marks across accepted inline elements and onto plain words so subsequent plain type-ahead advances ghost text cleanly
+
+- [`857077d`](https://github.com/udecode/plate/commit/857077d850fb2f32ce1f0dd8f8c4a48c4292f575) by [@zbeyens](https://github.com/zbeyens) – Fix suggesting-mode joins across block containers so accepting a forward or backward delete beside a blockquote, callout, columnGroup, or details block merges the adjacent edge text block instead of nesting container children inside a paragraph.
+
+- [`e6c96f0`](https://github.com/udecode/plate/commit/e6c96f04c3a2dc6f8c5ff1450b7da04ed74e6c33) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Clear stray collapsed DOM carets while node selection is active in `EditorContent`
+  - Place the caret in the trailing text leaf when clicking past trailing inline elements without `DndPlugin`
+  - Keep peer-view click collapse bookmarks from overwriting another view's live selection
+
+- [`aec1e8e`](https://github.com/udecode/plate/commit/aec1e8e234c557b74a6149279fc50706f84731d3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Round table pointer resize measurements and deltas to integer pixels in `useTableResize`
+  - Preserve non-spec attributes such as `dir` on DOM wrapper elements across reconciler patches
+  - Snap table side-padding clicks into the adjacent cell and exit grid or node selection on plain editable padding clicks
+
+- [`73dd690`](https://github.com/udecode/plate/commit/73dd690c909ffde0ba8ad7b6a757194f952999e3) by [@zbeyens](https://github.com/zbeyens) – Fix `schema.createDefaultChild` and empty-parent repair so emptying a text block or inline container (such as accepting deletions that empty a paragraph holding a link) leaves an empty text leaf instead of inserting a nested empty paragraph.
+
 ## 54.0.0-beta.125
 
 ### Patch Changes
