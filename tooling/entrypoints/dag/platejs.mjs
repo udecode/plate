@@ -581,15 +581,7 @@ export const platejsEntrypointDag = {
     'toc/react': client(
       directory(
         'subpaths/toc/react',
-        [
-          'core',
-          'details',
-          'outline',
-          'pagination-core',
-          'pagination/react',
-          'react',
-          'toc',
-        ],
+        ['core', 'details', 'outline', 'pagination-core', 'react', 'toc'],
         [],
         { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
       )
@@ -738,7 +730,11 @@ export const platejsEntrypointDag = {
     'subpaths/overlays/react/managed-slot-host': 'react',
     'subpaths/overlays/react/overlay-layer': 'react',
     'subpaths/overlays/react/view-overlays': 'react',
+    'subpaths/pagination/react/unmounted-boundary-events': 'react',
+    'subpaths/pagination/react/unmounted-boundary-geometry': 'react',
+    'subpaths/pagination/react/unmounted-boundary-projection': 'react',
     'subpaths/pagination/react/unmounted-boundary-runtime': 'react',
+    'subpaths/pagination/react/unmounted-boundary-types': 'react',
     'subpaths/preview/react/index': 'react',
     'subpaths/resizable/react/index': 'react',
     'subpaths/roots/react/coordinator': 'react',

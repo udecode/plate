@@ -37,11 +37,6 @@ import type {
   PageBlockLocation,
 } from '../../../pagination';
 import {
-  useLayoutIntrospector,
-  usePageLayout,
-  usePageOfBlock,
-} from '../../pagination/react';
-import {
   EditorRoot,
   NavigationFeedbackPlugin,
   type ReactPluginConfigOptions,
@@ -52,6 +47,11 @@ import {
   useEditorSelector,
   useOptionalEditor,
 } from '../../react';
+import {
+  usePaginationBlockLocation,
+  usePaginationLayoutIntrospector,
+  usePaginationLayoutSnapshot,
+} from '../../react/pagination-layout.internal';
 import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
 
 const NOOP_SUBSCRIBE = () => () => {};
@@ -685,9 +685,9 @@ export function useTocHeadingPage(
 ): PageBlockLocation | null {
   const editor = useEditor();
   // Subscribe to pagination layout updates so TOC rows re-render when pages settle or shift.
-  usePageLayout(editableRef);
-  const introspector = useLayoutIntrospector(editableRef);
-  const fromPagination = usePageOfBlock(key, editableRef);
+  usePaginationLayoutSnapshot(editableRef);
+  const introspector = usePaginationLayoutIntrospector(editableRef);
+  const fromPagination = usePaginationBlockLocation(key, editableRef);
   if (!key) return null;
   const toc = editor.plugin(BaseTocPlugin);
   if (toc.installed && typeof toc.api.pageOfHeading === 'function') {

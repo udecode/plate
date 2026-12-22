@@ -1,0 +1,496 @@
+import {
+  isTextNode,
+  NodeApi,
+  pathEquals,
+  type Point,
+  type TextSelection,
+} from '../../../core';
+import {
+  isCollapsedSelection,
+  orderedSelectionPoints,
+} from '../../../dom/input-helpers';
+import { wordDeleteOffset } from '../../../dom/motion';
+import {
+  clearRootSelection,
+  comparePoints,
+  getDocumentSelection,
+  isEventOwnedByEditable,
+} from '../../../react/plate-view-lazy-shared';
+import {
+  resolveCoordsToPoint,
+  stepVertical,
+} from './unmounted-boundary-geometry';
+import {
+  consume,
+  INPUT_KIND,
+  measureCaretRect,
+  type UnmountedBoundaryEnv,
+  type UnmountedBoundaryProjection,
+  type UnmountedBoundarySharedState,
+} from './unmounted-boundary-types';
+
+function applyUnmountedEdit(
+  env: UnmountedBoundaryEnv,
+  projection: UnmountedBoundaryProjection,
+  sel: TextSelection,
+  kind: 'break' | 'delete' | 'insert',
+  insertStr = ''
+) {
+  const { editor, normViewRoot } = env.ctx;
+  projection.resetProjection();
+  const [startPt] = orderedSelectionPoints(sel);
+  const origin =
+    kind === 'insert'
+      ? 'input:insertText'
+      : kind === 'break'
+        ? 'input:insertBreak'
+        : 'input:delete';
+  editor.tx(
+    (tx) => {
+      tx.text.delete({ root: normViewRoot });
+      const after = tx.selection();
+      if (after?.kind !== 'text' || !isCollapsedSelection(after)) {
+        tx.setSelection(env.selAt(startPt, startPt));
+      }
+      if (insertStr) tx.text.insert(insertStr, { root: normViewRoot });
+      else if (kind === 'break') tx.nodes.split({ root: normViewRoot });
+    },
+    { origin }
+  );
+}
+
+function handleBoundaryKeyDown(
+  env: UnmountedBoundaryEnv,
+  state: UnmountedBoundarySharedState,
+  projection: UnmountedBoundaryProjection,
+  ev: KeyboardEvent,
+  sel: TextSelection
+) {
+  const { editor, hiddenBoundaryRegistry, normViewRoot } = env.ctx;
+  if (!hiddenBoundaryRegistry.entries.size) return;
+  const { key } = ev;
+  const horiz = key === 'ArrowRight' || key === 'ArrowLeft';
+  const fwd = key === 'ArrowRight' || key === 'ArrowDown';
+  const isWord = Boolean(
+    ev.shiftKey && (ev.ctrlKey || ev.altKey) && !ev.metaKey && horiz
+  );
+  if (
+    ((ev.metaKey || ev.ctrlKey || ev.altKey) && !isWord) ||
+    (!fwd && key !== 'ArrowLeft' && key !== 'ArrowUp')
+  ) {
+    return;
+  }
+  const { anchor, focus } = sel;
+  const cur = editor.read.node(focus.path, normViewRoot);
+  const curBoundary = cur && isTextNode(cur) ? env.findBoundary(focus.path) : 0;
+  if (
+    curBoundary === 0 ||
+    (horiz &&
+      !ev.shiftKey &&
+      comparePoints(anchor, focus) !== 0 &&
+      !curBoundary &&
+      !env.findBoundary(anchor.path))
+  ) {
+    return;
+  }
+  const curText = (cur as { text: string }).text;
+  const step = (text: string, off: number) =>
+    isWord
+      ? wordDeleteOffset(text, off, fwd)
+      : Math.max(0, Math.min(text.length, off + (fwd ? 1 : -1)));
+  let target: Point | undefined;
+  let boundary = curBoundary;
+  if (horiz && (fwd ? focus.offset < curText.length : focus.offset > 0)) {
+    if (
+      !curBoundary &&
+      !(
+        ev.shiftKey &&
+        (state.projectedSel || !projection.resolveMountedDOM(anchor))
+      )
+    ) {
+      return;
+    }
+    target = { offset: step(curText, focus.offset), path: focus.path };
+  } else {
+    let skipped = false;
+    for (const [node, path] of NodeApi.nodes(
+      editor.read.children(normViewRoot),
+      fwd ? { from: focus.path } : { reverse: true, to: focus.path }
+    )) {
+      if (
+        !isTextNode(node) ||
+        (horiz ? pathEquals(path, focus.path) : path[0] === focus.path[0])
+      ) {
+        continue;
+      }
+      boundary = env.findBoundary(path);
+      if (!boundary && !curBoundary && !skipped) return;
+      if (boundary?.selectionPolicy === 'skip') {
+        skipped = true;
+        continue;
+      }
+      const edge = fwd ? 0 : node.text.length;
+      const extend = horiz && !boundary && (isWord || (ev.shiftKey && skipped));
+      target = { offset: extend ? step(node.text, edge) : edge, path };
+      break;
+    }
+    if (!target && !(horiz ? skipped : curBoundary)) return;
+  }
+  consume(ev);
+  if (!target) return;
+  const nextAnchor = ev.shiftKey ? anchor : target;
+  env.select(nextAnchor, target, 'dom:boundary-nav');
+  projection.materialize(nextAnchor, target, boundary);
+  queueMicrotask(() => {
+    if (!env.isDisposed()) {
+      projection.flushMaterialize();
+      projection.projectVisibleSelectionForUnmounted();
+    }
+  });
+}
+
+function handleVirtualizedVerticalShift(
+  env: UnmountedBoundaryEnv,
+  state: UnmountedBoundarySharedState,
+  projection: UnmountedBoundaryProjection,
+  ev: KeyboardEvent,
+  sel: TextSelection,
+  down: boolean
+): boolean {
+  const { ctx, doc } = env;
+  const { editor, el, handle, normViewRoot } = ctx;
+  const total = editor.read.blockCount(normViewRoot);
+  const nextIdx = Math.max(
+    0,
+    Math.min(total - 1, (sel.focus.path[0] ?? 0) + (down ? 1 : -1))
+  );
+  if (
+    state.projectedSel !== 'viewport' &&
+    projection.fullyMounted(sel, true) &&
+    handle.getBlockElement(nextIdx) &&
+    total < 1000
+  ) {
+    return false;
+  }
+  const stepped = stepVertical(
+    env,
+    projection,
+    sel.focus,
+    down,
+    state.shiftPreferredX
+  );
+  if (!stepped) return true;
+  consume(ev);
+  if (total >= 1000) state.forceViewport = true;
+  state.shiftPreferredX = stepped.x;
+  env.select(sel.anchor, stepped.point);
+  const tIdx = stepped.point.path[0] ?? 0;
+  if (!handle.getBlockElement(tIdx)) env.revealBlock(tIdx);
+  const host = ctx.resolvedScrollContainer ?? el;
+  const dom = projection.resolveMountedDOM(stepped.point);
+  const cr =
+    dom && host.scrollHeight > host.clientHeight
+      ? measureCaretRect(doc, dom[0], dom[1])
+      : null;
+  const vr = cr ? host.getBoundingClientRect() : null;
+  if (cr && vr?.height) {
+    if (cr.top < vr.top) host.scrollTop += cr.top - vr.top;
+    else if (cr.bottom > vr.bottom) {
+      host.scrollTop += cr.bottom - vr.bottom;
+    }
+  } else {
+    handle.getBlockElement(tIdx)?.scrollIntoView?.({ block: 'nearest' });
+  }
+  projection.projectVisibleSelectionForUnmounted();
+  return true;
+}
+
+export function attachUnmountedBoundaryEvents(
+  env: UnmountedBoundaryEnv,
+  state: UnmountedBoundarySharedState,
+  projection: UnmountedBoundaryProjection
+): () => void {
+  const { ctx, doc, on } = env;
+  const { editor, el, normViewRoot } = ctx;
+
+  const clipboard = editor.api?.dom?.clipboard;
+  const originalWrite = clipboard?.writeSelection;
+  const writeSelection = (data?: Pick<DataTransfer, 'setData'>) => {
+    const text = projection.filteredCopyText();
+    if (text === null) return originalWrite?.(data);
+    if (text) data?.setData('text/plain', text);
+    return null;
+  };
+  if (clipboard && typeof originalWrite === 'function') {
+    clipboard.writeSelection = writeSelection;
+  }
+
+  const onTouchEnd = (ev: PointerEvent) => {
+    if (ev.pointerType !== 'touch') return;
+    state.activeTouch = false;
+    state.recentTouchEndUntil = performance.now() + 150;
+  };
+  on(el, 'pointerdown', (e: PointerEvent) => {
+    if (e.pointerType === 'touch') state.activeTouch = true;
+    else state.recentTouchEndUntil = 0;
+  });
+  on(el, 'pointerup', onTouchEnd);
+  on(el, 'pointercancel', onTouchEnd);
+
+  on(el, 'mousedown', (ev: MouseEvent) => {
+    if (
+      ev.defaultPrevented ||
+      ev.button !== 0 ||
+      !isEventOwnedByEditable(el, ev.target)
+    ) {
+      return;
+    }
+    state.shiftPreferredX = null;
+    const virtualized = env.isVirtualized();
+    const modified = ev.altKey || ev.ctrlKey || ev.metaKey;
+    const mkDrag = (anchor: Point) => ({
+      anchor,
+      moved: false,
+      shift: ev.shiftKey,
+      startX: ev.clientX,
+      startY: ev.clientY,
+    });
+    if (!ev.shiftKey) {
+      if (state.projectedSel === 'caret') state.projectedSel = null;
+      state.activeNonShift = true;
+      state.forceViewport = false;
+      state.preferPinned = false;
+      const a =
+        virtualized &&
+        !modified &&
+        resolveCoordsToPoint(env, ev.clientX, ev.clientY);
+      state.drag = a ? mkDrag(a) : null;
+      return;
+    }
+    state.drag = null;
+    const sel = !modified ? env.readSel() : null;
+    const clickedPt = sel && resolveCoordsToPoint(env, ev.clientX, ev.clientY);
+    if (
+      !sel ||
+      !clickedPt ||
+      (projection.resolveMountedDOM(sel.anchor) &&
+        !(virtualized && projection.hasUnmountedBetween(sel.anchor, clickedPt)))
+    ) {
+      return;
+    }
+    consume(ev);
+    if (doc.activeElement !== el) el.focus({ preventScroll: true });
+    state.drag = mkDrag(sel.anchor);
+    if (virtualized) {
+      state.forceViewport = false;
+      state.preferPinned = editor.read.blockCount(normViewRoot) < 1000;
+      if (state.preferPinned) {
+        projection.syncSelectionPins([
+          sel.anchor.path[0] ?? 0,
+          clickedPt.path[0] ?? 0,
+        ]);
+      }
+    }
+    env.select(sel.anchor, clickedPt, 'dom:shift-click');
+    projection.projectVisibleSelectionForUnmounted();
+  });
+
+  on(el, 'beforeinput', (ev: InputEvent) => {
+    if (
+      ev.defaultPrevented ||
+      ctx.effectiveReadOnlyRef.current ||
+      ctx.isComposingRef.current ||
+      !isEventOwnedByEditable(el, ev.target)
+    ) {
+      return;
+    }
+    const virtualized = env.isVirtualized();
+    if (!state.projectedSel && !virtualized) return;
+    const sel = env.readSel();
+    if (!sel || projection.fullyMounted(sel, virtualized)) {
+      if (state.projectedSel || !sel) {
+        state.projectedSel = null;
+        projection.clearViewportBackedSelectionState();
+      }
+      return;
+    }
+    const kind = INPUT_KIND[ev.inputType];
+    if (!kind) return;
+    consume(ev);
+    applyUnmountedEdit(
+      env,
+      projection,
+      sel,
+      kind,
+      kind === 'insert' && typeof ev.data === 'string' ? ev.data : ''
+    );
+  });
+
+  on(el, 'keydown', (ev: KeyboardEvent) => {
+    state.recentTouchEndUntil = 0;
+    if (
+      ev.defaultPrevented ||
+      ctx.isComposingRef.current ||
+      !isEventOwnedByEditable(el, ev.target)
+    ) {
+      return;
+    }
+    const { key } = ev;
+    if (key !== 'Shift' && key !== 'ArrowDown' && key !== 'ArrowUp') {
+      state.shiftPreferredX = null;
+    }
+    const sel = env.readSel();
+    if (!sel) return;
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) {
+      handleBoundaryKeyDown(env, state, projection, ev, sel);
+      return;
+    }
+    const virtualized = env.isVirtualized();
+    if (
+      virtualized &&
+      ev.shiftKey &&
+      (key === 'ArrowDown' || key === 'ArrowUp') &&
+      handleVirtualizedVerticalShift(
+        env,
+        state,
+        projection,
+        ev,
+        sel,
+        key === 'ArrowDown'
+      )
+    ) {
+      return;
+    }
+    if (
+      state.projectedSel === 'viewport' &&
+      !ev.shiftKey &&
+      /^Arrow(Left|Right|Up|Down)$/.test(key)
+    ) {
+      const [startPt, endPt] = orderedSelectionPoints(sel);
+      const edgePt = key === 'ArrowLeft' || key === 'ArrowUp' ? startPt : endPt;
+      consume(ev);
+      state.forceViewport = false;
+      state.preferPinned = false;
+      env.select(edgePt, edgePt);
+      env.revealBlock(edgePt.path[0] ?? 0);
+      projection.projectVisibleSelectionForUnmounted();
+      return;
+    }
+    if (
+      !ctx.effectiveReadOnlyRef.current &&
+      state.projectedSel === 'viewport' &&
+      !projection.fullyMounted(sel, virtualized)
+    ) {
+      const kind =
+        key === 'Backspace' || key === 'Delete'
+          ? 'delete'
+          : key === 'Enter'
+            ? 'break'
+            : key?.length === 1
+              ? 'insert'
+              : null;
+      if (kind) {
+        consume(ev);
+        applyUnmountedEdit(
+          env,
+          projection,
+          sel,
+          kind,
+          kind === 'insert' ? key : ''
+        );
+        return;
+      }
+    }
+    handleBoundaryKeyDown(env, state, projection, ev, sel);
+  });
+
+  on(el, 'copy', (ev: ClipboardEvent) => {
+    if (ev.defaultPrevented) return;
+    const text = projection.filteredCopyText();
+    if (text === null || !ev.clipboardData) return;
+    ev.clipboardData.setData('text/plain', text);
+    consume(ev);
+  });
+
+  on(doc, 'selectionchange', (rawEv: Event) => {
+    if (ctx.getSuppressProjectedSelChange()) {
+      rawEv.stopImmediatePropagation();
+      return;
+    }
+    if (state.pendingMat) {
+      if (performance.now() <= state.pendingMat.expiresAt) {
+        if (projection.resolveMountedDOM(state.pendingMat.focus)) {
+          projection.flushMaterialize();
+        }
+        rawEv.stopImmediatePropagation();
+        return;
+      }
+      state.pendingMat = null;
+    }
+    if (!state.projectedSel) return;
+    const domSel = getDocumentSelection(doc);
+    if (projection.shouldGuardProjectedSelection(domSel)) {
+      if (
+        domSel?.rangeCount &&
+        !el.contains(domSel.anchorNode) &&
+        !el.contains(domSel.focusNode)
+      ) {
+        return;
+      }
+      rawEv.stopImmediatePropagation();
+      if (typeof state.projectedSel === 'string') {
+        clearRootSelection(el, ctx.setSuppressProjectedSelChange);
+      }
+      return;
+    }
+    state.projectedSel = null;
+    projection.clearViewportBackedSelectionState();
+  });
+
+  (ctx.resolvedScrollContainer ?? doc.defaultView ?? el)?.addEventListener(
+    'scroll',
+    () =>
+      (state.projectedSel || env.isVirtualized()) &&
+      projection.projectVisibleSelectionForUnmounted(),
+    { passive: true, signal: env.ac.signal }
+  );
+
+  on(doc.defaultView, 'mousemove', (ev: MouseEvent) => {
+    if (!state.drag) return;
+    if (!(ev.buttons & 1)) {
+      state.drag = null;
+      return;
+    }
+    const { anchor, moved, shift, startX, startY } = state.drag;
+    if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) {
+      return;
+    }
+    const next = resolveCoordsToPoint(env, ev.clientX, ev.clientY);
+    if (
+      !next ||
+      (!shift &&
+        !moved &&
+        projection.resolveMountedDOM(anchor) &&
+        !projection.hasUnmountedBetween(anchor, next))
+    ) {
+      return;
+    }
+    state.drag.moved = true;
+    state.forceViewport = true;
+    state.preferPinned = false;
+    consume(ev, false);
+    env.select(anchor, next, shift ? 'dom:shift-drag' : 'dom:virtual-drag');
+    projection.projectVisibleSelectionForUnmounted();
+  });
+
+  on(doc.defaultView, 'mouseup', () => {
+    state.activeNonShift = false;
+    state.drag = null;
+  });
+
+  return () => {
+    if (clipboard?.writeSelection === writeSelection) {
+      clipboard.writeSelection = originalWrite;
+    }
+  };
+}
