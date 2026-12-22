@@ -1,17 +1,14 @@
 import {
   definePlugin as _defineCorePlugin,
+  type Editor,
   type ElementNode,
   isElementNode,
-  type Editor,
-  type Transaction,
-  pathEquals,
-  getPluginLineage,
   type Path,
+  pathEquals,
+  type Transaction,
 } from '../../core';
-import { BlockquotePlugin } from '../basic';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getSelectionRoot } from '../basic-styles/selection';
-import { activateListHtml } from './html';
 import {
   createIndentTxActions,
   indentSchemaTargets,
@@ -22,7 +19,12 @@ import {
   isIndentListBlock,
   indentSiblings,
 } from './indent-commands';
-import { resolveIndentOptions, num } from './indent-options';
+import {
+  activateListHtmlIfPresent,
+  num,
+  resolveIndentOptions,
+} from './indent-options';
+import { readListMarker } from './numbering';
 
 /** Core plugin for block indentation and first-line indent properties. */
 export const BaseIndentPlugin =
@@ -133,12 +135,12 @@ export const BaseIndentPlugin =
         };
       },
     },
-    key: 'indent',
     activate: ({ editor }) => {
       const ed = editor as Editor;
       if (ed.kit.pluginsByKey.has('list')) return undefined;
-      return activateListHtml(ed);
+      return activateListHtmlIfPresent(ed, readListMarker);
     },
+    key: 'indent',
     initialState: { indentMax: null, offset: 24, unit: 'px' },
     targetPlugins: ['paragraph'],
     schema: ({
@@ -260,9 +262,13 @@ export const handleIndentKey = (editor: Editor, backwards: boolean) => {
     editor.kit.pluginsByKey.get('indent')?.options ?? {}
   );
   const quote = editor.kit.pluginsByKey.get('blockquote');
-  const canLift =
-    quote &&
-    getPluginLineage(quote.handle) === getPluginLineage(BlockquotePlugin);
+  const canLift = Boolean(
+    quote?.handle.spec.contributions?.some(
+      (c) =>
+        (c as { readonly point?: { readonly id?: string } })?.point?.id ===
+        'indent.blockquote-lift'
+    )
+  );
   const selected = blocks.filter(
     ([node]) =>
       isElementNode(node) &&

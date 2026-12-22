@@ -1,15 +1,16 @@
 import {
   type AnyPluginHandle,
-  type Path,
+  type Descendant,
+  definePlugin as _defineCorePlugin,
   type Editor,
   type ElementNode,
   isElementNode,
-  type Descendant,
   isTextNode,
-  pathEquals,
-  definePlugin as _defineCorePlugin,
   type NodeKey,
+  type Path,
+  pathEquals,
 } from '../../core';
+import { CodeBlockPlugin } from './code-block';
 
 /** Adapter interface for lowlight syntax highlighting instances. */
 export interface CodeHighlightLowlight {
@@ -299,10 +300,7 @@ function computeCodeBlockDecorations(
 const EMPTY_CODE_HIGHLIGHT_DECORATIONS: readonly CodeHighlightDecoration[] =
   Object.freeze([]);
 
-/** Creates the core plugin providing syntax highlighting decorations for code blocks. */
-export const createBaseCodeHighlightPlugin = (
-  codeBlockPlugin: AnyPluginHandle
-) => {
+const createBaseCodeHighlightPlugin = (codeBlockPlugin: AnyPluginHandle) => {
   const plugin = _defineCorePlugin({
     decorate: {
       observe: ({
@@ -454,3 +452,8 @@ export const createBaseCodeHighlightPlugin = (
   });
   return plugin;
 };
+
+/** Core plugin providing syntax highlighting decorations for code blocks. */
+export const BaseCodeHighlightPlugin =
+  /*#__PURE__*/
+  createBaseCodeHighlightPlugin(CodeBlockPlugin);

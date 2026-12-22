@@ -1,15 +1,17 @@
 import type { ElementNode } from '../../core';
+import {
+  isPlainListLevels,
+  isSafeListOrdinal,
+  NUMBERED_ONLY_LIST_STYLES,
+  type ResolvedListLevel,
+  type ResolvedListLevels,
+} from '../../html/list-shared';
+
+export { isPlainListLevels, isSafeListOrdinal, type ResolvedListLevels };
 
 /** List style identifier such as disc, decimal, todo, or a custom marker name. */
 export type ListType = 'decimal' | 'disc' | 'todo' | (string & {});
 
-type ResolvedListLevel = Readonly<{
-  label?: string;
-  restartAfter?: number;
-  start?: number;
-  style?: string;
-}>;
-export type ResolvedListLevels = Readonly<Record<string, ResolvedListLevel>>;
 export interface ResolvedListMarker {
   readonly cssStyle: string;
   readonly label: string | undefined;
@@ -19,16 +21,6 @@ export interface ResolvedListMarker {
 }
 
 const BULLET_ONLY_LIST_STYLES = new Set(['disc', 'circle', 'square']);
-export const NUMBERED_ONLY_LIST_STYLES = new Set([
-  'decimal',
-  'decimal-leading-zero',
-  'lower-alpha',
-  'lower-alpha-bracket-end',
-  'lower-roman',
-  'upper-alpha',
-  'upper-alpha-bracket-end',
-  'upper-roman',
-]);
 const LIST_LEVEL_PLACEHOLDER_RE = /%[1-9]\d*/;
 const LIST_ROMAN_NUMERALS: ReadonlyArray<readonly [number, string]> = [
   [1000, 'm'],
@@ -45,35 +37,6 @@ const LIST_ROMAN_NUMERALS: ReadonlyArray<readonly [number, string]> = [
   [4, 'iv'],
   [1, 'i'],
 ];
-
-export const isSafeListOrdinal = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v);
-
-export const isPlainListLevels = (v: unknown): v is ResolvedListLevels => {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  for (const [key, rule] of Object.entries(v as Record<string, unknown>)) {
-    if (!/^[1-9]\d*$/.test(key)) return false;
-    if (typeof rule !== 'object' || rule === null || Array.isArray(rule)) {
-      return false;
-    }
-    const r = rule as Record<string, unknown>;
-    if (r.label !== undefined && typeof r.label !== 'string') return false;
-    if (
-      r.restartAfter !== undefined &&
-      (!isSafeListOrdinal(r.restartAfter) || r.restartAfter < 0)
-    ) {
-      return false;
-    }
-    if (r.start !== undefined && !isSafeListOrdinal(r.start)) return false;
-    if (
-      r.style !== undefined &&
-      (typeof r.style !== 'string' || r.style.length === 0)
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
 
 export const readListLevelsObj = (
   raw: unknown

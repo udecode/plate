@@ -1,21 +1,24 @@
 import {
-  type Editor,
-  HtmlCodecPort,
   type Descendant,
-  isElementNode,
-  type HtmlCodecPortApi,
+  type Editor,
   escapeHtmlAttr,
-} from '../../core';
+  HtmlCodecPort,
+  type HtmlCodecPortApi,
+  isElementNode,
+} from '../core';
+import type {
+  BaseHtmlCodecDescriptor,
+  BaseHtmlRuntimeApi,
+  ListHtmlDiagnostic,
+} from './list-html-ast';
+import { decodeListAwareHtml } from './list-html-decode';
 import {
-  type BaseHtmlCodecDescriptor,
-  type BaseHtmlRuntimeApi,
-  decodeListAwareHtml,
-  type ListHtmlDiagnostic,
-} from './html-decode';
-import { resolveIndentOptions, num } from './indent-options';
-import { readListMarker } from './numbering';
+  type ListMarkerReader,
+  num,
+  resolveIndentOptions,
+} from './list-shared';
 
-export function activateListHtml(ed: Editor) {
+export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
   const htmlEntry = ed.kit.pluginsByKey.get('html');
   if (!htmlEntry) return undefined;
   type SessionPortHost = {
@@ -65,7 +68,16 @@ export function activateListHtml(ed: Editor) {
     const result = parsePrepared(source);
     return result?.ok && result.document
       ? [...result.document.children]
-      : [...decodeListAwareHtml(source, ed, undefined, [], getBaseHtmlApi())];
+      : [
+          ...decodeListAwareHtml(
+            source,
+            ed,
+            undefined,
+            [],
+            getBaseHtmlApi(),
+            resolveMarker
+          ),
+        ];
   };
   const priorCodec = ed.getPort(HtmlCodecPort);
   let unregisterCodec: (() => void) | undefined;
@@ -120,7 +132,7 @@ export function activateListHtml(ed: Editor) {
               );
               length('margin-right', node.indentEnd);
               length('text-indent', node.firstLineIndent);
-              const marker = readListMarker(nodes, node);
+              const marker = resolveMarker?.(nodes, node);
               if (marker) {
                 const tag = marker.type === 'numbered' ? 'ol' : 'ul';
                 attr('list-type', marker.type);
@@ -195,11 +207,12 @@ export function activateListHtml(ed: Editor) {
         ed,
         parseOptions,
         diagnostics,
-        getBaseHtmlApi()
+        getBaseHtmlApi(),
+        resolveMarker
       ),
     };
     return diagnostics.some((d) => d.severity === 'error')
-      ? { ok: false, diagnostics }
+      ? { diagnostics, ok: false }
       : { data: document, diagnostics, document, ok: true };
   };
   htmlApi.deserialize = deserialize;

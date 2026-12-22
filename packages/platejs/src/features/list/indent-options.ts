@@ -1,25 +1,30 @@
-export const num = (v: unknown, fb = 0): number =>
-  typeof v === 'number' ? v : fb;
+import type { Editor } from '../../core';
+import type {
+  ListHtmlActivator,
+  ListMarkerReader,
+} from '../../html/list-shared';
 
-export const resolveIndentOptions = (options: unknown) => {
-  const rec =
-    options && typeof options === 'object'
-      ? (options as Record<string, unknown>)
-      : undefined;
-  const initialState =
-    rec?.initialState && typeof rec.initialState === 'object'
-      ? (rec.initialState as Record<string, unknown>)
-      : undefined;
-  const settings = { ...rec, ...initialState };
-  const indentMax =
-    typeof settings.indentMax === 'number' &&
-    Number.isFinite(settings.indentMax)
-      ? Math.max(0, Math.trunc(settings.indentMax))
-      : Number.MAX_SAFE_INTEGER;
-  const offset =
-    typeof settings.offset === 'number' && settings.offset > 0
-      ? settings.offset
-      : 24;
-  const unit = typeof settings.unit === 'string' ? settings.unit : 'px';
-  return { indentMax, offset, unit };
+export { num, resolveIndentOptions } from '../../html/list-shared';
+
+export const activateListHtmlIfPresent = (
+  ed: Editor,
+  resolveMarker?: ListMarkerReader
+): (() => void) | undefined => {
+  const htmlEntry = ed.kit.pluginsByKey.get('html');
+  const contributions = htmlEntry?.handle.spec.contributions;
+  if (!Array.isArray(contributions)) return undefined;
+  for (const raw of contributions) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as {
+      readonly point?: { readonly id?: unknown };
+      readonly value?: unknown;
+    };
+    if (
+      entry.point?.id === 'html.list-activator' &&
+      typeof entry.value === 'function'
+    ) {
+      return (entry.value as ListHtmlActivator)(ed, resolveMarker);
+    }
+  }
+  return undefined;
 };

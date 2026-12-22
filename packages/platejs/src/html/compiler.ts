@@ -63,6 +63,7 @@ import type {
   HtmlPrepareDocumentLike,
 } from './htmlParserBackend.types.internal';
 import { sameTextMarks } from './htmlWhitespace.internal';
+import { activateListHtml } from './list-html';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 import { decodeParagraphStyle, encodeParagraphStyle } from './paragraph-style';
 import { decodeHtmlTable, encodeHtmlTableNode } from './table.internal';
@@ -2396,6 +2397,12 @@ export const HtmlPlugin = definePlugin({
       },
     };
   },
+  contributions: [
+    {
+      point: { id: 'html.list-activator' },
+      value: activateListHtml,
+    },
+  ],
   formats: {
     html: {
       deserialize: (input) =>

@@ -8,9 +8,15 @@ import {
   type Selection as CoreSelection,
   isElementNode,
 } from '../../core';
+import {
+  indentTargetTypes,
+  num,
+  resolveIndentOptions,
+} from '../../html/list-shared';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getSelectionRoot } from '../basic-styles/selection';
-import { num, resolveIndentOptions } from './indent-options';
+
+export { indentTargetTypes };
 
 export type BlockCorrection = {
   editor: Editor;
@@ -146,10 +152,6 @@ export const inListFamily = (
 export const lockedIndentTarget = (node: Descendant): boolean =>
   isElementNode(node) &&
   (node.locked === true || node.children.some(lockedIndentTarget));
-export const indentTargetTypes = (options: Record<string, unknown>) =>
-  Array.isArray(options.targetPlugins)
-    ? options.targetPlugins.map((t) => (typeof t === 'string' ? t : t.key))
-    : ['paragraph'];
 export const indentSchemaTargets = (
   options: Record<string, unknown>,
   listOptions?: Record<string, unknown>
