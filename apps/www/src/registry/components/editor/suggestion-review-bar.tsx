@@ -699,6 +699,7 @@ export function SuggestionReviewBar({
   compact = false,
   scrollMargin = 72,
   showViewToggle = true,
+  showWhenProposing = false,
 }: {
   /** Align horizontal padding with the document column (`'editor'`) or full-bleed bar (`'default'`). */
   align?: 'default' | 'editor';
@@ -708,6 +709,8 @@ export function SuggestionReviewBar({
   scrollMargin?: number;
   /** Show the `Markup | Final | Original` view toggle. */
   showViewToggle?: boolean;
+  /** Reserve the bar with a `0 suggestions` state while Suggesting mode is active so the first edit never shifts layout. */
+  showWhenProposing?: boolean;
 }) {
   const editor = useEditor();
 
@@ -726,6 +729,7 @@ export function SuggestionReviewBar({
       editor={editor}
       scrollMargin={scrollMargin}
       showViewToggle={showViewToggle}
+      showWhenProposing={showWhenProposing}
     />
   );
 }
@@ -737,6 +741,7 @@ function SuggestionReviewBarContent({
   editor,
   scrollMargin,
   showViewToggle,
+  showWhenProposing,
 }: {
   align: 'default' | 'editor';
   className?: string;
@@ -744,6 +749,7 @@ function SuggestionReviewBarContent({
   editor: Editor;
   scrollMargin: number;
   showViewToggle: boolean;
+  showWhenProposing: boolean;
 }) {
   const areas = useEditorRootAreas(editor);
   const barRef = React.useRef<HTMLDivElement | null>(null);
@@ -1222,7 +1228,62 @@ function SuggestionReviewBarContent({
     };
   }, [isPreview]);
 
-  if (allGroups.length === 0) return null;
+  const barClassName = cn(
+    '@container/bar flex min-h-10 min-w-0 items-center gap-x-1 gap-y-1.5 border-b border-border bg-background text-xs md:gap-x-1.5 @[34rem]/bar:gap-x-2 print:hidden',
+    compact
+      ? 'flex-nowrap py-1'
+      : 'flex-wrap py-1 md:py-1.5 pointer-coarse:py-1.5',
+    align === 'editor'
+      ? 'px-3 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3'
+      : 'px-1.5 md:px-2 @[34rem]/bar:px-3',
+    className
+  );
+
+  if (allGroups.length === 0) {
+    if (!showWhenProposing || intent !== 'propose') return null;
+
+    return (
+      <div
+        ref={barRef}
+        aria-label="Suggestion review queue"
+        className={barClassName}
+        data-editor-keep-selection-visible=""
+        data-slot="suggestion-review-bar"
+        data-state="empty"
+        role="region"
+      >
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-1.5',
+            compact
+              ? 'min-h-7 md:min-h-6'
+              : 'min-h-10 md:min-h-6 pointer-coarse:min-h-10'
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className="size-2 shrink-0 rounded-full bg-emerald-600/80 dark:bg-emerald-400/80"
+          />
+          <span className="shrink-0 font-medium text-foreground">
+            Suggesting
+          </span>
+          <span aria-hidden="true" className="text-muted-foreground">
+            ·
+          </span>
+          <span
+            aria-live="polite"
+            className="shrink-0 font-medium text-muted-foreground tabular-nums"
+            data-slot="suggestion-review-counter"
+          >
+            0 suggestions
+          </span>
+          <span className="hidden truncate text-muted-foreground @[28rem]/bar:inline">
+            · Edits are tracked for review
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   const outcomeMessage = formatSuggestionOutcomeMessage(
     outcome?.result ?? null,
@@ -1290,16 +1351,7 @@ function SuggestionReviewBarContent({
     <div
       ref={barRef}
       aria-label="Suggestion review queue"
-      className={cn(
-        '@container/bar flex min-h-10 min-w-0 items-center gap-x-1 gap-y-1.5 border-b border-border bg-background text-xs md:gap-x-1.5 @[34rem]/bar:gap-x-2 print:hidden',
-        compact
-          ? 'flex-nowrap py-1'
-          : 'flex-wrap py-1 md:py-1.5 pointer-coarse:py-1.5',
-        align === 'editor'
-          ? 'px-3 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-3'
-          : 'px-1.5 md:px-2 @[34rem]/bar:px-3',
-        className
-      )}
+      className={barClassName}
       data-editor-keep-selection-visible=""
       data-slot="suggestion-review-bar"
       role="region"
