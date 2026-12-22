@@ -15,6 +15,7 @@ import {
   REPO_ROOT,
 } from './consumer-bundle-parsers.mjs';
 import { needsPlateDistBuild } from './ensure-platejs-dist.mjs';
+import { runConsumerBundleCheck } from './measure-consumer-bundles.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 
 export { computeAppBuildInputHash };
@@ -175,6 +176,9 @@ async function main() {
     force,
     inputHashes,
     root: REPO_ROOT,
+    staleArtifacts: force
+      ? []
+      : detectStaleDist(REPO_ROOT, { precomputedAppHashes: inputHashes }),
     syncMutated,
   });
 
@@ -209,12 +213,12 @@ async function main() {
     );
   }
 
-  const check = spawnSync(
-    process.execPath,
-    ['tooling/scripts/measure-consumer-bundles.mjs', '--check'],
-    { cwd: REPO_ROOT, env, stdio: 'inherit' }
-  );
-  process.exit(check.status ?? 1);
+  const exitCode = await runConsumerBundleCheck({
+    precomputedAppHashes: inputHashes,
+    root: REPO_ROOT,
+    shouldCheck: true,
+  });
+  process.exit(exitCode);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

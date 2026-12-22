@@ -29,6 +29,7 @@ import {
   readHeadCommit,
   REPO_ROOT,
   round1,
+  scanClientChunks,
   sha256Short,
 } from './consumer-bundle-parsers.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
@@ -43,6 +44,7 @@ export {
   parseNextRouteInitialJs,
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
+  scanClientChunks,
 };
 
 const METRICS_REL_PATH = 'tooling/scripts/ceo/consumer-bundle-metrics.json';
@@ -169,7 +171,12 @@ async function measureConsumerEntryAsync({
 
 export async function collectConsumerBundleMetrics(
   root = REPO_ROOT,
-  { fromSource = false, includeCommit = true, packagesOnly = false } = {}
+  {
+    fromSource = false,
+    includeCommit = true,
+    packagesOnly = false,
+    precomputedAppHashes = null,
+  } = {}
 ) {
   const resolvedRoot = path.resolve(root);
   const mode = fromSource ? 'source' : 'dist';
@@ -188,16 +195,11 @@ export async function collectConsumerBundleMetrics(
 
   const staleArtifacts = fromSource
     ? []
-    : detectStaleDist(resolvedRoot, { packagesOnly });
+    : detectStaleDist(resolvedRoot, { packagesOnly, precomputedAppHashes });
 
-  const [
-    pliteCore,
-    plateReact,
-    pliteOutlineFold,
-    plateStatic,
-    spaceDoc,
-    paperDoc,
-  ] = await Promise.all([
+  // Launch the four bun build child processes first so parent-process manifest
+  // parsing and single-pass client chunk scanning overlap with bundling.
+  const bunBundlePromise = Promise.all([
     pliteIndex && existsSync(pliteIndex)
       ? measureConsumerEntryAsync({
           entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
@@ -240,6 +242,40 @@ export async function collectConsumerBundleMetrics(
           tsconfig,
         })
       : null,
+  ]);
+  bunBundlePromise.catch(() => {});
+
+  const agentWorkspace = packagesOnly
+    ? null
+    : parseNextRouteInitialJs(templateWebAbs(resolvedRoot, 'agent'));
+
+  const vendorChunkCycles = [];
+  const clientChunkTopLevelAwaits = [];
+  if (!packagesOnly) {
+    for (const appName of ['space', 'paper']) {
+      const appRel = templateWebRel(resolvedRoot, appName);
+      const { cycles, topLevelAwaits } = scanClientChunks(
+        path.join(resolvedRoot, appRel, 'dist/client/assets'),
+        { cycleFilter: (chunk) => CRITICAL_VENDOR_CHUNK_RE.test(chunk) }
+      );
+      for (const cycle of cycles) {
+        vendorChunkCycles.push({ app: `private-apps/${appName}`, cycle });
+      }
+      for (const hit of topLevelAwaits) {
+        clientChunkTopLevelAwaits.push({
+          app: `private-apps/${appName}`,
+          ...hit,
+        });
+      }
+    }
+  }
+
+  const [
+    [pliteCore, plateReact, pliteOutlineFold, plateStatic],
+    spaceDoc,
+    paperDoc,
+  ] = await Promise.all([
+    bunBundlePromise,
     packagesOnly
       ? null
       : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'space')),
@@ -247,29 +283,6 @@ export async function collectConsumerBundleMetrics(
       ? null
       : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'paper')),
   ]);
-
-  const agentWorkspace = packagesOnly
-    ? null
-    : parseNextRouteInitialJs(templateWebAbs(resolvedRoot, 'agent'));
-
-  const vendorChunkCycles = packagesOnly
-    ? []
-    : ['space', 'paper'].flatMap((appName) => {
-        const appRel = templateWebRel(resolvedRoot, appName);
-        return findClientChunkCycles(
-          path.join(resolvedRoot, appRel, 'dist/client/assets'),
-          { filter: (chunk) => CRITICAL_VENDOR_CHUNK_RE.test(chunk) }
-        ).map((cycle) => ({ app: `private-apps/${appName}`, cycle }));
-      });
-
-  const clientChunkTopLevelAwaits = packagesOnly
-    ? []
-    : ['space', 'paper'].flatMap((appName) => {
-        const appRel = templateWebRel(resolvedRoot, appName);
-        return findClientChunkTopLevelAwaits(
-          path.join(resolvedRoot, appRel, 'dist/client/assets')
-        ).map((hit) => ({ app: `private-apps/${appName}`, ...hit }));
-      });
 
   const forbiddenImports = [
     { data: pliteCore, entry: 'pliteCore' },
@@ -494,46 +507,42 @@ export function evaluateShrinkOnlyBudget(
   };
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const shouldWrite = args.includes('--write');
-  const allowDirty = args.includes('--allow-dirty');
-  const shouldCheck = args.includes('--check');
-  const asJson = args.includes('--json');
-  const packagesOnly = args.includes('--packages-only');
-  const fromSource = args.includes('--from-source');
-  const tolIdx = args.indexOf('--tolerance-kb');
-  const hasExplicitTolerance = tolIdx !== -1 && args[tolIdx + 1] !== undefined;
-  const toleranceKb = hasExplicitTolerance
-    ? Number(args[tolIdx + 1])
-    : DEFAULT_TOLERANCE_KB;
-  const spaceToleranceKb = hasExplicitTolerance
-    ? toleranceKb
-    : DEFAULT_SPACE_TOLERANCE_KB;
-
+export async function runConsumerBundleCheck({
+  allowDirty = false,
+  asJson = false,
+  fromSource = false,
+  packagesOnly = false,
+  precomputedAppHashes = null,
+  root = REPO_ROOT,
+  shouldCheck = false,
+  shouldWrite = false,
+  spaceToleranceKb = DEFAULT_SPACE_TOLERANCE_KB,
+  toleranceKb = DEFAULT_TOLERANCE_KB,
+} = {}) {
   if (shouldWrite && fromSource) {
     console.error(
       'Refusing --write with --from-source: build dist artifacts and run without --from-source to refresh the baseline.'
     );
-    process.exit(1);
+    return 1;
   }
 
   if (shouldWrite && !allowDirty) {
-    const dirtySources = detectDirtyPackageSources(REPO_ROOT);
+    const dirtySources = detectDirtyPackageSources(root);
     if (dirtySources.length > 0) {
       console.error(
         `Refusing --write with uncommitted package sources (commit package edits first so consumer-bundle-metrics.json stamps the real commit, or pass --allow-dirty): ${dirtySources.slice(0, 5).join(', ')}`
       );
-      process.exit(1);
+      return 1;
     }
   }
 
-  const result = await collectConsumerBundleMetrics(REPO_ROOT, {
+  const result = await collectConsumerBundleMetrics(root, {
     fromSource,
     includeCommit: shouldWrite || asJson,
     packagesOnly,
+    precomputedAppHashes,
   });
-  const metricsPath = path.join(REPO_ROOT, METRICS_REL_PATH);
+  const metricsPath = path.join(root, METRICS_REL_PATH);
 
   if (shouldWrite) {
     if (result.details.staleArtifacts.length > 0) {
@@ -545,7 +554,7 @@ async function main() {
           `  STALE ${item.artifact}: ${item.newestSource} is newer than dist`
         );
       }
-      process.exit(1);
+      return 1;
     }
     if (result.details.forbiddenImports.length > 0) {
       console.error(
@@ -554,7 +563,7 @@ async function main() {
       for (const item of result.details.forbiddenImports) {
         console.error(`  LEAK ${item.entry}: ${item.modules.join(', ')}`);
       }
-      process.exit(1);
+      return 1;
     }
     const existing = existsSync(metricsPath)
       ? JSON.parse(readFileSync(metricsPath, 'utf-8'))
@@ -608,7 +617,7 @@ async function main() {
       console.error(
         `Missing baseline ${METRICS_REL_PATH}. Run with --write first.`
       );
-      process.exit(1);
+      return 1;
     }
     const baseline = JSON.parse(readFileSync(metricsPath, 'utf-8'));
     budget = evaluateShrinkOnlyBudget(result.metrics, baseline, {
@@ -709,8 +718,38 @@ async function main() {
     }
   }
 
-  if (budget && !budget.ok) {
-    process.exit(1);
+  return budget && !budget.ok ? 1 : 0;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const shouldWrite = args.includes('--write');
+  const allowDirty = args.includes('--allow-dirty');
+  const shouldCheck = args.includes('--check');
+  const asJson = args.includes('--json');
+  const packagesOnly = args.includes('--packages-only');
+  const fromSource = args.includes('--from-source');
+  const tolIdx = args.indexOf('--tolerance-kb');
+  const hasExplicitTolerance = tolIdx !== -1 && args[tolIdx + 1] !== undefined;
+  const toleranceKb = hasExplicitTolerance
+    ? Number(args[tolIdx + 1])
+    : DEFAULT_TOLERANCE_KB;
+  const spaceToleranceKb = hasExplicitTolerance
+    ? toleranceKb
+    : DEFAULT_SPACE_TOLERANCE_KB;
+
+  const exitCode = await runConsumerBundleCheck({
+    allowDirty,
+    asJson,
+    fromSource,
+    packagesOnly,
+    shouldCheck,
+    shouldWrite,
+    spaceToleranceKb,
+    toleranceKb,
+  });
+  if (exitCode !== 0) {
+    process.exit(exitCode);
   }
 }
 

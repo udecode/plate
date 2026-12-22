@@ -104,11 +104,19 @@ export function computeAppBuildInputHash(root, appName) {
   return hash.digest('hex');
 }
 
-function hasFreshAppBuildStamp(resolvedRoot, appName, plateDistStale) {
+function hasFreshAppBuildStamp(
+  resolvedRoot,
+  appName,
+  plateDistStale,
+  precomputedAppHashes = null
+) {
   if (plateDistStale) return false;
   const recorded = readAppInputStamp(resolvedRoot, appName);
   if (!recorded) return false;
-  return recorded === computeAppBuildInputHash(resolvedRoot, appName);
+  const current =
+    precomputedAppHashes?.[appName] ??
+    computeAppBuildInputHash(resolvedRoot, appName);
+  return recorded === current;
 }
 const BROWSER_IMPORT_CONDITIONS = ['browser', 'import', 'default'];
 const SOURCE_RESOLVE_EXTS = [
@@ -295,7 +303,7 @@ export function plateConsumerSourceEntries(root) {
  */
 export function detectStaleDist(
   root = REPO_ROOT,
-  { packagesOnly = false } = {}
+  { packagesOnly = false, precomputedAppHashes = null } = {}
 ) {
   const resolvedRoot = path.resolve(root);
   const stale = [];
@@ -344,7 +352,14 @@ export function detectStaleDist(
     ];
 
     for (const appName of ['space', 'paper']) {
-      if (hasFreshAppBuildStamp(resolvedRoot, appName, plateDistStale)) {
+      if (
+        hasFreshAppBuildStamp(
+          resolvedRoot,
+          appName,
+          plateDistStale,
+          precomputedAppHashes
+        )
+      ) {
         continue;
       }
       const appDistRel = templateWebRel(resolvedRoot, appName, 'dist');
@@ -401,7 +416,12 @@ export function detectStaleDist(
       'build-manifest.json'
     );
     if (
-      !hasFreshAppBuildStamp(resolvedRoot, 'agent', plateDistStale) &&
+      !hasFreshAppBuildStamp(
+        resolvedRoot,
+        'agent',
+        plateDistStale,
+        precomputedAppHashes
+      ) &&
       existsSync(agentManifest) &&
       existsSync(agentBuildManifest)
     ) {
@@ -493,36 +513,7 @@ export function buildSourceTsconfig(resolvedRoot) {
   };
 }
 
-/**
- * Detect static circular ESM import cycles between built client chunks.
- * Circular chunks inside @ui-sdk or @tanstack cause var-hoisted bindings and
- * constructors to evaluate before sibling chunk initialization completes.
- */
-export function findClientChunkCycles(
-  clientAssetsDir,
-  { filter = () => true } = {}
-) {
-  if (!existsSync(clientAssetsDir)) return [];
-
-  const files = readdirSync(clientAssetsDir)
-    .filter((name) => name.endsWith('.js'))
-    .sort((a, b) => a.localeCompare(b));
-  const fileSet = new Set(files);
-  const adj = new Map();
-
-  for (const file of files) {
-    const source = readFileSync(path.join(clientAssetsDir, file), 'utf-8');
-    const deps = new Set();
-    for (const match of source.matchAll(STATIC_RELATIVE_IMPORT_RE)) {
-      const target = match[1];
-      if (target && fileSet.has(target)) deps.add(target);
-    }
-    adj.set(
-      file,
-      [...deps].sort((a, b) => a.localeCompare(b))
-    );
-  }
-
+function findCyclesInGraph(files, adj, filter) {
   const visited = new Set();
   const stack = new Set();
   const seenKeys = new Set();
@@ -553,6 +544,86 @@ export function findClientChunkCycles(
   }
 
   return cycles;
+}
+
+/**
+ * Read every built client `.js` chunk once to detect both static circular ESM
+ * import cycles and top-level await.
+ */
+export function scanClientChunks(
+  clientAssetsDir,
+  { cycleFilter = () => true } = {}
+) {
+  if (!existsSync(clientAssetsDir)) {
+    return { cycles: [], topLevelAwaits: [] };
+  }
+
+  const files = readdirSync(clientAssetsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort((a, b) => a.localeCompare(b));
+  const fileSet = new Set(files);
+  const adj = new Map();
+  const topLevelAwaits = [];
+
+  for (const file of files) {
+    const source = readFileSync(path.join(clientAssetsDir, file), 'utf-8');
+    const deps = new Set();
+    for (const match of source.matchAll(STATIC_RELATIVE_IMPORT_RE)) {
+      const target = match[1];
+      if (target && fileSet.has(target)) deps.add(target);
+    }
+    adj.set(
+      file,
+      [...deps].sort((a, b) => a.localeCompare(b))
+    );
+
+    const hit = findTopLevelAwaitInSource(source, file);
+    if (hit) {
+      topLevelAwaits.push({
+        column: hit.column + 1,
+        file,
+        line: hit.line,
+      });
+    }
+  }
+
+  return {
+    cycles: findCyclesInGraph(files, adj, cycleFilter),
+    topLevelAwaits,
+  };
+}
+
+/**
+ * Detect static circular ESM import cycles between built client chunks.
+ * Circular chunks inside @ui-sdk or @tanstack cause var-hoisted bindings and
+ * constructors to evaluate before sibling chunk initialization completes.
+ */
+export function findClientChunkCycles(
+  clientAssetsDir,
+  { filter = () => true } = {}
+) {
+  if (!existsSync(clientAssetsDir)) return [];
+
+  const files = readdirSync(clientAssetsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort((a, b) => a.localeCompare(b));
+  const fileSet = new Set(files);
+  const adj = new Map();
+
+  for (const file of files) {
+    const source = readFileSync(path.join(clientAssetsDir, file), 'utf-8');
+    const deps = new Set();
+    for (const match of source.matchAll(STATIC_RELATIVE_IMPORT_RE)) {
+      const target = match[1];
+      if (target && fileSet.has(target)) deps.add(target);
+    }
+    adj.set(
+      file,
+      [...deps].sort((a, b) => a.localeCompare(b))
+    );
+  }
+
+  return findCyclesInGraph(files, adj, filter);
 }
 
 /**
