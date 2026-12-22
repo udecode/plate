@@ -9,7 +9,7 @@ function getLabelPillTone(label: string) {
       return 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300';
     }
     default: {
-      return 'border-border bg-muted/60 text-muted-foreground';
+      return 'border-border bg-background text-muted-foreground';
     }
   }
 }

@@ -21,7 +21,7 @@ export type TierCopy = Pick<
 
 export const CN_TIERS: Record<PricingTierId, TierCopy> = {
   business: {
-    badge: '零 PII',
+    badge: 'CI 验证',
     cardDescription: '服务端安全包、合规 PDF 与越权探针 CI。',
     cardHighlights: [
       `${BUSINESS_MODULE_COUNT} 个 @plate-business/* 安全包`,
@@ -167,6 +167,7 @@ export const COPY = {
       '保留已安装代码',
       '一经开通不予退款',
     ],
+    termsPrefix: 'Pro 与 Business：',
     tiersLabel: '定价方案',
     yearUnit: '/年',
   },
@@ -236,6 +237,7 @@ export const COPY = {
       'Keep installed code',
       'Non-refundable once provisioned',
     ],
+    termsPrefix: 'Pro & Business:',
     tiersLabel: 'Pricing tiers',
     yearUnit: '/yr',
   },

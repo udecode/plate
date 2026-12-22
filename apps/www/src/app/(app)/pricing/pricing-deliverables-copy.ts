@@ -10,7 +10,7 @@ import { formatAnnualPrice } from './pricing-cta';
 export const COPY = {
   cn: {
     business: {
-      eyebrow: `${formatAnnualPrice('business', 'cn')} · 零 PII`,
+      eyebrow: formatAnnualPrice('business', 'cn'),
       gate: {
         description:
           'SecurityKernel 把智能体对锁定章节的写入转为可追踪建议，再为人工决定签名。',
@@ -191,7 +191,7 @@ export const COPY = {
   },
   en: {
     business: {
-      eyebrow: `${formatAnnualPrice('business', 'en')} · Zero PII`,
+      eyebrow: formatAnnualPrice('business', 'en'),
       gate: {
         description:
           'Security Kernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',

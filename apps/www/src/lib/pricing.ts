@@ -330,7 +330,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: 4990,
-    badge: 'Zero PII',
+    badge: 'CI verified',
     cardDescription:
       'Security packs, Compliance PDF, and breach-probe CI on your infra.',
     cardHighlights: [

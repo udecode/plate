@@ -312,7 +312,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
 
       <ul className="flex-1 px-3 py-2">
         {VERIFY_CHECK_IDS.map((id) => {
-          const leaked = regression && id === 'SYNC-FORGED-WRITE';
+          const leaked = regression && id === 'SYNC-READ-CANARY-LEAK';
 
           return (
             <li

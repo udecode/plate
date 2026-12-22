@@ -14,6 +14,7 @@ import {
   type PricingTierId,
   PRO_MANAGER_BRIEF,
 } from '@/lib/pricing';
+import { cn } from '@/lib/utils';
 
 import { BusinessDeliverables } from './business-deliverables';
 import { ComparePlans } from './pricing-compare';
@@ -40,6 +41,8 @@ export function PricingPageClient({
   const [from, setFrom] = React.useState<PricingAttributionSource | undefined>(
     undefined
   );
+  const mobilePaidTermsClass =
+    tierId === 'pro' || tierId === 'business' ? undefined : 'hidden md:block';
 
   return (
     <div className="container-wrapper flex-1">
@@ -84,8 +87,19 @@ export function PricingPageClient({
           className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-center text-xs text-muted-foreground"
           data-slot="pricing-terms-strip"
         >
+          <li
+            className={cn(
+              'font-medium whitespace-nowrap text-foreground/80',
+              mobilePaidTermsClass
+            )}
+          >
+            {t.termsPrefix}
+          </li>
           {t.terms.map((term) => (
-            <li key={term} className="whitespace-nowrap">
+            <li
+              key={term}
+              className={cn('whitespace-nowrap', mobilePaidTermsClass)}
+            >
               {term}
             </li>
           ))}
