@@ -408,9 +408,9 @@ export const steps = [
     },
     {
       name: 'www-focus-browser',
-      cores: 4,
+      cores: 8,
       private: true,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs firefox,chromium --fully-parallel --workers=8 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
       fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
       invariant:
         'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
@@ -430,9 +430,9 @@ export const steps = [
     },
     {
       name: 'www-mobile-browser',
-      cores: 4,
+      cores: 8,
       private: true,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts tests/browser/regressions/mobile-keyboard-toolbar-invariants.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts tests/browser/regressions/mobile-keyboard-toolbar-invariants.spec.ts',
       fix: 'Fix horizontal overflow, control clipping, or mobile keyboard toolbar menu/gesture regressions at 390px/411px and rerun pnpm check www-mobile-browser',
       invariant:
         'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation, /docs/markdown, /docs/pagination, /blocks/pagination-demo, /blocks/playground) keep zero horizontal page overflow, unclipped controls, readable previews, >= 24px export margins, upward visualViewport-safe keyboard menus, single-line Turn into items, and vertically isolated toolbar touch swipes at 390px/411px.',
@@ -460,9 +460,9 @@ export const steps = [
     },
     {
       name: 'www-list-browser',
-      cores: 4,
+      cores: 6,
       private: true,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 tests/browser/list-keys.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=6 tests/browser/list-keys.spec.ts',
       fix: 'Fix list UI, task checkbox alignment, or list keyboard/preset behavior and rerun pnpm check www-list-browser',
       invariant:
         'List keyboard, drag/drop, preset toolbar, and task checkbox vertical alignment across paragraph, heading, blockquote, code block, and deck hosts hold in real Chromium.',

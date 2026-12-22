@@ -29,3 +29,16 @@ export declare function shouldUseSharedServerWavePlan(
   wavePlan: ReturnType<typeof resolveWavePlan>,
   alreadyWarmed?: ReadonlySet<string>
 ): boolean;
+
+export declare function buildSharedBrowserPrewarmSpecs(
+  projects: readonly string[],
+  options?: {
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
+    tmpdirPath?: string;
+  }
+): Array<{
+  browserName: 'chromium' | 'firefox';
+  launchOptions: Record<string, unknown>;
+  options: { scope: string };
+}>;

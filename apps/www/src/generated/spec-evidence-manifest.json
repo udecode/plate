@@ -90,7 +90,7 @@
       ]
     },
     "clipboard": {
-      "count": 19,
+      "count": 20,
       "groups": [
         {
           "items": [
@@ -163,7 +163,11 @@
             },
             {
               "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
-              "text": "List clipboard: image head replaces a nested empty"
+              "text": "List clipboard: image head replaces a nested empty h2"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "List clipboard: image head replaces a nested empty p"
             },
             {
               "id": "EDIT-CLIPBOARD-LIST-LANDING-001",

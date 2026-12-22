@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { ensureSharedPlaywrightBrowserPool } from '../../../tooling/scripts/shared-playwright-browser.mjs';
 import {
+  buildSharedBrowserPrewarmSpecs,
   pruneRedundantPrewarmRoutes,
   resolvePrewarmRoutes,
   resolveWavePlan,
@@ -204,28 +205,9 @@ const runWavePipeline = async ({
 
 const prewarmSharedBrowsers = (pool) => {
   if (!pool?.prewarm || isListMode) return;
-  if (!projects.includes('chromium')) return;
-  if (
-    Number(process.env.TOUR_STUDIO_CDP_PORT ?? 0) > 0 ||
-    Number(process.env.TOUR_STUDIO_SLOW_MO ?? 0) > 0
-  ) {
-    return;
+  for (const spec of buildSharedBrowserPrewarmSpecs(projects)) {
+    void pool.prewarm(spec.browserName, spec.launchOptions, spec.options);
   }
-  const chromiumExecutablePath =
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  const chromiumArgs =
-    process.platform === 'darwin' ? ['--disable-best-effort-tasks'] : [];
-  void pool.prewarm(
-    'chromium',
-    {
-      ...(chromiumExecutablePath
-        ? { executablePath: chromiumExecutablePath }
-        : {}),
-      ...(chromiumArgs.length > 0 ? { args: chromiumArgs } : {}),
-      ignoreDefaultArgs: ['--hide-scrollbars'],
-    },
-    { scope: 'www' }
-  );
 };
 
 if (!needsManagedServer) {

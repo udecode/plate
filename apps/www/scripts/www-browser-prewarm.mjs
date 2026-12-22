@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 
 export const DEFAULT_PREWARM_ROUTE = '/blocks/editor-basic';
@@ -1261,4 +1262,50 @@ export const shouldUseSharedServerWavePlan = (
   return wavePlan.stages
     .slice(1)
     .some((stage) => !warmedFamilies.has(stage.family));
+};
+
+export const buildSharedBrowserPrewarmSpecs = (
+  projects,
+  {
+    env = process.env,
+    platform = process.platform,
+    tmpdirPath = os.tmpdir(),
+  } = {}
+) => {
+  const specs = [];
+  const tourLiveDisabled =
+    Number(env.TOUR_STUDIO_CDP_PORT ?? 0) > 0 ||
+    Number(env.TOUR_STUDIO_SLOW_MO ?? 0) > 0;
+
+  if (projects.includes('chromium') && !tourLiveDisabled) {
+    const chromiumExecutablePath = env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+    const chromiumArgs =
+      platform === 'darwin' ? ['--disable-best-effort-tasks'] : [];
+    specs.push({
+      browserName: 'chromium',
+      launchOptions: {
+        ...(chromiumExecutablePath
+          ? { executablePath: chromiumExecutablePath }
+          : {}),
+        ...(chromiumArgs.length > 0 ? { args: chromiumArgs } : {}),
+        ignoreDefaultArgs: ['--hide-scrollbars'],
+      },
+      options: { scope: 'www' },
+    });
+  }
+
+  if (projects.includes('firefox')) {
+    specs.push({
+      browserName: 'firefox',
+      launchOptions: {
+        env: {
+          ...env,
+          MOZ_APP_DATA: path.join(tmpdirPath, 'playwright-firefox-app-data'),
+        },
+      },
+      options: { scope: 'www' },
+    });
+  }
+
+  return specs;
 };

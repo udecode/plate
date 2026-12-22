@@ -32,6 +32,16 @@ export declare const isSharedBrowserEndpointReachable: (
   options?: { timeoutMs?: number }
 ) => Promise<boolean>;
 
+export declare const normalizeSharedLaunchOptions: (
+  browserName: 'chromium' | 'firefox' | 'webkit',
+  rawOptions?: Record<string, unknown>,
+  baseEnv?: Record<string, string | undefined>,
+  options?: { scope?: string }
+) => {
+  key: string;
+  launchOptions: Record<string, unknown>;
+};
+
 export declare const ensureSharedPlaywrightBrowserPool: (options?: {
   argv?: readonly string[];
   baseEnv?: NodeJS.ProcessEnv;
