@@ -394,8 +394,8 @@ export const steps = [
   ...[
     {
       name: 'www-tokens-browser',
-      cores: 4,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
+      cores: 8,
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
       files: [
         'apps/www/src/app/globals.css',
         'apps/www/src/registry/registry-styles.ts',
@@ -403,6 +403,7 @@ export const steps = [
         'apps/www/tests/browser/suggestion-colors.spec.ts',
         'apps/www/tests/browser/diff-and-cursor-colors.spec.ts',
         'apps/www/tests/browser/dark-mode-chrome-contrast.spec.ts',
+        'apps/www/tests/browser/theme-helpers.ts',
       ],
     },
     {
@@ -507,14 +508,14 @@ export const steps = [
     },
     {
       name: 'www-clipboard-browser',
-      cores: 2,
+      cores: 4,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=1 ${WWW_CLIPBOARD_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=4 ${WWW_CLIPBOARD_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
       scopedRun:
-        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=1',
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=4',
       fix: 'Fix the failing clipboard, upload paste, link URL policy, or non-printing copy/paste UI behavior and rerun pnpm check www-clipboard-browser',
       invariant:
-        'Clipboard-sensitive Plate UI assembly specs (link URL policy, clipboard upload, HTML clipboard paste, and non-printing copy/paste) stay green serially in real Chromium without cross-worker OS clipboard interference.',
+        'Clipboard-sensitive Plate UI assembly specs (link URL policy, clipboard upload, HTML clipboard paste, and non-printing copy/paste) stay green in parallel in real Chromium with cross-worker OS clipboard locking.',
       affected: wwwScopedAffected(WWW_CLIPBOARD_BROWSER_ENTRIES),
     },
   ].map(({ affected, files = [], ...step }) => ({

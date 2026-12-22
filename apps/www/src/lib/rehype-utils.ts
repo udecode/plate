@@ -29,8 +29,12 @@ const SHADCN_REGISTRY_NAMESPACE = '@shadcn/';
 const shadcnRegistryNames = new Set(
   registryShadcn.items.map((item) => item.name)
 );
+const shadcnItemsByName = new Map(
+  registryShadcn.items.map((item) => [item.name, item])
+);
 
 let cachedPlateRegistry: {
+  itemsByName: Map<string, RegistryItem>;
   mtimeMs: number;
   names: Set<string>;
   path: string;
@@ -87,6 +91,13 @@ function readRegistryMetadataMtime(metadataPath: string) {
 }
 
 function getPlateRegistryState() {
+  if (
+    cachedPlateRegistry &&
+    process.env.NEXT_PHASE === 'phase-production-build'
+  ) {
+    return cachedPlateRegistry;
+  }
+
   const metadataPath = resolveRegistryMetadataPath();
   const mtimeMs = readRegistryMetadataMtime(metadataPath);
 
@@ -108,6 +119,7 @@ function getPlateRegistryState() {
   const registry = parsed.registries[PLATE_DEFAULT_REGISTRY_BASE];
 
   cachedPlateRegistry = {
+    itemsByName: new Map(registry.items.map((item) => [item.name, item])),
     mtimeMs,
     names: new Set(registry.items.map((item) => item.name)),
     path: metadataPath,
@@ -213,11 +225,9 @@ export function normalizeRegistryFilePath(filePath: string) {
 }
 
 export function getRegistryDefinition(name: string, isShadcn?: boolean) {
-  const registryTarget = isShadcn
-    ? registryShadcn
-    : getPlateRegistryState().registry;
-
-  return registryTarget.items.find((item) => item.name === name);
+  return isShadcn
+    ? shadcnItemsByName.get(name)
+    : getPlateRegistryState().itemsByName.get(name);
 }
 
 export function getAllFiles(
@@ -226,9 +236,6 @@ export function getAllFiles(
   isShadcn?: boolean
 ) {
   const dependency = resolveRegistryDependency(name, isShadcn);
-  const registryTarget = dependency.isShadcn
-    ? registryShadcn
-    : getPlateRegistryState().registry;
   const itemName = dependency.name;
   const seenKey = getSeenKey(itemName, dependency.isShadcn);
 
@@ -236,7 +243,9 @@ export function getAllFiles(
 
   seen.add(seenKey);
 
-  const component: any = registryTarget.items.find((c) => c.name === itemName);
+  const component: any = dependency.isShadcn
+    ? shadcnItemsByName.get(itemName)
+    : getPlateRegistryState().itemsByName.get(itemName);
 
   if (!component) {
     throw new Error(`File ${itemName} not found`);
@@ -319,7 +328,9 @@ export function getAllDependencies(
 
   seen.add(seenKey);
 
-  const component = registryTarget.items.find((c) => c.name === itemName);
+  const component = dependency.isShadcn
+    ? shadcnItemsByName.get(itemName)
+    : getPlateRegistryState().itemsByName.get(itemName);
 
   if (!component) {
     throw new Error(
@@ -432,10 +443,9 @@ async function getAllItemFiles(
     return [];
   }
 
-  const registryTarget = dependency.isShadcn
-    ? registryShadcn
-    : getPlateRegistryState().registry;
-  const item = registryTarget.items.find((c) => c.name === itemName);
+  const item = dependency.isShadcn
+    ? shadcnItemsByName.get(itemName)
+    : getPlateRegistryState().itemsByName.get(itemName);
 
   if (!item) return [];
 

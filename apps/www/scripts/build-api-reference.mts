@@ -16,13 +16,23 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import ts from '@typescript/typescript6';
+import type * as TS from '@typescript/typescript6';
 
 import { needsPlateDistBuild } from '../../../tooling/scripts/ensure-platejs-dist.mjs';
 import {
   enforceBaseline,
   groupFindings,
 } from '../../../tooling/scripts/finding-baseline.mjs';
+
+let ts!: typeof TS;
+
+async function ensureTs() {
+  if (!ts) {
+    const mod = await import('@typescript/typescript6');
+    ts = mod.default;
+  }
+  return ts;
+}
 
 type SymbolFact = {
   aliases: string[];
@@ -155,7 +165,7 @@ export const writeApiReferenceCache = ({
 const specifier = (entrypoint: string) =>
   entrypoint === '.' ? packageName : `${packageName}${entrypoint.slice(1)}`;
 
-const symbolKind = (symbol: ts.Symbol) => {
+const symbolKind = (symbol: TS.Symbol) => {
   const { flags } = symbol;
 
   if (flags & ts.SymbolFlags.Interface) return 'interface';
@@ -169,7 +179,7 @@ const symbolKind = (symbol: ts.Symbol) => {
   return 'symbol';
 };
 
-const findSource = (sourceFile: ts.SourceFile, declaration: ts.Declaration) => {
+const findSource = (sourceFile: TS.SourceFile, declaration: TS.Declaration) => {
   const prefix = sourceFile.text.slice(0, declaration.getStart(sourceFile));
   const matches = Array.from(prefix.matchAll(/#region ([^\n]+\.d\.ts)/g));
   const declarationSource = matches.at(-1)?.[1];
@@ -198,7 +208,7 @@ const findSource = (sourceFile: ts.SourceFile, declaration: ts.Declaration) => {
   );
 };
 
-const resolveSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol) =>
+const resolveSymbol = (checker: TS.TypeChecker, symbol: TS.Symbol) =>
   symbol.flags & ts.SymbolFlags.Alias
     ? checker.getAliasedSymbol(symbol)
     : symbol;
@@ -206,15 +216,15 @@ const resolveSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol) =>
 type PublicTypeExport = { entrypoint: string; name: string };
 
 const formatDeclaration = (
-  declaration: ts.Declaration,
-  checker: ts.TypeChecker,
-  publicExports: Map<ts.Symbol, PublicTypeExport[]>
+  declaration: TS.Declaration,
+  checker: TS.TypeChecker,
+  publicExports: Map<TS.Symbol, PublicTypeExport[]>
 ) => {
   const sourceFile = declaration.getSourceFile();
   const start = declaration.getStart(sourceFile);
   const replacements: Array<{ end: number; start: number; text: string }> = [];
 
-  const visit = (node: ts.Node) => {
+  const visit = (node: TS.Node) => {
     if (
       ts.isImportTypeNode(node) &&
       ts.isLiteralTypeNode(node.argument) &&
@@ -280,8 +290,8 @@ const extractEntrypoint = async (
   entrypoint: string,
   declarationRelativePath: string,
   runtimeRelativePath: string,
-  program: ts.Program,
-  publicExports: Map<ts.Symbol, PublicTypeExport[]>
+  program: TS.Program,
+  publicExports: Map<TS.Symbol, PublicTypeExport[]>
 ) => {
   const declarationPath = join(packageRoot, declarationRelativePath);
   const runtimePath = join(packageRoot, runtimeRelativePath);
@@ -331,7 +341,7 @@ const extractEntrypoint = async (
       declaration && 'typeParameters' in declaration
         ? (
             (declaration.typeParameters as
-              | ts.NodeArray<ts.TypeParameterDeclaration>
+              | TS.NodeArray<TS.TypeParameterDeclaration>
               | undefined) ?? []
           ).map((parameter) => parameter.getText(declarationSourceFile))
         : [];
@@ -395,6 +405,8 @@ const main = async (argv = process.argv.slice(2)) => {
     return;
   }
 
+  await ensureTs();
+
   const tempRoot = mkdtempSync(join(tmpdir(), 'plate-api-reference-'));
   const symbols: Record<string, SymbolFact> = {};
 
@@ -456,7 +468,7 @@ const main = async (argv = process.argv.slice(2)) => {
       }
     );
     const checker = program.getTypeChecker();
-    const publicExports = new Map<ts.Symbol, PublicTypeExport[]>();
+    const publicExports = new Map<TS.Symbol, PublicTypeExport[]>();
 
     for (const entry of entrypoints) {
       const sourceFile = program.getSourceFile(

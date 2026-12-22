@@ -1,7 +1,60 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  promises as fs,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const NEXT_CLEAN_PRESERVED_ENTRIES = new Set([
+  'cache',
+  'dev',
+  'diagnostics',
+  'lock',
+  'trace',
+]);
+
+const PARALLEL_CLEAN_STAGES = [
+  ['server/chunks/ssr', 'server/app/docs/components', 'static/chunks'],
+  ['server/chunks', 'server/app/docs', 'static'],
+  ['server/app', 'server', 'types', 'build', 'node_modules'],
+];
+
+async function preCleanDistDir(distDir) {
+  if (!existsSync(distDir)) return;
+
+  for (const stage of PARALLEL_CLEAN_STAGES) {
+    const targets = stage
+      .map((rel) => path.join(distDir, rel))
+      .filter((target) => existsSync(target));
+    if (targets.length > 0) {
+      await Promise.all(
+        targets.map((target) => fs.rm(target, { force: true, recursive: true }))
+      );
+    }
+  }
+
+  let remaining = [];
+  try {
+    remaining = readdirSync(distDir).filter(
+      (entry) => !NEXT_CLEAN_PRESERVED_ENTRIES.has(entry)
+    );
+  } catch {
+    return;
+  }
+
+  if (remaining.length > 0) {
+    await Promise.all(
+      remaining.map((entry) =>
+        fs.rm(path.join(distDir, entry), { force: true, recursive: true })
+      )
+    );
+  }
+}
 
 const scriptPath = fileURLToPath(import.meta.url);
 const defaultAppRoot = path.resolve(import.meta.dirname, '..');
@@ -82,6 +135,10 @@ if (isMain()) {
     });
   } else {
     rmSync(path.join(distDir, 'page-load-report.json'), { force: true });
+  }
+
+  if (!cliArgs.includes('--experimental-build-mode')) {
+    await preCleanDistDir(distDir);
   }
 
   const nextEnv = {

@@ -173,15 +173,20 @@ const copyableRegistryNames = getRegistryMetadata()
   .items.filter((item) => item.meta?.registry !== false && !item.meta?.isPro)
   .map((item) => item.name);
 
+const docsSidebarCache = new WeakMap<object, DocsSidebar>();
+
 export function getDocsSidebar(locale = 'en'): DocsSidebar {
   const tree = source.getPageTree(locale);
+  const cached = docsSidebarCache.get(tree);
+  if (cached) return cached;
+
   const nested = getNestedRoots(tree.children).map((folder) => ({
     href: getRootHref(folder),
     sections: toSidebarSections(folder.children),
     title: nodeNameToString(folder.name) ?? 'Docs',
   }));
 
-  return {
+  const sidebar: DocsSidebar = {
     main: {
       href: '/docs',
       sections: toSidebarSections(tree.children),
@@ -190,6 +195,8 @@ export function getDocsSidebar(locale = 'en'): DocsSidebar {
     nested,
     registryNames: copyableRegistryNames,
   };
+  docsSidebarCache.set(tree, sidebar);
+  return sidebar;
 }
 
 function stripNavItemMetadata(item: SidebarNavItem): SidebarNavItem {
@@ -279,14 +286,30 @@ function toPagerItem(item: PageTreeItem | undefined, locale: string) {
   };
 }
 
-export function getPagerForDoc(
-  doc: {
-    slug?: string;
-  },
-  locale = 'en'
+type PagerNeighbours = {
+  next: ReturnType<typeof toPagerItem>;
+  previous: ReturnType<typeof toPagerItem>;
+};
+
+const docsPagerIndexCache = new WeakMap<
+  object,
+  Map<string, Map<string, PagerNeighbours>>
+>();
+
+function getPagerIndex(
+  tree: ReturnType<typeof source.getPageTree>,
+  locale: string
 ) {
-  const href = normalizeDocsHref(doc.slug ?? '');
-  const tree = source.getPageTree(locale);
+  let byLocale = docsPagerIndexCache.get(tree);
+  if (!byLocale) {
+    byLocale = new Map();
+    docsPagerIndexCache.set(tree, byLocale);
+  }
+
+  let indexMap = byLocale.get(locale);
+  if (indexMap) return indexMap;
+
+  indexMap = new Map();
   // Fumadocs' findNeighbour flattens nested root folders into the main
   // root's page list, so /docs/api/react-hooks would page into Plite.
   const sequences = [
@@ -298,17 +321,31 @@ export function getPagerForDoc(
   ];
 
   for (const sequence of sequences) {
-    const index = sequence.findIndex((item) => itemHref(item) === href);
-
-    if (index !== -1) {
-      return {
+    for (let index = 0; index < sequence.length; index += 1) {
+      const href = itemHref(sequence[index]);
+      if (indexMap.has(href)) continue;
+      indexMap.set(href, {
         next: toPagerItem(sequence[index + 1], locale),
         previous: toPagerItem(sequence[index - 1], locale),
-      };
+      });
     }
   }
 
-  return { next: null, previous: null };
+  byLocale.set(locale, indexMap);
+  return indexMap;
+}
+
+export function getPagerForDoc(
+  doc: {
+    slug?: string;
+  },
+  locale = 'en'
+) {
+  const href = normalizeDocsHref(doc.slug ?? '');
+  const tree = source.getPageTree(locale);
+  return (
+    getPagerIndex(tree, locale).get(href) ?? { next: null, previous: null }
+  );
 }
 
 function flattenRootPages(nodes: PageTreeNode[]): PageTreeItem[] {

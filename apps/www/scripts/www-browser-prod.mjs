@@ -17,8 +17,12 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { needsPlateDistBuild } from '../../../tooling/scripts/ensure-platejs-dist.mjs';
+
+const WORKSPACE_REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
+
 export const BROWSER_PROD_DIST_DIR = '.next-plite-browser-prod';
-export const BROWSER_PROD_MANIFEST_VERSION = 'v1';
+export const BROWSER_PROD_MANIFEST_VERSION = 'v2';
 
 const BROWSER_PROD_MANIFEST_FILENAME = '.www-browser-prod-manifest.json';
 const BUILD_LOCK_POLL_INTERVAL_MS = 200;
@@ -197,14 +201,65 @@ const walkSortedFiles = (rootDir, shouldIncludeDir, shouldIncludeFile) => {
   return results;
 };
 
-export const computeBrowserProdInputDigest = (appRoot) => {
+const hashStatInto = (hash, label, absolutePath) => {
+  try {
+    const stat = statSync(absolutePath);
+    hash.update(`stat:${label}\0${stat.size}\0${stat.mtimeMs}\0`);
+  } catch {
+    hash.update(`missing:${label}\0`);
+  }
+};
+
+const collectTrackedBrowserProdInputs = (appRoot) => {
   const repoRoot = path.resolve(appRoot, '../..');
-  const hash = createHash('sha256');
+  const srcFiles = walkSortedFiles(
+    path.join(appRoot, 'src'),
+    (rel) => !SKIPPED_SRC_DIRS.has(rel),
+    (_rel, name) => !SPEC_OR_TEST_PATTERN.test(name)
+  );
+  const distFiles = walkSortedFiles(
+    path.join(repoRoot, 'packages/platejs/dist'),
+    () => true,
+    (_rel, name) => PLATEJS_DIST_EXTS.has(path.extname(name))
+  );
+  return { distFiles, repoRoot, srcFiles };
+};
+
+const hashDigestHeader = (hash) => {
   hash.update(`version:${BROWSER_PROD_MANIFEST_VERSION}\0`);
   hash.update(`paths:${WWW_BROWSER_PROD_BUILD_PATHS.join(',')}\0`);
   hash.update(
     'flags:NEXT_PUBLIC_PLATE_BROWSER_HANDLE=1,PLATE_BUILD_BASIC=0,PLATE_WWW_BROWSER_PROD=1,PLATE_WWW_DYNAMIC_DOCS=1,PLATE_WWW_PLITE=1,PLATE_WWW_SKIP_MDX_INIT=1,PLATE_WWW_SYNC_DEMO=1\0'
   );
+};
+
+export const computeBrowserProdStatSignature = (appRoot) => {
+  const { distFiles, repoRoot, srcFiles } =
+    collectTrackedBrowserProdInputs(appRoot);
+  const hash = createHash('sha256');
+  hashDigestHeader(hash);
+
+  for (const rel of TRACKED_APP_FILES) {
+    hashStatInto(hash, `www/${rel}`, path.join(appRoot, rel));
+  }
+  for (const rel of TRACKED_REPO_FILES) {
+    hashStatInto(hash, rel, path.join(repoRoot, rel));
+  }
+  for (const { full, rel } of srcFiles) {
+    hashStatInto(hash, `www/src/${rel}`, full);
+  }
+  for (const { full, rel } of distFiles) {
+    hashStatInto(hash, `packages/platejs/dist/${rel}`, full);
+  }
+
+  return hash.digest('hex');
+};
+
+export const computeBrowserProdInputDigest = (appRoot) => {
+  const { distFiles, repoRoot, srcFiles } =
+    collectTrackedBrowserProdInputs(appRoot);
+  const hash = createHash('sha256');
+  hashDigestHeader(hash);
 
   for (const rel of TRACKED_APP_FILES) {
     hashFileInto(
@@ -220,25 +275,34 @@ export const computeBrowserProdInputDigest = (appRoot) => {
     hashFileInto(hash, rel, path.join(repoRoot, rel));
   }
 
-  const srcFiles = walkSortedFiles(
-    path.join(appRoot, 'src'),
-    (rel) => !SKIPPED_SRC_DIRS.has(rel),
-    (_rel, name) => !SPEC_OR_TEST_PATTERN.test(name)
-  );
   for (const { full, rel } of srcFiles) {
     hashFileInto(hash, `www/src/${rel}`, full);
   }
 
-  const distFiles = walkSortedFiles(
-    path.join(repoRoot, 'packages/platejs/dist'),
-    () => true,
-    (_rel, name) => PLATEJS_DIST_EXTS.has(path.extname(name))
-  );
   for (const { full, rel } of distFiles) {
     hashFileInto(hash, `packages/platejs/dist/${rel}`, full);
   }
 
   return hash.digest('hex');
+};
+
+const readBrowserProdManifest = (
+  appRoot,
+  distDirName = BROWSER_PROD_DIST_DIR
+) => {
+  const distDir = path.join(appRoot, distDirName);
+  const buildIdPath = path.join(distDir, 'BUILD_ID');
+  const manifestPath = path.join(distDir, BROWSER_PROD_MANIFEST_FILENAME);
+  if (!existsSync(buildIdPath) || !existsSync(manifestPath)) return null;
+
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+    return manifest?.version === BROWSER_PROD_MANIFEST_VERSION
+      ? manifest
+      : null;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -249,21 +313,19 @@ export const isBrowserProdFresh = (
   appRoot,
   { digest, distDirName = BROWSER_PROD_DIST_DIR } = {}
 ) => {
-  const distDir = path.join(appRoot, distDirName);
-  const buildIdPath = path.join(distDir, 'BUILD_ID');
-  const manifestPath = path.join(distDir, BROWSER_PROD_MANIFEST_FILENAME);
-  if (!existsSync(buildIdPath) || !existsSync(manifestPath)) return false;
+  const manifest = readBrowserProdManifest(appRoot, distDirName);
+  if (!manifest) return false;
 
-  try {
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
-    const expectedDigest = digest ?? computeBrowserProdInputDigest(appRoot);
-    return (
-      manifest?.version === BROWSER_PROD_MANIFEST_VERSION &&
-      manifest?.inputDigest === expectedDigest
-    );
-  } catch {
-    return false;
+  if (
+    digest === undefined &&
+    typeof manifest.statSignature === 'string' &&
+    manifest.statSignature === computeBrowserProdStatSignature(appRoot)
+  ) {
+    return true;
   }
+
+  const expectedDigest = digest ?? computeBrowserProdInputDigest(appRoot);
+  return manifest.inputDigest === expectedDigest;
 };
 
 export const browserProdBuildLockPath = (appRoot) => {
@@ -368,7 +430,7 @@ const runChild = (cwd, command, args, env, onActiveChild) =>
     });
   });
 
-const writeManifestAtomically = (distDir, inputDigest) => {
+const writeManifestAtomically = (distDir, inputDigest, statSignature) => {
   mkdirSync(distDir, { recursive: true });
   const manifestPath = path.join(distDir, BROWSER_PROD_MANIFEST_FILENAME);
   const tmpPath = `${manifestPath}.${process.pid}.${Date.now()}.tmp`;
@@ -377,6 +439,7 @@ const writeManifestAtomically = (distDir, inputDigest) => {
     `${JSON.stringify(
       {
         inputDigest,
+        statSignature,
         version: BROWSER_PROD_MANIFEST_VERSION,
       },
       null,
@@ -403,7 +466,11 @@ export const buildWwwBrowserProdIfStale = async ({
     .split(',')
     .map((item) => item.trim())
     .includes('platejs');
-  if (!hasPrebuiltPlatejs) {
+  const shouldRunDistEnsure =
+    !hasPrebuiltPlatejs &&
+    (path.resolve(repoRoot) !== WORKSPACE_REPO_ROOT ||
+      needsPlateDistBuild(repoRoot, { env }));
+  if (shouldRunDistEnsure) {
     const distEnsureResult = await runChild(
       repoRoot,
       process.execPath,
@@ -424,13 +491,32 @@ export const buildWwwBrowserProdIfStale = async ({
   if (!locked) return null;
 
   try {
-    const inputDigest = computeBrowserProdInputDigest(appRoot);
     const shouldForce = force || env.PLATE_WWW_BROWSER_FORCE_BUILD === '1';
+    const statSignature = computeBrowserProdStatSignature(appRoot);
+    const existingManifest = shouldForce
+      ? null
+      : readBrowserProdManifest(appRoot, distDirName);
 
     if (
-      !shouldForce &&
-      isBrowserProdFresh(appRoot, { digest: inputDigest, distDirName })
+      existingManifest &&
+      typeof existingManifest.inputDigest === 'string' &&
+      existingManifest.statSignature === statSignature
     ) {
+      return {
+        built: false,
+        distDirName,
+        inputDigest: existingManifest.inputDigest,
+      };
+    }
+
+    const inputDigest = computeBrowserProdInputDigest(appRoot);
+
+    if (existingManifest && existingManifest.inputDigest === inputDigest) {
+      writeManifestAtomically(
+        path.join(appRoot, distDirName),
+        inputDigest,
+        statSignature
+      );
       return { built: false, distDirName, inputDigest };
     }
 
@@ -467,7 +553,11 @@ export const buildWwwBrowserProdIfStale = async ({
       );
     }
 
-    writeManifestAtomically(path.join(appRoot, distDirName), inputDigest);
+    writeManifestAtomically(
+      path.join(appRoot, distDirName),
+      inputDigest,
+      computeBrowserProdStatSignature(appRoot)
+    );
     return { built: true, distDirName, inputDigest };
   } finally {
     rmSync(lockPath, { force: true });

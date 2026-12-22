@@ -1,16 +1,156 @@
 import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
 
 import { LRUCache } from 'lru-cache';
 import type { RegistryItemFile } from 'shadcn/schema';
-import { codeToHtml } from 'shiki';
+
+const SHIKI_CACHE_VERSION =
+  'shiki-v1:1.10.1:github-light:github-dark:line-numbers-v1';
 
 const highlightCache = new LRUCache<string, string>({
   max: 4000,
   ttl: 1000 * 60 * 60,
 });
 
-function getLanguageFromFilePath(path?: string) {
-  const extension = path?.split('.').pop();
+let shikiPromise: Promise<typeof import('shiki')> | null = null;
+let shikiCacheDir: string | null | undefined;
+
+function getShikiModule() {
+  if (!shikiPromise) {
+    shikiPromise = import('shiki');
+  }
+  return shikiPromise;
+}
+
+function resolveShikiDiskCacheDir(): string | null {
+  if (shikiCacheDir !== undefined) return shikiCacheDir;
+  if (
+    process.env.VERCEL ||
+    process.env.VERCEL_ENV ||
+    process.env.PLATE_WWW_SHIKI_DISK_CACHE === '0'
+  ) {
+    shikiCacheDir = null;
+    return null;
+  }
+
+  try {
+    const cwd = process.cwd();
+    const directPkg = path.join(
+      /* turbopackIgnore: true */
+      cwd,
+      'package.json'
+    );
+    const localHighlightFile = path.join(
+      /* turbopackIgnore: true */
+      cwd,
+      'src/lib/highlight-code.ts'
+    );
+    const nestedAppPkg = path.join(
+      /* turbopackIgnore: true */
+      cwd,
+      'apps/www/package.json'
+    );
+    const appDir = existsSync(
+      /* turbopackIgnore: true */
+      localHighlightFile
+    )
+      ? cwd
+      : existsSync(
+            /* turbopackIgnore: true */
+            directPkg
+          ) &&
+          existsSync(
+            /* turbopackIgnore: true */
+            nestedAppPkg
+          )
+        ? path.join(
+            /* turbopackIgnore: true */
+            cwd,
+            'apps/www'
+          )
+        : cwd;
+    const dir = path.join(
+      /* turbopackIgnore: true */
+      appDir,
+      'node_modules/.cache/plate-www/shiki-v1'
+    );
+    mkdirSync(
+      /* turbopackIgnore: true */
+      dir,
+      { recursive: true }
+    );
+    shikiCacheDir = dir;
+    return dir;
+  } catch {
+    shikiCacheDir = null;
+    return null;
+  }
+}
+
+function readDiskHighlight(cacheKey: string): string | null {
+  const dir = resolveShikiDiskCacheDir();
+  if (!dir) return null;
+
+  try {
+    const filePath = path.join(
+      /* turbopackIgnore: true */
+      dir,
+      `${cacheKey}.html`
+    );
+    if (
+      !existsSync(
+        /* turbopackIgnore: true */
+        filePath
+      )
+    ) {
+      return null;
+    }
+    return readFileSync(
+      /* turbopackIgnore: true */
+      filePath,
+      'utf-8'
+    );
+  } catch {
+    return null;
+  }
+}
+
+function writeDiskHighlight(cacheKey: string, html: string) {
+  const dir = resolveShikiDiskCacheDir();
+  if (!dir) return;
+
+  try {
+    const filePath = path.join(
+      /* turbopackIgnore: true */
+      dir,
+      `${cacheKey}.html`
+    );
+    const tmpPath = `${filePath}.${process.pid}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+    writeFileSync(
+      /* turbopackIgnore: true */
+      tmpPath,
+      html,
+      'utf-8'
+    );
+    renameSync(
+      /* turbopackIgnore: true */
+      tmpPath,
+      filePath
+    );
+  } catch {
+    // Ignore read-only filesystem or cross-worker rename races.
+  }
+}
+
+function getLanguageFromFilePath(filePath?: string) {
+  const extension = filePath?.split('.').pop();
 
   switch (extension) {
     case 'css':
@@ -31,7 +171,7 @@ function getLanguageFromFilePath(path?: string) {
 
 export async function highlightCode(code: string, language = 'tsx') {
   const cacheKey = createHash('sha256')
-    .update(`${language}:${code}`)
+    .update(`${SHIKI_CACHE_VERSION}:${language}\0${code}`)
     .digest('hex');
   const cached = highlightCache.get(cacheKey);
 
@@ -39,6 +179,13 @@ export async function highlightCode(code: string, language = 'tsx') {
     return cached;
   }
 
+  const diskCached = readDiskHighlight(cacheKey);
+  if (diskCached !== null) {
+    highlightCache.set(cacheKey, diskCached);
+    return diskCached;
+  }
+
+  const { codeToHtml } = await getShikiModule();
   const html = await codeToHtml(code, {
     lang: language,
     themes: {
@@ -62,6 +209,7 @@ export async function highlightCode(code: string, language = 'tsx') {
   });
 
   highlightCache.set(cacheKey, html);
+  writeDiskHighlight(cacheKey, html);
 
   return html;
 }

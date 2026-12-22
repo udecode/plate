@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { hasRegistryOutputs } from './registry-cache.mjs';
+import { ensureRegistry, hasRegistryOutputs } from './registry-cache.mjs';
 import {
   orderPrewarmRoutes,
   staticParamsFamily,
@@ -408,23 +408,11 @@ export const ensureWwwBrowserPrereqs = async ({
   const skipRegistryBuild = env.PLATE_WWW_SKIP_REGISTRY_BUILD === '1';
 
   if (!skipRegistryBuild || !hasRegistryOutputs(appRoot)) {
-    const registryArgs = skipRegistryBuild
-      ? ['scripts/ensure-registry.mjs', '--if-missing', '--quiet']
-      : ['scripts/ensure-registry.mjs'];
-    const registryResult = await runSetupChild(
-      appRoot,
-      process.execPath,
-      registryArgs,
-      { ...env },
-      onActiveChild
-    );
-
+    ensureRegistry(appRoot, {
+      onlyIfMissing: skipRegistryBuild,
+      quiet: skipRegistryBuild,
+    });
     if (signal?.aborted) return false;
-    if (registryResult.code !== 0) {
-      throw new Error(
-        `node ${registryArgs.join(' ')} failed with exit code ${registryResult.code ?? 1}`
-      );
-    }
   }
 
   const missingManifests = REQUIRED_GENERATED_MANIFESTS.some(

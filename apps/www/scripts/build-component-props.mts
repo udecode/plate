@@ -10,9 +10,19 @@ import {
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import ts from '@typescript/typescript6';
+import type * as TS from '@typescript/typescript6';
 
 import { ensureRegistry } from './registry-cache.mjs';
+
+let ts!: typeof TS;
+
+async function ensureTs() {
+  if (!ts) {
+    const mod = await import('@typescript/typescript6');
+    ts = mod.default;
+  }
+  return ts;
+}
 
 export type ExtractedProp = {
   default?: string;
@@ -86,8 +96,8 @@ function hasComponentDocsPage(item: RegistryItemMetadata) {
 }
 
 function getPropertyKeyName(
-  name: ts.PropertyName,
-  sourceFile: ts.SourceFile
+  name: TS.PropertyName,
+  sourceFile: TS.SourceFile
 ): string | null {
   if (
     ts.isIdentifier(name) ||
@@ -100,7 +110,7 @@ function getPropertyKeyName(
   return name.getText(sourceFile).replaceAll(/^['"]|['"]$/g, '') || null;
 }
 
-function getJsDocMeta(node: ts.Node) {
+function getJsDocMeta(node: TS.Node) {
   const tags = ts.getJSDocTags(node);
   let defaultValue: string | undefined;
   let deprecated = false;
@@ -139,11 +149,11 @@ function getJsDocMeta(node: ts.Node) {
 }
 
 function collectCvaVariants(
-  sourceFile: ts.SourceFile
+  sourceFile: TS.SourceFile
 ): Map<string, CvaVariantInfo> {
   const map = new Map<string, CvaVariantInfo>();
 
-  const visit = (node: ts.Node) => {
+  const visit = (node: TS.Node) => {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
@@ -236,9 +246,9 @@ function collectCvaVariants(
   return map;
 }
 
-function collectLocalTypeDeclarations(sourceFile: ts.SourceFile) {
-  const aliases = new Map<string, ts.TypeNode>();
-  const interfaces = new Map<string, ts.InterfaceDeclaration>();
+function collectLocalTypeDeclarations(sourceFile: TS.SourceFile) {
+  const aliases = new Map<string, TS.TypeNode>();
+  const interfaces = new Map<string, TS.InterfaceDeclaration>();
 
   for (const stmt of sourceFile.statements) {
     if (ts.isTypeAliasDeclaration(stmt)) {
@@ -260,8 +270,8 @@ function formatVariantUnion(values: string[]) {
 }
 
 function extractParameterDefaults(
-  fn: ts.FunctionLikeDeclaration,
-  sourceFile: ts.SourceFile
+  fn: TS.FunctionLikeDeclaration,
+  sourceFile: TS.SourceFile
 ) {
   const defaults = new Map<string, string>();
   const firstParam = fn.parameters[0];
@@ -300,14 +310,14 @@ function collectPropsFromTypeNode({
   typeNode,
   visited = new Set<string>(),
 }: {
-  aliases: Map<string, ts.TypeNode>;
+  aliases: Map<string, TS.TypeNode>;
   cvaMap: Map<string, CvaVariantInfo>;
   defaults: Map<string, string>;
   extendsList: Set<string>;
-  interfaces: Map<string, ts.InterfaceDeclaration>;
+  interfaces: Map<string, TS.InterfaceDeclaration>;
   propsMap: Map<string, ExtractedProp>;
-  sourceFile: ts.SourceFile;
-  typeNode: ts.TypeNode;
+  sourceFile: TS.SourceFile;
+  typeNode: TS.TypeNode;
   visited?: Set<string>;
 }) {
   if (ts.isParenthesizedTypeNode(typeNode)) {
@@ -488,12 +498,12 @@ function collectPropsFromTypeNode({
 }
 
 function collectDataAttributes(
-  fn: ts.FunctionLikeDeclaration,
-  sourceFile: ts.SourceFile
+  fn: TS.FunctionLikeDeclaration,
+  sourceFile: TS.SourceFile
 ): ExtractedDataAttribute[] {
   const attrs = new Map<string, Set<string>>();
 
-  const visit = (node: ts.Node) => {
+  const visit = (node: TS.Node) => {
     if (ts.isJsxAttribute(node)) {
       const attrName = node.name.getText(sourceFile);
 
@@ -534,7 +544,7 @@ function collectDataAttributes(
     });
 }
 
-function hasExportModifier(node: ts.Node) {
+function hasExportModifier(node: TS.Node) {
   return Boolean(
     ts.canHaveModifiers(node) &&
     ts
@@ -561,8 +571,8 @@ function extractFileExports(filePath: string): ExtractedComponentExport[] {
 
   const processComponent = (
     name: string,
-    fn: ts.FunctionLikeDeclaration,
-    docOwner: ts.Node
+    fn: TS.FunctionLikeDeclaration,
+    docOwner: TS.Node
   ) => {
     if (!PASCAL_CASE_REGEX.test(name)) return;
 
@@ -621,7 +631,7 @@ function extractFileExports(filePath: string): ExtractedComponentExport[] {
       for (const decl of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
 
-        let expr: ts.Expression = decl.initializer;
+        let expr: TS.Expression = decl.initializer;
 
         while (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
           expr = expr.expression;
@@ -791,7 +801,7 @@ export function writeComponentPropsCache({
   renameSync(tempPath, cachePath);
 }
 
-function main(argv = process.argv.slice(2)) {
+async function main(argv = process.argv.slice(2)) {
   const args = new Set(argv);
   const force = args.has('--force');
 
@@ -810,6 +820,7 @@ function main(argv = process.argv.slice(2)) {
     }
   }
 
+  await ensureTs();
   const manifest = buildManifest();
   const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
   const componentCount = Object.keys(manifest.components).length;
@@ -851,5 +862,5 @@ const isMain = () => {
 };
 
 if (isMain()) {
-  main();
+  await main();
 }

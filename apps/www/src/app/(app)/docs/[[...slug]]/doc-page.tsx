@@ -251,18 +251,29 @@ export function generateDocStaticParams(locale: DocsLocale) {
       ? [...source.getPages('cn'), ...source.getPages('en')]
       : source.getPages(locale);
 
-  return [
-    ...pages.map((doc) => ({
-      slug: doc.slugs,
-    })),
+  const seen = new Set<string>();
+  const unique: Array<{ slug: string[] }> = [];
+
+  for (const entry of [
+    ...pages.map((doc) => ({ slug: doc.slugs })),
     ...getRegistryStaticParams(),
-  ].filter(
-    (value, index, array) =>
-      index ===
-      array.findIndex(
-        (candidate) => candidate.slug.join('/') === value.slug.join('/')
-      )
-  );
+  ]) {
+    const key = entry.slug.join('/');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(entry);
+  }
+
+  // Interleave contiguous heavy folders and component docs evenly across Next.js export batches.
+  const stride = 17;
+  const balanced: Array<{ slug: string[] }> = [];
+  for (let offset = 0; offset < stride; offset += 1) {
+    for (let index = offset; index < unique.length; index += stride) {
+      balanced.push(unique[index]);
+    }
+  }
+
+  return balanced;
 }
 
 export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {

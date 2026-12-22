@@ -4,9 +4,29 @@ import path from 'node:path';
 import { getAppPreviewMetadata } from './manifest';
 
 function resolveWwwSrcRoot() {
-  const direct = path.join(process.cwd(), 'src');
-  if (existsSync(path.join(direct, 'previews'))) return direct;
-  return path.join(process.cwd(), 'apps/www/src');
+  const direct = path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'src'
+  );
+  const directPreviews = path.join(
+    /* turbopackIgnore: true */
+    direct,
+    'previews'
+  );
+  if (
+    existsSync(
+      /* turbopackIgnore: true */
+      directPreviews
+    )
+  ) {
+    return direct;
+  }
+  return path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'apps/www/src'
+  );
 }
 
 export async function readAppPreviewFiles(name: string) {
@@ -16,7 +36,16 @@ export async function readAppPreviewFiles(name: string) {
   const srcRoot = resolveWwwSrcRoot();
   const files = await Promise.all(
     preview.files.map(async (relPath) => {
-      const content = await fs.readFile(path.join(srcRoot, relPath), 'utf-8');
+      const targetPath = path.join(
+        /* turbopackIgnore: true */
+        srcRoot,
+        relPath
+      );
+      const content = await fs.readFile(
+        /* turbopackIgnore: true */
+        targetPath,
+        'utf-8'
+      );
       return {
         content,
         path: relPath,

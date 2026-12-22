@@ -17,12 +17,30 @@ const SKILL_NAME = 'plate';
 
 function resolveSkillsRoot() {
   const candidates = [
-    path.resolve(process.cwd(), '../../skills/plate'),
-    path.resolve(process.cwd(), 'skills/plate'),
+    path.resolve(
+      /* turbopackIgnore: true */
+      process.cwd(),
+      '../../skills/plate'
+    ),
+    path.resolve(
+      /* turbopackIgnore: true */
+      process.cwd(),
+      'skills/plate'
+    ),
   ];
 
   for (const candidate of candidates) {
-    if (existsSync(path.join(candidate, 'SKILL.md'))) {
+    const candidateSkill = path.join(
+      /* turbopackIgnore: true */
+      candidate,
+      'SKILL.md'
+    );
+    if (
+      existsSync(
+        /* turbopackIgnore: true */
+        candidateSkill
+      )
+    ) {
       return candidate;
     }
   }
@@ -33,9 +51,17 @@ function resolveSkillsRoot() {
 function walkRelativeFiles(baseDir: string, prefix = ''): string[] {
   const results: string[] = [];
 
-  for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+  for (const entry of readdirSync(
+    /* turbopackIgnore: true */
+    baseDir,
+    { withFileTypes: true }
+  )) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    const full = path.join(baseDir, entry.name);
+    const full = path.join(
+      /* turbopackIgnore: true */
+      baseDir,
+      entry.name
+    );
 
     if (entry.isDirectory()) {
       results.push(...walkRelativeFiles(full, rel));
@@ -49,8 +75,16 @@ function walkRelativeFiles(baseDir: string, prefix = ''): string[] {
 
 export function getWellKnownSkillsIndex(): WellKnownSkillsIndex {
   const skillDir = resolveSkillsRoot();
-  const skillMdPath = path.join(skillDir, 'SKILL.md');
-  const raw = readFileSync(skillMdPath, 'utf-8');
+  const skillMdPath = path.join(
+    /* turbopackIgnore: true */
+    skillDir,
+    'SKILL.md'
+  );
+  const raw = readFileSync(
+    /* turbopackIgnore: true */
+    skillMdPath,
+    'utf-8'
+  );
   const { data } = matter(raw);
   const files = walkRelativeFiles(skillDir);
 
@@ -82,15 +116,28 @@ export function readWellKnownSkillFile(segments: string[]): string | null {
   }
 
   const skillDir = resolveSkillsRoot();
-  const resolved = path.resolve(skillDir, relativePath);
+  const resolved = path.resolve(
+    /* turbopackIgnore: true */
+    skillDir,
+    relativePath
+  );
 
   if (!resolved.startsWith(`${skillDir}${path.sep}`)) {
     return null;
   }
 
-  if (!existsSync(resolved)) {
+  if (
+    !existsSync(
+      /* turbopackIgnore: true */
+      resolved
+    )
+  ) {
     return null;
   }
 
-  return readFileSync(resolved, 'utf-8');
+  return readFileSync(
+    /* turbopackIgnore: true */
+    resolved,
+    'utf-8'
+  );
 }
