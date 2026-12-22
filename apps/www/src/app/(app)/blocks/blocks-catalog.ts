@@ -572,11 +572,32 @@ export function getBlockTemplate(name: TemplateAppId) {
   return template;
 }
 
-const BLOCK_SEARCH_INDEX = BLOCKS.map((block) => ({
-  block,
-  text: [
+type SearchIndexFields = {
+  description: string;
+  tags: string;
+  text: string;
+  title: string;
+};
+
+function splitLeadSentence(text: string) {
+  const index = text.indexOf('. ');
+
+  return index === -1 ? text : text.slice(0, index + 1);
+}
+
+function getSearchRank(entry: SearchIndexFields, terms: readonly string[]) {
+  if (!terms.every((term) => entry.text.includes(term))) return null;
+  if (terms.every((term) => entry.title.includes(term))) return 0;
+  if (terms.every((term) => entry.tags.includes(term))) return 1;
+  if (terms.every((term) => entry.description.includes(term))) return 2;
+
+  return 3;
+}
+
+const BLOCK_SEARCH_INDEX = BLOCKS.map((block) => {
+  const title = block.title.toLowerCase();
+  const tags = [
     block.title,
-    block.description,
     block.slug,
     block.proPack ?? '',
     block.tier,
@@ -584,49 +605,98 @@ const BLOCK_SEARCH_INDEX = BLOCKS.map((block) => ({
     BLOCK_TAB_LABELS[block.category].cn,
   ]
     .join(' ')
-    .toLowerCase(),
-  title: block.title.toLowerCase(),
-}));
+    .toLowerCase();
+  const description = `${tags} ${block.description.toLowerCase()}`;
 
-const TEMPLATE_SEARCH_INDEX = PRO_TEMPLATES.map((template) => ({
-  name: template.name,
-  text: [
+  return {
+    block,
+    description,
+    tags,
+    text: description,
+    title,
+  };
+});
+
+const TEMPLATE_SEARCH_INDEX = PRO_TEMPLATES.map((template) => {
+  const title = `${template.title} ${template.name}`.toLowerCase();
+  const tags = [
     template.title,
     template.name,
-    template.description,
     'pro',
     BLOCK_TAB_LABELS.templates.en,
     BLOCK_TAB_LABELS.templates.cn,
   ]
     .join(' ')
-    .toLowerCase(),
-  title: `${template.title} ${template.name}`.toLowerCase(),
-}));
+    .toLowerCase();
+  const lead = splitLeadSentence(template.description).toLowerCase();
+  const description = `${tags} ${lead}`;
+  const text = `${tags} ${template.description.toLowerCase()}`;
 
-export function filterBlocks(query: string): Block[] {
+  return {
+    description,
+    name: template.name,
+    tags,
+    text,
+    title,
+  };
+});
+
+export type GallerySearchGroup =
+  | { blocks: Block[]; kind: 'blocks' }
+  | { kind: 'templates'; templates: TemplateAppId[] };
+
+export function searchBlocksCatalog(query: string): {
+  groups: GallerySearchGroup[];
+  totalMatches: number;
+} {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 
-  return BLOCK_SEARCH_INDEX.filter((entry) =>
-    terms.every((term) => entry.text.includes(term))
-  )
-    .map((entry) => ({
-      block: entry.block,
-      rank: terms.every((term) => entry.title.includes(term)) ? 0 : 1,
-    }))
-    .sort((a, b) => a.rank - b.rank)
-    .map((entry) => entry.block);
-}
+  if (terms.length === 0) return { groups: [], totalMatches: 0 };
 
-export function filterBlockTemplates(query: string): TemplateAppId[] {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const ranked: Array<
+    | { block: Block; kind: 'block'; order: number; rank: number }
+    | { kind: 'template'; name: TemplateAppId; order: number; rank: number }
+  > = [];
 
-  return TEMPLATE_SEARCH_INDEX.filter((entry) =>
-    terms.every((term) => entry.text.includes(term))
-  )
-    .map((entry) => ({
-      name: entry.name,
-      rank: terms.every((term) => entry.title.includes(term)) ? 0 : 1,
-    }))
-    .sort((a, b) => a.rank - b.rank)
-    .map((entry) => entry.name);
+  let order = 0;
+
+  for (const entry of TEMPLATE_SEARCH_INDEX) {
+    const rank = getSearchRank(entry, terms);
+
+    if (rank !== null) {
+      ranked.push({ kind: 'template', name: entry.name, order, rank });
+      order += 1;
+    }
+  }
+
+  for (const entry of BLOCK_SEARCH_INDEX) {
+    const rank = getSearchRank(entry, terms);
+
+    if (rank !== null) {
+      ranked.push({ block: entry.block, kind: 'block', order, rank });
+      order += 1;
+    }
+  }
+
+  ranked.sort((a, b) => a.rank - b.rank || a.order - b.order);
+
+  const groups: GallerySearchGroup[] = [];
+
+  for (const item of ranked) {
+    const prev = groups.at(-1);
+
+    if (item.kind === 'template') {
+      if (prev?.kind === 'templates') {
+        prev.templates.push(item.name);
+      } else {
+        groups.push({ kind: 'templates', templates: [item.name] });
+      }
+    } else if (prev?.kind === 'blocks') {
+      prev.blocks.push(item.block);
+    } else {
+      groups.push({ blocks: [item.block], kind: 'blocks' });
+    }
+  }
+
+  return { groups, totalMatches: ranked.length };
 }

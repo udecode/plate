@@ -294,7 +294,7 @@ export function HomeTemplatesPreview({
                   <button
                     aria-label={`${meta.name} · ${demoLabel}`}
                     className={cn(
-                      'group/window block w-full cursor-pointer overflow-hidden rounded-lg border bg-background shadow-sm transition-shadow duration-200 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring',
+                      'group/window block w-full cursor-pointer overflow-hidden rounded-lg border bg-background shadow-sm transition-[border-color,box-shadow] duration-200 hover:border-foreground/20 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring',
                       space && 'w-[84%] shadow-md hover:shadow-lg'
                     )}
                     onClick={() => launchLive(app)}
@@ -318,15 +318,6 @@ export function HomeTemplatesPreview({
                             : '(min-width: 768px) 560px, 100vw'
                         }
                       />
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/10 opacity-0 transition-opacity duration-200 group-hover/window:opacity-100 motion-reduce:transition-none"
-                      >
-                        <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-sm">
-                          <PlayIcon className="size-3 fill-current" />
-                          {demoLabel}
-                        </span>
-                      </span>
                     </span>
                   </button>
                   {space && (

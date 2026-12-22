@@ -26,12 +26,11 @@ import {
   DEMO_TOPIC_LABELS,
   DEMO_TOPICS,
   type DemoTopic,
-  filterBlocks,
-  filterBlockTemplates,
   getBlocksForTab,
   getBlockTemplate,
   getTabCount,
   isBlockTab,
+  searchBlocksCatalog,
 } from './blocks-catalog';
 
 const COPY = {
@@ -573,9 +572,7 @@ function FilteredBlocks({
   onClear: () => void;
 }) {
   const copy = COPY[locale];
-  const templates = filterBlockTemplates(query);
-  const blocks = filterBlocks(query);
-  const totalMatches = templates.length + blocks.length;
+  const { groups, totalMatches } = searchBlocksCatalog(query);
 
   if (totalMatches === 0) {
     return (
@@ -622,29 +619,34 @@ function FilteredBlocks({
           {copy.clear}
         </Button>
       </div>
-      {templates.length > 0 && (
-        <HomeTemplatesPreview
-          actions={{
-            agent: getTemplateActions('agent', locale),
-            paper: getTemplateActions('paper', locale),
-            space: getTemplateActions('space', locale),
-          }}
-          locale={locale}
-          templates={templates}
-        />
-      )}
-      {blocks.length > 0 && (
-        <div className="flex flex-col gap-14 md:gap-16">
-          {blocks.map((block) => (
-            <BlockPreviewFrame
-              key={block.slug}
-              block={block}
-              iframeHeight={iframeHeights?.[block.slug]}
-              locale={locale}
-              showInstallCommand={block.tier !== 'Demo'}
-            />
-          ))}
-        </div>
+      {groups.map((group) =>
+        group.kind === 'templates' ? (
+          <HomeTemplatesPreview
+            key={`templates-${group.templates.join('-')}`}
+            actions={{
+              agent: getTemplateActions('agent', locale),
+              paper: getTemplateActions('paper', locale),
+              space: getTemplateActions('space', locale),
+            }}
+            locale={locale}
+            templates={group.templates}
+          />
+        ) : (
+          <div
+            key={`blocks-${group.blocks.map((block) => block.slug).join('-')}`}
+            className="flex flex-col gap-14 md:gap-16"
+          >
+            {group.blocks.map((block) => (
+              <BlockPreviewFrame
+                key={block.slug}
+                block={block}
+                iframeHeight={iframeHeights?.[block.slug]}
+                locale={locale}
+                showInstallCommand={block.tier !== 'Demo'}
+              />
+            ))}
+          </div>
+        )
       )}
     </div>
   );
