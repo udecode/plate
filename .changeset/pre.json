@@ -636,6 +636,7 @@
     "test-mount-inspector",
     "test-playwright-fast-paths",
     "test-playwright-harness-speed",
+    "test-playwright-warm-pool-and-browser-ops",
     "test-remove-editor-test-render-result-alias",
     "toc-content-headings",
     "toc-insert-caret-landing",
