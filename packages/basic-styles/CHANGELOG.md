@@ -1,5 +1,12 @@
 # @platejs/basic-styles
 
+## 53.6.3
+
+### Patch Changes
+
+- [#5537](https://github.com/udecode/plate/pull/5537) by [@zbeyens](https://github.com/zbeyens) –
+  - Keep the fractional part of decimal values in `toUnitLess`, so `1.5rem` returns `24` and `10.5px` returns `10.5`.
+
 ## 53.0.0
 
 ## 52.3.10
