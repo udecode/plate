@@ -142,14 +142,15 @@ export function DocsTableOfContents({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className="no-scrollbar max-h-[70dvh]"
           align="start"
+          className="no-scrollbar max-h-[70dvh] max-w-[calc(100vw-2rem)]"
+          collisionPadding={16}
         >
           {visibleToc.map((item) => (
             <DropdownMenuItem
               key={item.url}
               asChild
-              className="data-[depth=3]:pl-6"
+              className="leading-snug whitespace-normal data-[depth=3]:pl-6"
               onClick={() => {
                 setOpen(false);
               }}

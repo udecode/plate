@@ -440,9 +440,9 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 ];
 
 const DOCS_CHECKOUT_LABELS: Record<TierCheckoutMode, string> = {
-  contact: 'Checkout by email',
+  contact: 'Email checkout · no sales calls',
   free: 'No checkout',
-  'stripe-handoff': 'Card checkout',
+  'stripe-handoff': 'Self-serve card checkout',
 };
 
 export function getDocsTier(id: 'business' | 'free' | 'pro') {
@@ -474,7 +474,7 @@ export const DOCS_TIERS = [
   {
     ...getDocsTier('business'),
     href: '/docs/business',
-    includes: `Everything in Pro plus ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs, prepaid PO invoicing, and ${BUSINESS_CANARY_COUNT} available security checks in plate verify CI.`,
+    includes: `Everything in Pro plus ${BUSINESS_MODULE_COUNT} standalone \`@plate-business/*\` packs, prepaid PO invoicing, and ${BUSINESS_CANARY_COUNT} available security checks in \`plate verify\` CI.`,
   },
 ] as const;
 
@@ -483,11 +483,17 @@ export const DOCS_TIER_SCOPE =
 
 export const DOCS_TIER_ACTIONS = {
   business: [
-    { href: '/pricing?from=docs', label: 'View pricing' },
-    { href: '/pricing?from=docs#business-invoice', label: 'Invoice & PO' },
+    {
+      href: '/pricing?from=docs&tier=business#business',
+      label: 'Get Plate Business',
+    },
+    {
+      href: '/pricing?from=docs&tier=business#business-invoice',
+      label: 'Invoice & PO',
+    },
   ],
   pro: [
-    { href: '/pricing?from=docs', label: 'View pricing' },
+    { href: '/pricing?from=docs&tier=pro#pro', label: 'Get Plate Pro' },
     { href: '/docs/pro/installation', label: 'Setup & install' },
   ],
 } as const;

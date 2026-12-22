@@ -42,16 +42,37 @@ export function formatPrice(tier: PricingTier, t: PricingCopy) {
   };
 }
 
+const PRICING_TIER_IDS: ReadonlySet<string> = new Set<PricingTierId>([
+  'free',
+  'pro',
+  'business',
+  'enterprise',
+]);
+
 export function PricingAttributionSync({
   onChange,
+  onTierChange,
 }: {
   onChange: (from: PricingAttributionSource | undefined) => void;
+  onTierChange?: (tier: PricingTierId) => void;
 }) {
-  const from = parsePricingAttributionSource(useSearchParams()?.get('from'));
+  const searchParams = useSearchParams();
+  const from = parsePricingAttributionSource(searchParams?.get('from'));
+  const rawTier = searchParams?.get('tier')?.trim().toLowerCase();
+  const tier =
+    rawTier && PRICING_TIER_IDS.has(rawTier)
+      ? (rawTier as PricingTierId)
+      : undefined;
 
   React.useEffect(() => {
     onChange(from);
   }, [from, onChange]);
+
+  React.useEffect(() => {
+    if (tier && onTierChange) {
+      onTierChange(tier);
+    }
+  }, [tier, onTierChange]);
 
   return null;
 }

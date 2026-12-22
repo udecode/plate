@@ -52,7 +52,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
           {DOCS_TIER_SCOPE}
         </p>
       </div>
-      <div className="grid shrink-0 grid-cols-2 content-center gap-2 border-t border-border/70 bg-muted/30 p-4 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l md:p-6">
+      <div className="grid shrink-0 grid-cols-2 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:p-6 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l">
         {DOCS_TIER_ACTIONS[tier].map(({ href, label }, index) => (
           <Button
             key={href}
@@ -97,7 +97,18 @@ export function TierTable() {
                 </span>
               </TableHead>
               <TableCell className="px-4 py-3.5 align-top leading-relaxed text-pretty whitespace-normal">
-                {includes}
+                {includes.split(/(`[^`]+`)/gu).map((part) =>
+                  part.startsWith('`') && part.endsWith('`') ? (
+                    <code
+                      key={part}
+                      className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.8125rem]"
+                    >
+                      {part.slice(1, -1)}
+                    </code>
+                  ) : (
+                    part
+                  )
+                )}
               </TableCell>
             </TableRow>
           ))}

@@ -88,7 +88,7 @@ function StatusPill({
 
     return (
       <span
-        className="relative inline-flex text-muted-foreground/50"
+        className="relative inline-flex align-middle text-muted-foreground/50"
         title={label}
       >
         <MinusIcon aria-hidden className="size-4" />
@@ -99,7 +99,7 @@ function StatusPill({
 
   const Icon = TONE_ICON[value.tone];
   const pillClassName = cn(
-    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-4 sm:px-2 font-medium whitespace-nowrap',
+    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 align-middle text-xs leading-4 sm:px-2 font-medium whitespace-nowrap',
     TONE_PILL[value.tone],
     note &&
       'cursor-pointer underline decoration-current/40 decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
@@ -124,7 +124,8 @@ function StatusPill({
       </PopoverTrigger>
       <PopoverContent
         align="center"
-        className="w-64 p-3 text-left text-xs leading-relaxed text-foreground"
+        className="w-64 max-w-[calc(100vw-2rem)] p-3 text-left text-xs leading-relaxed text-foreground"
+        collisionPadding={16}
         sideOffset={6}
       >
         {note}
@@ -484,7 +485,7 @@ export function EditorPricingComparison({
                     'sticky left-0 z-10 bg-card px-3 py-2.5 font-semibold whitespace-nowrap text-foreground sm:px-4',
                     STICKY_EDGE,
                     isPlate &&
-                      'border-l-2 border-l-emerald-500 bg-linear-to-r from-emerald-50/70 to-emerald-50/70 text-emerald-800 dark:from-emerald-950/35 dark:to-emerald-950/35 dark:text-emerald-300',
+                      'bg-linear-to-r from-emerald-50/70 to-emerald-50/70 text-emerald-800 before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-emerald-500 dark:from-emerald-950/35 dark:to-emerald-950/35 dark:text-emerald-300',
                     !last && 'border-b border-b-border/60'
                   )}
                   scope="row"

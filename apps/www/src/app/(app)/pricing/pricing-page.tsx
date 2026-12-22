@@ -48,7 +48,7 @@ export function PricingPageClient({
     <div className="container-wrapper flex-1">
       <div className="container mx-auto max-w-6xl px-4 pt-4 pb-16 md:px-6 md:pt-8">
         <React.Suspense fallback={null}>
-          <PricingAttributionSync onChange={setFrom} />
+          <PricingAttributionSync onChange={setFrom} onTierChange={setTierId} />
           <CheckoutBanner locale={locale} />
         </React.Suspense>
 

@@ -50,7 +50,7 @@ const CN_LABELS: Record<string, string> = {
   'Break only': '仅分页符',
   'Built-in': '内置',
   'BYO UI': '自建 UI',
-  'Closed core': '闭源核心',
+  'DOCX engine': 'DOCX 引擎',
   'Cloud caps': '云端限额',
   'Cloud or self-host': '云或自托管',
   'Cloud-first': '云优先',

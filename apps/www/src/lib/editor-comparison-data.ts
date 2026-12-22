@@ -241,7 +241,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
           cell('partial', 'Plugins'),
           cell('partial', 'MVC'),
           cell('partial', 'Blots'),
-          cell('paid', 'Closed core'),
+          cell('paid', 'DOCX engine', {
+            cn: 'SuperDoc 将 AGPL-3.0 编辑器外壳与闭源专有 DOCX 渲染引擎打包在一起',
+            en: 'SuperDoc pairs an AGPL-3.0 editor shell with a proprietary closed-source DOCX layout engine',
+          }),
         ]
       ),
     ],
@@ -265,7 +268,7 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
         no,
         cell('paid', '$299/mo'),
         cell('partial', '3rd-party'),
-        cell('partial', 'Yjs (AGPL)'),
+        cell('paid', 'Yjs (AGPL)'),
       ]),
       row('tracked-changes', { cn: '修订追踪', en: 'Tracked changes' }, [
         cell('yes', 'MIT'),
@@ -310,7 +313,7 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
           cell('paid', '$79/mo'),
           cell('paid', '$160+/mo'),
           no,
-          cell('partial', 'MCP (AGPL)'),
+          cell('paid', 'MCP (AGPL)'),
         ]
       ),
     ],
