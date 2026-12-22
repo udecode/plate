@@ -440,8 +440,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '离线操作日志与冷合并', en: 'Offline oplog & cold merge' },
       [
         cell('yes', 'MIT oplog', {
-          cn: 'platejs/sync：无锁 IndexedDB、OPFS 与 SQLite 适配器、因果操作日志、浅快照与三路冷合并',
-          en: 'platejs/sync ships lock-free IndexedDB, OPFS, and SQLite adapters, a causal oplog, shallow snapshots, and cold three-way merge',
+          cn: 'platejs/sync：无锁 IndexedDB 适配器、可自定义的 StorageAdapter 契约、因果操作日志、浅快照与三路冷合并',
+          en: 'platejs/sync ships a lock-free IndexedDB adapter, a StorageAdapter contract for custom stores, a causal oplog, shallow snapshots, and cold three-way merge',
         }),
         cell('partial', 'y-indexeddb', {
           cn: '浏览器离线存储依赖第三方 y-indexeddb（基于 Yjs）；Hocuspocus SQLite 仅用于服务端',
@@ -491,8 +491,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '多文档工作区图谱', en: 'Multi-doc workspace graph' },
       [
         cell('yes', 'MIT graph', {
-          cn: 'platejs/workspace：按需句柄与 LRU 回收、反向链接与环检测图谱、增量索引、多文档原子事务与 Shape 部分同步',
-          en: 'platejs/workspace provides lazy handles with LRU eviction, a backlink and cycle graph, incremental indexes, atomic multi-doc transactions, and Shape partial sync',
+          cn: 'platejs/workspace：按需句柄与显式回收、反向链接与环检测图谱、增量索引、多文档原子事务与 Shape 部分同步',
+          en: 'platejs/workspace provides lazy handles with explicit eviction, a backlink and cycle graph, incremental indexes, atomic multi-doc transactions, and Shape partial sync',
         }),
         no,
         no,
@@ -509,8 +509,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '本地 SQLite FTS5 检索', en: 'Local SQLite FTS5 search' },
       [
         cell('yes', 'MIT FTS5', {
-          cn: 'platejs/workspace/query：可重建 SQLite 缓存、BM25 全文检索、JSON1 生成列、游标分页、记录聚合与零 COOP/COEP Worker RPC',
-          en: 'platejs/workspace/query maintains a disposable SQLite cache with BM25 full-text search, JSON1 generated columns, keyset pagination, record rollups, and zero-COOP/COEP Worker RPC',
+          cn: 'platejs/workspace/query：可重建 SQLite 缓存、BM25 全文检索、JSON1 生成列、游标分页与记录聚合',
+          en: 'platejs/workspace/query maintains a disposable SQLite cache with BM25 full-text search, JSON1 generated columns, cursor pagination, and record rollups',
         }),
         no,
         no,
@@ -527,12 +527,12 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '无损 Markdown 知识库桥接', en: 'Markdown vault bridge' },
       [
         cell('yes', 'MIT bridge', {
-          cn: '磁盘与 CRDT 三路调和、不向 .md 写入块 ID、保留原片段回写、文件夹权威锁与默认阻断的 CloudSafe frontmatter 门禁',
-          en: '3-way disk-vs-CRDT reconciliation without writing block IDs into .md files, span-preserving writeback, folder authority lock, and fail-closed CloudSafe frontmatter gate',
+          cn: '双向同步 .md 文件夹、不向 .md 写入块 ID、保留原片段回写、文件夹权威锁与默认阻断的 CloudSafe frontmatter 门禁',
+          en: 'Two-way .md folder sync without writing block IDs into files, span-preserving writeback, folder authority lock, and fail-closed CloudSafe frontmatter gate',
         }),
         cell('partial', 'Codec only', {
-          cn: '仅支持单文档 Markdown 解析与序列化，无文件夹级三路桥接或 CloudSafe 门禁',
-          en: 'Single-document Markdown parse/serialize only; no folder-level 3-way vault bridge or CloudSafe gate',
+          cn: '仅支持单文档 Markdown 解析与序列化，无文件夹级桥接或 CloudSafe 门禁',
+          en: 'Single-document Markdown parse/serialize only; no folder-level vault bridge or CloudSafe gate',
         }),
         cell('partial', 'Codec only', {
           cn: '仅支持客户端单文档 Markdown 导入导出',
@@ -557,8 +557,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '内容寻址大对象存储', en: 'Content-addressed blob store' },
       [
         cell('yes', 'MIT blobs', {
-          cn: 'platejs/workspace：超过 64 KiB 脱离 CRDT 的 blob:<sha256> 句柄、流式 SHA-256 校验、安全 MIME 嗅探、可选端到端加密与失败关闭垃圾回收',
-          en: 'platejs/workspace offloads binaries above 64 KiB to blob:<sha256> handles with streaming SHA-256 verification, safe MIME sniffing, optional E2EE, and fail-closed GC',
+          cn: 'platejs/workspace：以 blob:<sha256> 句柄将二进制内容存放在文档之外，提供 SHA-256 校验、远程回退、URL 缓存与未引用对象回收',
+          en: 'platejs/workspace keeps binaries outside the document behind blob:<sha256> handles with SHA-256 verification, remote fallback, a URL cache, and cleanup of unreferenced blobs',
         }),
         cell('partial', 'Upload hook', {
           cn: '通过上传回调插入外部 URL，无内容寻址对象存储或 CRDT 卸载',

@@ -439,6 +439,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
 ];
 
+const DOCS_CHECKOUT_LABELS: Record<TierCheckoutMode, string> = {
+  contact: 'Checkout by email',
+  free: 'No checkout',
+  'stripe-handoff': 'Card checkout',
+};
+
 export function getDocsTier(id: 'business' | 'free' | 'pro') {
   const tier = PRICING_TIERS.find((item) => item.id === id);
   if (!tier || tier.annualPriceUsd === null) {
@@ -447,6 +453,7 @@ export function getDocsTier(id: 'business' | 'free' | 'pro') {
 
   return {
     badge: tier.badge,
+    checkout: DOCS_CHECKOUT_LABELS[tier.checkoutMode],
     monthly: Math.round(tier.annualPriceUsd / 12),
     name: id === 'free' ? 'Free (MIT)' : `Plate ${tier.name}`,
     price: tier.priceLabel,
@@ -457,12 +464,12 @@ export const DOCS_TIERS = [
   {
     ...getDocsTier('free'),
     href: '/docs/installation',
-    includes: 'Editor, plugins, UI kits, AI, collaboration and DOCX.',
+    includes: 'Editor, plugins, UI kits, AI, collaboration, and DOCX.',
   },
   {
     ...getDocsTier('pro'),
     href: '/docs/pro',
-    includes: `Plate Space, Paper, Plate Agent, ${PRO_SLICE_COUNT} modules and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
+    includes: `Plate Space, Paper, Plate Agent, ${PRO_SLICE_COUNT} modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
   },
   {
     ...getDocsTier('business'),
@@ -473,6 +480,17 @@ export const DOCS_TIERS = [
 
 export const DOCS_TIER_SCOPE =
   '1 org, unlimited internal developers and own apps · Keep installed code · platejs@54 beta';
+
+export const DOCS_TIER_ACTIONS = {
+  business: [
+    { href: '/pricing?from=docs', label: 'View pricing' },
+    { href: '/pricing?from=docs#business-invoice', label: 'Invoice & PO' },
+  ],
+  pro: [
+    { href: '/pricing?from=docs', label: 'View pricing' },
+    { href: '/docs/pro/installation', label: 'Setup & install' },
+  ],
+} as const;
 
 export type ProOutcomeBucketId = 'agents' | 'collab' | 'publishing';
 

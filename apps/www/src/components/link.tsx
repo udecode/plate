@@ -5,7 +5,38 @@ import * as React from 'react';
 import { Icons } from '@/components/icons';
 import { cn } from '@/lib/utils';
 
+const TRAILING_WORD_REGEX = /^([\s\S]*?)(\S+\s*)$/;
+
+function renderChildrenWithArrow(
+  children: React.ReactNode,
+  arrow: React.ReactNode
+): React.ReactNode {
+  if (typeof children === 'string') {
+    const match = TRAILING_WORD_REGEX.exec(children);
+
+    if (match) {
+      return (
+        <>
+          {match[1]}
+          <span className="whitespace-nowrap">
+            {match[2]}
+            {arrow}
+          </span>
+        </>
+      );
+    }
+  }
+
+  return (
+    <>
+      {children}
+      {arrow}
+    </>
+  );
+}
+
 export function Link({
+  children,
   className,
   showArrow,
   ...props
@@ -16,14 +47,18 @@ export function Link({
     typeof props.href === 'string' && props.href.startsWith('http');
 
   const isSection = props['aria-label'] === 'Link to section';
+  const hasArrow = isExternal || showArrow;
+  const arrow = hasArrow ? (
+    <span className="inline-flex align-text-bottom whitespace-nowrap group-data-[empty=true]/subheading:hidden">
+      <ArrowUpRight aria-hidden className="size-[14px]" />
+    </span>
+  ) : null;
 
   return (
     <LinkPrimitive
       className={cn(
         'relative font-medium text-foreground',
-        isSection ? 'inline-block h-5' : 'inline',
-        !isExternal && 'underline underline-offset-4',
-        isExternal && 'no-underline underline-offset-4 hover:underline',
+        isSection ? 'inline-block h-5' : 'inline underline underline-offset-4',
         className
       )}
       data-external={isExternal || undefined}
@@ -37,12 +72,7 @@ export function Link({
         </div>
       )}
 
-      {props.children}
-      {(isExternal || showArrow) && (
-        <span className="inline-flex align-text-bottom whitespace-nowrap group-data-[empty=true]/subheading:hidden">
-          <ArrowUpRight className="size-[14px]" />
-        </span>
-      )}
+      {arrow ? renderChildrenWithArrow(children, arrow) : children}
     </LinkPrimitive>
   );
 }

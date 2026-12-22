@@ -11,41 +11,61 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { DOCS_TIER_SCOPE, DOCS_TIERS, getDocsTier } from '@/lib/pricing';
+import {
+  DOCS_TIER_ACTIONS,
+  DOCS_TIER_SCOPE,
+  DOCS_TIERS,
+  getDocsTier,
+} from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import styles from './docs-tiers.module.css';
 
 export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
-  const { badge, monthly, name, price } = getDocsTier(tier);
+  const { badge, checkout, monthly, name, price } = getDocsTier(tier);
+  const [amount, period] = price.split('/');
 
   return (
     <Card
       className={cn(
         styles.callout,
-        'gap-2 border-border/70 bg-card/50 p-4 shadow-none sm:p-5'
+        'gap-0 overflow-hidden border-border/70 p-0 shadow-none md:flex-row'
       )}
     >
-      <div className="flex items-center gap-2 text-sm font-medium">
-        {name}
-        <Badge variant="secondary">{badge}</Badge>
+      <div className="flex min-w-0 flex-1 flex-col justify-center p-5 sm:p-6">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          {name}
+          <Badge variant="secondary">{badge}</Badge>
+        </div>
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-2 tabular-nums">
+          <p className="text-3xl leading-none font-semibold tracking-tight">
+            {amount}
+            <span className="text-base font-medium tracking-normal text-muted-foreground">
+              /{period}
+            </span>
+          </p>
+          <p className="text-sm text-muted-foreground">
+            ~${monthly}/mo equiv. · Annual only, excl. VAT
+          </p>
+        </div>
+        <p className="mt-3 text-sm leading-relaxed text-pretty text-muted-foreground">
+          {DOCS_TIER_SCOPE}
+        </p>
       </div>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
-        <span className="text-2xl font-semibold tracking-tight">{price}</span>
-        <span className="text-sm text-muted-foreground">
-          ~${monthly}/mo equiv. · Annual only, excl. VAT
-        </span>
-      </div>
-      <p className="text-sm leading-relaxed text-pretty text-muted-foreground">
-        {DOCS_TIER_SCOPE}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Button asChild className="max-sm:grow">
-          <Link href="/pricing">View pricing</Link>
-        </Button>
-        <Button asChild className="max-sm:grow" variant="outline">
-          <Link href="/docs/pro/installation">Setup &amp; install</Link>
-        </Button>
+      <div className="grid shrink-0 grid-cols-2 content-center gap-2 border-t border-border/70 bg-muted/30 p-4 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l md:p-6">
+        {DOCS_TIER_ACTIONS[tier].map(({ href, label }, index) => (
+          <Button
+            key={href}
+            asChild
+            className="h-10 shadow-none md:h-9"
+            variant={index === 0 ? 'default' : 'outline'}
+          >
+            <Link href={href}>{label}</Link>
+          </Button>
+        ))}
+        <p className="col-span-full text-center text-xs text-muted-foreground">
+          {checkout}
+        </p>
       </div>
     </Card>
   );
@@ -53,30 +73,36 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
 
 export function TierTable() {
   return (
-    <Table className="mt-4">
-      <TableHeader>
-        <TableRow>
-          <TableHead>Plan</TableHead>
-          <TableHead>Included</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {DOCS_TIERS.map(({ href, includes, name, price }) => (
-          <TableRow key={href}>
-            <TableHead className="py-3 align-top" scope="row">
-              <Link className="underline underline-offset-4" href={href}>
-                {name}
-              </Link>
-              <span className="block font-normal text-muted-foreground tabular-nums">
-                {price}
-              </span>
+    <div className="mt-6 overflow-hidden rounded-xl border bg-card">
+      <Table>
+        <TableHeader>
+          <TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead className="w-36 px-4 text-xs text-muted-foreground sm:w-48">
+              Plan
             </TableHead>
-            <TableCell className="py-3 text-pretty whitespace-normal">
-              {includes}
-            </TableCell>
+            <TableHead className="px-4 text-xs text-muted-foreground">
+              Included
+            </TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {DOCS_TIERS.map(({ href, includes, name, price }) => (
+            <TableRow key={href}>
+              <TableHead className="h-auto px-4 py-3.5 align-top" scope="row">
+                <Link className="underline underline-offset-4" href={href}>
+                  {name}
+                </Link>
+                <span className="mt-1 block font-normal text-muted-foreground tabular-nums">
+                  {price}
+                </span>
+              </TableHead>
+              <TableCell className="px-4 py-3.5 align-top leading-relaxed text-pretty whitespace-normal">
+                {includes}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 }

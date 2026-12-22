@@ -50,6 +50,74 @@ const getItemVariant = (item: DocLink) => {
   return 'outline';
 };
 
+const NEIGHBOUR_DIRECTIONS = {
+  next: { Icon: IconArrowRight, label: 'Next' },
+  previous: { Icon: IconArrowLeft, label: 'Previous' },
+} as const;
+
+type NeighbourLinkProps = {
+  direction: keyof typeof NEIGHBOUR_DIRECTIONS;
+  href: string;
+  title?: string;
+};
+
+function NeighbourButton({ direction, href, title }: NeighbourLinkProps) {
+  const { Icon, label } = NEIGHBOUR_DIRECTIONS[direction];
+  const description = title ? `${label}: ${title}` : `${label} page`;
+
+  return (
+    <Button
+      asChild
+      className="extend-touch-target size-8 shadow-none md:size-7"
+      size="icon"
+      title={description}
+      variant="secondary"
+    >
+      <Link href={toLinkHref(href)}>
+        <Icon className="size-4" />
+        <span className="sr-only">{description}</span>
+      </Link>
+    </Button>
+  );
+}
+
+function NeighbourLink({ direction, href, title }: NeighbourLinkProps) {
+  const { Icon, label } = NEIGHBOUR_DIRECTIONS[direction];
+  const isNext = direction === 'next';
+
+  return (
+    <Link
+      className={cn(
+        'group flex max-w-full min-w-0 flex-col gap-1.5',
+        isNext
+          ? 'col-start-2 items-end justify-self-end text-right'
+          : 'items-start justify-self-start'
+      )}
+      href={toLinkHref(href)}
+    >
+      <span
+        className={cn(
+          'inline-flex items-center gap-1 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase',
+          isNext && 'flex-row-reverse'
+        )}
+      >
+        <Icon
+          className={cn(
+            'size-3.5 transition-transform',
+            isNext
+              ? 'group-hover:translate-x-0.5'
+              : 'group-hover:-translate-x-0.5'
+          )}
+        />
+        {label}
+      </span>
+      <span className="max-w-full truncate text-sm font-medium text-foreground/85 transition-colors group-hover:text-foreground">
+        {title}
+      </span>
+    </Link>
+  );
+}
+
 export function DocContent({
   category,
   children,
@@ -80,69 +148,20 @@ export function DocContent({
     };
   }, [doc?.copyPage?.markdown, doc?.slug]);
 
-  const hasHeaderActions = Boolean(
-    (doc?.slug && doc?.copyPage) ||
-      neighbours.previous?.href ||
-      neighbours.next?.href
-  );
-
-  const headerActions = hasHeaderActions ? (
-    <div className="docs-nav flex shrink-0 items-center gap-1.5">
-      {doc?.slug && doc?.copyPage ? (
-        <DocsCopyPage
-          page={doc.copyPage.markdown}
-          product={doc.copyPage.product}
-          sourcePath={doc.sourcePath}
-          url={
-            doc.copyPage.url ??
-            `${process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org'}${doc.slug}`
-          }
-        />
-      ) : null}
-      {neighbours.previous?.href ? (
-        <Button
-          asChild
-          className="extend-touch-target size-8 shadow-none md:size-7"
-          size="icon"
-          title={
-            neighbours.previous.title
-              ? `Previous: ${neighbours.previous.title}`
-              : 'Previous page'
-          }
-          variant="secondary"
-        >
-          <Link href={toLinkHref(neighbours.previous.href)}>
-            <IconArrowLeft className="size-4" />
-            <span className="sr-only">
-              {neighbours.previous.title
-                ? `Previous: ${neighbours.previous.title}`
-                : 'Previous page'}
-            </span>
-          </Link>
-        </Button>
-      ) : null}
-      {neighbours.next?.href ? (
-        <Button
-          asChild
-          className="extend-touch-target size-8 shadow-none md:size-7"
-          size="icon"
-          title={
-            neighbours.next.title ? `Next: ${neighbours.next.title}` : 'Next page'
-          }
-          variant="secondary"
-        >
-          <Link href={toLinkHref(neighbours.next.href)}>
-            <IconArrowRight className="size-4" />
-            <span className="sr-only">
-              {neighbours.next.title
-                ? `Next: ${neighbours.next.title}`
-                : 'Next page'}
-            </span>
-          </Link>
-        </Button>
-      ) : null}
-    </div>
-  ) : null;
+  const { next, previous } = neighbours;
+  const hasRelatedLinks = Boolean(doc?.links) || relatedDocs.length > 0;
+  const copyPage =
+    doc?.slug && doc?.copyPage ? (
+      <DocsCopyPage
+        page={doc.copyPage.markdown}
+        product={doc.copyPage.product}
+        sourcePath={doc.sourcePath}
+        url={
+          doc.copyPage.url ??
+          `${process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org'}${doc.slug}`
+        }
+      />
+    ) : null;
 
   return (
     <div
@@ -157,18 +176,32 @@ export function DocContent({
             isWideContent ? 'gap-8' : 'gap-6'
           )}
         >
-          <div className="flex flex-col gap-2">
+          <header className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <h1 className="scroll-m-24 font-semibold text-[28px] leading-tight tracking-[-0.02em] text-balance sm:text-3xl">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1 className="min-w-0 scroll-m-24 font-semibold text-[28px] leading-tight tracking-[-0.02em] text-balance break-words sm:text-3xl">
                     {title}
                   </h1>
                   {doc?.experimental && <ExperimentalBadge />}
                 </div>
-                {headerActions ? (
-                  <div className="hidden shrink-0 sm:flex">{headerActions}</div>
-                ) : null}
+                <div className="docs-nav hidden shrink-0 items-center gap-1.5 pt-1 sm:flex">
+                  {copyPage}
+                  {previous?.href ? (
+                    <NeighbourButton
+                      direction="previous"
+                      href={previous.href}
+                      title={previous.title}
+                    />
+                  ) : null}
+                  {next?.href ? (
+                    <NeighbourButton
+                      direction="next"
+                      href={next.href}
+                      title={next.title}
+                    />
+                  ) : null}
+                </div>
               </div>
               {doc.description && (
                 <p className="max-w-[75ch] text-[1.05rem] text-pretty text-muted-foreground sm:text-base">
@@ -177,114 +210,108 @@ export function DocContent({
               )}
             </div>
 
-            {hasToc || headerActions ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 2xl:hidden">
+            {hasToc || hasRelatedLinks || copyPage ? (
+              <div
+                className={cn(
+                  'flex items-center gap-2',
+                  !hasRelatedLinks &&
+                    (hasToc ? 'min-[1400px]:hidden' : 'sm:hidden')
+                )}
+                data-slot="docs-utility-bar"
+              >
                 {hasToc ? (
-                  <DocsTableOfContents toc={toc ?? []} variant="dropdown" />
+                  <DocsTableOfContents
+                    className="shrink-0 min-[1400px]:hidden"
+                    toc={toc ?? []}
+                    variant="dropdown"
+                  />
                 ) : null}
-                {headerActions ? (
-                  <div className="flex shrink-0 sm:hidden">{headerActions}</div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {doc?.links || relatedDocs.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                {doc?.links?.doc && (
-                  <Link
-                    className={cn(
-                      badgeVariants({ variant: 'secondary' }),
-                      'gap-1 font-normal'
-                    )}
-                    href={toLinkHref(doc.links.doc)}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    Docs
-                    <ExternalLinkIcon className="size-3" />
-                  </Link>
-                )}
-                {doc?.links?.api && (
-                  <Link
-                    className={cn(
-                      badgeVariants({ variant: 'secondary' }),
-                      'gap-1 font-normal'
-                    )}
-                    href={toLinkHref(doc.links.api)}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    API Reference
-                    <ExternalLinkIcon className="size-3" />
-                  </Link>
-                )}
-                {relatedDocs.map(
-                  (item) =>
-                    item.route && (
+                {hasRelatedLinks ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:no-scrollbar max-sm:overflow-x-auto max-sm:mask-r-from-[calc(100%-1rem)] max-sm:py-1 sm:flex-wrap">
+                    {doc?.links?.doc && (
                       <Link
-                        key={`${item.route}:${getDocTitle(item)}`}
                         className={cn(
-                          badgeVariants({
-                            variant: getItemVariant(item),
-                          }),
-                          'font-normal'
+                          badgeVariants({ variant: 'secondary' }),
+                          'gap-1 font-normal'
                         )}
-                        href={toLinkHref(item.route)}
+                        href={toLinkHref(doc.links.doc)}
+                        rel="noreferrer"
+                        target="_blank"
                       >
-                        {getDocTitle(item)}
+                        Docs
+                        <ExternalLinkIcon className="size-3" />
                       </Link>
-                    )
-                )}
+                    )}
+                    {doc?.links?.api && (
+                      <Link
+                        className={cn(
+                          badgeVariants({ variant: 'secondary' }),
+                          'gap-1 font-normal'
+                        )}
+                        href={toLinkHref(doc.links.api)}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        API Reference
+                        <ExternalLinkIcon className="size-3" />
+                      </Link>
+                    )}
+                    {relatedDocs.map(
+                      (item) =>
+                        item.route && (
+                          <Link
+                            key={`${item.route}:${getDocTitle(item)}`}
+                            className={cn(
+                              badgeVariants({
+                                variant: getItemVariant(item),
+                              }),
+                              'font-normal'
+                            )}
+                            href={toLinkHref(item.route)}
+                          >
+                            {getDocTitle(item)}
+                          </Link>
+                        )
+                    )}
+                  </div>
+                ) : null}
+                {copyPage ? (
+                  <div className="ml-auto shrink-0 first:ml-0 sm:hidden">
+                    {copyPage}
+                  </div>
+                ) : null}
               </div>
             ) : null}
-          </div>
-          <div className="w-full flex-1 pb-16 *:data-[slot=alert]:first:mt-0 sm:pb-0">
+          </header>
+          <div className="w-full flex-1 *:data-[slot=alert]:first:mt-0">
             {children}
           </div>
 
-          {neighbours.previous?.href || neighbours.next?.href ? (
+          {previous?.href || next?.href ? (
             <nav
               aria-label="Pages"
-              className="mt-14 grid grid-cols-2 gap-4 border-t border-border/70 pt-6"
+              className="mt-14 grid grid-cols-2 gap-6 border-t border-border/70 pt-6"
             >
-              <div>
-                {neighbours.previous?.href ? (
-                  <Link
-                    className="group inline-flex flex-col gap-1 text-left"
-                    href={toLinkHref(neighbours.previous.href)}
-                  >
-                    <span className="inline-flex items-center gap-1 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
-                      <IconArrowLeft className="size-3.5 transition-transform group-hover:-translate-x-0.5" />
-                      Previous
-                    </span>
-                    <span className="text-sm font-medium text-foreground/85 transition-colors group-hover:text-foreground">
-                      {neighbours.previous.title}
-                    </span>
-                  </Link>
-                ) : null}
-              </div>
-              <div className="flex justify-end">
-                {neighbours.next?.href ? (
-                  <Link
-                    className="group inline-flex flex-col items-end gap-1 text-right"
-                    href={toLinkHref(neighbours.next.href)}
-                  >
-                    <span className="inline-flex items-center gap-1 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
-                      Next
-                      <IconArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-                    </span>
-                    <span className="text-sm font-medium text-foreground/85 transition-colors group-hover:text-foreground">
-                      {neighbours.next.title}
-                    </span>
-                  </Link>
-                ) : null}
-              </div>
+              {previous?.href ? (
+                <NeighbourLink
+                  direction="previous"
+                  href={previous.href}
+                  title={previous.title}
+                />
+              ) : null}
+              {next?.href ? (
+                <NeighbourLink
+                  direction="next"
+                  href={next.href}
+                  title={next.title}
+                />
+              ) : null}
             </nav>
           ) : null}
         </article>
       </div>
       {showRightRail && (
-        <aside className="sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar 2xl:flex">
+        <aside className="sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar min-[1400px]:flex">
           <DocsTableOfContents toc={hasToc ? (toc ?? []) : []} />
           <OpenInPlus />
         </aside>

@@ -54,6 +54,9 @@ const COPY = {
   },
 } as const;
 
+const STICKY_EDGE =
+  'border-r border-r-border/60 shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none';
+
 const TONE_PILL: Record<Exclude<EditorComparisonTone, 'no'>, string> = {
   paid: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400',
   partial:
@@ -96,7 +99,7 @@ function StatusPill({
 
   const Icon = TONE_ICON[value.tone];
   const pillClassName = cn(
-    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
+    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-4 sm:px-2 font-medium whitespace-nowrap',
     TONE_PILL[value.tone],
     note &&
       'cursor-pointer underline decoration-current/40 decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
@@ -239,7 +242,7 @@ function ScrollFade({
         <div
           aria-hidden
           className={cn(
-            'pointer-events-none absolute inset-y-px right-px w-12 rounded-r-[11px] bg-linear-to-l from-card to-transparent transition-opacity',
+            'pointer-events-none absolute inset-y-px right-px w-7 rounded-r-[11px] sm:w-12 bg-linear-to-l from-card to-transparent transition-opacity',
             showCue ? 'opacity-100' : 'opacity-0'
           )}
         />
@@ -302,20 +305,23 @@ function ComparisonMatrixTable({
       <ScrollFade
         hint={t.scrollHint}
         reserveHintSpace
-        scrollClassName="relative overflow-x-auto rounded-xl border bg-card [--cap-w:128px] sm:[--cap-w:184px]"
+        scrollClassName="relative overflow-x-auto rounded-xl border bg-card [--cap-w:116px] sm:[--cap-w:184px]"
       >
         <table className="w-full border-separate border-spacing-0 text-left text-sm">
           <thead>
             <tr>
               <th
-                className="sticky left-0 z-20 w-(--cap-w) min-w-(--cap-w) border-r border-b border-r-border/60 bg-card px-3 py-2.5 text-xs font-medium text-muted-foreground shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none"
+                className={cn(
+                  'sticky left-0 z-20 w-(--cap-w) min-w-(--cap-w) border-b bg-card px-3 py-2.5 text-xs font-medium text-muted-foreground',
+                  STICKY_EDGE
+                )}
                 scope="col"
               >
                 {t.capability}
               </th>
               <th
                 className={cn(
-                  'min-w-[96px] border-r border-b border-r-emerald-500/30 px-2 py-2.5 text-center md:sticky md:left-(--cap-w) md:z-20 md:border-x md:border-x-emerald-500/30 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
+                  'min-w-[96px] border-r border-b border-r-emerald-500/30 px-1.5 py-2.5 text-center sm:px-2 md:sticky md:left-(--cap-w) md:z-20 md:border-x md:border-x-emerald-500/30 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
                   PLATE_TINT
                 )}
                 scope="col"
@@ -327,7 +333,7 @@ function ComparisonMatrixTable({
               {filter.editors.map((id) => (
                 <th
                   key={id}
-                  className="min-w-[88px] border-b px-2 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground"
+                  className="min-w-[88px] border-b px-1.5 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground sm:px-2"
                   scope="col"
                 >
                   {getEditorName(id)}
@@ -357,8 +363,9 @@ function ComparisonMatrixTable({
                   <tr key={row.id}>
                     <th
                       className={cn(
-                        'sticky left-0 z-10 w-(--cap-w) min-w-(--cap-w) border-r border-r-border/60 bg-card px-3 py-2 text-[13px] leading-snug font-medium text-foreground shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none',
-                        !last && 'border-b border-border/60'
+                        'sticky left-0 z-10 w-(--cap-w) min-w-(--cap-w) bg-card px-3 py-2 text-[13px] leading-snug font-medium text-foreground',
+                        STICKY_EDGE,
+                        !last && 'border-b border-b-border/60'
                       )}
                       scope="row"
                     >
@@ -366,7 +373,7 @@ function ComparisonMatrixTable({
                     </th>
                     <td
                       className={cn(
-                        'border-r border-r-emerald-500/30 px-2 py-2 text-center md:sticky md:left-(--cap-w) md:z-10 md:border-x md:border-x-emerald-500/30 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
+                        'border-r border-r-emerald-500/30 px-1.5 py-2 text-center sm:px-2 md:sticky md:left-(--cap-w) md:z-10 md:border-x md:border-x-emerald-500/30 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
                         PLATE_TINT,
                         !last && 'border-b border-b-emerald-500/15'
                       )}
@@ -377,7 +384,7 @@ function ComparisonMatrixTable({
                       <td
                         key={id}
                         className={cn(
-                          'px-2 py-2 text-center',
+                          'px-1.5 py-2 text-center sm:px-2',
                           !last && 'border-b border-border/60'
                         )}
                       >
@@ -441,7 +448,10 @@ export function EditorPricingComparison({
         <thead>
           <tr className="bg-muted/40">
             <th
-              className="border-b px-4 py-2.5 text-xs font-medium text-muted-foreground"
+              className={cn(
+                'sticky left-0 z-20 border-b bg-card bg-linear-to-r from-muted/40 to-muted/40 px-3 py-2.5 text-xs font-medium text-muted-foreground sm:px-4',
+                STICKY_EDGE
+              )}
               scope="col"
             >
               {t.editor}
@@ -471,10 +481,11 @@ export function EditorPricingComparison({
               >
                 <th
                   className={cn(
-                    'px-4 py-2.5 font-semibold whitespace-nowrap text-foreground',
+                    'sticky left-0 z-10 bg-card px-3 py-2.5 font-semibold whitespace-nowrap text-foreground sm:px-4',
+                    STICKY_EDGE,
                     isPlate &&
-                      'border-l-2 border-l-emerald-500 text-emerald-800 dark:text-emerald-300',
-                    !last && 'border-b border-border/60'
+                      'border-l-2 border-l-emerald-500 bg-linear-to-r from-emerald-50/70 to-emerald-50/70 text-emerald-800 dark:from-emerald-950/35 dark:to-emerald-950/35 dark:text-emerald-300',
+                    !last && 'border-b border-b-border/60'
                   )}
                   scope="row"
                 >
@@ -525,32 +536,35 @@ export function EditorMythsComparison({
           key={myth.href}
           className="flex flex-col overflow-hidden rounded-xl border bg-card"
         >
-          <div className="flex items-start gap-2 border-b border-dashed bg-muted/30 px-4 py-3">
-            <XIcon
-              aria-hidden
-              className="mt-0.5 size-3.5 shrink-0 text-rose-500/70"
-              strokeWidth={2.5}
-            />
-            <p className="text-sm text-muted-foreground">
+          <div className="flex items-start gap-2.5 border-b border-border/60 bg-muted/30 px-4 py-3">
+            <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400">
+              <XIcon aria-hidden className="size-2.5" strokeWidth={3} />
+            </span>
+            <p className="text-sm leading-5 text-pretty text-muted-foreground">
               <span className="sr-only">{t.outdated}: </span>
-              <s className="decoration-rose-500/50">{myth.claim[locale]}</s>
+              <s className="decoration-muted-foreground/50">
+                {myth.claim[locale]}
+              </s>
             </p>
           </div>
-          <div className="flex flex-1 flex-col gap-3 px-4 py-3.5">
-            <div className="flex items-start gap-2">
-              <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
+          <div className="flex flex-1 flex-col gap-3 px-4 py-4">
+            <div className="flex items-start gap-2.5">
+              <span className="mt-[3px] inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
                 <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} />
               </span>
-              <p className="text-sm leading-relaxed text-foreground">
+              <p className="text-sm leading-relaxed text-pretty text-foreground">
                 {myth.fact[locale]}
               </p>
             </div>
             <Link
-              className="mt-auto inline-flex items-center gap-1 self-start text-xs font-medium text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
+              className="group mt-auto ml-6.5 inline-flex items-center gap-1 self-start text-sm font-medium text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
               href={{ pathname: localizeDocsHref(myth.href, locale) }}
             >
               {t.read} {myth.linkLabel[locale]}
-              <ArrowRightIcon aria-hidden className="size-3" />
+              <ArrowRightIcon
+                aria-hidden
+                className="size-3.5 transition-transform group-hover:translate-x-0.5"
+              />
             </Link>
           </div>
         </div>

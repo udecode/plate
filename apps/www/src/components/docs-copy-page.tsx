@@ -218,7 +218,13 @@ export function DocsCopyPage({
           onClick={handleCopyPage}
         >
           {isCopied || isUrlCopied ? <Check /> : <Copy />}
-          {isUrlCopied ? 'Copied URL' : 'Copy Page'}
+          {isUrlCopied ? (
+            'Copied URL'
+          ) : (
+            <span>
+              Copy<span className="max-sm:sr-only"> Page</span>
+            </span>
+          )}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild className="hidden sm:flex">

@@ -369,7 +369,10 @@ async function DocPageContent({
             sidebar.main.title,
           url: docUrl,
         },
-        docs: frontmatterData.docs,
+        docs: frontmatterData.docs?.map((item) => ({
+          ...item,
+          route: item.route && localizeDocsUrl(item.route, locale),
+        })),
         experimental: getDocsNavMeta(localizedDocUrl)?.experimental,
         links: frontmatterData.links,
         slug: localizedDocUrl,

@@ -1,13 +1,19 @@
 'use client';
 
-import { FileTextIcon } from 'lucide-react';
+import { FileTextIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
-import { createElement, useEffect, useMemo, useState } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Icons } from '@/components/icons';
 import { H3 } from '@/components/typography';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { getDocIcon } from '@/config/docs-icons';
 import { useDedupeNavItems } from '@/hooks/use-dedupe-nav-items';
 import { useLocale } from '@/hooks/useLocale';
@@ -44,6 +50,25 @@ const CATEGORY_HEADERS: Record<
     titleCn: '插件',
   },
 };
+
+const FILTER_COPY = {
+  cn: {
+    clear: '清除筛选',
+    count: (shown: number, total: number) => `显示 ${shown} / ${total}`,
+    empty: (query: string) => `没有与 "${query}" 匹配的结果`,
+    emptyHint: '试试更短的关键词，或清除筛选查看全部内容。',
+    label: '按标题或描述筛选',
+    placeholder: '筛选...',
+  },
+  en: {
+    clear: 'Clear filter',
+    count: (shown: number, total: number) => `Showing ${shown} of ${total}`,
+    empty: (query: string) => `No results for "${query}"`,
+    emptyHint: 'Try a shorter term, or clear the filter to see everything.',
+    label: 'Filter by title or description',
+    placeholder: 'Filter...',
+  },
+} as const;
 
 const CATEGORY_INDEX_HREFS = new Set([
   '/docs/api',
@@ -116,15 +141,15 @@ export function NavItemCard({
   return (
     <Link
       key={item.href}
-      className="block min-w-0 rounded-lg"
+      className="block min-w-0 rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       href={hrefWithLocale(
         item.href ?? failInvariant('Expected value to be defined'),
         locale
       )}
     >
-      <Card className="h-full min-w-0 bg-muted/30 p-0 transition-shadow duration-200 hover:shadow-md">
+      <Card className="h-full min-w-0 border-border/70 bg-card/60 p-0 shadow-none transition-colors hover:border-foreground/20 hover:bg-muted/40">
         <CardContent className="flex min-w-0 items-start gap-3 p-3">
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background">
             {createElement(Icon, { className: 'size-5 text-foreground/80' })}
           </div>
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -155,7 +180,9 @@ export function NavItemsGrid({
   showFilter?: boolean;
 }) {
   const [filter, setFilter] = useState('');
+  const filterRef = useRef<HTMLInputElement>(null);
   const locale = useLocale();
+  const copy = FILTER_COPY[locale === 'cn' ? 'cn' : 'en'];
   const groups = useDedupeNavItems(initialGroups);
 
   useEffect(() => {
@@ -188,20 +215,29 @@ export function NavItemsGrid({
       : groups;
   }, [groups, roots]);
 
-  const filteredItems = useMemo(() => {
-    if (!showFilter) return items;
-
-    const normalizedFilter = filter.toLowerCase();
+  const query = filter.trim();
+  const sections = useMemo(() => {
+    const normalizedQuery = query.toLowerCase();
 
     return items
       .map((group) => ({
-        ...group,
-        items: group.items
-          ? filterItems(group.items, normalizedFilter)
-          : undefined,
+        cards: flattenItems(filterItems(group.items ?? [], normalizedQuery)),
+        group,
       }))
-      .filter((group) => group.items && flattenItems(group.items).length > 0);
-  }, [filter, items, showFilter]);
+      .filter((section) => section.cards.length > 0);
+  }, [items, query]);
+  const shownCount = sections.reduce(
+    (count, section) => count + section.cards.length,
+    0
+  );
+  const totalCount = flattenItems(
+    items.flatMap((group) => group.items ?? [])
+  ).length;
+
+  const clearFilter = () => {
+    setFilter('');
+    filterRef.current?.focus();
+  };
 
   const header = CATEGORY_HEADERS[category];
   const pageTitle = header
@@ -233,25 +269,73 @@ export function NavItemsGrid({
         ) : null}
         {showFilter && (
           <div className="mb-8">
-            <Input
-              className="h-9 w-full rounded-lg bg-muted/50 px-3 py-1 text-sm text-foreground shadow-none focus-visible:ring-transparent sm:max-w-xs"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
-              }}
-              placeholder="Filter..."
-            />
+            <InputGroup className="h-10 rounded-lg bg-background shadow-none sm:h-9 sm:max-w-sm">
+              <InputGroupAddon>
+                <SearchIcon aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={filterRef}
+                aria-label={copy.label}
+                autoComplete="off"
+                className="text-base sm:text-sm"
+                placeholder={copy.placeholder}
+                spellCheck={false}
+                value={filter}
+                onChange={(event) => {
+                  setFilter(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && filter) clearFilter();
+                }}
+              />
+              {filter ? (
+                <InputGroupAddon align="inline-end">
+                  {query ? (
+                    <span
+                      aria-hidden
+                      className="text-xs font-normal whitespace-nowrap tabular-nums"
+                    >
+                      {copy.count(shownCount, totalCount)}
+                    </span>
+                  ) : null}
+                  <InputGroupButton
+                    aria-label={copy.clear}
+                    size="icon-xs"
+                    title={copy.clear}
+                    onClick={clearFilter}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <p className="sr-only" role="status">
+              {query ? copy.count(shownCount, totalCount) : ''}
+            </p>
           </div>
         )}
+        {query && shownCount === 0 ? (
+          <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed px-6 py-12 text-center">
+            <div className="flex max-w-full flex-col gap-1">
+              <p className="font-medium text-sm wrap-anywhere">
+                {copy.empty(query)}
+              </p>
+              <p className="text-sm text-pretty text-muted-foreground">
+                {copy.emptyHint}
+              </p>
+            </div>
+            <Button size="sm" variant="outline" onClick={clearFilter}>
+              {copy.clear}
+            </Button>
+          </div>
+        ) : null}
         <div className="space-y-12">
-          {filteredItems.map((group, groupIndex) => {
-            const cards = group.items ? flattenItems(group.items) : [];
-
-            if (cards.length === 0) return null;
-
+          {sections.map(({ cards, group }, sectionIndex) => {
             const groupTitle = getLocalizedNavTitle(group, locale);
             const hideDuplicateHeading =
-              groupIndex === 0 && Boolean(pageTitle) && groupTitle === pageTitle;
+              sectionIndex === 0 &&
+              Boolean(pageTitle) &&
+              groupTitle === pageTitle;
             const groupId = group.title?.toLowerCase().replaceAll(' ', '-');
 
             return (

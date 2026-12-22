@@ -8,16 +8,28 @@ Canonical pricing: https://beta.platejs.org/pricing.md (HTML: https://beta.plate
 
 | Plan | Price & terms | Included |
 | --- | --- | --- |
-| **Free** | `$0` (MIT forever) | All `platejs` packages, plugins, codecs, self-hosted sync, E2EE, and copied `@plate/*` UI. |
-| **Pro** | `$1,490/yr` (`$124/mo` equiv, excl. VAT); 1 org, unlimited devs & own apps, no monthly plan, perpetual fallback, zero hosting | 3 web templates (Space, Paper, Agent), Early preview Space desktop & mobile companions, 4 deploy/upgrade skills, 20 `@plate-pro/*` modules. |
-| **Business** | `$4,990/yr` (`$416/mo` equiv, excl. VAT); includes Pro, annual invoice/PO, no monthly plan, no sales calls | 4 `@plate-business/*` packs, `plate-security-hardening` skill, `plate verify` CI (34 available security checks across 4 packs). |
+| **Free** | `$0` (MIT forever) | All `platejs` packages, plugins, codecs, AI, self-hosted sync, E2EE, and copied `@plate/*` UI. |
+| **Pro** | `$1,490/yr` (`$124/mo` equiv, excl. VAT); 1 org, unlimited devs & own apps, no monthly plan, perpetual fallback, zero hosting | 3 web templates (Space, Paper, and Plate Agent on Next.js 16 and AI SDK v7), Early preview Space desktop & mobile companions, 4 deploy and upgrade skills, 20 `@plate-pro/*` modules (including 16 Playwright suites). |
+| **Business** | `$4,990/yr` (`$416/mo` equiv, excl. VAT); includes Pro, annual invoice/PO, no monthly plan, no sales calls | 4 `@plate-business/*` packs, `plate-security-hardening` skill, `plate verify` CI (6 verification suites, 34 available security checks across 4 packs). |
 | **Enterprise / OEM** | `Custom` (async procurement, no sales calls) | OEM redistribution, multi-entity, Net-30/MSA/DPA, LTS, Slack SLA, air-gapped verify (`zbeyens@udecode.dev`). |
 
 **20 `@plate-pro/*` modules:** `collab-do`, `doc-share`, `workspace-graph`, `agent-starter`, `agent-runtime`, `workspace-ai`, `deep-research`, `live-blocks`, `mcp-apps`, `database-block`, `board-workspace`, `docs-press`, `deck`, `doc-voice`, `governance`, `legal-redlines`, `vault-git`, `connectors`, `mobile-sync`, `playwright-suite`.
 
 **4 `@plate-business/*` packs:** `@plate-business/security-kernel`, `@plate-business/agent-security`, `@plate-business/records-security`, `@plate-business/compliance-pdf`.
 
-**Checkout & Founding Plus:** Google-only managers can subscribe without GitHub, mint `pk_plate_*`, and invite devs at https://beta.platejs.org/account. Founding Plus buyers keep legacy lifetime Pro access and 20% off Business.
+**Checkout:** until card checkout opens, Pro and Business orders go by email to `zbeyens@udecode.dev`. Business can prepay by annual invoice and PO: https://beta.platejs.org/pricing#business-invoice. Pro is non-refundable once provisioned.
+
+**Account & Founding Plus:** Google-only managers can subscribe without GitHub, mint `pk_plate_*`, and invite devs at https://beta.platejs.org/account. Founding Plus buyers keep lifetime Pro and 20% off Business.
+
+## CLI (set `PLATE_API_KEY`)
+
+```bash
+npx shadcn@latest add @plate-pro/<module>
+npx @platejs/cli@beta sync @plate-pro/<module>
+# Use /skills/business for the Business skill
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
+```
 
 ## Editor comparison (checked 2026-12-17)
 

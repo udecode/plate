@@ -12,7 +12,12 @@ import {
   renderEditorPricingComparisonMarkdown,
   renderEditorWorkspaceComparisonMarkdown,
 } from './editor-comparison.ts';
-import { DOCS_TIER_SCOPE, DOCS_TIERS, getDocsTier } from './pricing.ts';
+import {
+  DOCS_TIER_ACTIONS,
+  DOCS_TIER_SCOPE,
+  DOCS_TIERS,
+  getDocsTier,
+} from './pricing.ts';
 import { buildSetupPrompt } from './setup-prompts.ts';
 import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
 
@@ -446,11 +451,13 @@ export function replaceMdxPrimitives(
       if (tier !== 'business' && tier !== 'pro') {
         throw new Error(`Invalid TierCallout tier: ${tier}`);
       }
-      const { monthly, name, price } = getDocsTier(tier);
+      const { checkout, monthly, name, price } = getDocsTier(tier);
       return [
-        `**${name}** ${price} (~$${monthly}/mo equiv., no monthly plan, excl. VAT)`,
+        `**${name}** ${price} (~$${monthly}/mo equiv., no monthly plan, excl. VAT). ${checkout}.`,
         DOCS_TIER_SCOPE,
-        '[View pricing](/pricing) · [Setup & install](/docs/pro/installation)',
+        DOCS_TIER_ACTIONS[tier]
+          .map(({ href, label }) => `[${label}](${href})`)
+          .join(' · '),
       ].join('\n\n');
     })
     .replace(TIER_TABLE_TAG_REGEX, () =>

@@ -1,34 +1,66 @@
+@media (width >= 40rem) {
+  .callout ~ div table {
+    table-layout: fixed;
+  }
+
+  .callout ~ div th:first-child {
+    width: 16rem;
+  }
+
+  .callout ~ div th:nth-child(3) {
+    width: 8rem;
+  }
+
+  .callout ~ div :is(th, td):nth-child(3) {
+    text-align: right;
+  }
+}
+
 @media (width < 40rem) {
   .callout ~ div code[data-language='bash'] {
     font-size: 0.8125rem;
   }
 
-  :is(.callout, .securityProof) ~ div table {
+  .callout ~ div table {
     min-width: 0;
   }
 
-  :is(.callout, .securityProof) ~ div thead {
+  .callout ~ div thead {
     position: absolute;
     clip-path: inset(50%);
   }
 
-  :is(.callout, .securityProof) ~ div tbody tr {
+  .callout ~ div tbody tr {
     display: grid;
-    gap: 0.375rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.25rem 1rem;
+    align-items: baseline;
     padding-block: 0.75rem;
   }
 
-  :is(.callout, .securityProof) ~ div td {
+  .callout ~ div td {
     min-width: 0;
     max-width: none;
     padding: 0;
   }
 
-  :is(.callout, .securityProof) ~ div td:first-child {
+  .callout ~ div td:first-child {
     font-weight: 500;
   }
 
-  .securityProof ~ div td:first-child:nth-last-child(3) {
-    display: none;
+  .callout ~ div td:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .callout ~ div td:nth-child(3) {
+    grid-row: 1;
+    grid-column: 2;
+    text-align: right;
+  }
+
+  .callout ~ div td:nth-child(3) a {
+    display: inline-block;
+    padding-block: 0.25rem;
   }
 }

@@ -1,43 +1,43 @@
 ---
 title: Plate Pro
-description: Build a workspace with 3 app templates, 20 TypeScript modules and 4 deployment and upgrade skills.
+description: Build a workspace with 3 app templates, 20 TypeScript modules, and 4 deploy and upgrade skills.
 ---
 
 <TierCallout tier="pro" />
 
-- **Host it yourself.** Deploy to your own Cloudflare, Vercel or private infrastructure.
+- **Host it yourself.** Deploy to your own Cloudflare, Vercel, or private infrastructure.
 - **Customize the source.** Copy modules into your repo with the shadcn or Plate CLI.
 - **Keep your changes.** Merge upstream updates with `plate sync`.
 - **Plan for beta upgrades.** APIs can change before 54.0.0. Use `plate-upgrade` to update your app.
 
 ## After you subscribe
 
-Pro is a `$1,490/yr` annual license (no monthly plan, non-refundable once provisioned, perpetual fallback on installed code). Here is what happens after checkout:
+Pro is non-refundable once provisioned, so try the [live demos](#flagship-templates) and the MIT editor first. After checkout:
 
 1. **Mint an org key and invite developers in [/account](/account).** Generate a `PLATE_API_KEY` and invite teammates by GitHub username. A Google-only manager can complete checkout and invite GitHub developers without a personal GitHub account.
-2. **Clone templates or install `@plate-pro/*` packs.** Clone Space, Paper or Agent, or add individual `@plate-pro/*` packs into your repo via the shadcn CLI.
+2. **Clone templates or install `@plate-pro/*` packs.** Clone Space, Paper, or Agent, or add individual `@plate-pro/*` packs to your repo with the shadcn CLI.
 3. **Deploy and upgrade on your own infrastructure.** Run a self-host deploy skill or merge upstream releases with the 3-way `plate-upgrade` skill. Plate never hosts your servers or touches customer PII.
 
 ### Stack prerequisites
 
-- **Space and Paper:** Cloudflare Workers, D1 and Durable Objects (or Vercel frontend with a sync Worker) on Node 22+.
-- **Plate Agent:** Next.js 16 and AI SDK with Cloudflare D1 or Postgres persistence on Node 22+.
+- **Space and Paper:** Cloudflare Workers, D1, and Durable Objects (or a Vercel frontend with a sync Worker) on Node 22+.
+- **Plate Agent:** Next.js 16 and AI SDK v7 with Cloudflare D1 or Postgres persistence on Node 22+.
 - **Space companions (Early preview):** Expo SDK 58 (mobile) and Electron 45.7 (desktop) in Space, or standalone `@plate-pro/mobile-sync` for an existing Expo app.
-- **Buyer-owned credentials:** Bring your own LLM keys, cloud accounts, EAS credentials and app signing.
+- **Buyer-owned credentials:** Bring your own LLM keys, cloud accounts, EAS credentials, and app signing.
 
 ## Flagship templates
 
 | Template | What you can build | Live demo |
 | --- | --- | --- |
-| [Plate Space](/docs/pro/templates#plate-space) | A shared workspace with nested pages, comments and AI assistance. | [Open Space](https://space.platejs.org) |
+| [Plate Space](/docs/pro/templates#plate-space) | A shared workspace with nested pages, comments, and AI assistance. | [Open Space](https://space.platejs.org) |
 | [Paper](/docs/pro/templates#paper) | A paginated DOCX editor for reviewing suggestions and comments. | [Open Paper](https://paper.platejs.org) |
-| [Plate Agent](/docs/pro/templates#plate-agent) | A chat app where agents edit documents, boards and tables. | [Open Agent](https://agent.platejs.org) |
+| [Plate Agent](/docs/pro/templates#plate-agent) | A chat app where agents edit documents, boards, and tables. | [Open Agent](https://agent.platejs.org) |
 
 All three web apps are available now. Space also includes [desktop and mobile companions](/docs/pro/templates#plate-space) in Early preview.
 
 ## Copy-owned `@plate-pro/*` modules (20 domain packs)
 
-Try any linked UI demo live here before subscribing; Pro unlocks the full self-hosted backend pack and deploy skill. After [setup](/docs/pro/installation), replace `<module>` with a name from the tables below to install it.
+Try any linked UI demo before you subscribe. Pro unlocks the full self-hosted backend pack and deploy skills. After [setup](/docs/pro/installation), replace `<module>` with a name from the tables below.
 
 ```bash
 npx shadcn@latest add @plate-pro/<module>
@@ -54,32 +54,32 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 | Module | What you can do | Links |
 | --- | --- | --- |
 | `@plate-pro/collab-do` | Sync edits and comments in a Cloudflare room that sleeps when idle. | [Docs](/docs/pro/slices/collab-do) |
-| `@plate-pro/doc-share` | Set guest permissions, expire links and compare document versions. | [Docs](/docs/pro/slices/doc-share) · [Demo](/blocks/doc-share-demo) |
+| `@plate-pro/doc-share` | Set guest permissions, expire links, and compare document versions. | [Docs](/docs/pro/slices/doc-share) · [Demo](/blocks/doc-share-demo) |
 | `@plate-pro/workspace-graph` | Keep shared blocks in sync and trace backlinks across documents. | [Docs](/docs/pro/slices/workspace-graph) · [Demo](/blocks/synced-block-demo) |
 
 ### AI agents & automation
 
 | Module | What you can do | Links |
 | --- | --- | --- |
-| `@plate-pro/agent-starter` | Start a Next.js agent app with sign-in, saved chats and approvals. | [Docs](/docs/pro/slices/agent-starter) · [Demo](/blocks/agent-starter-demo) |
-| `@plate-pro/agent-runtime` | Resume agent tasks, rewind changes and control connector access. | [Docs](/docs/pro/slices/agent-runtime) · [Demo](/blocks/agent-skills-tasks-demo) |
+| `@plate-pro/agent-starter` | Start a Next.js agent app with sign-in, saved chats, and approvals. | [Docs](/docs/pro/slices/agent-starter) · [Demo](/blocks/agent-starter-demo) |
+| `@plate-pro/agent-runtime` | Resume agent tasks, rewind changes, and control connector access. | [Docs](/docs/pro/slices/agent-runtime) · [Demo](/blocks/agent-skills-tasks-demo) |
 | `@plate-pro/workspace-ai` | Give AI chat access to selected pages and schedule content updates. | [Docs](/docs/pro/slices/workspace-ai) · [Demo](/blocks/context-chips-demo) |
 | `@plate-pro/deep-research` | Resume research within a budget and check citations against sources. | [Docs](/docs/pro/slices/deep-research) · [Demo](/blocks/deep-research-demo) |
-| `@plate-pro/live-blocks` | Stream interactive charts, tables and checklists into a document. | [Docs](/docs/pro/slices/live-blocks) · [Demo](/blocks/live-explainer-demo) |
+| `@plate-pro/live-blocks` | Stream interactive charts, tables, and checklists into a document. | [Docs](/docs/pro/slices/live-blocks) · [Demo](/blocks/live-explainer-demo) |
 | `@plate-pro/mcp-apps` | Run embedded MCP widgets on a separate origin with signed access. | [Docs](/docs/pro/slices/mcp-apps) · [Demo](/blocks/mcp-app-artifact-demo) |
 
 ### Databases & boards
 
 | Module | What you can do | Links |
 | --- | --- | --- |
-| `@plate-pro/database-block` | Turn records into boards, calendars and charts with shared formulas. | [Docs](/docs/pro/slices/database-block) · [Demo](/blocks/records-demo) |
+| `@plate-pro/database-block` | Turn records into boards, calendars, and charts with shared formulas. | [Docs](/docs/pro/slices/database-block) · [Demo](/blocks/records-demo) |
 | `@plate-pro/board-workspace` | Sketch ideas on a shared canvas and edit shapes through chat. | [Docs](/docs/pro/slices/board-workspace) · [Demo](/blocks/board-demo) |
 
 ### Publishing & voice
 
 | Module | What you can do | Links |
 | --- | --- | --- |
-| `@plate-pro/docs-press` | Publish documents as websites, newsletters, Markdown or PDFs. | [Docs](/docs/pro/slices/docs-press) · [Demo](/blocks/emailpress-demo) |
+| `@plate-pro/docs-press` | Publish documents as websites, newsletters, Markdown, or PDFs. | [Docs](/docs/pro/slices/docs-press) · [Demo](/blocks/emailpress-demo) |
 | `@plate-pro/deck` | Present slides in sync and export them to PowerPoint or PDF. | [Docs](/docs/pro/slices/deck) · [Demo](/blocks/deck-demo) |
 | `@plate-pro/doc-voice` | Capture meetings without a bot or turn documents into narrated audio. | [Docs](/docs/pro/slices/doc-voice) · [Demo](/blocks/doc-audio-demo) |
 
@@ -102,7 +102,7 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 
 | Module | What you can do | Links |
 | --- | --- | --- |
-| `@plate-pro/playwright-suite` | Run 16 browser suites covering editing, sync and agent workflows. | [Docs](/docs/pro/slices/playwright-suite) |
+| `@plate-pro/playwright-suite` | Run 16 Playwright suites covering editing, sync, and agent workflows. | [Docs](/docs/pro/slices/playwright-suite) |
 
 ## Pro coding-agent skills
 
@@ -117,8 +117,7 @@ npx @platejs/cli@beta skills sync \
 Members of the `plate-plus` GitHub organization can also sync from the private GitHub mirror:
 
 ```bash
-npx skills add \
-  plate-plus/pro-skills -y
+npx skills add plate-plus/pro-skills -y
 ```
 
 | Skill | What it automates |
@@ -126,7 +125,7 @@ npx skills add \
 | `plate-deploy-cloudflare` | Deploy Workers and storage, then run smoke tests. |
 | `plate-deploy-expo` | Connect offline sync to your Expo app and configure EAS builds. |
 | `plate-deploy-vercel` | Deploy Next.js on Vercel with a Cloudflare or Postgres sync server. |
-| `plate-upgrade` | Merge updates, run migrations and test your customized app. |
+| `plate-upgrade` | Merge updates, run migrations, and test your customized app. |
 
 ## Next steps
 
