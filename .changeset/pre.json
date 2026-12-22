@@ -115,6 +115,7 @@
     "fix-editor-scroll-and-blockquote-wrap",
     "fix-explainer-diagram-latex",
     "fix-first-line-indent-inline-elements",
+    "fix-footnote-projected-focus-cleanup",
     "fix-indexeddb-missing-object-store",
     "fix-ink-replay-settle",
     "fix-ink-void-box-clip",
