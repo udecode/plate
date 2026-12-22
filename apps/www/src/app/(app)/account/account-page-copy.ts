@@ -88,6 +88,7 @@ export const COPY = {
       '你无需 GitHub 账号，输入开发者的 GitHub 用户名即可邀请。',
     googleUnavailable: 'Google 登录暂未在 api.platejs.org 上启用。',
     heading: '账户',
+    included: '已包含',
     invite: '邀请',
     invited: '已邀请',
     inviteLabel: 'GitHub 用户名',
@@ -116,6 +117,7 @@ export const COPY = {
     notActive: '未启用',
     pending: '待发送',
     preview: '预览',
+    proModulesTile: 'Pro 模块',
     retry: '重试',
     revoke: '撤销',
     seatsCap: (cap: number) => [
@@ -207,6 +209,7 @@ export const COPY = {
       'You do not need a GitHub account. Invite developers by GitHub username.',
     googleUnavailable: 'Google sign-in is not enabled on api.platejs.org yet.',
     heading: 'Account',
+    included: 'Included',
     invite: 'Invite',
     invited: 'Invited',
     inviteLabel: 'GitHub username',
@@ -236,6 +239,7 @@ export const COPY = {
     notActive: 'Not active',
     pending: 'Pending',
     preview: 'Preview',
+    proModulesTile: 'Pro modules',
     retry: 'Retry',
     revoke: 'Revoke',
     seatsCap: (cap: number) => [
@@ -268,7 +272,7 @@ export const COPY = {
     signingOut: 'Signing out...',
     soloDev: '1 developer',
     soloNote:
-      'Founding Plus Personal covers 1 developer seat using your linked GitHub account. Upgrade to Pro for unlimited org developers.',
+      'Founding Plus Personal covers 1 developer seat using your linked GitHub account. Upgrade to a Pro org plan for unlimited developers.',
     stepActions: {
       install: 'Browse & install',
       key: 'Create API key',

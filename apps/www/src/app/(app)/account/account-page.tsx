@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRightIcon } from 'lucide-react';
+import { ArrowRightIcon, ArrowUpRightIcon, CreditCardIcon } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -15,6 +15,7 @@ import {
   PLATE_API_URL,
   useAccountSession,
 } from '@/lib/account-session';
+import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import { AccountApiKeysSection } from './account-api-keys-section';
@@ -31,6 +32,8 @@ import {
   type ApiKeyScopePreset,
   COPY,
   formatAuthCallbackError,
+  PLAN_LABELS,
+  SETUP_STEPS,
   type SetupProgress,
   type SetupStep,
 } from './account-page-copy';
@@ -643,6 +646,34 @@ function AccountPageContent({
   const seatCap =
     state.status === 'signed-in' ? (state.data.orgSeats?.cap ?? 25) : 0;
 
+  const effectiveCheckoutProgress =
+    checkoutProgress && account
+      ? {
+          ...checkoutProgress,
+          key: checkoutProgress.key || account.apiKeys.length > 0,
+        }
+      : null;
+  const activeCheckoutStep =
+    effectiveCheckoutProgress && checkoutTargetActive
+      ? SETUP_STEPS.find((step) => !effectiveCheckoutProgress[step])
+      : undefined;
+  const showBannerStepAction = Boolean(
+    activeCheckoutStep && !(activeCheckoutStep === 'setup' && isSetupOpen)
+  );
+  const showStripeBillingPortal = Boolean(
+    account?.hasStripeCustomer && account.stripeEnabled
+  );
+  const billingHref = showStripeBillingPortal
+    ? `${PLATE_API_URL}/portal`
+    : account && entitlement?.hasProBlueprints
+      ? `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(
+          `Plate billing (${PLAN_LABELS[entitlement.tier]})`
+        )}`
+      : null;
+  const isGoogleOrgManager = Boolean(
+    account && !account.user.githubUsername && entitlement?.unlimitedOrgDevs
+  );
+
   return (
     <div className="container-wrapper">
       <div className="container flex max-w-6xl flex-col gap-4 py-8 md:py-12">
@@ -650,12 +681,24 @@ function AccountPageContent({
           <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
             {t.heading}
           </h1>
-          <Button asChild size="sm" variant="outline">
-            <Link href={hrefWithLocale('/pricing', locale)}>
-              {t.viewPricing}
-              <ArrowRightIcon />
-            </Link>
-          </Button>
+          {billingHref ? (
+            <Button asChild size="sm" variant="outline">
+              <a href={billingHref}>
+                <CreditCardIcon />
+                {t.manageBilling}
+                {!showStripeBillingPortal && (
+                  <ArrowUpRightIcon aria-hidden className="size-3.5" />
+                )}
+              </a>
+            </Button>
+          ) : (
+            <Button asChild size="sm" variant="outline">
+              <Link href={hrefWithLocale('/pricing', locale)}>
+                {t.viewPricing}
+                <ArrowRightIcon />
+              </Link>
+            </Button>
+          )}
         </div>
 
         {authCallbackError && (
@@ -706,11 +749,12 @@ function AccountPageContent({
 
         {account && entitlement && (
           <>
-            {checkoutProgress && (
+            {effectiveCheckoutProgress && (
               <CheckoutBanner
                 isConfirming={isConfirmingCheckout}
                 isPlanActive={checkoutTargetActive}
                 isRefreshing={isRefreshingCheckout}
+                isSetupOpen={isSetupOpen}
                 locale={locale}
                 onAction={
                   checkoutTargetActive
@@ -722,16 +766,12 @@ function AccountPageContent({
                 }
                 onDismiss={onDismissCheckout}
                 onRefresh={() => void handleRefreshCheckoutStatus()}
-                progress={{
-                  ...checkoutProgress,
-                  key: checkoutProgress.key || account.apiKeys.length > 0,
-                }}
+                progress={effectiveCheckoutProgress}
               />
             )}
 
             <AccountProfileSection
               account={account}
-              demoteUpsell={Boolean(checkoutProgress && checkoutTargetActive)}
               isLinkingGitHub={isLinkingGitHub}
               isSigningOut={isSigningOut}
               linkError={linkError}
@@ -749,7 +789,12 @@ function AccountPageContent({
                 <div className="flex flex-col gap-4">
                   <AccountApiKeysSection
                     account={account}
-                    demotePrimary={Boolean(checkoutProgress)}
+                    demotePrimary={
+                      showBannerStepAction ||
+                      Boolean(visibleCreatedToken) ||
+                      (isSetupOpen && account.apiKeys.length > 0) ||
+                      (isGoogleOrgManager && !isSetupOpen)
+                    }
                     isCreatingKey={isCreatingKey}
                     isSetupOpen={isSetupOpen}
                     keyError={keyError}
@@ -772,7 +817,11 @@ function AccountPageContent({
 
                   <AccountOrgSeatsSection
                     account={account}
-                    demotePrimary={Boolean(checkoutProgress)}
+                    demotePrimary={
+                      showBannerStepAction ||
+                      isSetupOpen ||
+                      Boolean(visibleCreatedToken)
+                    }
                     inviteError={inviteError}
                     inviteUsername={inviteUsername}
                     isInviting={isInviting}

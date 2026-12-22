@@ -89,6 +89,7 @@ export function CheckoutBanner({
   isConfirming = false,
   isPlanActive,
   isRefreshing = false,
+  isSetupOpen = false,
   locale,
   onAction,
   onDismiss,
@@ -100,6 +101,7 @@ export function CheckoutBanner({
   progress: SetupProgress;
   isConfirming?: boolean;
   isRefreshing?: boolean;
+  isSetupOpen?: boolean;
   onAction?: (step: SetupStep) => void;
   onDismiss: () => void;
   onRefresh?: () => void;
@@ -211,7 +213,7 @@ export function CheckoutBanner({
             })}
           </ol>
         </div>
-        {activeStep && onAction && (
+        {activeStep && onAction && !(activeStep === 'setup' && isSetupOpen) && (
           <Button onClick={() => onAction(activeStep)} size="sm" type="button">
             {t.stepActions[activeStep]}
           </Button>

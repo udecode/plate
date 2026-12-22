@@ -146,6 +146,7 @@ export function AccountApiKeysSection({
             PLATE_API_URL,
             entitlement.hasBusinessModules
           )}
+          hasExistingKeys={account.apiKeys.length > 0}
           locale={locale}
           onCopied={onSetupCopied}
           onDone={onCloseSetup}

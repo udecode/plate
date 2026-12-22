@@ -1,15 +1,10 @@
-import {
-  ArrowUpRightIcon,
-  CreditCardIcon,
-  Link2Icon,
-  LogOutIcon,
-} from 'lucide-react';
+import { ArrowUpRightIcon, Link2Icon, LogOutIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { type AccountResponse, PLATE_API_URL } from '@/lib/account-session';
+import type { AccountResponse } from '@/lib/account-session';
 import { getTierCheckoutHref, PRICING_CHECKOUT_FLAGS } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -20,7 +15,6 @@ import { StatusDot, Tile } from './account-section-primitives';
 
 export function AccountProfileSection({
   account,
-  demoteUpsell,
   isLinkingGitHub,
   isSigningOut,
   linkError,
@@ -40,7 +34,6 @@ export function AccountProfileSection({
   seatActive: number;
   seatCap: number;
   signOutError: string | null;
-  demoteUpsell?: boolean;
   onFocusKeyName: () => void;
   onLinkGitHub: () => void;
   onSignOut: () => void;
@@ -62,17 +55,13 @@ export function AccountProfileSection({
     (showProUpgrade && !PRICING_CHECKOUT_FLAGS.proStripeHandoff) ||
     (businessLoyaltyHref && !PRICING_CHECKOUT_FLAGS.businessStripeHandoff)
   );
-  const showBilling = Boolean(
-    account.hasStripeCustomer && account.stripeEnabled
-  );
   const businessActive = Boolean(
     entitlement.hasBusinessModules || entitlement.hasPlateVerifyCi
   );
   const isSoloPlan =
     entitlement.hasProBlueprints && !entitlement.unlimitedOrgDevs;
   const githubUsername = account.user.githubUsername ?? null;
-  const hasActions =
-    showBusinessLoyalty || showProUpgrade || showBilling || !githubUsername;
+  const hasActions = showBusinessLoyalty || showProUpgrade || !githubUsername;
   const displayName = account.user.name || account.user.email;
   const initials = displayName
     .split(/\s+/)
@@ -128,14 +117,6 @@ export function AccountProfileSection({
                 {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
               </Button>
             )}
-            {showBilling && (
-              <Button asChild size="sm" variant="outline">
-                <a href={`${PLATE_API_URL}/portal`}>
-                  <CreditCardIcon />
-                  {t.manageBilling}
-                </a>
-              </Button>
-            )}
             {showProUpgrade && (
               <Button asChild size="sm" variant="outline">
                 <a href={getTierCheckoutHref('pro')}>
@@ -147,12 +128,7 @@ export function AccountProfileSection({
               </Button>
             )}
             {businessLoyaltyHref && (
-              <Button
-                asChild
-                className="max-sm:order-first"
-                size="sm"
-                variant={demoteUpsell ? 'outline' : 'default'}
-              >
+              <Button asChild size="sm" variant="outline">
                 <a href={businessLoyaltyHref}>
                   {t.upgradeBusinessLoyalty}
                   <ArrowUpRightIcon />
@@ -212,10 +188,16 @@ export function AccountProfileSection({
             {account.apiKeys.length}
           </span>
         </Tile>
-        <Tile label="Pro">
+        <Tile label={isSoloPlan ? t.proModulesTile : 'Pro'}>
           <StatusDot
             active={entitlement.hasProBlueprints}
-            label={entitlement.hasProBlueprints ? t.active : t.notActive}
+            label={
+              entitlement.hasProBlueprints
+                ? isSoloPlan
+                  ? t.included
+                  : t.active
+                : t.notActive
+            }
           />
         </Tile>
         <Tile
