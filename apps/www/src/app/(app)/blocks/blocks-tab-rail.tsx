@@ -70,12 +70,14 @@ export function BlocksTabRail({
 
     const railRect = rail.getBoundingClientRect();
     const activeRect = active.getBoundingClientRect();
-    const fadeInset = 24;
+    const peekInset = 64;
+    const clippedLeft =
+      rail.scrollLeft > 1 && activeRect.left < railRect.left + peekInset;
+    const clippedRight =
+      rail.scrollLeft < rail.scrollWidth - rail.clientWidth - 1 &&
+      activeRect.right > railRect.right - peekInset;
 
-    if (
-      activeRect.left >= railRect.left + fadeInset &&
-      activeRect.right <= railRect.right - fadeInset
-    ) {
+    if (!clippedLeft && !clippedRight) {
       return;
     }
 
@@ -117,7 +119,7 @@ export function BlocksTabRail({
               onClick={() => onSelect(value)}
             >
               {BLOCK_TAB_LABELS[value][locale]}
-              <span className="text-xs font-normal text-muted-foreground tabular-nums transition-colors group-hover:text-foreground">
+              <span className="hidden text-xs font-normal text-muted-foreground tabular-nums transition-colors group-hover:text-foreground sm:inline">
                 {getTabCount(value)}
               </span>
             </button>

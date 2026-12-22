@@ -92,6 +92,8 @@ export function BlockSourceView({
   }
 
   const extension = getExtension(file.path);
+  const fullPath = file.target ?? file.path;
+  const fileName = fullPath.split('/').pop() ?? fullPath;
 
   return (
     <div className={cn(frameClassName, 'flex-col sm:flex-row')}>
@@ -115,13 +117,20 @@ export function BlockSourceView({
           data-language={extension}
         >
           {getIconForLanguageExtension(extension)}
-          <MiddleTruncate className="flex-1 font-mono text-xs">
-            {file.target ?? file.path}
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-xs sm:hidden"
+            title={fullPath}
+          >
+            {fileName}
+          </span>
+          <MiddleTruncate className="hidden flex-1 font-mono text-xs sm:inline-flex">
+            {fullPath}
           </MiddleTruncate>
           <Button
             aria-label={isCopied ? copy.copied : copy.copyCode}
             className="extend-touch-target h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:bg-muted-foreground/15 hover:text-code-foreground has-[>svg]:px-2"
             size="sm"
+            title={isCopied ? copy.copied : copy.copyCode}
             type="button"
             variant="ghost"
             onClick={() => copyToClipboard(file.content)}
@@ -131,7 +140,9 @@ export function BlockSourceView({
             ) : (
               <Copy className="size-3.5" />
             )}
-            {isCopied ? copy.copied : copy.copy}
+            <span className="max-sm:hidden">
+              {isCopied ? copy.copied : copy.copy}
+            </span>
           </Button>
         </figcaption>
         {file.highlightedContent ? (

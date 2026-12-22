@@ -152,25 +152,13 @@ export function FilteredBlocks({
 
   return (
     <div className="flex flex-col gap-6">
-      <div
-        className="-my-1 flex min-w-0 items-center justify-between gap-3"
-        role="status"
-      >
+      <div className="-my-1 flex min-w-0 items-center gap-3" role="status">
         <p className="min-w-0 truncate text-sm text-muted-foreground">
           <span className="font-medium text-foreground tabular-nums">
             {totalMatches}
           </span>{' '}
           {copy.matches(totalMatches)} "{query}"
         </p>
-        <Button
-          className="extend-touch-target h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground"
-          size="sm"
-          type="button"
-          variant="ghost"
-          onClick={onClear}
-        >
-          {copy.clear}
-        </Button>
       </div>
       {groups.map((group) =>
         group.kind === 'templates' ? (

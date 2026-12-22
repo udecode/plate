@@ -4,7 +4,6 @@ export const BLOCKS_GALLERY_COPY = {
   cn: {
     builder: '打开编辑器构建器',
     builderShort: '构建器',
-    clear: '清除',
     clearFilter: '清除筛选',
     demoTopics: '演示主题',
     filter: '筛选区块',
@@ -23,7 +22,6 @@ export const BLOCKS_GALLERY_COPY = {
   en: {
     builder: 'Open editor builder',
     builderShort: 'Builder',
-    clear: 'Clear',
     clearFilter: 'Clear filter',
     demoTopics: 'Demo topics',
     filter: 'Filter blocks',
