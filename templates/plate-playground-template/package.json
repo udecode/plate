@@ -21,7 +21,7 @@
     "@platejs/ai": "^53.6.1",
     "@platejs/autoformat": "^53.0.0",
     "@platejs/basic-nodes": "^53.0.0",
-    "@platejs/basic-styles": "^53.0.0",
+    "@platejs/basic-styles": "^53.6.3",
     "@platejs/callout": "^53.0.0",
     "@platejs/caption": "^53.0.0",
     "@platejs/code-block": "^53.6.1",
