@@ -1,214 +1,68 @@
 import { stepTextPoint } from '../node-query';
 import { isString } from '../plugin-utils';
-import { explicitRootOf, resolveSelectionRoot } from '../selection-root';
-import { getSetRootSelection } from '../service-registry';
+import {
+  getTxScope,
+  mintRawPath,
+  resolveScopeSelection,
+} from '../scope-coords';
+import { explicitRootOf } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
-import { getTxDraft } from '../tx';
+import { getNodeAtDoc } from '../steps';
 import {
   findAdjacentTextLeaf,
   isRangeExpanded,
   orderRangePoints,
 } from '../tx-delete';
+import { getTxDraft, isTxIntercepted } from '../tx-internal';
 import {
-  assertOpen,
-  findEdgeTextPoint,
-  getNode,
-  isSetContentRoot,
-  pushStep,
-} from '../tx-operations';
-import type { Transaction, TxDraft } from '../tx-types';
-import { normalizeSelectionInput, optRoot } from '../tx-utils';
+  isNonEditableElement,
+  setCollapsedSelection,
+  setSelection,
+} from '../tx-selection';
+import type { Transaction } from '../tx-types';
+import { optRoot } from '../tx-utils';
 import type { ElementNode, Path, Point, Selection } from '../types';
-import { enclosingBlock, resolveLocationPath } from './nodes';
-import { adjacentVoidBlock } from './text';
+import { adjacentVoidBlock } from './delete';
+import { enclosingBlock, resolveLocationPath } from './resolve';
 
-export function isNonEditableElement(draft: TxDraft, type: string) {
-  const { pluginsOrdered, schema } = draft.params.kit;
-  const b = schema.getElementBehavior?.(type);
-  if (b && (!b.selectable || b.readOnly || b.void)) return true;
-  return pluginsOrdered.some((e) => {
-    const els = (
-      e.handle.spec.schema as
-        | {
-            elements?: Record<
-              string,
-              { readOnly?: boolean; selectable?: boolean }
-            >;
-          }
-        | undefined
-    )?.elements;
-    const spec = els && Object.hasOwn(els, type) ? els[type] : undefined;
-    return spec?.selectable === false || spec?.readOnly === true;
-  });
-}
-
-export const getSelectionRoot = (
-  _draft: TxDraft,
-  sel: Selection | null
-): string | undefined =>
-  !sel || sel.kind === 'record'
-    ? undefined
-    : normalizeRoot(
-        sel.kind === 'text' ? resolveSelectionRoot(sel) : explicitRootOf(sel)
-      );
-
-const getSelectionMember = (sel: Selection | null): number | null => {
-  if (!sel || sel.kind === 'record') return null;
-  if (sel.kind === 'grid') return sel.tablePath[0] ?? null;
-  const slots =
-    sel.kind === 'node'
-      ? sel.paths.map((p) => p[0])
-      : sel.kind === 'multi-range'
-        ? sel.ranges.flatMap((r) => [r.anchor.path[0], r.focus.path[0]])
-        : [sel.anchor.path[0], sel.focus.path[0]];
-  const s = slots[0];
-  return s !== undefined && slots.every((x) => x === s) ? s : null;
-};
-
-export const settleSetRootSelection = (
-  draft: TxDraft,
-  next: Selection | null,
-  prev: Selection | null
-): Selection | null => {
-  if (!next || next.kind === 'record' || next.kind === 'grid') return next;
-  const nextRoot = getSelectionRoot(draft, next);
-  if (!nextRoot || !isSetContentRoot(draft, nextRoot)) return next;
-  const prevMember =
-    getSelectionRoot(draft, prev) === nextRoot
-      ? getSelectionMember(prev)
-      : null;
-
-  if (next.kind === 'node') {
-    if (!next.paths.length || next.paths.every((p) => p.length === 1)) {
-      return next;
-    }
-    const slots = new Set(next.paths.map((p) => p[0]).filter((s) => s != null));
-    if (slots.size <= 1) return next;
-    const keep =
-      prevMember !== null && slots.has(prevMember)
-        ? prevMember
-        : (next.anchorPath?.[0] ?? next.paths[0][0]);
-    const paths = next.paths.filter((p) => p[0] === keep);
-    return !paths.length
-      ? prev
-      : {
-          ...next,
-          anchorPath:
-            next.anchorPath?.[0] === keep ? next.anchorPath : paths[0],
-          focusPath:
-            next.focusPath?.[0] === keep
-              ? next.focusPath
-              : (paths.at(-1) ?? paths[0]),
-          mode: paths.length === 1 ? next.mode : 'block',
-          paths,
-        };
-  }
-
-  const primary = next.kind === 'multi-range' ? next.ranges[0] : next;
-  if (!primary) return next;
-  const [aSlot, fSlot] = [primary.anchor.path[0], primary.focus.path[0]];
-  if (
-    next.kind === 'text' &&
-    (aSlot == null || fSlot == null || aSlot === fSlot)
-  ) {
-    return next;
-  }
-  const keep =
-    prevMember !== null &&
-    aSlot != null &&
-    fSlot != null &&
-    prevMember >= Math.min(aSlot, fSlot) &&
-    prevMember <= Math.max(aSlot, fSlot)
-      ? prevMember
-      : (aSlot ?? 0);
-  const start = findEdgeTextPoint(draft, [keep], false, nextRoot);
-  const end = start && findEdgeTextPoint(draft, [keep], true, nextRoot);
-  if (start && end) {
-    const clampPt = (pt: Point): Point => {
-      const at = pt.path[0] ?? keep;
-      if (at === keep) return pt;
-      const edge = at < keep ? start : end;
-      return { offset: edge.offset, path: edge.path, ...optRoot(pt.root) };
-    };
-    const clampR = (r: { readonly anchor: Point; readonly focus: Point }) => ({
-      anchor: clampPt(r.anchor),
-      focus: clampPt(r.focus),
-    });
-    if (next.kind === 'multi-range') {
-      const ranges = next.ranges.map(clampR);
-      if (ranges.length) return { ...next, ranges };
-    } else return { ...next, ...clampR(next) };
-  }
-  return {
-    anchorPath: [keep],
-    focusPath: [keep],
-    kind: 'node',
-    mode: 'block',
-    paths: [[keep]],
-    root: nextRoot,
-  };
-};
-
-export const setSelection = (draft: TxDraft, selection: Selection | null) => {
-  assertOpen(draft);
-  const prev = draft.curSel;
-  let input = selection;
-  if (Array.isArray(selection)) {
-    const anchor = findEdgeTextPoint(draft, selection, false);
-    const focus = anchor && findEdgeTextPoint(draft, selection, true);
-    input = anchor && focus ? { anchor, focus, kind: 'text' } : null;
-  }
-  const normalized = normalizeSelectionInput(input);
-  const settle =
-    draft.params.kit.surfaces.editor?.settleSetRootSelection ??
-    getSetRootSelection();
-  const next = settle ? settle(draft, normalized, prev) : normalized;
-  draft.curStoredMarks = null;
-  pushStep(draft, { kind: 'setSelection', next, prev });
-};
-
-export const setCollapsedSelection = (
-  draft: TxDraft,
-  pt: Point,
-  root?: string
-): void =>
-  setSelection(draft, {
-    anchor: pt,
-    focus: pt,
-    kind: 'text',
-    ...optRoot(root),
-  });
-
-export const selectEdge = (
-  draft: TxDraft,
-  path: Path,
-  root?: string,
-  last = true
-): void => {
-  const pt = findEdgeTextPoint(draft, path, last, root);
-  if (pt) setCollapsedSelection(draft, pt, root);
-};
+export { getSelectionRoot, settleSetRootSelection } from '../tx-selection';
 
 export const selectionCollapse = (
   tx: Transaction,
   opts?: { readonly edge?: 'anchor' | 'end' | 'focus' | 'start' }
 ) => {
   const draft = getTxDraft(tx);
+  const scope = getTxScope(tx);
+  if (scope?.isProjected && !scope.getViewSelection()) return;
   const sel = draft.curSel;
   if (sel?.kind !== 'text') return;
   const edge = opts?.edge;
   const [startPt, endPt] = orderRangePoints(sel.anchor, sel.focus);
-  setCollapsedSelection(
-    draft,
-    edge === 'focus'
-      ? sel.focus
-      : edge === 'start'
-        ? startPt
-        : edge === 'end'
-          ? endPt
-          : sel.anchor,
-    sel.root
-  );
+  const next: Selection = {
+    anchor:
+      edge === 'focus'
+        ? sel.focus
+        : edge === 'start'
+          ? startPt
+          : edge === 'end'
+            ? endPt
+            : sel.anchor,
+    focus:
+      edge === 'focus'
+        ? sel.focus
+        : edge === 'start'
+          ? startPt
+          : edge === 'end'
+            ? endPt
+            : sel.anchor,
+    kind: 'text',
+    ...optRoot(sel.root),
+  };
+  if (isTxIntercepted(draft)) {
+    draft.txHandle.setSelection(next);
+    return;
+  }
+  setSelection(draft, next);
 };
 
 export const selectionMove = (
@@ -221,6 +75,8 @@ export const selectionMove = (
   }
 ) => {
   const draft = getTxDraft(tx);
+  const scope = getTxScope(tx);
+  if (scope?.isProjected && !scope.getViewSelection()) return;
   const sel = draft.curSel;
   if (sel?.kind !== 'text') return;
   const selRoot = sel.root;
@@ -255,30 +111,43 @@ export const selectionMove = (
     stepTextPoint(pt, steps, reverse, {
       advanceAcrossLeaves: unit !== 'offset',
       clampAtBoundary: true,
-      enclosingBlock: (p) => enclosingBlock(draft, p, selRoot),
+      enclosingBlock: (p) => enclosingBlock(draft, mintRawPath(p), selRoot),
       findNextLeaf: (p) => {
         crossedInlineAtom = false;
         const adj = findAdjacentTextLeaf(draft, p, reverse, selRoot, isSkipped);
         return adj ? [adj[0], adj[1], crossedInlineAtom] : null;
       },
-      getNode: (p) => getNode(draft, p, selRoot),
+      getNode: (p) => getNodeAtDoc(draft.curValue, p, normalizeRoot(selRoot)),
       stepOffset: (_text, off) => off + (reverse ? -1 : 1),
     }) ?? pt;
-  setSelection(draft, {
+  const next: Selection = {
     anchor: opts?.edge === 'focus' ? sel.anchor : movePt(sel.anchor),
     focus: opts?.edge === 'anchor' ? sel.focus : movePt(sel.focus),
     kind: 'text',
     ...optRoot(selRoot),
-  });
+  };
+  if (isTxIntercepted(draft)) {
+    draft.txHandle.setSelection(next);
+    return;
+  }
+  setSelection(draft, next);
 };
 
 export const selectionNodeMode = (tx: Transaction) => {
-  const sel = getTxDraft(tx).curSel;
+  const scope = getTxScope(tx);
+  const sel = scope ? scope.getViewSelection() : getTxDraft(tx).curSel;
   return sel?.kind === 'node' ? (sel.mode ?? 'block') : null;
 };
 
-export const selectionSet = (tx: Transaction, selection: Selection | null) =>
-  tx.setSelection(selection);
+export const selectionSet = (tx: Transaction, selection: Selection | null) => {
+  const draft = getTxDraft(tx);
+  const mapped = resolveScopeSelection(tx, selection);
+  if (isTxIntercepted(draft)) {
+    draft.txHandle.setSelection(mapped);
+    return;
+  }
+  setSelection(draft, mapped);
+};
 
 export const selectionSetNodes = (
   tx: Transaction,
@@ -286,10 +155,17 @@ export const selectionSetNodes = (
   opts?: Readonly<Record<string, unknown>>
 ) => {
   const draft = getTxDraft(tx);
-  let resolvedRoot = normalizeRoot(explicitRootOf(opts));
+  const scope = getTxScope(tx);
+  let resolvedRoot = scope
+    ? scope.resolveRoot(explicitRootOf(opts))
+    : normalizeRoot(explicitRootOf(opts));
   const resolveItem = (item: unknown): Path | null => {
+    if (item === undefined || item === null) return null;
+    const mapped = scope?.isProjected
+      ? scope.toRawAt(item, resolvedRoot)
+      : item;
     const loc =
-      item != null ? resolveLocationPath(draft, item, resolvedRoot) : null;
+      mapped != null ? resolveLocationPath(draft, mapped, resolvedRoot) : null;
     if (!loc) return null;
     resolvedRoot ??= loc.root;
     return loc.path;
@@ -298,16 +174,19 @@ export const selectionSetNodes = (
     const p = resolveItem(item);
     return p ? [p] : [];
   });
-  tx.setSelection(
-    paths.length
-      ? {
-          anchorPath: resolveItem(opts?.anchor) ?? paths[0],
-          focusPath: resolveItem(opts?.focus) ?? paths.at(-1),
-          kind: 'node',
-          mode: isString(opts?.mode) ? opts.mode : 'block',
-          paths,
-          ...optRoot(resolvedRoot),
-        }
-      : null
-  );
+  const next: Selection | null = paths.length
+    ? {
+        anchorPath: resolveItem(opts?.anchor) ?? paths[0],
+        focusPath: resolveItem(opts?.focus) ?? paths.at(-1),
+        kind: 'node',
+        mode: isString(opts?.mode) ? opts.mode : 'block',
+        paths,
+        ...optRoot(resolvedRoot),
+      }
+    : null;
+  if (isTxIntercepted(draft)) {
+    draft.txHandle.setSelection(next);
+    return;
+  }
+  setSelection(draft, next);
 };

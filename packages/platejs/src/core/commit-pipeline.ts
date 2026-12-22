@@ -14,12 +14,15 @@ import type {
 import { getOrInit, isObj, nonEmptyString } from './plugin-utils';
 import type { CompiledKit } from './plugins';
 import {
+  runPluginCorrectionsRich,
+  validateStepsSchemaPropsRich,
+} from './plugins-rich';
+import {
   type CapabilitySlot,
   type HistoryReplayPortApi,
   HOOK_PROJECT_READ,
 } from './ports';
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
-import { getRichRuntimeHelpers } from './service-registry';
 import { type InternalSession, isDocumentSession } from './session';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
@@ -457,6 +460,11 @@ export function mapDirtyTargetsAcrossStep(
   return moved;
 }
 
+/** Per-session live recorded steps accessor for input rules. */
+export const inputSteps =
+  /*#__PURE__*/
+  new WeakMap<object, () => readonly Step[]>();
+
 export function validateStepsSchemaProps(
   steps: readonly Step[],
   afterValue: DocumentValue,
@@ -464,14 +472,7 @@ export function validateStepsSchemaProps(
   report?: (property: string) => void
 ): boolean {
   if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
-  return (
-    getRichRuntimeHelpers()?.validateStepsSchemaProps(
-      steps,
-      afterValue,
-      schema,
-      report
-    ) ?? true
-  );
+  return validateStepsSchemaPropsRich(steps, afterValue, schema, report);
 }
 
 export function isMeaningfulDocStep(step: Step): boolean {
@@ -701,12 +702,7 @@ export function runPluginCorrections(
   forceFullRepair = false
 ): void {
   if (corrections.length) {
-    getRichRuntimeHelpers()?.runPluginCorrections(
-      runner,
-      editor,
-      corrections,
-      forceFullRepair
-    );
+    runPluginCorrectionsRich(runner, editor, corrections, forceFullRepair);
   }
 }
 

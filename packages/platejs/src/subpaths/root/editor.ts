@@ -4,10 +4,7 @@ import {
   type EditorWithPlugins,
 } from '../../core/editor-create';
 import { isObj } from '../../core/plugin-utils';
-import {
-  CollabHistoryPlugin as HistoryPlugin,
-  HistoryPlugin as _LinearHistoryPlugin,
-} from '../../history';
+import { HistoryPlugin } from '../../history/linear';
 
 export {
   type EditorWithPlugins,
@@ -19,13 +16,13 @@ export {
   subscribeEditorViewState,
 } from '../../core/editor-create';
 export { normalizePluginSpecInput } from '../../core/plugin-definition';
-export { HistoryPlugin };
 
 type InitialDocument = DocumentValue | readonly Descendant[];
 
 /**
- * Creates an editor with standard reads, commands and linear undo. Install
- * HtmlPlugin for HTML conversion and HistoryPlugin for rebasing or replaying effects.
+ * Creates an editor with standard reads, commands, and linear undo (`HistoryPlugin`).
+ * Install `HtmlPlugin` for HTML conversion, and `CollabHistoryPlugin` (from `platejs/history`)
+ * or `SyncPlugin` for collaborative OT rebasing and async effect replay.
  */
 export function createEditor<const P extends readonly unknown[]>(options: {
   readonly plugins: P;
@@ -48,6 +45,6 @@ export function createEditor(
   }
   return createCoreConfiguredEditor(kitOrOptions, initialValue, {
     ...opts,
-    defaultHistoryPlugin: _LinearHistoryPlugin,
+    defaultHistoryPlugin: HistoryPlugin,
   } as Record<string, unknown>);
 }

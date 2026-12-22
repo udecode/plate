@@ -384,7 +384,6 @@ export type TxOptions = {
   readonly kit: CompiledKit;
   readonly maxLength?: number;
   readonly onReplaceNode: StepNodeObserver;
-  readonly projectForRead?: (value: DocumentValue) => DocumentValue;
   readonly resolvePlugin?: (handle: {
     readonly handle?: { readonly key: string };
     readonly key?: string;
@@ -393,16 +392,26 @@ export type TxOptions = {
 };
 
 export interface TxDraft {
+  activeBagFns?: Set<unknown>;
   activeSchema: CompiledSchema;
+  basePushStep?: Transaction['pushStep'];
   curSel: Selection | null;
   curStoredMarks: TxOptions['beforeStoredMarks'];
   curValue: DocumentValue;
   emittedEffects?: Array<{ readonly type: unknown; readonly value: unknown }>;
+  hasInterceptors?: boolean;
   mergeFlag?: boolean;
   readonly operations: Pick<
     Transaction,
     'deleteText' | 'insertNodes' | 'joinNodes' | 'removeNodes' | 'schema'
-  >;
+  > & {
+    readonly deleteExpandedTextRange: (
+      anchor: Point,
+      focus: Point,
+      root?: string,
+      unhang?: boolean
+    ) => Point | null;
+  };
   readonly params: TxOptions;
   pendingEmptyRepairForceSel?: Set<string>;
   reconfiguration?: readonly [unknown, unknown];

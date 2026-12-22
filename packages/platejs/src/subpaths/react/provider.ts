@@ -15,6 +15,7 @@ import React, {
 } from 'react';
 
 import {
+  AuthoredPolicyPort,
   type Commit,
   type Descendant,
   type DocumentValue,
@@ -23,8 +24,8 @@ import {
   type Selection,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { createCoreEditorView } from '../../core/scope';
 import { resolveSelectionRoot } from '../../core/selection-root';
-import { getViewFactory } from '../../core/service-registry';
 import {
   setEditorViewAuthored,
   type ViewAuthoredState,
@@ -48,7 +49,7 @@ import {
 } from '../../react/context';
 import { adaptUnknownWidget } from '../../react/unknown-widget';
 import { wrapProviders } from '../../react/widget-portals';
-import { createEditorView as createAuthoredEditorView } from '../authored/react/view';
+import { installAnchorCommitTracking } from '../anchors/react/tracking';
 import {
   findAdjacentEditableExitPoint,
   focusEditableWithSelection,
@@ -94,9 +95,61 @@ type ScopedViewFactory = (
   options?: EditorViewOptions
 ) => ScopedView;
 
-const resolveViewFactory = (): ScopedViewFactory =>
-  (getViewFactory() as ScopedViewFactory | undefined) ??
-  (createAuthoredEditorView as ScopedViewFactory);
+const createProviderView: ScopedViewFactory = (editor, options) => {
+  const opts: EditorViewOptions = options ?? {};
+  const authoredOpts = opts.authored as
+    | { readonly authorId?: string; readonly preview?: string }
+    | undefined;
+  const rawProj =
+    (typeof opts.projection === 'string' && opts.projection) ||
+    (typeof authoredOpts?.preview === 'string' && authoredOpts.preview) ||
+    undefined;
+  const projectionMode =
+    rawProj === 'accepted' || rawProj === 'proposed' ? rawProj : undefined;
+  const authorObj =
+    opts.author && typeof opts.author === 'object'
+      ? (opts.author as { readonly id?: unknown })
+      : null;
+  const userId = [
+    opts.authorId,
+    authoredOpts?.authorId,
+    authorObj?.id,
+    opts.author,
+  ].find((v): v is string => typeof v === 'string');
+  const authoredPort = projectionMode
+    ? (editor.getPort(AuthoredPolicyPort) as
+        | {
+            readonly project?: (
+              value: DocumentValue,
+              mode: 'accepted' | 'proposed'
+            ) => DocumentValue;
+          }
+        | undefined)
+    : undefined;
+  const rawLens = opts.lens;
+  const lens =
+    rawLens &&
+    rawLens !== 'allow-all' &&
+    typeof rawLens === 'object' &&
+    typeof (rawLens as { readonly projectValue?: unknown }).projectValue ===
+      'function'
+      ? (rawLens as any)
+      : undefined;
+  return installAnchorCommitTracking(
+    createCoreEditorView(editor, {
+      ...(lens && { lens }),
+      ...(projectionMode && {
+        ...(authoredPort?.project && { projectAuthored: authoredPort.project }),
+        projectionMode,
+      }),
+      rawOptions: opts,
+      ...(opts.readOnly !== undefined && { readOnly: opts.readOnly }),
+      ...(typeof opts.root === 'string' && { root: opts.root }),
+      ...(userId !== undefined && { userId }),
+    }),
+    editor
+  ) as ScopedView;
+};
 
 function syncViewAuthored(
   view: ScopedView,
@@ -606,7 +659,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     [authorId, intent, isProposeOnly, mode, preview, proposeOnly]
   );
 
-  const viewFactory = resolveViewFactory();
+  const viewFactory = createProviderView;
   const scopeKey = [
     authorId,
     editor,

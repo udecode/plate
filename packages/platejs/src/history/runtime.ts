@@ -4,12 +4,27 @@ import {
   type HistoryEntryView,
   type HistoryReplayPortApi,
   type Selection,
+  type StateStore,
   type Step,
 } from '../core';
+
+/** Live history store configuration shared by linear and collaborative history plugins. */
+export interface HistoryConfig {
+  readonly ignoredOrigins?: readonly string[] | null;
+  readonly maxDepth: number;
+  readonly newBatchDelay: number;
+  readonly trackedOrigins?: readonly string[] | null;
+}
+
+/** Live config store bound per editor by `HistoryPlugin` / `CollabHistoryPlugin`. */
+export const liveHistoryConfig =
+  /*#__PURE__*/
+  new WeakMap<object, StateStore<HistoryConfig>>();
 
 /** Controls retention and the time window for grouping adjacent edits. */
 export interface HistoryOptions {
   readonly enabled?: boolean;
+  readonly initialState?: Partial<HistoryConfig>;
   readonly maxDepth?: number;
   readonly mergeWindowMs?: number;
 }

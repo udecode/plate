@@ -411,6 +411,117 @@ function changesMaskedSpans(
   }
 }
 
+function positionStrictlyInsideMaskedSpan(
+  definition: LensDefinition<any>,
+  blocks: readonly Descendant[],
+  index: number,
+  range: TextPosition
+): boolean {
+  const mask = definition.text?.mask;
+  if (!mask || !blocks[index]) return false;
+  try {
+    for (const { text, offset } of collectRuns(blocks, index, range)) {
+      if (offset === undefined) continue;
+      const spans = mergeDisjointSpans(mask(text), text.length, '');
+      for (const span of spans) {
+        if (offset > span.start && offset < span.end) return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function sameBlockMaskedRuns(
+  definition: LensDefinition<any>,
+  beforeBlocks: readonly Descendant[],
+  afterBlocks: readonly Descendant[],
+  blockIdx: number
+): boolean {
+  const mask = definition.text?.mask;
+  if (!mask) return true;
+  const replacement = definition.text?.replacement ?? '[REDACTED]';
+  try {
+    const beforeRuns = collectRuns(beforeBlocks, blockIdx);
+    const afterRuns = collectRuns(afterBlocks, blockIdx);
+    if (beforeRuns.length !== afterRuns.length) return false;
+    for (let i = 0; i < beforeRuns.length; i += 1) {
+      if (beforeRuns[i].text !== afterRuns[i].text) return false;
+      const beforeSpans = mergeDisjointSpans(
+        mask(beforeRuns[i].text),
+        beforeRuns[i].text.length,
+        replacement
+      );
+      const afterSpans = mergeDisjointSpans(
+        mask(afterRuns[i].text),
+        afterRuns[i].text.length,
+        replacement
+      );
+      if (beforeSpans.length !== afterSpans.length) return false;
+      for (let j = 0; j < beforeSpans.length; j += 1) {
+        if (
+          beforeSpans[j].start !== afterSpans[j].start ||
+          beforeSpans[j].end !== afterSpans[j].end ||
+          beforeSpans[j].replacement !== afterSpans[j].replacement
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedMaskedLeafFormatStep(
+  definition: LensDefinition<any>,
+  beforeBlocks: readonly Descendant[],
+  blockIdx: number,
+  step: Step
+): boolean {
+  if (step.kind === 'setLeafMarks') {
+    const target = getNodeAt(beforeBlocks, step.path);
+    if (!isTextNode(target)) return false;
+    return target.text.length > 0
+      ? !rangeOverlapsMaskedSpan(definition, beforeBlocks, blockIdx, {
+          deleteLength: target.text.length,
+          offset: 0,
+          path: step.path,
+        })
+      : !positionStrictlyInsideMaskedSpan(definition, beforeBlocks, blockIdx, {
+          offset: 0,
+          path: step.path,
+        });
+  }
+  if (step.kind === 'splitNode' && step.path.length > 1) {
+    const target = getNodeAt(beforeBlocks, step.path);
+    if (!isTextNode(target)) return false;
+    return !positionStrictlyInsideMaskedSpan(
+      definition,
+      beforeBlocks,
+      blockIdx,
+      {
+        offset: step.position,
+        path: step.path,
+      }
+    );
+  }
+  if (step.kind === 'joinNodes' && step.path.length > 1) {
+    const idx = step.path.at(-1);
+    const parent = getNodeAt(beforeBlocks, step.path.slice(0, -1));
+    return Boolean(
+      isElementNode(parent) &&
+      idx !== undefined &&
+      idx > 0 &&
+      isTextNode(parent.children[idx - 1]) &&
+      isTextNode(parent.children[idx])
+    );
+  }
+  return false;
+}
+
 export function blockHasMaskedText(
   definition: LensDefinition<any>,
   block: Descendant | undefined
@@ -1190,12 +1301,35 @@ export function evaluateLensWriteAdmission(params: {
         }
       }
     }
+    const allowMaskedLeafFormat = isAllowedMaskedLeafFormatStep(
+      definition,
+      beforeBlocks,
+      blockIdx,
+      step
+    );
     if (
       step.kind !== 'spliceText' &&
       step.kind !== 'spliceChildren' &&
+      !allowMaskedLeafFormat &&
       rangeOverlapsMaskedSpan(definition, beforeBlocks, blockIdx)
     ) {
       return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+    }
+
+    if (step.kind === 'joinNodes' && step.path.length > 1) {
+      const prevIdx = (step.path.at(-1) ?? 0) - 1;
+      if (
+        prevIdx >= 0 &&
+        isPathHiddenByElementsWhere(
+          definition,
+          beforeBlocks,
+          [...step.path.slice(0, -1), prevIdx],
+          rootName,
+          preparedCur
+        )
+      ) {
+        return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
+      }
     }
 
     if (step.kind === 'joinNodes' && step.path.length === 1) {
@@ -1245,7 +1379,14 @@ export function evaluateLensWriteAdmission(params: {
     if (
       step.kind === 'spliceText' || step.kind === 'spliceChildren'
         ? changesMaskedSpans(definition, beforeBlocks, afterBlocks, step)
-        : rangeOverlapsMaskedSpan(definition, afterBlocks, blockIdx)
+        : allowMaskedLeafFormat
+          ? !sameBlockMaskedRuns(
+              definition,
+              beforeBlocks,
+              afterBlocks,
+              blockIdx
+            )
+          : rangeOverlapsMaskedSpan(definition, afterBlocks, blockIdx)
     ) {
       return { allow: false, reason: `lens-masked-block-write:${lensName}` };
     }

@@ -45,11 +45,7 @@ import type {
   NodeSchema,
   SchemaIdentityConfig,
 } from './schema';
-import {
-  getRichPluginExtension,
-  getTransferFormatsService,
-  registerRichPluginExtension,
-} from './service-registry';
+import { TX_FORWARD_TARGET } from './scope-coords';
 import type { InternalSession } from './session';
 import {
   compilerOf,
@@ -57,11 +53,13 @@ import {
   shortcutEntries,
 } from './shortcut-compiler';
 import { isPlainRecord } from './step-validate';
-import type {
+import {
   compileTransferFormats,
-  PluginDataTransferFormatDeclaration,
+  type PluginDataTransferFormatDeclaration,
+  snapshotTransferFormats,
 } from './transfer-formats';
-import { getTxDraft, type Transaction } from './tx';
+import type { Transaction } from './tx';
+import { getTxDraft } from './tx-internal';
 import { assertOpen } from './tx-operations';
 import {
   type Commit,
@@ -330,9 +328,7 @@ export interface PluginRuntimeHost {
 
 export const getTransferFormats = (editor: Editor) => {
   const raw = getEditorPluginRuntime(editor)?.transferFormats;
-  return raw?.length
-    ? (getTransferFormatsService()?.snapshot(editor, raw) ?? [])
-    : [];
+  return raw?.length ? snapshotTransferFormats(editor, raw) : [];
 };
 
 type PluginViewResolution = {
@@ -808,7 +804,7 @@ export function createKernelPluginRuntime(
     resolving,
     resolvingPluginKeys,
   };
-  let rich = (createRich ?? getRichPluginExtension())?.(host, shared) as
+  let rich = (createRich ?? createRichPluginExtension)(host, shared) as
     | RichPluginExtension
     | undefined;
 
@@ -992,10 +988,7 @@ export function createKernelPluginRuntime(
     },
     resolvePlugin,
     resolvePluginForView: (v, k, h, w, p) => {
-      rich ??= getRichPluginExtension()?.(host, shared) as
-        | RichPluginExtension
-        | undefined;
-      if (!rich) throw new Error('StandardSurfacesPlugin required');
+      rich ??= createRichPluginExtension(host, shared);
       return rich.resolvePluginForView(v, k, h, w, p);
     },
     resolveTxPlugin: (txEditor, handle, tx) => {
@@ -1600,6 +1593,7 @@ function createRichPluginExtension(
     const txForwarder = new Proxy({} as Transaction, {
       get(_, prop) {
         const curTx = host.getActiveUpdateTx();
+        if (prop === TX_FORWARD_TARGET) return curTx;
         if (!curTx) {
           throw new Error(
             `Plugin "${key}" accessed tx.${String(prop)} outside a transaction`
@@ -2054,8 +2048,8 @@ function createRichPluginExtension(
       }
       const compile =
         kitToScan.surfaces.editor?.compileTransferFormats ??
-        getTransferFormatsService()?.compile;
-      transferFormats = rows.length && compile ? compile(rows) : [];
+        compileTransferFormats;
+      transferFormats = rows.length ? compile(rows) : [];
     },
     decorateDerived: (rec: PluginLifecycleRecord, out: DerivedPluginHooks) => {
       for (const k of ['cmdMw', 'readMw'] as const) {
@@ -2287,11 +2281,6 @@ function createRichPluginExtension(
     transferFormats: (): PluginRuntime['transferFormats'] => transferFormats,
   };
 }
-
-/** Registers the full plugin lifecycle extension for rich plugins and EditorView. */
-export const ensureRichPluginRuntime = (): void => {
-  registerRichPluginExtension(createRichPluginExtension);
-};
 
 /** Full plugin runtime wired by StandardSurfacesPlugin. */
 export const createPluginRuntime = (host: PluginRuntimeHost): PluginRuntime =>

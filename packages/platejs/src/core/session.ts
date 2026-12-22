@@ -17,6 +17,7 @@ import {
 import type { SchemaIdentity } from './schema';
 import { isCrossRootMovedPath } from './step-mapping';
 import {
+  applyStep,
   invertSteps,
   mapPath,
   mapPoint,
@@ -137,7 +138,13 @@ export class AnchorRegistry {
   }
 }
 
-export const sessionSteps = { invertSteps, mapPath, mapPoint, mapSelection };
+export const sessionSteps = {
+  applyStep,
+  invertSteps,
+  mapPath,
+  mapPoint,
+  mapSelection,
+};
 
 let globalSessionCounter = 0;
 let globalNodeCounter = 0;

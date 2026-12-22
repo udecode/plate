@@ -1,19 +1,38 @@
+import {
+  assertSafeObjectKey,
+  cloneValue,
+  isSafeObjectKey,
+  pathCompare,
+  pathIsAncestor,
+} from '../clone';
 import type { Editor } from '../editor-types';
 import { findEdgeTextPointIn } from '../node-query';
-import { asObject, nonEmptyString } from '../plugin-utils';
-import { getRichRuntimeHelpers } from '../service-registry';
-import { getTxDraft as draftOf } from '../tx';
-import { createRoot, deleteRoot } from '../tx-operations';
-import type { Transaction, TxDraft } from '../tx-types';
-import { readRootSafe as readR } from '../tx-utils';
+import { asObject, isString, nonEmptyString } from '../plugin-utils';
+import { getTxScope } from '../scope-coords';
+import { resolveSelectionRoot, trySelectionRoot } from '../selection-root';
+import { normalizeRoot } from '../step-validate';
+import { getTxDraft as draftOf, isTxIntercepted } from '../tx-internal';
+import {
+  assertOpen,
+  createRoot,
+  deleteRoot,
+  getNode,
+  setNodeProps,
+} from '../tx-operations';
+import { setSelection } from '../tx-selection';
+import type { Transaction } from '../tx-types';
+import { readRootSafe as readR, visitAllRootRefs } from '../tx-utils';
 import {
   type Descendant,
   type DocumentValue,
   type NodeKey,
   type Path,
+  type Point,
   isElementNode,
 } from '../types';
-import { diffChildList } from './text';
+import { resolveLocationPath } from './resolve';
+import { copyWithRoots } from './slice-helpers';
+import { diffChildList } from './value';
 
 export interface ChildRootOwner {
   readonly childRoot: string;
@@ -22,23 +41,26 @@ export interface ChildRootOwner {
   readonly slot?: string;
 }
 
-export function applyCopyPropertyPolicies(
-  d: TxDraft,
-  list: readonly Descendant[]
-): Descendant[] {
-  const fn = d.activeSchema.hasPropertyValidators
-    ? getRichRuntimeHelpers()?.applyCopyPropertyPolicies
-    : undefined;
-  return fn ? fn(d, list) : (list as Descendant[]);
-}
-
 export const rootsCreate = (
   tx: Transaction,
   name: string,
   kids?: readonly Descendant[]
-) => createRoot(draftOf(tx), name, kids);
-export const rootsDelete = (tx: Transaction, name: string) =>
-  deleteRoot(draftOf(tx), name);
+) => {
+  const d = draftOf(tx);
+  if (isTxIntercepted(d)) {
+    d.txHandle.createRoot(name, kids);
+    return;
+  }
+  createRoot(d, name, kids);
+};
+export const rootsDelete = (tx: Transaction, name: string) => {
+  const d = draftOf(tx);
+  if (isTxIntercepted(d)) {
+    d.txHandle.deleteRoot(name);
+    return;
+  }
+  deleteRoot(d, name);
+};
 
 export function rootsFork(
   tx: Transaction,
@@ -49,9 +71,101 @@ export function rootsFork(
     slot: string;
   }>
 ) {
-  const fn = getRichRuntimeHelpers()?.rootsFork;
-  if (fn) fn(tx, newRoot, o);
-  else throw new Error(`No root in slot "${o.slot}"`);
+  const scope = getTxScope(tx);
+  const mapped = scope ? (scope.toRawOpts(o) as typeof o) : o;
+  const d = draftOf(tx);
+  assertOpen(d);
+  assertSafeObjectKey(newRoot, 'root name');
+  if (newRoot === 'main' || readR(d.curValue.roots, newRoot) !== undefined) {
+    throw new Error(`Root "${newRoot}" exists`);
+  }
+  const loc = resolveLocationPath(d, mapped.at, normalizeRoot(mapped.root));
+  const oNode = loc ? getNode(d, loc.path, loc.root) : null;
+  if (!loc || !isElementNode(oNode)) {
+    throw new Error(`Invalid target for root slot "${mapped.slot}"`);
+  }
+  const cr = asObject(oNode.childRoots) as Record<string, string> | undefined;
+  const oldR =
+    cr && Object.hasOwn(cr, mapped.slot) ? cr[mapped.slot] : undefined;
+  if (!isString(oldR) || !isSafeObjectKey(oldR)) {
+    throw new Error(`No root in slot "${mapped.slot}"`);
+  }
+  const src = readR(d.curValue.roots, oldR);
+  if (src === undefined) throw new Error(`Missing root "${oldR}"`);
+  let seen = false;
+  const shared = visitAllRootRefs(
+    d.curValue.children,
+    d.curValue.roots,
+    (ref, n, s, or) => {
+      if (ref !== oldR) return false;
+      if (seen || n !== oNode || s !== mapped.slot || or !== loc.root) {
+        return true;
+      }
+      seen = true;
+      return false;
+    }
+  );
+  const remap = new Map([[oldR, newRoot]]);
+  const prev = d.curSel;
+  createRoot(
+    d,
+    newRoot,
+    shared ? copyWithRoots(d, src, remap) : cloneValue(src as Descendant[])
+  );
+  setNodeProps(
+    d,
+    loc.path,
+    { childRoots: { ...cr, [mapped.slot]: newRoot } },
+    loc.root
+  );
+  if (!shared) deleteRoot(d, oldR);
+  const fc = (
+    d.params.editor as
+      | { __focusedContentRootCopy?: Record<string, any> | null }
+      | undefined
+  )?.__focusedContentRootCopy;
+  if (shared && fc) {
+    const cR = normalizeRoot(fc.ownerRoot);
+    const p = fc.ownerPath;
+    const sameP =
+      Array.isArray(p) &&
+      (pathIsAncestor(loc.path, p) ||
+        (!pathCompare(p, loc.path) && (!fc.slot || fc.slot === mapped.slot)));
+    if (!(cR === loc.root && sameP) && !(cR !== undefined && remap.has(cR))) {
+      return;
+    }
+  }
+  if (!prev || prev.kind === 'record') return;
+  const multi = prev.kind === 'multi-range';
+  const r0 = multi
+    ? trySelectionRoot(prev.ranges[0])
+    : prev.kind === 'text'
+      ? trySelectionRoot(prev)
+      : undefined;
+  const selR = normalizeRoot(prev.root ?? r0);
+  const root = selR && remap.get(selR);
+  if (!root) return;
+  const rm = (r: { anchor: Point; focus: Point }) => ({
+    anchor: { ...r.anchor, root },
+    focus: { ...r.focus, root },
+  });
+  if (multi) {
+    try {
+      if (
+        !prev.ranges.some(
+          (r) => normalizeRoot(resolveSelectionRoot(r) ?? prev.root) !== selR
+        )
+      ) {
+        setSelection(d, { ...prev, ranges: prev.ranges.map(rm), root });
+      }
+    } catch {
+      // ignore mixed-root multi-range
+    }
+  } else if (prev.kind === 'text') {
+    setSelection(d, { ...prev, ...rm(prev), root });
+  } else if (prev.kind === 'node' || prev.kind === 'grid') {
+    setSelection(d, { ...prev, root });
+  }
 }
 
 export const rootsReplace = (
@@ -62,7 +176,7 @@ export const rootsReplace = (
   const d = draftOf(tx);
   const next = Array.isArray(kids) ? kids : (kids as DocumentValue).children;
   const cur = readR(d.curValue.roots, name);
-  if (cur === undefined) tx.createRoot(name, next);
+  if (cur === undefined) d.txHandle.createRoot(name, next);
   else if (cur !== next) {
     diffChildList(d, [], (i) => cur[i], cur.length, next, name, true);
   }

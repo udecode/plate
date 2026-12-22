@@ -109,6 +109,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
     name: 'platejs-test-workspace-sync',
     partitions: [
       'authored',
+      'authored-collab',
       'authored-react',
       'doc-share',
       'e2ee-vault',

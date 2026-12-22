@@ -14,8 +14,9 @@ import {
   isObj,
   nonEmptyString,
 } from './plugin-utils';
+import { compileRichSchema } from './schema-rich';
 import { fnv1a64Hex } from './schema-targets';
-import { getRichSchemaCompiler } from './service-registry';
+import { setRootStorageContract } from './set-root-storage';
 import type {
   Descendant,
   DocumentValue,
@@ -402,15 +403,6 @@ type StorageContractBuilder = (
   flatTextBlocks?: boolean
 ) => string | undefined;
 
-let registeredStorageContract: StorageContractBuilder | undefined;
-
-/** Registers the Revision 4 set-root storage contract builder when schema authoring helpers are used. */
-export function registerStorageContractBuilder(
-  fn: StorageContractBuilder
-): void {
-  registeredStorageContract = fn;
-}
-
 /** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
 export function compileSchema(
   defs: readonly NodeSchema[],
@@ -418,7 +410,7 @@ export function compileSchema(
   aliases?: ReadonlyMap<string, string>,
   buildStorageContract:
     | StorageContractBuilder
-    | undefined = registeredStorageContract
+    | undefined = setRootStorageContract
 ): CompiledSchema {
   const { freeze } = Object;
   const map = new Map<string, NodeSchema>();
@@ -552,17 +544,6 @@ export function compileSchema(
     };
   };
 
-  const rich = getRichSchemaCompiler();
-  const identity = rich
-    ? (undefined as unknown as CompiledSchemaIdentity)
-    : buildSchemaIdentity(
-        defs,
-        map,
-        vocabulary,
-        schemaConfig,
-        buildStorageContract
-      );
-
   const resolveElementLookupKey = (input: unknown): string | undefined => {
     const direct = resolveTypeName(input);
     if (isString(input) || (direct && map.has(direct))) return direct;
@@ -692,7 +673,7 @@ export function compileSchema(
     getVocabulary: () => vocabulary,
     hasPropertyDefaults: false,
     hasPropertyValidators: false,
-    identity,
+    identity: undefined as unknown as CompiledSchemaIdentity,
     isBlock,
     isBlockContent,
     isElementTypeInGroup: (type, group) =>
@@ -712,25 +693,23 @@ export function compileSchema(
     validateRecord: () => {},
   };
 
-  return rich
-    ? rich({
-        addGroup,
-        baseSchema,
-        buildStorageContract,
-        defs,
-        getElementBehavior,
-        getElementContentRoots,
-        groupMembers,
-        groupsByType,
-        isInline,
-        isVoid,
-        map,
-        resolveElementLookupKey,
-        schemaConfig,
-        structuralTypes,
-        typeOf,
-      })
-    : baseSchema;
+  return compileRichSchema({
+    addGroup,
+    baseSchema,
+    buildStorageContract,
+    defs,
+    getElementBehavior,
+    getElementContentRoots,
+    groupMembers,
+    groupsByType,
+    isInline,
+    isVoid,
+    map,
+    resolveElementLookupKey,
+    schemaConfig,
+    structuralTypes,
+    typeOf,
+  });
 }
 
 /** Extracted document fragment with open start and end depths for clipboard ops. */

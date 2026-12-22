@@ -4,8 +4,10 @@ import {
   escapeHtmlAttr,
   escapeHtmlText,
   pluginNodeType,
+  type SessionHost,
   type TextNode,
 } from '../../core';
+import { registerCollabHistory } from '../../history/rebase';
 import { buildDatabaseExportTable } from './lib/databaseCalc';
 
 type OptionColor =
@@ -416,9 +418,23 @@ export function renderDatabaseStatic(
   return `<section ${attr} data-status="ready"><table><caption>${escapeHtmlText(table.title)}</caption><thead><tr>${cells(table.columns, 'th')}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 
+const DATABASE_HISTORY_CAPABILITY_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.database.history');
+
 /** Headless database block plugin owning the `database` void block schema and state. */
 export const BaseDatabasePlugin = definePlugin({
   __nodeType: pluginNodeType<DatabaseElementNode>(),
+  capabilities: [
+    {
+      createSessionState: (host: SessionHost) => {
+        registerCollabHistory(host);
+        return { state: null };
+      },
+      hookMask: 0,
+      id: DATABASE_HISTORY_CAPABILITY_ID,
+    },
+  ],
   api: ({ editor }) => {
     const ed = editor;
     return {

@@ -1,6 +1,6 @@
 import { isObj, nonEmptyString } from '../core/plugin-utils';
 import { defineTxExtension } from '../core/surfaces';
-import { getTxDraft } from '../core/tx';
+import { getTxDraft } from '../core/tx-internal';
 import { assertOpen } from '../core/tx-operations';
 import type { Transaction } from '../core/tx-types';
 import { type Descendant, isElementNode } from '../core/types';

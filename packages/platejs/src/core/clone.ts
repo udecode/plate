@@ -387,6 +387,10 @@ const projectedNodeOrigins =
   /*#__PURE__*/
   new WeakMap<object, object>();
 
+const projectedMaskLayers =
+  /*#__PURE__*/
+  new WeakMap<object, ReadonlyArray<readonly ProjectedMaskSegment[]>>();
+
 /** Records that a projected node clone originated from `rawNode` so NodeKeys stay stable. */
 export function recordProjectedNodeOrigin(
   projectedNode: object,
@@ -395,6 +399,10 @@ export function recordProjectedNodeOrigin(
   if (projectedNode === rawNode) return;
   const rootOrigin = projectedNodeOrigins.get(rawNode) ?? rawNode;
   projectedNodeOrigins.set(projectedNode, rootOrigin);
+  const prevLayers = projectedMaskLayers.get(rawNode);
+  if (prevLayers && !projectedMaskLayers.has(projectedNode)) {
+    projectedMaskLayers.set(projectedNode, prevLayers);
+  }
 }
 
 /** Returns the original raw node recorded for a projected node clone, if any. */
@@ -407,6 +415,45 @@ export function getProjectedNodeOrigin(
 const projectedCoalescedLeaves =
   /*#__PURE__*/
   new WeakMap<TextNode, readonly TextNode[]>();
+
+/** Maps a single masked span inside a projected TextNode back to its raw TextNode offsets. */
+export interface ProjectedMaskSegment {
+  readonly projEnd: number;
+  readonly projStart: number;
+  readonly rawEnd: number;
+  readonly rawStart: number;
+}
+
+/** Records ordered, disjoint mask offset mappings on a lens-masked TextNode (stacking across composed lenses). */
+export function recordProjectedMaskSegments(
+  projected: TextNode,
+  segments: readonly ProjectedMaskSegment[],
+  sourceNode?: object
+): void {
+  if (segments.length === 0) return;
+  const prevLayers =
+    (sourceNode !== undefined && sourceNode !== projected
+      ? projectedMaskLayers.get(sourceNode)
+      : undefined) ?? projectedMaskLayers.get(projected);
+  projectedMaskLayers.set(
+    projected,
+    prevLayers ? [segments, ...prevLayers] : [segments]
+  );
+}
+
+/** Returns the outermost recorded mask offset mappings on a lens-masked TextNode, if any. */
+export function getProjectedMaskSegments(
+  projected: TextNode
+): readonly ProjectedMaskSegment[] | undefined {
+  return projectedMaskLayers.get(projected)?.[0];
+}
+
+/** Returns stacked mask offset layers (outermost to innermost) on a lens-masked TextNode, if any. */
+export function getProjectedMaskLayers(
+  projected: TextNode
+): ReadonlyArray<readonly ProjectedMaskSegment[]> | undefined {
+  return projectedMaskLayers.get(projected);
+}
 
 /** Records the ordered raw TextNode sources coalesced into a projected TextNode. */
 export function recordProjectedCoalescedLeaves(

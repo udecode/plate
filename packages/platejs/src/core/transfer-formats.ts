@@ -7,7 +7,6 @@ import {
   getPluginLineage,
 } from './plugins';
 import { decodeHtmlEntities, words } from './render-values';
-import { registerTransferFormatsService } from './service-registry';
 import { ContentSlice } from './tree-api';
 
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
@@ -316,12 +315,4 @@ export function decodePluginTransferFormats(
     }
   }
   return null;
-}
-
-export function ensureTransferFormatsService(): void {
-  registerTransferFormatsService({
-    compile: compileTransferFormats,
-    decode: decodePluginTransferFormats,
-    snapshot: snapshotTransferFormats,
-  });
 }

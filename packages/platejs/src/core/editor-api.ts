@@ -2,6 +2,7 @@ import {
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
   EMPTY_CHILDREN,
+  inputSteps,
   withPluginProperties,
 } from './commit-pipeline';
 import { getEditorHistoryCoordinator } from './editor';
@@ -24,21 +25,17 @@ import {
   runTextInsert,
   SEMANTIC_COMMAND_META,
 } from './editor-update';
-import { collectNodeText } from './node-query';
+import { inputRulesService } from './input-rules';
 import { revealTarget } from './plugin-points';
 import { isFunction, isNumber, isObj, isString } from './plugin-utils';
+import { extractPlainTextRich } from './plugins-rich';
 import { DOMHostPort } from './ports';
 import { decodeHtmlEntities, escapeHtmlAttr } from './render-values';
-import {
-  getInputRulesService,
-  getRichRuntimeHelpers,
-  getTransferFormatsService,
-  inputSteps,
-} from './service-registry';
 import { mapPoint } from './step-mapping';
 import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
+  decodePluginTransferFormats,
   editorHtmlTransfers,
   embeddedFragment,
   encodeEditorFragment,
@@ -138,46 +135,8 @@ const resolvePlainTextNodeEncoder = (
 const extractPlainText = (
   nodes: readonly Descendant[],
   isInlineLike: (n: Descendant) => boolean,
-  encodeNode?: PlainTextNodeEncoder,
-  parent: ElementNode | null = null,
-  parentPath: readonly number[] = []
-): string => {
-  if (!parent && !parentPath.length) {
-    const rich = getRichRuntimeHelpers()?.extractPlainText;
-    if (rich) return rich(nodes, isInlineLike, encodeNode);
-  }
-  const lines: string[] = [];
-  let buf = '';
-  for (let i = 0; i < nodes.length; i += 1) {
-    const n = nodes[i];
-    const path = [...parentPath, i];
-    const encoded = isElementNode(n)
-      ? encodeNode?.(n, parent, path)
-      : undefined;
-    if (isInlineLike(n)) {
-      buf +=
-        encoded !== undefined
-          ? encoded
-          : encodeNode && isElementNode(n)
-            ? extractPlainText(n.children, isInlineLike, encodeNode, n, path)
-            : collectNodeText(n);
-    } else {
-      if (buf) {
-        lines.push(buf);
-        buf = '';
-      }
-      if (isElementNode(n)) {
-        lines.push(
-          encoded !== undefined
-            ? encoded
-            : extractPlainText(n.children, isInlineLike, encodeNode, n, path)
-        );
-      }
-    }
-  }
-  if (buf) lines.push(buf);
-  return lines.join('\n');
-};
+  encodeNode?: PlainTextNodeEncoder
+): string => extractPlainTextRich(nodes, isInlineLike, encodeNode);
 
 const NOOP = () => {};
 const HTML_TAG_RE = /<[a-z!/]/i;
@@ -662,8 +621,7 @@ export function createEditorApi(
           const ed = rt.getEditor();
           const plainOnly = isPlainTextPaste(dt);
           if (!plainOnly) {
-            const pluginSlice =
-              getTransferFormatsService()?.decode(ed, dt) ?? null;
+            const pluginSlice = decodePluginTransferFormats(ed, dt);
             if (pluginSlice) return applySlice(pluginSlice);
           }
           const rawPlain = dt.getData?.('text/plain') ?? '';
@@ -683,7 +641,7 @@ export function createEditorApi(
               : 'plain';
           const ir =
             !plainOnly && ed.kit.inputRules.length
-              ? getInputRulesService()
+              ? inputRulesService
               : undefined;
           if (rawPlain && ir && htmlKind !== 'rich') {
             const sel = read.selection();
@@ -829,22 +787,20 @@ export function createEditorApi(
           const steps = inputSteps.get(rt.getSession()) ?? (() => t.steps);
           const n = steps().length;
           handled = true;
-          const ir = getInputRulesService();
+          const ir = inputRulesService;
           const proceed = (rep?: unknown) => {
             handled =
               paste(isObj(rep) && 'getData' in rep ? rep : incoming) ||
               steps().length > n;
           };
-          if (ir) {
-            ir.dispatchInput(
-              rt,
-              t,
-              'insertData',
-              incoming.getData?.('text/plain') ?? '',
-              proceed,
-              incoming
-            );
-          } else proceed();
+          ir.dispatchInput(
+            rt,
+            t,
+            'insertData',
+            incoming.getData?.('text/plain') ?? '',
+            proceed,
+            incoming
+          );
         },
         { merge: false }
       );

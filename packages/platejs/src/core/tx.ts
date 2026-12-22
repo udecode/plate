@@ -3,7 +3,10 @@ import type { Editor } from './editor-types';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { isNumber, isFunction } from './plugin-utils';
 import { countWork, HistoryReplayPort } from './ports';
+import { mintRawPath, rawChild, rawParent, type RawPath } from './scope-coords';
 import { normalizeRoot } from './step-validate';
+import { deleteExpandedTextRange } from './tx-delete';
+import { TX_DRAFT, getTxDraft } from './tx-internal';
 import {
   assertOpen,
   getNode,
@@ -26,6 +29,7 @@ import {
   moveNode,
   splitNode,
 } from './tx-operations';
+import { setSelection } from './tx-selection';
 import type {
   ExtractTxPluginAccess,
   Transaction,
@@ -34,16 +38,11 @@ import type {
   TxDraft,
 } from './tx-types';
 import { copyOwnSafeProps, parentAndIndex } from './tx-utils';
-import { type Descendant, type Path, isElementNode, isTextNode } from './types';
-import { setSelection } from './verbs/selection';
+import { type Descendant, isElementNode, isTextNode } from './types';
 
 export type { Transaction, TxCore } from './tx-types';
 export { dedupeNodeSelectionPaths } from './tx-utils';
-
-const TX_DRAFT = Symbol('draft');
-export function getTxDraft(tx: Transaction): TxDraft {
-  return (tx as Transaction & { [TX_DRAFT]: TxDraft })[TX_DRAFT];
-}
+export { getTxDraft };
 
 export function createTransactionHandle(params: TxOptions): TxDraft {
   countWork('tx.build');
@@ -52,7 +51,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     params,
     txHandle,
     get operations() {
-      return operations;
+      return draftOperations;
     },
     curValue: params.beforeValue,
     curSel: params.beforeSel,
@@ -95,7 +94,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       return field.initial();
     },
     getValue: getValue.bind(null, draft),
-    pushStep: pushStep.bind(null, draft),
+    pushStep: pushStep.bind(null, draft) as Transaction['pushStep'],
     setSelection: setSelection.bind(null, draft),
     setStoredMarks: setStoredMarks.bind(null, draft),
     get steps() {
@@ -147,7 +146,8 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     deleteText: (path, offset, length, root) => {
       if (length <= 0) return;
       const normRoot = normalizeRoot(root);
-      const leaf = getNode(draft, path, normRoot);
+      const rawPath = mintRawPath(path);
+      const leaf = getNode(draft, rawPath, normRoot);
       if (!isTextNode(leaf)) {
         throw new Error(`Expected text at [${path.join(',')}]`);
       }
@@ -155,7 +155,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       if (removed.length === 0) return;
       pushRootStep(
         draft,
-        { insert: '', kind: 'spliceText', offset, path, removed },
+        { insert: '', kind: 'spliceText', offset, path: rawPath, removed },
         normRoot
       );
     },
@@ -164,22 +164,31 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       const [parentPath, index] = parentAndIndex(path);
       txHandle.insertNodes(parentPath, index, [node], root);
     },
-    insertNodes: insertNodes.bind(null, draft),
+    insertNodes: insertNodes.bind(null, draft) as Transaction['insertNodes'],
     insertText:
       params.kit.surfaces.editor?.insertText.bind(null, draft) ??
       ((path, offset, text, root) => {
-        if (text) spliceText(draft, path, offset, text, normalizeRoot(root));
+        if (text) {
+          spliceText(
+            draft,
+            mintRawPath(path),
+            offset,
+            text,
+            normalizeRoot(root)
+          );
+        }
       }),
     joinNodes: (path, root) => {
       const idx = path.at(-1);
       if (idx === undefined || idx <= 0) return;
       const normRoot = normalizeRoot(root);
-      const prevPath = [...path.slice(0, -1), idx - 1];
+      const rawPath = mintRawPath(path);
+      const prevPath = rawChild(rawParent(rawPath), idx - 1);
       const prevNode = getNode(draft, prevPath, normRoot);
-      const curNode = getNode(draft, path, normRoot);
+      const curNode = getNode(draft, rawPath, normRoot);
       if (!prevNode || !curNode) return;
       const pushJoin = (
-        p: Path,
+        p: RawPath,
         position: number,
         src: Descendant,
         exclude: string
@@ -196,7 +205,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
         );
       if (isElementNode(curNode)) {
         const pos = isElementNode(prevNode) ? prevNode.children.length : 0;
-        pushJoin(path, pos, curNode, 'children');
+        pushJoin(rawPath, pos, curNode, 'children');
         if (pos > 0) {
           const merged = getNode(draft, prevPath, normRoot);
           if (isElementNode(merged)) {
@@ -210,22 +219,27 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
               hasSameLeafMarks(left, right) &&
               !draft.txTags?.has('defer-composition-merge')
             ) {
-              pushJoin([...prevPath, pos], left.text.length, right, 'text');
+              pushJoin(
+                rawChild(prevPath, pos),
+                left.text.length,
+                right,
+                'text'
+              );
             }
           }
         }
       } else if (isTextNode(prevNode) && isTextNode(curNode)) {
-        pushJoin(path, prevNode.text.length, curNode, 'text');
+        pushJoin(rawPath, prevNode.text.length, curNode, 'text');
       }
     },
-    moveNode: moveNode.bind(null, draft),
-    removeNodes: removeNodes.bind(null, draft),
-    setLeafMarks: setLeafMarks.bind(null, draft),
+    moveNode: moveNode.bind(null, draft) as Transaction['moveNode'],
+    removeNodes: removeNodes.bind(null, draft) as Transaction['removeNodes'],
+    setLeafMarks: setLeafMarks.bind(null, draft) as Transaction['setLeafMarks'],
     setMeta: setMeta.bind(null, draft),
-    setNodeProps: setNodeProps.bind(null, draft),
+    setNodeProps: setNodeProps.bind(null, draft) as Transaction['setNodeProps'],
     setRecord: setRecord.bind(null, draft),
-    splitLeaf: splitLeaf.bind(null, draft),
-    splitNode: splitNode.bind(null, draft),
+    splitLeaf: splitLeaf.bind(null, draft) as Transaction['splitLeaf'],
+    splitNode: splitNode.bind(null, draft) as Transaction['splitNode'],
     history: {
       isolate: () => {
         draft.mergeFlag = false;
@@ -259,7 +273,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     },
     key: (node?: unknown) => {
       if (Array.isArray(node)) {
-        const target = getNode(draft, node);
+        const target = getNode(draft, mintRawPath(node));
         return target && params.getNodeKey ? params.getNodeKey(target) : '';
       }
       if (node && typeof node === 'object' && params.getNodeKey) {
@@ -279,11 +293,20 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     schema: draft.activeSchema,
     view: {},
   } satisfies Partial<Transaction>;
+  const draftOperations: TxDraft['operations'] = {
+    deleteExpandedTextRange: deleteExpandedTextRange.bind(null, draft),
+    deleteText: operations.deleteText,
+    insertNodes: operations.insertNodes,
+    joinNodes: operations.joinNodes,
+    removeNodes: operations.removeNodes,
+    schema: operations.schema,
+  };
   const descriptors = Object.getOwnPropertyDescriptors(primitives);
   if (Object.hasOwn(params.kit.surfaces.tx, 'selection')) {
     Reflect.deleteProperty(descriptors, 'selection');
   }
   Object.defineProperties(txHandle, descriptors);
+  draft.basePushStep = primitives.pushStep;
   Object.defineProperties(
     txHandle,
     Object.getOwnPropertyDescriptors(operations)

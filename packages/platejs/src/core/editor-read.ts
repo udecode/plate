@@ -86,8 +86,8 @@ import type {
   Selection,
 } from './types';
 import { isElementNode, isTextNode } from './types';
+import { findFirstRangeLeaf } from './verbs/marks';
 import { resolveRangeShared } from './verbs/nodes';
-import { findFirstRangeLeaf } from './verbs/text';
 
 type PointWithRoot = Point & { readonly root?: string };
 type RangeLike = {
