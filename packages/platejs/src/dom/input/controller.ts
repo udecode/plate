@@ -212,6 +212,7 @@ export function attachInputController(
   let pendingDelete: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingComposition: TextSelection | null = null;
+  let rejectedComposition: Set<number> | null = null;
   let terminalText: string | null = null;
   let lastNavDir: 'ArrowLeft' | 'ArrowRight' | null = null;
   let prevNavPoint: Point | null = null;
@@ -392,6 +393,10 @@ export function attachInputController(
   ) => {
     if (destroyed || lease.active || projectedSelection()) return;
     const current = override ?? curSel();
+    if (rejectedComposition) {
+      if (current?.kind === 'node') return;
+      finishRejectedComposition();
+    }
     if (current?.kind === 'node' || current?.kind === 'grid') {
       syncedSel = null;
       if (!inRoot(current)) return;
@@ -482,7 +487,9 @@ export function attachInputController(
     !isVirtualHideSuppressed();
 
   const importSelection = (force?: boolean | Event) => {
-    if (writingSelection || lease.active || destroyed) return;
+    if (writingSelection || lease.active || rejectedComposition || destroyed) {
+      return;
+    }
     const active = getActiveElement(doc);
     const liveDom = domSel();
     if (!canImportSelection(active, liveDom)) return;
@@ -1264,10 +1271,32 @@ export function attachInputController(
     unidentified = false;
     pendingDelete = undefined;
   };
+  const noteRejectedComposition = (event?: InputEvent) => {
+    if (!rejectedComposition) rejectedComposition = new Set();
+    const blocks = rejectedComposition;
+    const pt = readSelection()?.anchor;
+    blocks.add(pt ? pt.path[0] : 0);
+    const tp = event ? targetPoints(event) : null;
+    if (tp) {
+      blocks.add(tp[0].path[0]);
+      blocks.add(tp[1].path[0]);
+    }
+  };
+  const finishRejectedComposition = () => {
+    const blocks = rejectedComposition;
+    if (!blocks) return;
+    rejectedComposition = null;
+    const pt = readSelection()?.anchor;
+    if (pt) blocks.add(pt.path[0]);
+    for (const i of blocks) repair(i);
+    if (curSel()?.kind === 'node') clearEditableSel();
+  };
+
   const reset = () => {
     clearKey();
     slotView.unpinBlock?.(lease.blockIndex, 'composition');
     resetCompositionLease(lease);
+    rejectedComposition = null;
     nativeInsert = null;
     nativeDelete = undefined;
     dragSource = undefined;
@@ -1275,7 +1304,11 @@ export function attachInputController(
   };
 
   const startComposition = (event: Event) => {
-    if (readOnly || lease.active || curSel()?.kind === 'node') return;
+    if (readOnly || lease.active) return;
+    if (curSel()?.kind === 'node') {
+      noteRejectedComposition();
+      return;
+    }
     const current = selection();
     pendingComposition =
       current && !isCollapsedSelection(current) ? current : null;
@@ -1320,7 +1353,9 @@ export function attachInputController(
 
   const finish = (event: Event) => {
     if (!lease.active) {
-      if (curSel()?.kind === 'node') {
+      if (rejectedComposition) {
+        finishRejectedComposition();
+      } else if (curSel()?.kind === 'node') {
         const pt = readSelection()?.anchor;
         if (pt) repair(pt.path[0]);
         clearEditableSel();
@@ -1450,6 +1485,14 @@ export function attachInputController(
     const type = event.inputType;
     if (event.defaultPrevented || isForeignEvent(event)) return;
     clearStaleComposition(event, lease, onStaleComposition);
+    if (
+      rejectedComposition &&
+      !event.isComposing &&
+      type &&
+      !type.includes('Composition')
+    ) {
+      finishRejectedComposition();
+    }
     if (type === 'insertFromPaste' && transfer) {
       prevent(event);
       if (event.isTrusted) transfer.onBeforePaste?.();
@@ -1459,9 +1502,16 @@ export function attachInputController(
     const terminal = terminalText;
     terminalText = null;
     if (!lease.active && current?.kind !== 'node') peers?.claim();
+    if (readOnly) {
+      prevent(event);
+      return;
+    }
+    if (current?.kind === 'node' && type.includes('Composition')) {
+      noteRejectedComposition(event);
+      prevent(event);
+      return;
+    }
     if (
-      readOnly ||
-      (current?.kind === 'node' && type.includes('Composition')) ||
       (current?.kind === 'text' && locked(current)) ||
       (!lease.active &&
         (type === 'insertFromComposition' ||
@@ -1659,6 +1709,7 @@ export function attachInputController(
       // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
       if (!event.isComposing && event.keyCode !== 229) {
         clearStaleComposition(event, lease, onStaleComposition);
+        finishRejectedComposition();
         if (canImportSelection() && observer.readSelection()) {
           importSelection(true);
         }
@@ -2049,6 +2100,7 @@ export function attachInputController(
       'blur',
       () => {
         pointerFocus = 'none';
+        finishRejectedComposition();
       },
     ],
     [
@@ -2102,6 +2154,10 @@ export function attachInputController(
       editable,
       'compositionupdate',
       (ev) => {
+        if (rejectedComposition) {
+          noteRejectedComposition();
+          return;
+        }
         lease.bufferedData = (ev as CompositionEvent).data;
       },
     ],
@@ -2189,6 +2245,10 @@ export function attachInputController(
       'input',
       (ev) => {
         if (isForeignEvent(ev)) return;
+        if (rejectedComposition) {
+          noteRejectedComposition();
+          return;
+        }
         if (lease.active) {
           const dom = domSel();
           const tn = dom?.anchorNode;
