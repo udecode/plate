@@ -70,7 +70,7 @@ const BlockViewerContext = React.createContext<BlockViewerContext | null>(null);
 
 async function fetchRegistryFiles(itemName: string) {
   const response = await fetch(
-    `/api/registry-source/${encodeURIComponent(itemName)}`
+    `/api/registry-source/${encodeURIComponent(itemName)}?lazy=1`
   );
   const data: unknown = await response.json();
 
@@ -88,6 +88,26 @@ async function fetchRegistryFiles(itemName: string) {
 
   return 'files' in data
     ? (data.files as BlockViewerContext['highlightedFiles'])
+    : null;
+}
+
+async function fetchHighlightedRegistryFile(
+  itemName: string,
+  filePath: string
+) {
+  const response = await fetch(
+    `/api/registry-source/${encodeURIComponent(itemName)}?file=${encodeURIComponent(filePath)}`
+  );
+  const data: unknown = await response.json();
+
+  if (typeof data !== 'object' || data === null || !response.ok) {
+    return null;
+  }
+
+  return 'file' in data
+    ? (data.file as
+        | NonNullable<BlockViewerContext['highlightedFiles']>[number]
+        | null)
     : null;
 }
 
@@ -180,6 +200,7 @@ export function BlockViewerProvider({
     null;
   const hasErrorRef = React.useRef(false);
   const isSettledRef = React.useRef(false);
+  const requestedHighlightPathsRef = React.useRef(new Set<string>());
 
   React.useEffect(() => {
     let cancelled = false;
@@ -227,6 +248,39 @@ export function BlockViewerProvider({
       cancelled = true;
     };
   }, [activeFileState, files, item.name, view]);
+
+  React.useEffect(() => {
+    if (view !== 'code' || !activeFile) return undefined;
+
+    const currentFile = files.find((file) => file.target === activeFile);
+    if (!currentFile || currentFile.highlightedContent) return undefined;
+
+    const requestPath = currentFile.target ?? currentFile.path;
+    if (!requestPath || requestedHighlightPathsRef.current.has(requestPath)) {
+      return undefined;
+    }
+
+    requestedHighlightPathsRef.current.add(requestPath);
+    let cancelled = false;
+
+    void fetchHighlightedRegistryFile(item.name, requestPath)
+      .then((highlighted) => {
+        if (cancelled || !highlighted?.highlightedContent) return;
+        setHighlightedFiles((prev) =>
+          (prev ?? []).map((entry) =>
+            entry.target === currentFile.target &&
+            entry.path === currentFile.path
+              ? { ...entry, highlightedContent: highlighted.highlightedContent }
+              : entry
+          )
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFile, files, item.name, view]);
   const contextValue = React.useMemo(
     () => ({
       activeFile,

@@ -38,6 +38,26 @@ import { AccountProfileSection } from './account-profile-section';
 import { UnlockedCatalog } from './unlocked-catalog';
 import { UpgradeCard } from './upgrade-card';
 
+const CHECKOUT_CONFIRM_MAX_ATTEMPTS = 4;
+const CHECKOUT_CONFIRM_INTERVAL_MS = 2000;
+
+type CheckoutPlanTarget = 'business' | 'pro';
+
+function isCheckoutPlanActive(
+  entitlement: AccountResponse['entitlement'],
+  checkoutPlan: CheckoutPlanTarget | null
+): boolean {
+  if (checkoutPlan === 'business') return entitlement.hasBusinessModules;
+  if (checkoutPlan === 'pro') {
+    return (
+      entitlement.tier === 'pro' ||
+      entitlement.tier === 'business' ||
+      entitlement.tier === 'enterprise'
+    );
+  }
+  return entitlement.hasProBlueprints;
+}
+
 const SETUP_STEP_TARGET_IDS: Record<SetupStep, string> = {
   install: 'unlocked-catalog',
   key: 'key-name',
@@ -66,6 +86,8 @@ export function AccountPageClient({
     string | null
   >(null);
   const [checkoutSuccess, setCheckoutSuccess] = React.useState(false);
+  const [checkoutPlan, setCheckoutPlan] =
+    React.useState<CheckoutPlanTarget | null>(null);
   const [setupProgress, setSetupProgress] = React.useState<SetupProgress>({
     install: false,
     key: false,
@@ -76,6 +98,9 @@ export function AccountPageClient({
     const params = new URLSearchParams(window.location.search);
     const errorCode = params.get('error');
     const isCheckoutSuccess = params.get('checkout') === 'success';
+    const rawPlan = params.get('plan')?.trim().toLowerCase();
+    const parsedPlan: CheckoutPlanTarget | null =
+      rawPlan === 'business' || rawPlan === 'pro' ? rawPlan : null;
     if (!errorCode && !isCheckoutSuccess) return;
 
     const formatted = errorCode
@@ -83,11 +108,15 @@ export function AccountPageClient({
       : null;
     queueMicrotask(() => {
       if (formatted) setAuthCallbackError(formatted);
-      if (isCheckoutSuccess) setCheckoutSuccess(true);
+      if (isCheckoutSuccess) {
+        setCheckoutSuccess(true);
+        setCheckoutPlan(parsedPlan);
+      }
     });
     params.delete('error');
     params.delete('error_description');
     params.delete('checkout');
+    params.delete('plan');
     const nextSearch = params.toString();
     const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
     window.history.replaceState(null, '', nextUrl);
@@ -109,12 +138,16 @@ export function AccountPageClient({
     <AccountPageContent
       key={session.revision}
       authCallbackError={authCallbackError}
+      checkoutPlan={checkoutPlan}
       checkoutProgress={checkoutSuccess ? setupProgress : null}
       forceFetch={isPostMountTransition}
       initialData={cachedTransitionData}
       locale={locale}
       onClearAuthCallbackError={() => setAuthCallbackError(null)}
-      onDismissCheckout={() => setCheckoutSuccess(false)}
+      onDismissCheckout={() => {
+        setCheckoutSuccess(false);
+        setCheckoutPlan(null);
+      }}
       onSetupStep={markSetupStep}
       providers={session.providers}
       providersVerified={session.providersVerified}
@@ -130,6 +163,7 @@ export function AccountPageClient({
 
 function AccountPageContent({
   authCallbackError,
+  checkoutPlan,
   checkoutProgress,
   forceFetch,
   initialData,
@@ -143,6 +177,7 @@ function AccountPageContent({
   skipInitialFetch,
 }: {
   authCallbackError: string | null;
+  checkoutPlan: CheckoutPlanTarget | null;
   checkoutProgress: SetupProgress | null;
   forceFetch: boolean;
   initialData: AccountResponse | null;
@@ -198,6 +233,8 @@ function AccountPageContent({
 
   const [isSigningOut, setIsSigningOut] = React.useState(false);
   const [signOutError, setSignOutError] = React.useState<string | null>(null);
+  const [checkoutPollAttempt, setCheckoutPollAttempt] = React.useState(0);
+  const [isRefreshingCheckout, setIsRefreshingCheckout] = React.useState(false);
 
   const applyFetchedState = React.useCallback(
     (
@@ -565,6 +602,40 @@ function AccountPageContent({
 
   const account = state.status === 'signed-in' ? state.data : null;
   const entitlement = account?.entitlement;
+  const checkoutTargetActive = entitlement
+    ? isCheckoutPlanActive(entitlement, checkoutPlan)
+    : false;
+  const isWaitingForCheckoutActivation = Boolean(
+    checkoutProgress && account && !checkoutTargetActive
+  );
+  const isConfirmingCheckout =
+    isWaitingForCheckoutActivation &&
+    checkoutPollAttempt < CHECKOUT_CONFIRM_MAX_ATTEMPTS;
+
+  React.useEffect(() => {
+    if (!isConfirmingCheckout) return undefined;
+
+    const timer = window.setTimeout(() => {
+      void refreshAccountInPlace().finally(() => {
+        if (!isMountedRef.current) return;
+        setCheckoutPollAttempt((attempt) => attempt + 1);
+      });
+    }, CHECKOUT_CONFIRM_INTERVAL_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [checkoutPollAttempt, isConfirmingCheckout, refreshAccountInPlace]);
+
+  const handleRefreshCheckoutStatus = React.useCallback(async () => {
+    setIsRefreshingCheckout(true);
+    try {
+      await refreshAccountInPlace();
+    } finally {
+      if (isMountedRef.current) {
+        setIsRefreshingCheckout(false);
+      }
+    }
+  }, [refreshAccountInPlace]);
+
   const seatActive =
     state.status === 'signed-in'
       ? (state.data.orgSeats?.active ?? state.data.licenses.length)
@@ -637,9 +708,12 @@ function AccountPageContent({
           <>
             {checkoutProgress && (
               <CheckoutBanner
+                isConfirming={isConfirmingCheckout}
+                isPlanActive={checkoutTargetActive}
+                isRefreshing={isRefreshingCheckout}
                 locale={locale}
                 onAction={
-                  entitlement.hasProBlueprints
+                  checkoutTargetActive
                     ? (step) => {
                         if (step === 'setup') setIsSetupOpen(true);
                         goToSetupStep(step);
@@ -647,6 +721,7 @@ function AccountPageContent({
                     : undefined
                 }
                 onDismiss={onDismissCheckout}
+                onRefresh={() => void handleRefreshCheckoutStatus()}
                 progress={{
                   ...checkoutProgress,
                   key: checkoutProgress.key || account.apiKeys.length > 0,
@@ -656,7 +731,7 @@ function AccountPageContent({
 
             <AccountProfileSection
               account={account}
-              demoteUpsell={Boolean(checkoutProgress)}
+              demoteUpsell={Boolean(checkoutProgress && checkoutTargetActive)}
               isLinkingGitHub={isLinkingGitHub}
               isSigningOut={isSigningOut}
               linkError={linkError}

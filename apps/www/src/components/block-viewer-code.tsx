@@ -109,12 +109,21 @@ export function BlockViewerCode({
             <BlockCopyCodeButton />
           </div>
         </figcaption>
-        <div
-          key={file?.path}
-          className="no-scrollbar overflow-y-auto"
-          // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] The registry highlighter owns and escapes this generated HTML before it reaches the viewer.
-          dangerouslySetInnerHTML={{ __html: file?.highlightedContent ?? '' }}
-        />
+        {file.highlightedContent ? (
+          <div
+            key={file.path}
+            className="no-scrollbar overflow-y-auto"
+            // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] The registry highlighter owns and escapes this generated HTML before it reaches the viewer.
+            dangerouslySetInnerHTML={{ __html: file.highlightedContent }}
+          />
+        ) : (
+          <pre
+            key={file.path}
+            className="no-scrollbar overflow-auto p-4 font-mono text-xs leading-relaxed"
+          >
+            <code>{file.content ?? ''}</code>
+          </pre>
+        )}
       </figure>
     </div>
   );

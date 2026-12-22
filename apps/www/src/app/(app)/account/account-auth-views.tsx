@@ -5,6 +5,7 @@ import {
   CheckIcon,
   CircleCheckIcon,
   KeyRoundIcon,
+  LoaderCircleIcon,
   PackageIcon,
   RefreshCwIcon,
   UsersIcon,
@@ -85,17 +86,77 @@ function SignInConsentNotice({
 }
 
 export function CheckoutBanner({
+  isConfirming = false,
+  isPlanActive,
+  isRefreshing = false,
   locale,
   onAction,
   onDismiss,
+  onRefresh,
   progress,
 }: {
+  isPlanActive: boolean;
   locale: AccountLocale;
   progress: SetupProgress;
+  isConfirming?: boolean;
+  isRefreshing?: boolean;
   onAction?: (step: SetupStep) => void;
   onDismiss: () => void;
+  onRefresh?: () => void;
 }) {
   const t = COPY[locale];
+
+  if (!isPlanActive) {
+    return (
+      <div
+        className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
+        data-slot="account-checkout-banner"
+        role="status"
+      >
+        {isConfirming || isRefreshing ? (
+          <LoaderCircleIcon className="mt-0.5 size-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+        ) : (
+          <RefreshCwIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">
+              {isConfirming
+                ? t.checkoutConfirmingTitle
+                : t.checkoutPendingTitle}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {isConfirming
+                ? t.checkoutConfirmingDetail
+                : t.checkoutPendingDetail}
+            </p>
+          </div>
+          {!isConfirming && onRefresh && (
+            <Button
+              disabled={isRefreshing}
+              onClick={onRefresh}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {isRefreshing ? t.checkoutRefreshing : t.checkoutRefresh}
+            </Button>
+          )}
+        </div>
+        <Button
+          aria-label={t.dismiss}
+          className="sm:self-center"
+          onClick={onDismiss}
+          size="icon-sm"
+          type="button"
+          variant="ghost"
+        >
+          <XIcon />
+        </Button>
+      </div>
+    );
+  }
+
   const activeStep = SETUP_STEPS.find((step) => !progress[step]);
 
   return (

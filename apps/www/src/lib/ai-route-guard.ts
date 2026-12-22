@@ -25,6 +25,43 @@ const BYOK_PER_IP_PER_MINUTE_LIMIT = 30;
 const BYOK_WINDOW_MS = 60 * 1000;
 const MAX_BYOK_CACHE_ENTRIES = 2000;
 
+// Request headers that bypass Vercel Edge Cache or fragment Next.js Vary keys.
+export const FORBIDDEN_CACHE_BYPASS_HEADERS = [
+  'authorization',
+  'rsc',
+  'next-router-state-tree',
+  'next-router-prefetch',
+  'next-router-segment-prefetch',
+  'next-url',
+  'x-vercel-protection-bypass',
+  'range',
+] as const;
+
+const PEN_GPT_PER_IP_HOURLY_LIMIT = 3;
+const PEN_GPT_GLOBAL_DAILY_LIMIT = 100;
+const PEN_GPT_ISOLATE_HOURLY_LIMIT = 20;
+const MAX_PEN_GPT_ISOLATE_IP_ENTRIES = 500;
+
+const PEN_GPT_QUOTA_LUA = [
+  "local g = tonumber(redis.call('GET', KEYS[2]) or '0')",
+  'if g >= tonumber(ARGV[2]) then return -1 end',
+  "local h = tonumber(redis.call('GET', KEYS[1]) or '0')",
+  'if h >= tonumber(ARGV[1]) then return 0 end',
+  "local nh = redis.call('INCR', KEYS[1])",
+  "if nh == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end",
+  "local ng = redis.call('INCR', KEYS[2])",
+  "if ng == 1 then redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4])) end",
+  'return 1',
+].join('\n');
+
+let penGptGlobalExhaustedDayBucket: number | null = null;
+const penGptBlockedIpCache = new Map<string, number>();
+const penGptIsolateIpCounts = new Map<
+  string,
+  { bucket: number; count: number }
+>();
+let penGptIsolateGlobalCount = { bucket: -1, count: 0 };
+
 let globalExhaustedDayBucket: number | null = null;
 const blockedIpCache = new Map<string, number>();
 const byokRateLimitCache = new Map<
@@ -54,6 +91,10 @@ export function resetAiRouteGuardCachesForTesting() {
   globalExhaustedDayBucket = null;
   blockedIpCache.clear();
   byokRateLimitCache.clear();
+  penGptGlobalExhaustedDayBucket = null;
+  penGptBlockedIpCache.clear();
+  penGptIsolateIpCounts.clear();
+  penGptIsolateGlobalCount = { bucket: -1, count: 0 };
 }
 
 export function isAiDisabled() {
@@ -320,7 +361,7 @@ export function normalizeClientIp(rawIp: string): string {
   return `${prefix}::/64`;
 }
 
-function getClientIp(request: NextRequest): string {
+function getClientIp(request: Pick<Request, 'headers'>): string {
   const vercelForwarded = request.headers.get('x-vercel-forwarded-for');
   const vercelIp = vercelForwarded?.split(',')[0]?.trim();
 
@@ -345,7 +386,7 @@ function getClientIp(request: NextRequest): string {
   return 'unknown';
 }
 
-export function getClientIpHash(request: NextRequest) {
+export function getClientIpHash(request: Pick<Request, 'headers'>) {
   return createHash('sha256')
     .update(getClientIp(request))
     .digest('hex')
@@ -570,5 +611,103 @@ export async function consumePrepaidAiQuota(request: NextRequest) {
     return payload.result === 1;
   } catch {
     return false;
+  }
+}
+
+function consumePenGptIsolateQuota(
+  ipHash: string,
+  hourBucket: number
+): 'allowed' | 'global' | 'ip' {
+  if (penGptIsolateGlobalCount.bucket !== hourBucket) {
+    penGptIsolateGlobalCount = { bucket: hourBucket, count: 0 };
+    penGptIsolateIpCounts.clear();
+  }
+  if (penGptIsolateGlobalCount.count >= PEN_GPT_ISOLATE_HOURLY_LIMIT) {
+    return 'global';
+  }
+  const existing = penGptIsolateIpCounts.get(ipHash);
+  const currentCount = existing?.bucket === hourBucket ? existing.count : 0;
+  if (currentCount >= PEN_GPT_PER_IP_HOURLY_LIMIT) {
+    return 'ip';
+  }
+  if (
+    !penGptIsolateIpCounts.has(ipHash) &&
+    penGptIsolateIpCounts.size >= MAX_PEN_GPT_ISOLATE_IP_ENTRIES
+  ) {
+    const oldest = penGptIsolateIpCounts.keys().next().value;
+    if (oldest !== undefined) penGptIsolateIpCounts.delete(oldest);
+  }
+  penGptIsolateIpCounts.set(ipHash, {
+    bucket: hourBucket,
+    count: currentCount + 1,
+  });
+  penGptIsolateGlobalCount = {
+    bucket: hourBucket,
+    count: penGptIsolateGlobalCount.count + 1,
+  };
+  return 'allowed';
+}
+
+export async function consumePenGptOriginQuota(
+  request?: Pick<Request, 'headers'>
+): Promise<'allowed' | 'global' | 'ip'> {
+  const now = Date.now();
+  const hourBucket = Math.floor(now / 3_600_000);
+  const dayBucket = Math.floor(now / 86_400_000);
+  const ipHash = request ? getClientIpHash(request) : 'local';
+
+  const restUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const restToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+
+  if (!restUrl || !restToken) {
+    return consumePenGptIsolateQuota(ipHash, hourBucket);
+  }
+
+  if (penGptGlobalExhaustedDayBucket === dayBucket) return 'global';
+  if (penGptBlockedIpCache.get(ipHash) === hourBucket) return 'ip';
+
+  const ipKey = `plate:www:pengpt:ip:h:${ipHash}:${hourBucket}`;
+  const globalKey = `plate:www:pengpt:global:d:${dayBucket}`;
+
+  try {
+    const response = await fetch(restUrl.replace(/\/$/, ''), {
+      body: JSON.stringify([
+        'EVAL',
+        PEN_GPT_QUOTA_LUA,
+        '2',
+        ipKey,
+        globalKey,
+        String(PEN_GPT_PER_IP_HOURLY_LIMIT),
+        String(PEN_GPT_GLOBAL_DAILY_LIMIT),
+        String(HOURLY_TTL_SECONDS),
+        String(DAILY_TTL_SECONDS),
+      ]),
+      headers: {
+        Authorization: `Bearer ${restToken}`,
+        'Content-Type': 'application/json',
+      },
+      method: 'POST',
+      signal: AbortSignal.timeout(UPSTASH_TIMEOUT_MS),
+    });
+
+    if (!response.ok) return 'global';
+
+    const payload = (await response.json()) as { result?: unknown };
+    if (payload.result === -1) {
+      penGptGlobalExhaustedDayBucket = dayBucket;
+      return 'global';
+    }
+    if (payload.result === 0) {
+      penGptBlockedIpCache.delete(ipHash);
+      if (penGptBlockedIpCache.size >= MAX_PEN_GPT_ISOLATE_IP_ENTRIES) {
+        const oldest = penGptBlockedIpCache.keys().next().value;
+        if (oldest !== undefined) penGptBlockedIpCache.delete(oldest);
+      }
+      penGptBlockedIpCache.set(ipHash, hourBucket);
+      return 'ip';
+    }
+    return payload.result === 1 ? 'allowed' : 'global';
+  } catch {
+    return 'global';
   }
 }

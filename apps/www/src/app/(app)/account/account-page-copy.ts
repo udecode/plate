@@ -49,7 +49,14 @@ export const COPY = {
     apiKeysTile: 'API 密钥',
     cancel: '取消',
     checkingSession: '正在检查 api.platejs.org 会话...',
+    checkoutConfirmingDetail: '正在等待 Stripe 完成方案激活，通常只需几秒钟。',
+    checkoutConfirmingTitle: '正在确认付款...',
     checkoutDoneTitle: '设置已完成，方案已启用。',
+    checkoutPendingDetail:
+      '如果你刚刚完成 Stripe 结账，请稍后刷新；否则可在下方选择方案。',
+    checkoutPendingTitle: '暂未检测到已激活的付费方案。',
+    checkoutRefresh: '刷新状态',
+    checkoutRefreshing: '正在刷新...',
     checkoutTitle: '付款成功，方案已启用。约一分钟即可完成设置：',
     confirmRevoke: '确认撤销',
     continueGitHub: '使用 GitHub 登录',
@@ -158,7 +165,15 @@ export const COPY = {
     apiKeysTile: 'API keys',
     cancel: 'Cancel',
     checkingSession: 'Checking your session on api.platejs.org...',
+    checkoutConfirmingDetail:
+      'Waiting for Stripe to finish activating your plan. This usually takes a few seconds.',
+    checkoutConfirmingTitle: 'Confirming your payment...',
     checkoutDoneTitle: 'Setup complete. Your plan is active.',
+    checkoutPendingDetail:
+      'If you just completed Stripe checkout, refresh in a moment. Otherwise choose a plan below.',
+    checkoutPendingTitle: 'No active paid plan detected yet.',
+    checkoutRefresh: 'Refresh status',
+    checkoutRefreshing: 'Refreshing...',
     checkoutTitle:
       'Payment received. Your plan is active. Finish setup in about a minute:',
     confirmRevoke: 'Confirm revoke',
