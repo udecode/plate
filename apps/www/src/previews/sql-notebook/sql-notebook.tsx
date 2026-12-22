@@ -32,7 +32,7 @@ const PILL =
 const STATUS = {
   booting: ['bg-amber-500', 'Booting DuckDB'],
   offline: ['bg-rose-500', 'DuckDB offline'],
-  ready: ['bg-emerald-500', 'DuckDB-WASM'],
+  ready: ['bg-emerald-500', 'DuckDB'],
 } as const;
 const PRESETS = [
   ['saas-revenue', '50k Parquet', 'sql-preset-parquet'],
@@ -279,7 +279,7 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
             {eng.formatBytes(ui.table.fileSizeBytes)}
           </span>
         </div>
-        <div className="order-last col-span-2 -mx-3 -my-1 no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto px-3 py-1 sm:gap-1.5 md:order-none md:mx-0 md:flex-1 md:px-1">
+        <div className="order-last col-span-2 flex min-w-0 flex-wrap items-center gap-1 py-0.5 sm:gap-1.5 md:order-none md:flex-1 md:flex-nowrap md:px-1 md:py-0">
           {PRESETS.map(([id, label, slot]) => (
             <button
               key={id}

@@ -315,23 +315,32 @@ export default function PaginationHost({
   const switcher = (
     <div
       aria-label="Pagination demos"
-      className="flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+      className="flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
       role="tablist"
     >
-      {TABS.map((tab) => (
-        <Button
-          key={tab.id}
-          aria-selected={activeTab === tab.id}
-          className="h-7 rounded-full px-2.5 text-xs"
-          role="tab"
-          size="xs"
-          type="button"
-          variant={activeTab === tab.id ? 'secondary' : 'ghost'}
-          onClick={() => setActiveTab(tab.id)}
-        >
-          {tab.label}
-        </Button>
-      ))}
+      {TABS.map((tab) => {
+        const active = activeTab === tab.id;
+
+        return (
+          <Button
+            key={tab.id}
+            aria-selected={active}
+            className={cn(
+              'h-7 rounded-full px-2.5 text-xs shadow-none',
+              active
+                ? 'bg-background font-medium text-foreground shadow-xs hover:bg-background'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+            role="tab"
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </Button>
+        );
+      })}
     </div>
   );
 

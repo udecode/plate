@@ -192,7 +192,7 @@ function PhonePreview({
           type="button"
         >
           <span
-            className="pointer-events-none absolute -top-3 right-1 z-10 inline-flex items-center rounded-full border border-border bg-background/95 px-2 py-0.5 text-xs leading-none font-medium whitespace-nowrap text-foreground shadow-xs"
+            className="pointer-events-none absolute -top-3 right-1 z-10 hidden items-center rounded-full border border-border bg-background/95 px-2 py-0.5 text-xs leading-none font-medium whitespace-nowrap text-foreground shadow-xs sm:inline-flex"
             data-slot="space-phone-early-preview-badge"
           >
             {badgeLabel}

@@ -528,37 +528,35 @@ function DemoTopicFilter({
   onValueChange: (value: DemoTopicFilterValue) => void;
 }) {
   return (
-    <div className="-mx-4 -my-1 no-scrollbar overflow-x-auto px-4 py-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:shrink-0 lg:overflow-visible lg:px-0">
-      <div
-        aria-label={COPY[locale].demoTopics}
-        className="flex w-max items-center gap-1.5"
-        role="group"
-      >
-        {DEMO_TOPIC_OPTIONS.map((option) => {
-          const active = option.value === value;
+    <div
+      aria-label={COPY[locale].demoTopics}
+      className="flex flex-wrap items-center gap-1.5 lg:shrink-0"
+      role="group"
+    >
+      {DEMO_TOPIC_OPTIONS.map((option) => {
+        const active = option.value === value;
 
-          return (
-            <button
-              key={option.value}
-              aria-pressed={active}
-              className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9 pointer-coarse:px-3',
-                active
-                  ? 'border-foreground/60 bg-secondary text-foreground'
-                  : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
-              )}
-              data-state={active ? 'on' : 'off'}
-              type="button"
-              onClick={() => onValueChange(option.value)}
-            >
-              {DEMO_TOPIC_LABELS[option.value][locale]}
-              <span className="text-muted-foreground tabular-nums">
-                {option.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+        return (
+          <button
+            key={option.value}
+            aria-pressed={active}
+            className={cn(
+              'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9 pointer-coarse:px-3',
+              active
+                ? 'border-foreground/60 bg-secondary text-foreground'
+                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+            )}
+            data-state={active ? 'on' : 'off'}
+            type="button"
+            onClick={() => onValueChange(option.value)}
+          >
+            {DEMO_TOPIC_LABELS[option.value][locale]}
+            <span className="text-muted-foreground tabular-nums">
+              {option.count}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

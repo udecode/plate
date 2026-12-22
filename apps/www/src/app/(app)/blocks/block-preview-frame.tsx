@@ -525,9 +525,11 @@ function BlockSourceView({
   });
   const [attempt, setAttempt] = React.useState(0);
   const [activePath, setActivePath] = React.useState<string | null>(null);
+  const [hasMoreFilesBelow, setHasMoreFilesBelow] = React.useState(false);
   const [failedHighlightPaths, setFailedHighlightPaths] = React.useState<
     ReadonlySet<string>
   >(() => new Set());
+  const fileListRef = React.useRef<HTMLElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   React.useEffect(() => {
@@ -647,6 +649,32 @@ function BlockSourceView({
     return () => controller.abort();
   }, [pendingHighlightPath, slug]);
 
+  const fileCount = source.status === 'ready' ? source.files.length : 0;
+
+  React.useEffect(() => {
+    const list = fileListRef.current;
+    if (!list) {
+      setHasMoreFilesBelow(false);
+      return undefined;
+    }
+
+    const update = () => {
+      setHasMoreFilesBelow(
+        list.scrollTop + list.clientHeight < list.scrollHeight - 1
+      );
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(list);
+    list.addEventListener('scroll', update, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('scroll', update);
+    };
+  }, [fileCount]);
+
   const frameClassName = cn(
     'flex overflow-hidden rounded-xl border bg-code text-code-foreground',
     className
@@ -694,35 +722,50 @@ function BlockSourceView({
   return (
     <div className={cn(frameClassName, 'flex-col sm:flex-row')}>
       {source.files.length > 1 && (
-        <nav
-          aria-label={copy.files}
-          className="flex max-h-28 shrink-0 flex-col overflow-y-auto border-b py-2 sm:max-h-none sm:w-72 sm:border-r sm:border-b-0"
-        >
-          {source.files.map((item) => {
-            const name = item.target ?? item.path;
-            const active = item.path === file.path;
+        <div className="flex shrink-0 flex-col border-b sm:min-h-0 sm:w-72 sm:border-r sm:border-b-0">
+          <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] font-medium text-muted-foreground sm:hidden">
+            <span>{copy.files}</span>
+            <span className="tabular-nums">{source.files.length}</span>
+          </div>
+          <div className="relative sm:flex sm:min-h-0 sm:flex-1 sm:flex-col">
+            <nav
+              ref={fileListRef}
+              aria-label={copy.files}
+              className="flex max-h-28 flex-col overflow-y-auto py-1 sm:max-h-none sm:min-h-0 sm:flex-1 sm:py-2"
+            >
+              {source.files.map((item) => {
+                const name = item.target ?? item.path;
+                const active = item.path === file.path;
 
-            return (
-              <button
-                key={item.path}
-                aria-current={active ? 'true' : undefined}
-                className={cn(
-                  'flex min-w-0 px-3 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
-                  active
-                    ? 'bg-muted-foreground/15 text-code-foreground'
-                    : 'text-code-foreground/85 hover:text-code-foreground'
-                )}
-                title={name}
-                type="button"
-                onClick={() => setActivePath(item.path)}
-              >
-                <MiddleTruncate title="">
-                  {name.split('/').pop() ?? name}
-                </MiddleTruncate>
-              </button>
-            );
-          })}
-        </nav>
+                return (
+                  <button
+                    key={item.path}
+                    aria-current={active ? 'true' : undefined}
+                    className={cn(
+                      'flex min-w-0 shrink-0 px-3 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
+                      active
+                        ? 'bg-muted-foreground/15 text-code-foreground'
+                        : 'text-code-foreground/85 hover:text-code-foreground'
+                    )}
+                    title={name}
+                    type="button"
+                    onClick={() => setActivePath(item.path)}
+                  >
+                    <MiddleTruncate title="">
+                      {name.split('/').pop() ?? name}
+                    </MiddleTruncate>
+                  </button>
+                );
+              })}
+            </nav>
+            {hasMoreFilesBelow && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-linear-to-t from-code to-transparent sm:hidden"
+              />
+            )}
+          </div>
+        </div>
       )}
       <figure
         className="mx-0! mt-0 flex min-h-0 min-w-0 flex-1 flex-col border-none"
