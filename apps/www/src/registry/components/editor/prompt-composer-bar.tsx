@@ -853,31 +853,32 @@ export function PromptQueueRail({
             </button>
           ))}
         </div>
-        <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          <Button
-            aria-label="Edit latest queued message"
-            className="size-6"
-            disabled={state.items.length === 0}
-            size="icon-xs"
-            title="Edit latest queued message"
-            type="button"
-            variant="ghost"
-            onClick={onEditLatest}
-          >
-            <PencilIcon />
-          </Button>
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={state.items.length === 0 || state.stopReachedRun}
-            size="xs"
-            type="button"
-            variant="outline"
-            onClick={onSteerNow}
-          >
-            <CornerDownRightIcon />
-            {running ? 'Steer' : 'Send'}
-          </Button>
-        </div>
+        {state.items.length > 0 ? (
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">
+            <Button
+              aria-label="Edit latest queued message"
+              className="size-6"
+              size="icon-xs"
+              title="Edit latest queued message"
+              type="button"
+              variant="ghost"
+              onClick={onEditLatest}
+            >
+              <PencilIcon />
+            </Button>
+            <Button
+              className="h-6 px-2 text-xs"
+              disabled={state.stopReachedRun}
+              size="xs"
+              type="button"
+              variant="outline"
+              onClick={onSteerNow}
+            >
+              <CornerDownRightIcon />
+              {running ? 'Steer now' : 'Send now'}
+            </Button>
+          </div>
+        ) : null}
       </div>
       {running && shortcutHint ? (
         <p

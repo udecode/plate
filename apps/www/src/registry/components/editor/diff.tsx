@@ -4805,6 +4805,8 @@ type DocumentDiffProps = (
     /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */
     defaultCollapseUnchanged?: boolean;
     defaultView?: 'split' | 'unified';
+    /** Optional action controls rendered in the diff header beside view toggles. */
+    headerActions?: React.ReactNode;
     /** Initial scroll offset restored on the diff body once content mounts. */
     initialScrollTop?: number;
     /** Called when the user clicks Back to Edit from a comparison error state. */
@@ -4870,6 +4872,7 @@ export function DocumentDiff({
   contextBlocks = 1,
   defaultCollapseUnchanged = false,
   defaultView = 'unified',
+  headerActions,
   identity,
   initialScrollTop,
   onBackToEdit,
@@ -5746,7 +5749,7 @@ export function DocumentDiff({
     >
       <div
         className={cn(
-          'flex shrink-0 flex-wrap items-center justify-between gap-2',
+          'flex shrink-0 flex-wrap items-center gap-2',
           isFrameless ? 'min-h-9 border-b bg-muted/20 px-3 py-1.5' : 'min-h-8'
         )}
         data-slot="document-diff-header"
@@ -5761,7 +5764,7 @@ export function DocumentDiff({
               : 'Comparing…'}
         </span>
         {committedEditor && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto">
             <div
               aria-label="Diff view mode"
               className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted p-0.5"
@@ -5834,6 +5837,7 @@ export function DocumentDiff({
             )}
           </div>
         )}
+        {headerActions ? <div className="ms-auto">{headerActions}</div> : null}
       </div>
 
       <div

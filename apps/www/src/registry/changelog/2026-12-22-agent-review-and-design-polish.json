@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-agent-review-and-design-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-agent-review-and-design-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add Accept/Reject actions in Diff review, hide review/queue controls while streaming, and align Design studio defaults",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-io.ts",
+        "apps/www/src/registry/components/editor/agent-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-types.ts",
+        "apps/www/src/registry/components/editor/artifact-chrome-menus.tsx",
+        "apps/www/src/registry/components/editor/artifact-doc-pane.tsx",
+        "apps/www/src/registry/components/editor/artifact-hydration.ts",
+        "apps/www/src/registry/components/editor/artifact-turn-controller.ts",
+        "apps/www/src/registry/components/editor/artifact-workspace-store.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-design",
+      "files": ["apps/www/src/registry/components/editor/artifact-design.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-diff-polish-agent-preview-streaming-73392a97",
+      "kind": "fix",
+      "summary": "Add Accept/Reject actions to `DocumentDiff` turn review, hide empty queue actions and mid-stream review bars with running word counts, and select the `Default` preset with a framed preview and conditional override badge in Design studio.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "diff",
+        "agent-composer",
+        "agent-artifact-workspace",
+        "artifact-design",
+        "artifact-ux"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-agent-review-and-design-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

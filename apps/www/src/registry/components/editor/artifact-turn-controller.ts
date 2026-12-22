@@ -84,7 +84,7 @@ const consumeTurnStream = async (
     }
     text = chunk.type === 'delta' ? text + chunk.text : chunk.text;
     const words = countArtifactWords(text);
-    if (!apply(diffWords(before, text), words, words)) break;
+    if (!apply(diffWords(before, text), words, 0)) break;
   }
   return reply;
 };

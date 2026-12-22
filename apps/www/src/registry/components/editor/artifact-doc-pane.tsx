@@ -2,11 +2,13 @@
 
 import { cn } from 'cn';
 import {
+  CheckIcon,
   EyeIcon,
   GitBranchIcon,
   PaletteIcon,
   PencilIcon,
   RotateCcwIcon,
+  XIcon,
 } from 'lucide-react';
 import type {
   EditorApplicationSchema,
@@ -116,6 +118,7 @@ function TurnDiff({
   initialScrollTop,
   onBackToEdit,
   plugins,
+  streaming = false,
 }: Readonly<{
   after: EditorDocumentValue;
   before: EditorDocumentValue;
@@ -123,12 +126,76 @@ function TurnDiff({
   initialScrollTop?: number;
   onBackToEdit?: () => void;
   plugins: readonly PluginReference[];
+  streaming?: boolean;
 }>) {
+  const editor = useEditor();
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const pendingCount = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      return authored.installed ? authored.read.changes().items.length : 0;
+    },
+    { dependsOn: 'document' }
+  );
+  const canDecide =
+    pendingCount > 0 &&
+    !(syncApi !== null && syncStatus.connection === 'opening') &&
+    !(syncApi !== null && syncStatus.decide === false);
+
+  const decidePending = (action: 'accept' | 'reject') => {
+    const authored = editor.plugin(AuthoredPlugin);
+    if (!authored.installed) return;
+    const changes = authored.read.changes().items;
+    if (changes.length === 0) return;
+    editor.update((tx) => {
+      tx.history.newBatch();
+      tx.plugin(AuthoredPlugin).decide([{ action, changes }]);
+    });
+  };
+
   // Pending suggestions count as part of the turn, so diff their proposed state.
   const proposed = React.useMemo(
     () => projectAuthoredDocument(after, { projection: 'proposed' }).document,
     [after]
   );
+
+  const headerActions =
+    !streaming && pendingCount > 0 ? (
+      <div
+        className="flex shrink-0 items-center gap-1.5"
+        data-slot="document-diff-review-actions"
+      >
+        <Button
+          aria-label={
+            pendingCount > 1 ? 'Accept all suggestions' : 'Accept suggestion'
+          }
+          className="h-8 gap-1 px-2 text-xs md:h-7"
+          disabled={!canDecide}
+          onClick={() => decidePending('accept')}
+          size="xs"
+          type="button"
+          variant="default"
+        >
+          <CheckIcon className="size-3.5" />
+          <span>{pendingCount > 1 ? 'Accept all' : 'Accept'}</span>
+        </Button>
+        <Button
+          aria-label={
+            pendingCount > 1 ? 'Reject all suggestions' : 'Reject suggestion'
+          }
+          className="h-8 gap-1 px-2 text-xs hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-7 dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
+          disabled={!canDecide}
+          onClick={() => decidePending('reject')}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          <XIcon className="size-3.5" />
+          <span>{pendingCount > 1 ? 'Reject all' : 'Reject'}</span>
+        </Button>
+      </div>
+    ) : null;
 
   return (
     <DocumentDiff
@@ -138,6 +205,7 @@ function TurnDiff({
       beforeLabel="Before this turn"
       contentClassName={ARTIFACT_TYPOGRAPHY}
       defaultView="unified"
+      headerActions={headerActions}
       identity="reconcile"
       initialScrollTop={initialScrollTop}
       onBackToEdit={onBackToEdit}
@@ -415,18 +483,12 @@ function ArtifactEditorHost({
   );
 }
 
-function DocCanvasBody({
+function AuthoredTurnReconciler({
   artifactId,
-  designClassName,
   hasLiveSync,
-  layout,
-  title,
 }: Readonly<{
   artifactId: string;
-  designClassName: string;
   hasLiveSync: boolean;
-  layout: AgentWorkspaceLayout;
-  title: string;
 }>) {
   const store = useWorkspaceStore();
   const editor = useEditor();
@@ -436,10 +498,6 @@ function DocCanvasBody({
     !hasLiveSync ||
     !syncApi ||
     (syncStatus.connection === 'connected' && syncStatus.version !== null);
-  const hasDocContent = useEditorSelector(
-    (current) => !isBlankArtifactDocument(current.read.value()),
-    { dependsOn: 'document' }
-  );
   const pendingAuthoredKey = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
@@ -457,9 +515,32 @@ function DocCanvasBody({
     store.reconcileAuthoredTurns(editor, artifactId);
   }, [artifactId, editor, isSyncSettled, pendingAuthoredKey, store]);
 
+  return null;
+}
+
+function DocCanvasBody({
+  designClassName,
+  hasLiveSync,
+  layout,
+  streaming = false,
+  title,
+}: Readonly<{
+  designClassName: string;
+  hasLiveSync: boolean;
+  layout: AgentWorkspaceLayout;
+  streaming?: boolean;
+  title: string;
+}>) {
+  const hasDocContent = useEditorSelector(
+    (current) => !isBlankArtifactDocument(current.read.value()),
+    { dependsOn: 'document' }
+  );
+
   return (
     <>
-      <SuggestionReviewBar showViewToggle={layout !== 'inline'} />
+      {!streaming ? (
+        <SuggestionReviewBar showViewToggle={layout !== 'inline'} />
+      ) : null}
       <SyncCanvasViewport
         ariaLabel={title}
         cardClassName="m-4 sm:m-5"
@@ -665,82 +746,89 @@ export function ArtifactDocPane({
         );
 
         return (
-          <ArtifactModalityShell
-            ref={paneRef}
-            dataSlot="artifact-doc-pane"
-            dataState={
-              activePreview
-                ? activePreview.compare
-                  ? 'compare'
-                  : 'preview'
-                : state.paneMode
-            }
-            headerActions={headerActions}
-            headerLeftExtra={versionPicker}
-            icon={renderKindIcon(
-              active.kind,
-              'size-4 shrink-0 text-muted-foreground'
-            )}
-            moreMenuItems={({ close }) => (
-              <button
-                className={cn(ARTIFACT_MENU_ITEM, '@[440px]:hidden')}
-                onClick={() => {
-                  close();
-                  store.setDesignOpen(true);
-                }}
-                role="menuitem"
-                type="button"
-              >
-                <PaletteIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">Design</span>
-              </button>
-            )}
-            status={artifactStatus}
-            title={active.title}
-          >
-            {activePreview && previewSnapshot && previewCheckpoint ? (
-              <VersionPreviewPane
-                againstLabel={
-                  activePreview.againstId
-                    ? `v${activeCheckpoints.find((item) => item.id === activePreview.againstId)?.version ?? '?'}`
-                    : `v${liveCheckpoint?.version ?? active.version} live`
-                }
-                againstSnapshot={againstSnapshot ?? liveDoc}
-                artifact={active}
-                checkpoint={previewCheckpoint}
-                compare={activePreview.compare}
-                onExit={store.clearPreview}
-                onRestore={() =>
-                  onRestoreCheckpoint(editor, activePreview.checkpointId)
-                }
-                onToggleCompare={store.toggleCompare}
-                plugins={diffPlugins}
-                snapshot={previewSnapshot}
-              />
-            ) : state.paneMode === 'edit' ? (
-              <DocCanvasBody
-                artifactId={active.id}
-                designClassName={getArtifactDesignClasses(designRecord)}
-                hasLiveSync={hasLiveSync}
-                layout={state.layout}
-                title={active.title}
-              />
-            ) : (
-              <div
-                ref={cancelDetachedPreviewMedia}
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <TurnDiff
-                  after={liveDoc}
-                  before={baselineDoc}
-                  designClassName={getArtifactDesignClasses(designRecord)}
-                  initialScrollTop={state.diffInitialScrollTop}
-                  onBackToEdit={() => onChangePaneMode('edit')}
+          <>
+            <AuthoredTurnReconciler
+              artifactId={active.id}
+              hasLiveSync={hasLiveSync}
+            />
+            <ArtifactModalityShell
+              ref={paneRef}
+              dataSlot="artifact-doc-pane"
+              dataState={
+                activePreview
+                  ? activePreview.compare
+                    ? 'compare'
+                    : 'preview'
+                  : state.paneMode
+              }
+              headerActions={headerActions}
+              headerLeftExtra={versionPicker}
+              icon={renderKindIcon(
+                active.kind,
+                'size-4 shrink-0 text-muted-foreground'
+              )}
+              moreMenuItems={({ close }) => (
+                <button
+                  className={cn(ARTIFACT_MENU_ITEM, '@[440px]:hidden')}
+                  onClick={() => {
+                    close();
+                    store.setDesignOpen(true);
+                  }}
+                  role="menuitem"
+                  type="button"
+                >
+                  <PaletteIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">Design</span>
+                </button>
+              )}
+              status={artifactStatus}
+              title={active.title}
+            >
+              {activePreview && previewSnapshot && previewCheckpoint ? (
+                <VersionPreviewPane
+                  againstLabel={
+                    activePreview.againstId
+                      ? `v${activeCheckpoints.find((item) => item.id === activePreview.againstId)?.version ?? '?'}`
+                      : `v${liveCheckpoint?.version ?? active.version} live`
+                  }
+                  againstSnapshot={againstSnapshot ?? liveDoc}
+                  artifact={active}
+                  checkpoint={previewCheckpoint}
+                  compare={activePreview.compare}
+                  onExit={store.clearPreview}
+                  onRestore={() =>
+                    onRestoreCheckpoint(editor, activePreview.checkpointId)
+                  }
+                  onToggleCompare={store.toggleCompare}
                   plugins={diffPlugins}
+                  snapshot={previewSnapshot}
                 />
-              </div>
-            )}
-          </ArtifactModalityShell>
+              ) : state.paneMode === 'edit' ? (
+                <DocCanvasBody
+                  designClassName={getArtifactDesignClasses(designRecord)}
+                  hasLiveSync={hasLiveSync}
+                  layout={state.layout}
+                  streaming={derived.streaming}
+                  title={active.title}
+                />
+              ) : (
+                <div
+                  ref={cancelDetachedPreviewMedia}
+                  className="flex min-h-0 flex-1 flex-col"
+                >
+                  <TurnDiff
+                    after={liveDoc}
+                    before={baselineDoc}
+                    designClassName={getArtifactDesignClasses(designRecord)}
+                    initialScrollTop={state.diffInitialScrollTop}
+                    onBackToEdit={() => onChangePaneMode('edit')}
+                    plugins={diffPlugins}
+                    streaming={derived.streaming}
+                  />
+                </div>
+              )}
+            </ArtifactModalityShell>
+          </>
         );
       }}
     </ArtifactEditorHost>

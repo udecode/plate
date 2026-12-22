@@ -474,13 +474,15 @@ export function ArtifactDesignInspector({
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 truncate text-sm font-medium">{target}</span>
-        <span
-          className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300"
-          data-slot="artifact-design-token-cost"
-          title="Direct edits never call the model"
-        >
-          0 tokens
-        </span>
+        {diffs.length > 0 ? (
+          <span
+            className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300"
+            data-slot="artifact-design-overrides"
+            title="Direct edits never call the model"
+          >
+            {diffs.length} {diffs.length === 1 ? 'override' : 'overrides'}
+          </span>
+        ) : null}
         {locked ? (
           <span
             className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"

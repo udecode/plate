@@ -19,6 +19,7 @@ import {
   ARTIFACT_DESIGN_TOKEN_KEYS,
   type ArtifactDesignRecord,
   type ArtifactDesignTokenValues,
+  diffArtifactDesignRecords,
   validateArtifactDesignRecord,
 } from 'platejs/ai/artifacts';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
@@ -65,18 +66,20 @@ export type DesignSystemPreset = Readonly<{
   tokens: ArtifactDesignTokenValues;
 }>;
 
+const DEFAULT_DESIGN_TOKENS: Readonly<Required<ArtifactDesignTokenValues>> = {
+  accent: 'default',
+  padding: 'comfortable',
+  radius: 'md',
+  surface: 'default',
+  tone: 'zinc',
+};
+
 export const BUILT_IN_DESIGN_PRESETS: readonly DesignSystemPreset[] = [
   {
     builtIn: true,
     id: 'builtin-default',
     name: 'Default',
-    tokens: {
-      accent: 'default',
-      padding: 'comfortable',
-      radius: 'lg',
-      surface: 'default',
-      tone: 'zinc',
-    },
+    tokens: DEFAULT_DESIGN_TOKENS,
   },
   {
     builtIn: true,
@@ -358,12 +361,26 @@ export function normalizeDesignSystemPresets(
   return presets;
 }
 
+const effectiveTokens = (
+  record: ArtifactDesignTokenValues | undefined
+): Readonly<Required<ArtifactDesignTokenValues>> => ({
+  accent: record?.accent ?? DEFAULT_DESIGN_TOKENS.accent,
+  padding: record?.padding ?? DEFAULT_DESIGN_TOKENS.padding,
+  radius: record?.radius ?? DEFAULT_DESIGN_TOKENS.radius,
+  surface: record?.surface ?? DEFAULT_DESIGN_TOKENS.surface,
+  tone: record?.tone ?? DEFAULT_DESIGN_TOKENS.tone,
+});
+
 const samePreset = (
   preset: DesignSystemPreset,
   record: ArtifactDesignTokenValues | undefined
-) =>
-  record !== undefined &&
-  ARTIFACT_DESIGN_TOKEN_KEYS.every((key) => preset.tokens[key] === record[key]);
+) => {
+  const current = effectiveTokens(record);
+  const target = effectiveTokens(preset.tokens);
+  return ARTIFACT_DESIGN_TOKEN_KEYS.every(
+    (key) => target[key] === current[key]
+  );
+};
 
 const sameRecord = (
   next: ArtifactDesignRecord | undefined,
@@ -640,6 +657,28 @@ export function ArtifactDesignWorkspace({
     [savedPresets]
   );
   const tokens = tokensOf(designRecord);
+  const baselineDesignRecord = React.useMemo(
+    () => readArtifactDesignRecord(initialValue, DESIGN_FRAME_ID),
+    [initialValue]
+  );
+  const designDiffs = React.useMemo(
+    () =>
+      diffArtifactDesignRecords(
+        {
+          [DESIGN_FRAME_ID]: {
+            ...effectiveTokens(baselineDesignRecord),
+            targetId: DESIGN_FRAME_ID,
+          },
+        },
+        {
+          [DESIGN_FRAME_ID]: {
+            ...effectiveTokens(designRecord),
+            targetId: DESIGN_FRAME_ID,
+          },
+        }
+      ),
+    [baselineDesignRecord, designRecord]
+  );
   const activePreset = presets.find((preset) =>
     samePreset(preset, designRecord)
   );
@@ -747,16 +786,8 @@ export function ArtifactDesignWorkspace({
               contentClassName="min-h-full outline-none [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
               frameClassName={cn(
                 'mx-auto w-full max-w-5xl transition-[background-color,border-color,box-shadow] duration-200',
-                getArtifactDesignClasses(designRecord),
-                'mx-auto my-0 sm:mx-auto sm:my-0',
-                Boolean(
-                  designRecord &&
-                  !designRecord.padding &&
-                  (designRecord.accent ||
-                    designRecord.radius ||
-                    designRecord.surface ||
-                    designRecord.tone)
-                ) && 'p-4'
+                getArtifactDesignClasses(effectiveTokens(designRecord)),
+                'mx-auto my-0 sm:mx-auto sm:my-0'
               )}
               frameDataArtifactNode={DESIGN_FRAME_ID}
               hasContent={hasDesignContent}
@@ -789,6 +820,7 @@ export function ArtifactDesignWorkspace({
             <ArtifactDesignInspector
               canUndo={canUndo}
               className="w-full max-w-none shadow-none"
+              diffs={designDiffs}
               onChange={applyTokens}
               onUndo={() => editor.api.history.undo()}
               target="Live block surface"

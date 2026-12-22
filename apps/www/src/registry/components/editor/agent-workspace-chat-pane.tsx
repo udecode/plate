@@ -303,7 +303,9 @@ function TurnStatus({
         <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
         Streaming into {title}
         <span className="tabular-nums">
-          {turn.words}/{turn.totalWords || '…'} words
+          {turn.totalWords > 0
+            ? `${turn.words}/${turn.totalWords} words`
+            : `${turn.words} ${turn.words === 1 ? 'word' : 'words'}`}
         </span>
       </div>
     );
