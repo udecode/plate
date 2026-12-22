@@ -2,7 +2,6 @@ import { cn } from 'cn';
 import { EyeOffIcon } from 'lucide-react';
 import { type Editor, type ElementNode, definePlugin } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import * as React from 'react';
 
 /**
  * Marks an editor whose rendered remote media stays inert: images, embeds,

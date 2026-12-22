@@ -9,7 +9,6 @@ import {
   useEditor,
   useEditorReadOnly,
 } from 'platejs/react';
-import * as React from 'react';
 
 import { Caption } from './caption';
 import { MediaToolbar } from './media-toolbar';

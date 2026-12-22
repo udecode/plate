@@ -17,7 +17,6 @@ import {
   ledgerEvaluationToRecords,
   projectChartView,
 } from 'platejs/database/records';
-import * as React from 'react';
 
 import { RecordsChartSvg } from './records-static';
 

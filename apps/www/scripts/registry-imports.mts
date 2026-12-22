@@ -877,3 +877,114 @@ export function parseModuleImports(
   if (fast !== null) return fast;
   return parseModuleImportsWithBabel(source, options);
 }
+
+const REACT_MODULE_PREFILTER_RE = /\bfrom\s+['"]react['"]/;
+
+export type UnusedReactImport = Readonly<{
+  line: number;
+  localName: string;
+}>;
+
+export function findUnusedReactImports(
+  source: string,
+  filePath = '<source>'
+): readonly UnusedReactImport[] {
+  if (!REACT_MODULE_PREFILTER_RE.test(source)) return [];
+
+  const program = parseModuleProgram(source, filePath);
+  const candidates = new Map<string, { line: number; localNode: AstNode }>();
+
+  for (const statement of (program.body as unknown[] | undefined) ?? []) {
+    if (!isAstNode(statement) || statement.type !== 'ImportDeclaration') {
+      continue;
+    }
+    const mod = isAstNode(statement.source) ? statement.source : null;
+    if (!mod || mod.type !== 'StringLiteral' || mod.value !== 'react') {
+      continue;
+    }
+    for (const specifier of (statement.specifiers as unknown[] | undefined) ??
+      []) {
+      if (!isAstNode(specifier)) continue;
+      if (
+        specifier.type !== 'ImportNamespaceSpecifier' &&
+        specifier.type !== 'ImportDefaultSpecifier'
+      ) {
+        continue;
+      }
+      const local = isAstNode(specifier.local) ? specifier.local : null;
+      if (!local || local.type !== 'Identifier') continue;
+      const localName = String(local.name);
+      candidates.set(localName, {
+        line: specifier.loc?.start.line ?? statement.loc?.start.line ?? 1,
+        localNode: local,
+      });
+    }
+  }
+
+  if (candidates.size === 0) return [];
+
+  const localNodes = new Set([...candidates.values()].map((c) => c.localNode));
+  const usedNames = new Set<string>();
+
+  const visit = (
+    value: unknown,
+    parent: AstNode | null,
+    parentKey: string | null
+  ) => {
+    if (usedNames.size === candidates.size) return;
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, parent, parentKey);
+      return;
+    }
+    if (!isAstNode(value)) return;
+    if (localNodes.has(value)) return;
+
+    if (value.type === 'Identifier' || value.type === 'JSXIdentifier') {
+      const name = String(value.name);
+      if (candidates.has(name)) {
+        const isNonComputedProperty =
+          parent !== null &&
+          ((parentKey === 'property' &&
+            (parent.type === 'MemberExpression' ||
+              parent.type === 'OptionalMemberExpression' ||
+              parent.type === 'JSXMemberExpression') &&
+            parent.computed !== true) ||
+            (parentKey === 'key' &&
+              (parent.type === 'ObjectProperty' ||
+                parent.type === 'ObjectMethod' ||
+                parent.type === 'ClassProperty' ||
+                parent.type === 'ClassMethod' ||
+                parent.type === 'TSPropertySignature' ||
+                parent.type === 'TSMethodSignature') &&
+              parent.computed !== true) ||
+            (parentKey === 'right' && parent.type === 'TSQualifiedName') ||
+            (parentKey === 'name' && parent.type === 'JSXAttribute') ||
+            (parentKey === 'exported' &&
+              (parent.type === 'ExportSpecifier' ||
+                parent.type === 'ExportNamespaceSpecifier')));
+
+        if (!isNonComputedProperty) {
+          usedNames.add(name);
+          return;
+        }
+      }
+    }
+
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        key === 'loc' ||
+        key === 'leadingComments' ||
+        key === 'trailingComments'
+      ) {
+        continue;
+      }
+      visit(child, value, key);
+    }
+  };
+
+  visit(program, null, null);
+
+  return [...candidates.entries()]
+    .filter(([name]) => !usedNames.has(name))
+    .map(([localName, info]) => ({ line: info.line, localName }));
+}

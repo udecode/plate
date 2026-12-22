@@ -9,7 +9,6 @@ import {
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
-import * as React from 'react';
 
 import { createCommentValue } from '@/registry/components/editor/comment';
 import { DiscussionKit } from '@/registry/components/editor/discussion';

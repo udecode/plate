@@ -1,6 +1,5 @@
 import type { BaseFilePlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { CaptionStatic } from './caption-static';
 import { MiddleTruncate } from './middle-truncate';

@@ -1,6 +1,5 @@
 import { BaseLockPlugin } from 'platejs/lock';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { BaseLockKit } from './lock-static';
 import { BaseClausePlugin } from './playbook-plugin';

@@ -12,7 +12,6 @@ import type {
   ResearchPlan,
   ResearchSourceRecord,
 } from 'platejs/ai/research';
-import * as React from 'react';
 
 export const RESEARCH_EFFORT_LABELS: Readonly<
   Record<ResearchEffortLevel, string>

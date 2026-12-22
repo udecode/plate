@@ -8,7 +8,6 @@ import {
   formatTimestampMs,
 } from 'platejs/meeting-docs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
 import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';

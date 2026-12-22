@@ -7,7 +7,6 @@ import {
   evaluateSupertagBaseView,
   normalizeSupertagId,
 } from 'platejs/workspace/supertags';
-import * as React from 'react';
 
 import {
   BaseActionButtonPlugin,

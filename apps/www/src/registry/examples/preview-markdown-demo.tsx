@@ -4,7 +4,6 @@ import { cn } from 'cn';
 import { isTextNode } from 'platejs';
 import { definePlugin, EditorRoot, useCreateEditor } from 'platejs/react';
 import Prism, { type TokenStream } from 'prismjs';
-import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';

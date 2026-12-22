@@ -1,6 +1,5 @@
 import type { BaseKbdPlugin } from 'platejs';
 import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
-import * as React from 'react';
 
 export function KbdLeafStatic(props: EditorLeafProps<typeof BaseKbdPlugin>) {
   return (

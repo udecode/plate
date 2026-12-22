@@ -1,7 +1,6 @@
 import { cva } from 'class-variance-authority';
 import { type BaseHeadingPlugin, isValidBookmarkSlug } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export const headingVariants = cva('relative mb-1 scroll-mt-20', {
   variants: {

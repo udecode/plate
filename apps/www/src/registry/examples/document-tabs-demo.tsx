@@ -2,7 +2,6 @@
 
 import type { Descendant, EditorDocumentValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
-import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {

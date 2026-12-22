@@ -2,7 +2,6 @@
 
 import type { Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
-import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';

@@ -1,5 +1,4 @@
 import type { BoardStyle } from 'platejs/board/react';
-import * as React from 'react';
 
 export const COLORS = [
   { color: 'grey', label: 'Grey' },

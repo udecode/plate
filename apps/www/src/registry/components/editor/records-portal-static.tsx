@@ -9,7 +9,6 @@ import {
   projectPortalView,
   type RelationalWorkspaceInput,
 } from 'platejs/database/records';
-import * as React from 'react';
 
 const NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,

@@ -1,6 +1,5 @@
 import { sanitizeInlineTabTitle } from 'platejs/ai/blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import {
   BaseInlineTabGroupPlugin,

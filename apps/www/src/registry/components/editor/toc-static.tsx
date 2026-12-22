@@ -4,7 +4,6 @@ import { isValidBookmarkSlug, isElementNode } from 'platejs';
 import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import { BaseTocPlugin } from 'platejs/toc';
-import * as React from 'react';
 
 import { buttonVariants } from '@/components/ui/button';
 

@@ -6,7 +6,6 @@ import {
   type EditorElementProps,
   EditorElement,
 } from 'platejs/react';
-import * as React from 'react';
 
 export const headingVariants = cva('relative mb-1 scroll-mt-20', {
   variants: {

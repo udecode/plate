@@ -6,7 +6,6 @@ import {
   parseSmartChipUrl,
 } from 'platejs/smart-chip';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { BaseSmartChipPlugin } from './smart-chip-plugin';
 

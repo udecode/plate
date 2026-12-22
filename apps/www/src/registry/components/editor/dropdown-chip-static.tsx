@@ -1,7 +1,6 @@
 import { cn } from 'cn';
 import type { DropdownChipTone } from 'platejs/format-blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import {
   BaseDropdownChipPlugin,

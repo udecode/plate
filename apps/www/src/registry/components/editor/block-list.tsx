@@ -4,7 +4,6 @@ import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
 import { nodeText } from 'platejs';
 import { ListPlugin, type RenderNodeWrapperProps } from 'platejs/react';
-import React from 'react';
 
 type ListWrapperProps = RenderNodeWrapperProps<typeof ListPlugin>;
 

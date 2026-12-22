@@ -5,7 +5,6 @@ import {
   type EditorLeafProps,
   EditorLeaf,
 } from 'platejs/react';
-import * as React from 'react';
 
 export function HighlightLeaf(props: EditorLeafProps<typeof HighlightPlugin>) {
   return (

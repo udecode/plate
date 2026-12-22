@@ -1,6 +1,5 @@
 import type { BaseBlockquotePlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export function BlockquoteElementStatic(
   props: EditorElementProps<typeof BaseBlockquotePlugin>

@@ -14,7 +14,6 @@ import {
   type ThreadBranchNode,
   getThreadBranchLineage,
 } from 'platejs/ai/memory';
-import * as React from 'react';
 
 export const MEMORY_SOURCE_LABELS: Readonly<Record<MemorySourceKind, string>> =
   {

@@ -602,7 +602,7 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
           <div key={rowIndex} className="contents" role="row">
             {Array.from(
               { length: TABLE_PICKER_DIMENSION },
-              (innerValue, colIndex) => {
+              (_col, colIndex) => {
                 const isActive =
                   activeCell.rowIndex === rowIndex &&
                   activeCell.colIndex === colIndex;
@@ -619,9 +619,7 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
                       ] = element;
                     }}
                     aria-colindex={colIndex + 1}
-                    aria-label={`Insert ${rowIndex + 1} by ${
-                      colIndex + 1
-                    } table`}
+                    aria-label={`Insert ${rowIndex + 1} by ${colIndex + 1} table`}
                     aria-rowindex={rowIndex + 1}
                     aria-selected={isSelected}
                     autoFocus={isActive && !keepEditorFocus}

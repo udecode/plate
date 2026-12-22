@@ -9,7 +9,6 @@ import {
   BaseUnderlinePlugin,
 } from 'platejs';
 import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
-import * as React from 'react';
 
 import { CodeLeafStatic } from '@/registry/components/editor/code-static';
 import { HighlightLeafStatic } from '@/registry/components/editor/highlight-static';

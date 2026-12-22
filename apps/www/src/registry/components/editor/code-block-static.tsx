@@ -1,7 +1,6 @@
 import { cn } from 'cn';
 import { BaseCodeBlockPlugin, BaseCodeHighlightPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import {
   codeSyntaxClassName,

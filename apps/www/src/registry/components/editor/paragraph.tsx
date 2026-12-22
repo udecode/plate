@@ -6,7 +6,6 @@ import {
   type ParagraphPlugin,
   EditorElement,
 } from 'platejs/react';
-import * as React from 'react';
 
 export function ParagraphElement(
   props: EditorElementProps<typeof ParagraphPlugin>

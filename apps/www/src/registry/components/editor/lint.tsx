@@ -1795,7 +1795,6 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
 
   const buildEntries = (
     block: ElementNode,
-    projection: ProjectedSentenceBlock,
     sentences: readonly SentenceSegment[],
     mode: SentenceLensMode,
     rolePreset: SentenceRolePresetId,
@@ -1866,7 +1865,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
     if (mode === 'length') {
       const entry: CachedBlockSentences = {
         classifier,
-        entries: buildEntries(block, projection, sentences, mode, rolePreset),
+        entries: buildEntries(block, sentences, mode, rolePreset),
         mode,
         projection,
         rolePreset,
@@ -1906,7 +1905,6 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
           classifier,
           entries: buildEntries(
             block,
-            projection,
             sentences,
             mode,
             rolePreset,
@@ -1940,7 +1938,6 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
               classifier,
               entries: buildEntries(
                 block,
-                projection,
                 sentences,
                 mode,
                 rolePreset,
@@ -1971,7 +1968,6 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
         classifier,
         entries: buildEntries(
           block,
-          projection,
           sentences,
           mode,
           rolePreset,
@@ -1989,14 +1985,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
 
     const entry: CachedBlockSentences = {
       classifier,
-      entries: buildEntries(
-        block,
-        projection,
-        sentences,
-        mode,
-        rolePreset,
-        fallbackScores
-      ),
+      entries: buildEntries(block, sentences, mode, rolePreset, fallbackScores),
       mode,
       projection,
       rolePreset,

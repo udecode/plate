@@ -5,7 +5,6 @@ import {
   type EditorStaticProps,
   EditorStatic as EditorStaticPrimitive,
 } from 'platejs/static';
-import * as React from 'react';
 
 export const EDITOR_EXPORT_PADDING =
   '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))';

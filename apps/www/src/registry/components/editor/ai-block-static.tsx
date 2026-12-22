@@ -1,5 +1,4 @@
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 

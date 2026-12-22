@@ -1,6 +1,5 @@
 import { BaseLinkPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export function LinkElementStatic(
   props: EditorElementProps<typeof BaseLinkPlugin>

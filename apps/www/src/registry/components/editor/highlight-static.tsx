@@ -1,6 +1,5 @@
 import type { BaseHighlightPlugin } from 'platejs';
 import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
-import * as React from 'react';
 
 export function HighlightLeafStatic(
   props: EditorLeafProps<typeof BaseHighlightPlugin>

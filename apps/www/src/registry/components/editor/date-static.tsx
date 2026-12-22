@@ -2,7 +2,6 @@ import { cn } from 'cn';
 import { AlarmClockIcon } from 'lucide-react';
 import { BaseDatePlugin } from 'platejs/date';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import {
   formatDateChipLabel,

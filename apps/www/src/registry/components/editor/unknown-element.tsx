@@ -3,7 +3,6 @@
 import { cn } from 'cn';
 import { LockIcon, RefreshCwIcon } from 'lucide-react';
 import type { RenderUnknownElementProps } from 'platejs/react';
-import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 

@@ -3,7 +3,6 @@ import {
   BaseFootnotePlugin,
 } from 'platejs/footnote';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export function FootnoteReferenceElementStatic(
   props: EditorElementProps<typeof BaseFootnotePlugin>

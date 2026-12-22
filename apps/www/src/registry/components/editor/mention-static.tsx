@@ -1,7 +1,6 @@
 import { cn } from 'cn';
 import { BaseMentionPlugin } from 'platejs/mention';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export function MentionElementStatic(
   props: EditorElementProps<typeof BaseMentionPlugin> & {

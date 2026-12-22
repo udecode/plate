@@ -1,6 +1,5 @@
 import type { BaseAudioPlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { CaptionStatic, getMediaTextAlign } from './caption-static';
 import {

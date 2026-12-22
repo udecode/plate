@@ -1,7 +1,6 @@
 import { cn } from 'cn';
 import type { BaseParagraphPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export function ParagraphElementStatic(
   props: EditorElementProps<typeof BaseParagraphPlugin>

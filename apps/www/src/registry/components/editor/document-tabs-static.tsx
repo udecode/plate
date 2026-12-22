@@ -4,7 +4,6 @@ import {
   extractDocumentTabs,
   formatTabUrl,
 } from 'platejs/workspace/document-tabs';
-import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 

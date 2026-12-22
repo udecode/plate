@@ -1,7 +1,6 @@
 import { cn } from 'cn';
 import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { headingVariants } from '@/registry/components/editor/heading-static';
 

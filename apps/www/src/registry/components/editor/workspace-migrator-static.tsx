@@ -1,5 +1,4 @@
 import type { MigrationReport } from 'platejs/workspace/migrator';
-import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';

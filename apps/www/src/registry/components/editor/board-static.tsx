@@ -13,7 +13,6 @@ import {
 } from 'platejs/board';
 import { BaseImagePlugin, type ImageElement } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
 import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';

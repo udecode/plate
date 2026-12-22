@@ -7,7 +7,6 @@ import {
   useEditor,
   useEditorReadOnly,
 } from 'platejs/react';
-import * as React from 'react';
 
 import { Caption, getMediaTextAlign } from './caption';
 import {

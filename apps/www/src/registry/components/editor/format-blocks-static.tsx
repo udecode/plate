@@ -6,7 +6,6 @@ import type {
   StyleBlueprint,
   StyleBlueprintSlot,
 } from 'platejs/format-blocks';
-import * as React from 'react';
 
 import {
   DROPDOWN_DOT_CLASSES,

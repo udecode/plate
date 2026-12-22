@@ -1,6 +1,5 @@
 import type { BaseCodePlugin } from 'platejs';
 import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
-import * as React from 'react';
 
 export function CodeLeafStatic(props: EditorLeafProps<typeof BaseCodePlugin>) {
   return (

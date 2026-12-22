@@ -7,7 +7,6 @@ import {
   EditorElement,
   useEditorReadOnly,
 } from 'platejs/react';
-import * as React from 'react';
 
 export function HrElement(
   props: EditorElementProps<typeof HorizontalRulePlugin>

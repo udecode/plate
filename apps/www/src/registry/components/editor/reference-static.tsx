@@ -1,7 +1,6 @@
 import { cn } from 'cn';
 import { BaseReferencePlugin } from 'platejs/reference';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 export function ReferenceElementStatic(
   props: EditorElementProps<typeof BaseReferencePlugin>

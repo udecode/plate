@@ -4,7 +4,6 @@ import 'katex/dist/katex.min.css';
 import katex, { type KatexOptions } from 'katex';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
 
 const BLOCK_KATEX_OPTIONS: KatexOptions = {
   displayMode: true,

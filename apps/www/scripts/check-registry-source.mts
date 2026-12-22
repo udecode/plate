@@ -25,6 +25,7 @@ import {
   toRegistryDependencySpecifier,
 } from './registry-dependencies.mts';
 import {
+  findUnusedReactImports,
   isImportableRegistrySource,
   parseModuleImports,
 } from './registry-imports.mts';
@@ -658,6 +659,7 @@ const publicHyperscriptViolations: string[] = [];
 const radixOnlyOverlayPropViolations: string[] = [];
 const bigintLiteralViolations: string[] = [];
 const es2023ArrayMethodViolations: string[] = [];
+const unusedReactImportViolations: string[] = [];
 const checkedBuyerCompatFiles = new Set<string>();
 
 for (const item of normalizedRegistry.items) {
@@ -689,6 +691,13 @@ for (const item of normalizedRegistry.items) {
       }
       if (!checkedBuyerCompatFiles.has(file.path)) {
         checkedBuyerCompatFiles.add(file.path);
+        if (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) {
+          for (const unused of findUnusedReactImports(source, file.path)) {
+            unusedReactImportViolations.push(
+              `${item.name}:${file.path}:${unused.line} has unused \`${unused.localName}\` import from 'react' (fails Vite and TanStack Start default "jsx": "react-jsx" + "noUnusedLocals": true)`
+            );
+          }
+        }
         if (BUYER_COMPAT_PREFILTER_RE.test(source)) {
           const codeOnly = source.replace(COMMENTS_AND_STRINGS_RE, ' ');
           if (!file.path.startsWith('bases/radix/')) {
@@ -865,9 +874,23 @@ for (const base of PLATE_REGISTRY_BASES) {
   for (const item of servedItems.values()) {
     const usedItems = new Map<string, string>();
     for (const file of item.files ?? []) {
+      const source = readRegistrySource(file.path);
+      if (
+        item.meta?.registry !== false &&
+        !checkedBuyerCompatFiles.has(file.path)
+      ) {
+        checkedBuyerCompatFiles.add(file.path);
+        if (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) {
+          for (const unused of findUnusedReactImports(source, file.path)) {
+            unusedReactImportViolations.push(
+              `${base} ${item.name}:${file.path}:${unused.line} has unused \`${unused.localName}\` import from 'react' (fails Vite and TanStack Start default "jsx": "react-jsx" + "noUnusedLocals": true)`
+            );
+          }
+        }
+      }
       const pending =
         checkedSources.get(file.path) ??
-        assertSourceColorReads(file.path, readRegistrySource(file.path));
+        assertSourceColorReads(file.path, source);
       checkedSources.set(file.path, pending);
       const reads = await pending;
       for (const token of reads.themeTokens) usedThemeTokens.add(token);
@@ -936,6 +959,14 @@ assert(
   [
     'Expected public registry TypeScript files to avoid ES2023+ Array methods (`toSorted`, `toReversed`, `toSpliced`, `findLast`, `findLastIndex`) so clean-room Vite and TanStack Start apps with default `"lib": ["ES2022", ...]` typecheck cleanly:',
     ...es2023ArrayMethodViolations,
+  ].join('\n')
+);
+
+assert(
+  unusedReactImportViolations.length === 0,
+  [
+    'Expected public registry TypeScript files to omit unused default/namespace React imports so clean-room Vite and TanStack Start apps with default `"jsx": "react-jsx"` and `"noUnusedLocals": true` typecheck cleanly:',
+    ...unusedReactImportViolations,
   ].join('\n')
 );
 
