@@ -554,6 +554,14 @@ export const formatCurrencyCompact = (n: number) => {
   if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(1)}k`;
   return `${s}$${Math.round(a).toLocaleString('en-US')}`;
 };
+/** A custom file whose summed column is not money drops the `$` from its charts. */
+export const chartFormatOf = (cols: readonly Col[]) =>
+  buildCellsForSchema(cols) === DEFAULT_SQL_CELLS ||
+  /\barr\b|amount|cost|mrr|price|revenue|spend|usd/i.test(
+    cols.find((c) => c.kind === 'number')?.name ?? ''
+  )
+    ? 'currency'
+    : 'number';
 export const formatBytes = (b: number) =>
   b >= 1e6
     ? `${(b / 1e6).toFixed(1)} MB`
@@ -565,7 +573,8 @@ export const formatBytes = (b: number) =>
 export function toChartData(
   res: SqlQueryResult | undefined,
   chartType: 'bar' | 'line',
-  horizontal = false
+  horizontal = false,
+  format: 'currency' | 'number' = 'currency'
 ) {
   const xField = res?.columns[0] ?? 'month';
   const yField =
@@ -594,12 +603,16 @@ export function toChartData(
     xField: 'x',
     yField: 'y',
   });
+  const displayOf = (n: number) =>
+    format === 'currency'
+      ? formatCurrencyCompact(n)
+      : formatCurrencyCompact(n).replace('$', '');
   const projection: ChartProjection = {
     ...base,
     buckets: base.buckets.map((b, i) => ({
       ...b,
       count: Number(rows[i]?.accounts ?? rows[i]?.count_rows ?? 1) || 1,
-      display: formatCurrencyCompact(Number(rows[i]?.[yField] ?? 0)),
+      display: displayOf(Number(rows[i]?.[yField] ?? 0)),
       label: String(rows[i]?.[xField] ?? ''),
     })),
     xField,

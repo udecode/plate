@@ -307,6 +307,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     equalityFn: (a, b) => targetsKey(a) === targetsKey(b),
   });
   const shownCount = useEditorSelector((cur) => markIdsOf(cur).length);
+  const canSteer = targets.length > 0 || note.trim() !== '';
   const pendingCount = useEditorSelector(countPendingSteer);
   const undoRows = useEditorSelector((cur) =>
     cur.read
@@ -867,10 +868,10 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
         <div className="mx-auto flex max-w-2xl flex-col gap-1.5 px-3 sm:px-5">
           {targets.length > 0 && (
             <div
-              className="flex items-center gap-1.5"
+              className="flex items-start gap-1.5"
               data-slot="ink-steer-targets"
             >
-              <div className="scrollbar-hide flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+              <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
                 {targets.map((target) => (
                   <TargetChip
                     key={target.label}
@@ -880,11 +881,12 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
                 ))}
               </div>
               <button
-                className="shrink-0 text-xs text-muted-foreground hover:text-foreground hover:underline"
+                aria-label="Clear ink"
+                className="h-6 shrink-0 text-xs text-muted-foreground hover:text-foreground hover:underline"
                 type="button"
                 onClick={() => clearMarks(targets.flatMap((t) => t.markIds))}
               >
-                Clear ink
+                Clear<span className="max-sm:hidden"> ink</span>
               </button>
             </div>
           )}
@@ -902,14 +904,15 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             />
             <InputGroupAddon
               align="inline-end"
-              className="self-end py-1.5 pr-1.5"
+              className="self-end py-1.5 pr-1.5 has-[>button]:mr-0"
             >
               <InputGroupButton
                 className="h-7 gap-1 rounded-full px-3"
                 data-slot="ink-steer-submit"
-                disabled={busy || (targets.length === 0 && note.trim() === '')}
+                disabled={busy || !canSteer}
                 size="sm"
                 type="submit"
+                variant={canSteer ? 'default' : 'ghost'}
               >
                 Steer <ArrowUpIcon className="size-3.5" />
               </InputGroupButton>

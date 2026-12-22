@@ -292,7 +292,6 @@ export const compileA2UiSurface = (
         elements: els,
         root: 'root',
         state,
-        subtitle: 'Streamed over AG-UI 1.0 as A2UI v1.0',
         title: 'Launch quote',
       },
       { allowedComponents: pol.allowedComponents }
@@ -447,28 +446,6 @@ export const replayAgUiStream = (
   events: readonly AgUiEvent[],
   initial = EMPTY_AG_UI_REPLAY
 ) => events.reduce(reduceAgUiEvent, initial);
-export const describeAgUiEvent = (e: AgUiEvent): [string, string] =>
-  e.type === 'STATE_SNAPSHOT'
-    ? [
-        e.type,
-        `${e.snapshot.quote.seats} ${e.snapshot.quote.tier} seats · ${e.snapshot.quote.annual ? 'annual' : 'monthly'}`,
-      ]
-    : e.type === 'STATE_DELTA'
-      ? [
-          `STATE_DELTA · ${e.delta.map((o) => o.path).join(', ')}`,
-          e.delta
-            .map(
-              (o) =>
-                `${o.op} ${o.path}${o.value === undefined ? '' : ` = ${JSON.stringify(o.value)}`}`
-            )
-            .join('\n'),
-        ]
-      : [
-          'CUSTOM · a2ui.updateComponents',
-          Object.values(e.elements)
-            .map((c) => c.type)
-            .join(' · '),
-        ];
 
 // Doc <-> Board projection, spatial edit detection, and tracked fold
 
@@ -847,7 +824,7 @@ export const foldSpatialEditsIntoDoc = (
       tx.plugin(AuthoredPlugin).decide({ action: 'reject', changes: stale });
     }
     tx.plugin(AuthoredPlugin).propose({
-      data: { reason: 'Folded from Board & AG-UI' },
+      data: { reason: 'Folded from Board + Quote' },
     });
     for (const [id, after] of diffs) {
       const node = elOf(tx.nodes.byId(id));

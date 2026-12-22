@@ -8,7 +8,6 @@ import {
   LayoutDashboardIcon,
   MousePointer2Icon,
   MoveUpRightIcon,
-  RadioTowerIcon,
   RotateCcwIcon,
   ScanIcon,
   StickyNoteIcon,
@@ -36,11 +35,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
@@ -69,21 +63,10 @@ import { observeResize } from '@/registry/lib/resize-observer';
 import * as eng from './doc-canvas-morph-engine';
 
 type MorphMode = 'board' | 'doc';
-type AgState = {
-  replay: eng.AgUiReplay;
-  seq: number;
-  started: boolean;
-  wire: Array<{ event: eng.AgUiEvent; id: number; refusal: string | null }>;
-};
 
 const DEMO_USERS = {
-  [eng.MORPH_AGENT_ID]: { id: eng.MORPH_AGENT_ID, name: 'AG-UI Surface' },
+  [eng.MORPH_AGENT_ID]: { id: eng.MORPH_AGENT_ID, name: 'Board + Quote' },
   you: { id: 'you', name: 'You' },
-};
-const WIRE_TONES: Record<eng.AgUiEvent['type'], string> = {
-  CUSTOM: 'bg-violet-500/10 text-violet-700 dark:text-violet-300',
-  STATE_DELTA: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  STATE_SNAPSHOT: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
 };
 const MORPH_CSS = `
 [data-slot=doc-canvas-morph] h2{margin:1rem 0 .35rem;font-size:.875rem;font-weight:600;letter-spacing:-.01em}
@@ -120,20 +103,6 @@ const Pill = ({ className, ...props }: React.ComponentProps<typeof Button>) => (
     {...props}
   />
 );
-const appendWire = (cur: AgState, event: eng.AgUiEvent): AgState => {
-  const replay = eng.reduceAgUiEvent(cur.replay, event);
-  const refusal =
-    replay.blocked.length > cur.replay.blocked.length
-      ? (replay.blocked.at(-1)?.reason ?? null)
-      : null;
-  const seq = cur.seq + 1;
-  return {
-    ...cur,
-    replay,
-    seq,
-    wire: [...cur.wire.slice(-59), { event, id: seq, refusal }],
-  };
-};
 
 function MorphBoardDock() {
   const editor = useEditor();
@@ -341,12 +310,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
   const [baseline, setBaseline] = React.useState(() =>
     eng.captureBaseline(editor)
   );
-  const [ag, setAg] = React.useState<AgState>({
-    replay: eng.EMPTY_AG_UI_REPLAY,
-    seq: 0,
-    started: false,
-    wire: [],
-  });
+  const [replay, setReplay] = React.useState(eng.EMPTY_AG_UI_REPLAY);
 
   React.useEffect(() => {
     let prevPending = eng.countTrackedDiffs(editor);
@@ -359,10 +323,10 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
       prevPending = pending;
       const next = eng.readDocQuote(editor);
       if (eng.quoteDeltaBetween(prevQuote, next).length > 0) {
-        setAg((cur) => {
-          const delta = eng.quoteDeltaBetween(cur.replay.state.quote, next);
+        setReplay((cur) => {
+          const delta = eng.quoteDeltaBetween(cur.state.quote, next);
           return delta.length > 0
-            ? appendWire(cur, { delta, type: 'STATE_DELTA' })
+            ? eng.reduceAgUiEvent(cur, { delta, type: 'STATE_DELTA' })
             : cur;
         });
       }
@@ -372,7 +336,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
 
   const snap = useEditorSelector(
     editor,
-    (c) => eng.readMorphSnapshot(c, baseline, ag.replay.state.quote),
+    (c) => eng.readMorphSnapshot(c, baseline, replay.state.quote),
     {
       dependsOn: [
         'document',
@@ -383,36 +347,26 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
     }
   );
   const foldCount =
-    snap.summary.totalCount + (ag.replay.spec && !snap.docHasLiveBlock ? 1 : 0);
-  const surfacePanelOpen =
-    ag.started && (mode === 'board' || !snap.docHasLiveBlock);
+    snap.summary.totalCount + (replay.spec && !snap.docHasLiveBlock ? 1 : 0);
+  const quoteSpec =
+    mode === 'board' || !snap.docHasLiveBlock ? replay.spec : null;
 
-  const streamA2Ui = () =>
-    setAg((cur) =>
-      eng
-        .createLaunchReadinessAgUiStream({ quote: cur.replay.state.quote })
-        .reduce(appendWire, {
-          ...cur,
-          replay: {
-            ...eng.EMPTY_AG_UI_REPLAY,
-            blocked: cur.replay.blocked,
-            state: cur.replay.state,
-          },
-          started: true,
-        })
+  const openLiveQuote = () =>
+    setReplay((cur) =>
+      eng.replayAgUiStream(eng.createLaunchReadinessAgUiStream(cur.state), {
+        ...eng.EMPTY_AG_UI_REPLAY,
+        state: cur.state,
+      })
     );
   const fold = () => {
-    const q = ag.replay.state.quote;
+    const q = replay.state.quote;
     const live = eng.detectSpatialEdits(
       editor,
       baseline,
       q,
       eng.readDocQuote(editor)
     );
-    const spec =
-      (ag.replay.spec && !snap.docHasLiveBlock) || live.quoteDelta
-        ? ag.replay.spec
-        : null;
+    const spec = !snap.docHasLiveBlock || live.quoteDelta ? replay.spec : null;
     eng.foldSpatialEditsIntoDoc(editor, baseline, live, spec, q);
     setBaseline(eng.captureBaseline(editor));
     setMode('doc');
@@ -438,9 +392,9 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
   const reviewSrc =
     snap.pendingItemIds.length > 0
       ? snap.hasAgUiPending
-        ? 'Board + AG-UI'
+        ? 'Board + Quote'
         : 'Board'
-      : 'AG-UI Surface';
+      : 'Quote widget';
   const [ActionIcon, actionLabel, actionVariant, onAction, actionCls] =
     mode === 'doc'
       ? ([
@@ -504,93 +458,14 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
           </Pill>
           <div className="flex shrink-0 items-center justify-end gap-1">
             <Pill
-              aria-pressed={surfacePanelOpen}
-              className={cn(surfacePanelOpen && 'bg-accent')}
+              aria-pressed={quoteSpec !== null}
+              className={cn(quoteSpec && 'bg-accent')}
               variant="outline"
-              onClick={streamA2Ui}
+              onClick={openLiveQuote}
             >
               <PlateAiIcon className="size-3.5" />
-              <span className="sm:hidden">A2UI</span>
-              <span className="hidden sm:inline">Stream A2UI</span>
+              Live quote
             </Pill>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Pill
-                  aria-label={`AG-UI stream, ${ag.wire.length} events`}
-                  variant="outline"
-                >
-                  <RadioTowerIcon className="size-3.5" />
-                  <span className="hidden sm:inline">AG-UI</span>
-                  <span className="rounded-full bg-muted px-1.5 tabular-nums">
-                    {ag.wire.length}
-                  </span>
-                </Pill>
-              </PopoverTrigger>
-              <PopoverContent
-                align="end"
-                className="w-[min(22rem,calc(100vw-1.5rem))] p-0"
-              >
-                <div className="flex items-center justify-between border-b px-3 py-2 text-xs text-muted-foreground">
-                  <div>
-                    <div className="text-sm font-semibold text-foreground">
-                      AG-UI 1.0 wire
-                    </div>
-                    {eng.AGENT_WIRE_POLICY.name} · /quote/
-                  </div>
-                  <Pill
-                    variant="outline"
-                    onClick={() =>
-                      setAg((cur) =>
-                        appendWire(cur, eng.createBlockedPolicyProbeEvent())
-                      )
-                    }
-                  >
-                    Policy check
-                  </Pill>
-                </div>
-                <ol
-                  ref={(el) => {
-                    if (el) el.scrollTop = el.scrollHeight;
-                  }}
-                  className="max-h-[min(70vh,42rem)] overflow-y-auto py-1.5"
-                >
-                  {ag.wire.length === 0 ? (
-                    <li className="px-3 py-5 text-center text-xs text-muted-foreground">
-                      Stream A2UI to inspect live events.
-                    </li>
-                  ) : (
-                    ag.wire.map(({ event, id, refusal }) => {
-                      const [label, detail] = eng.describeAgUiEvent(event);
-                      return (
-                        <li
-                          key={id}
-                          className="space-y-1 px-3 py-1.5 font-mono text-xs"
-                        >
-                          <span
-                            className={cn(
-                              'inline-block rounded-full px-2 py-0.5 font-medium',
-                              refusal
-                                ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                                : WIRE_TONES[event.type]
-                            )}
-                          >
-                            {refusal ? 'Policy guard · Blocked' : label}
-                          </span>
-                          <div className="break-words whitespace-pre-wrap text-muted-foreground">
-                            {detail}
-                            {refusal && (
-                              <div className="text-rose-700 dark:text-rose-300">
-                                {refusal}
-                              </div>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })
-                  )}
-                </ol>
-              </PopoverContent>
-            </Popover>
             <Pill
               aria-label="Start over"
               className="size-7 px-0 text-muted-foreground"
@@ -654,27 +529,29 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
               </div>
             )}
           </EditorFrame>
-          {surfacePanelOpen && ag.replay.spec && (
+          {quoteSpec && (
             <aside
-              aria-label="A2UI surface"
+              aria-label="Live quote"
               className="flex max-h-[46%] shrink-0 flex-col border-t bg-background md:max-h-none md:w-76 md:border-t-0 md:border-l"
               data-slot="morph-surface-panel"
             >
               <div className="flex h-10 shrink-0 items-center justify-between border-b px-3 text-sm font-semibold">
                 <span className="truncate">
-                  {ag.replay.spec.title ?? 'Launch quote'}
+                  {quoteSpec.title ?? 'Launch quote'}
                 </span>
                 <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  A2UI v1.0 · Live
+                  Live
                 </span>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-3">
                 <LiveBlockSurface
                   onPatches={(delta) =>
-                    setAg((c) => appendWire(c, { delta, type: 'STATE_DELTA' }))
+                    setReplay((cur) =>
+                      eng.reduceAgUiEvent(cur, { delta, type: 'STATE_DELTA' })
+                    )
                   }
-                  spec={ag.replay.spec}
-                  state={ag.replay.state}
+                  spec={quoteSpec}
+                  state={replay.state}
                 />
               </div>
             </aside>

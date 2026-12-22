@@ -197,13 +197,20 @@ function ChartBlock(props: EditorElementProps) {
     results,
     status,
     summary: s,
+    table,
   } = usePluginStore(SqlNotebookPlugin, (st) => st);
   const [mode, setMode] = React.useState('bar');
   const [idx, setIdx] = React.useState<Array<number | null>>([null, null]);
   const boot = status === 'booting';
   const [pRes, sRes] = [results.revenue_by_month, results.segment_breakdown];
-  const primary = eng.toChartData(pRes, mode === 'area' ? 'line' : 'bar');
-  const segments = eng.toChartData(sRes, 'bar', true);
+  const format = eng.chartFormatOf(table.columns);
+  const primary = eng.toChartData(
+    pRes,
+    mode === 'area' ? 'line' : 'bar',
+    false,
+    format
+  );
+  const segments = eng.toChartData(sRes, 'bar', true, format);
   const kpis = [
     [
       'sql-kpi-arr',
@@ -237,7 +244,7 @@ function ChartBlock(props: EditorElementProps) {
         <RecordsChartSvg
           activeIndex={idx[pos]}
           className="h-[156px] w-full"
-          format="currency"
+          format={format}
           height={156}
           projection={proj}
           width={width}

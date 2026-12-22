@@ -28,10 +28,10 @@ export { toChartData } from './sql-notebook-engine';
 
 type NotebookState = typeof INITIAL_NOTEBOOK_STATE;
 const PILL =
-  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium';
+  'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap';
 const STATUS = {
-  booting: ['bg-amber-500', 'Booting DuckDB-WASM'],
-  offline: ['bg-rose-500', 'DuckDB-WASM offline'],
+  booting: ['bg-amber-500', 'Booting DuckDB'],
+  offline: ['bg-rose-500', 'DuckDB offline'],
   ready: ['bg-emerald-500', 'DuckDB-WASM'],
 } as const;
 const PRESETS = [
@@ -262,21 +262,24 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
         onFile(e.dataTransfer.files?.[0]);
       }}
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-background/95 px-3 py-2 select-none">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <div
-            className={cn(PILL, 'min-w-0 border-border/80 bg-muted/40')}
-            data-slot="sql-active-dataset"
-          >
-            <DatabaseIcon className="size-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-            <MiddleTruncate className="max-w-[170px] font-mono">
-              {ui.table.fileName}
-            </MiddleTruncate>
-            <span className="shrink-0 font-mono whitespace-nowrap text-muted-foreground tabular-nums">
-              {ui.table.rowCount.toLocaleString('en-US')} rows ·{' '}
-              {eng.formatBytes(ui.table.fileSizeBytes)}
-            </span>
-          </div>
+      <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-border/80 bg-background/95 px-3 py-1 select-none md:flex md:h-11 md:py-0">
+        <div
+          className={cn(
+            PILL,
+            'max-w-full min-w-0 shrink justify-self-start border-border/80 bg-muted/40'
+          )}
+          data-slot="sql-active-dataset"
+        >
+          <DatabaseIcon className="size-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+          <MiddleTruncate className="max-w-[200px] font-mono">
+            {ui.table.fileName}
+          </MiddleTruncate>
+          <span className="hidden shrink-0 pl-1 font-mono text-muted-foreground tabular-nums lg:inline">
+            {ui.table.rowCount.toLocaleString('en-US')} rows ·{' '}
+            {eng.formatBytes(ui.table.fileSizeBytes)}
+          </span>
+        </div>
+        <div className="order-last col-span-2 -mx-3 -my-1 no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto px-3 py-1 sm:gap-1.5 md:order-none md:mx-0 md:flex-1 md:px-1">
           {PRESETS.map(([id, label, slot]) => (
             <button
               key={id}
@@ -314,25 +317,22 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
               e.target.value = '';
             }}
           />
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <div
-            className={cn(PILL, 'border-border/70 bg-muted/35')}
+          <span
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground"
             data-slot="sql-engine-badge"
           >
             <span className={cn('size-1.5 rounded-full', dotCls)} />
-            <span>{engineLabel}</span>
-            <span className="text-muted-foreground">· 0 server</span>
-          </div>
-          <SegmentedChoices
-            items={{ notebook: 'Notebook', markdown: 'Raw .md' }}
-            pfx="sql-view-"
-            val={ui.viewMode}
-            onPick={(v) =>
-              ctrl.patch({ viewMode: v as NotebookState['viewMode'] })
-            }
-          />
+            {engineLabel}
+          </span>
         </div>
+        <SegmentedChoices
+          items={{ notebook: 'Notebook', markdown: '.md' }}
+          pfx="sql-view-"
+          val={ui.viewMode}
+          onPick={(v) =>
+            ctrl.patch({ viewMode: v as NotebookState['viewMode'] })
+          }
+        />
       </header>
       {ui.notice && (
         <div

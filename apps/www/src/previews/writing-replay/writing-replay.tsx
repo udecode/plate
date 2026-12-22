@@ -68,6 +68,7 @@ const META = {
     label: 'AI Generated',
     short: 'AI',
     span: 'bg-violet-500/20 dark:bg-violet-400/24',
+    text: 'text-violet-700 dark:text-violet-300',
   },
   pasted: {
     active: 'bg-amber-500/34 ring-1 ring-amber-500/65 dark:bg-amber-400/34',
@@ -79,6 +80,7 @@ const META = {
     label: 'Pasted Burst',
     short: 'Pasted',
     span: 'bg-amber-500/22 dark:bg-amber-400/24',
+    text: 'text-amber-800 dark:text-amber-300',
   },
   typed: {
     active:
@@ -90,6 +92,7 @@ const META = {
     label: 'Human Typed',
     short: 'Typed',
     span: 'bg-emerald-500/14 dark:bg-emerald-400/18',
+    text: 'text-emerald-700 dark:text-emerald-300',
   },
 } as const;
 
@@ -230,7 +233,7 @@ const initState = (events: readonly ReplayEvent[]) => ({
 
 const tabClass = (on: boolean) =>
   cn(
-    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+    'inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium transition-colors md:px-2.5',
     on
       ? 'bg-background text-foreground shadow-xs'
       : 'text-muted-foreground hover:text-foreground'
@@ -564,10 +567,10 @@ export function WritingReplayPlayer({
       )}
       data-slot="writing-replay"
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 py-1.5 backdrop-blur-xs">
+      <header className="relative flex h-11 shrink-0 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur-xs md:gap-2 md:px-3">
         <div
           aria-label="Replay workspace mode"
-          className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5"
+          className="inline-flex shrink-0 items-center rounded-lg border bg-muted/50 p-0.5"
           role="tablist"
         >
           <button
@@ -578,7 +581,7 @@ export function WritingReplayPlayer({
             role="tab"
             type="button"
           >
-            <Play className="size-3" /> Replay
+            <Play className="size-3 max-md:hidden" /> Replay
           </button>
           <button
             aria-selected={mode === 'compose'}
@@ -588,39 +591,94 @@ export function WritingReplayPlayer({
             role="tab"
             type="button"
           >
-            <PenLine className="size-3" /> Write live
+            <PenLine className="size-3 max-md:hidden" />
+            <span>
+              Write<span className="max-md:sr-only"> live</span>
+            </span>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+          <div
+            aria-label="Authorship breakdown"
+            className="flex shrink-0 items-center md:mx-auto md:gap-1.5"
+            data-slot="writing-replay-breakdown"
+            role="group"
+          >
+            {ORIGINS.map((o) => (
+              <button
+                aria-pressed={filter === o}
+                className={cn(
+                  PILL,
+                  'h-7 gap-1 px-1 whitespace-nowrap tabular-nums md:px-2.5',
+                  filter === o
+                    ? META[o].badge
+                    : 'border-transparent hover:bg-muted md:border-border/70'
+                )}
+                data-origin={o}
+                data-slot="writing-replay-filter-chip"
+                key={o}
+                onClick={() =>
+                  patch({
+                    filter: filter === o ? 'all' : o,
+                    highlightEnabled: true,
+                  })
+                }
+                type="button"
+              >
+                <span className={META[o].text}>{META[o].short}</span>
+                <strong className="font-semibold text-foreground">
+                  {percents[o]}%
+                </strong>
+              </button>
+            ))}
+          </div>
+
           <button
-            aria-expanded={state.receiptOpen}
+            aria-label={`${highlightEnabled ? 'Hide' : 'Show'} authorship highlights`}
+            aria-pressed={highlightEnabled}
             className={cn(
-              PILL,
-              'gap-1.5 px-2.5 py-1',
-              isVerified
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/16 dark:text-emerald-300'
-                : 'border-destructive/50 bg-destructive/12 text-destructive hover:bg-destructive/18'
+              'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors hover:text-foreground md:px-2',
+              highlightEnabled ? 'text-foreground' : 'text-muted-foreground'
             )}
-            data-slot="writing-replay-receipt-trigger"
-            data-state={verification.status}
-            onClick={() => patch({ receiptOpen: !state.receiptOpen })}
+            data-slot="writing-replay-highlight-toggle"
+            onClick={() => patch({ highlightEnabled: !highlightEnabled })}
             type="button"
           >
-            <StatusIcon className="size-3.5 shrink-0" />
-            {statusLabel}
+            <HighlightIcon className="size-3.5" />
+            <span className="max-md:hidden">Highlights</span>
           </button>
+        </div>
 
-          {isModified && (
-            <IconBtn
-              icon={RotateCcw}
-              label="Reset demo timeline"
-              onClick={() => {
-                stopStream();
-                patch(initState(baseline.events));
-              }}
-            />
+        <button
+          aria-expanded={state.receiptOpen}
+          className={cn(
+            PILL,
+            'h-7 shrink-0 gap-1.5 px-1.5 whitespace-nowrap md:px-2.5',
+            isVerified
+              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/16 dark:text-emerald-300'
+              : 'border-destructive/50 bg-destructive/12 text-destructive hover:bg-destructive/18'
           )}
+          data-slot="writing-replay-receipt-trigger"
+          data-state={verification.status}
+          onClick={() => patch({ receiptOpen: !state.receiptOpen })}
+          type="button"
+        >
+          <StatusIcon className="size-3.5 shrink-0" />
+          <span className="max-md:sr-only">{statusLabel}</span>
+        </button>
+
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 -bottom-px flex h-0.5 bg-muted"
+        >
+          {ORIGINS.map((o) => (
+            <div
+              className={META[o].bar}
+              key={o}
+              style={{ width: `${percents[o]}%` }}
+            />
+          ))}
         </div>
       </header>
 
@@ -669,78 +727,6 @@ export function WritingReplayPlayer({
           </div>
         </section>
       )}
-
-      <section
-        aria-label="Authorship breakdown"
-        className="shrink-0 space-y-1.5 border-b bg-card/60 px-3 py-1.5"
-        data-slot="writing-replay-breakdown"
-      >
-        <div
-          aria-hidden="true"
-          className="flex h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          {ORIGINS.map((o) => (
-            <div
-              className={cn(META[o].bar, 'transition-[width] duration-200')}
-              key={o}
-              style={{ width: `${percents[o]}%` }}
-            />
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {ORIGINS.map((o) => (
-              <button
-                aria-pressed={filter === o}
-                className={cn(
-                  PILL,
-                  'gap-1.5 px-2 py-0.5 tabular-nums',
-                  filter === o
-                    ? META[o].badge
-                    : 'border-border/70 bg-background text-muted-foreground hover:text-foreground'
-                )}
-                data-origin={o}
-                data-slot="writing-replay-filter-chip"
-                key={o}
-                onClick={() =>
-                  patch({
-                    filter: filter === o ? 'all' : o,
-                    highlightEnabled: true,
-                  })
-                }
-                type="button"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn('size-2 rounded-full', META[o].bar)}
-                />
-                {META[o].short}
-                <strong className="font-semibold text-foreground">
-                  {percents[o]}%
-                </strong>
-              </button>
-            ))}
-          </div>
-
-          <button
-            aria-label={`${highlightEnabled ? 'Hide' : 'Show'} authorship highlights`}
-            aria-pressed={highlightEnabled}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors',
-              highlightEnabled
-                ? 'border-border bg-background text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            )}
-            data-slot="writing-replay-highlight-toggle"
-            onClick={() => patch({ highlightEnabled: !highlightEnabled })}
-            type="button"
-          >
-            <HighlightIcon className="size-3" />
-            <span className="hidden sm:inline">Highlights</span>
-          </button>
-        </div>
-      </section>
 
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20 px-3 py-2.5">
         <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-xs">
@@ -892,7 +878,7 @@ export function WritingReplayPlayer({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
           <div className="flex items-center gap-1">
             <Button
               aria-label={isPlaying ? 'Pause replay' : 'Play replay'}
@@ -939,6 +925,17 @@ export function WritingReplayPlayer({
             <span className="ml-1 font-mono text-xs text-muted-foreground tabular-nums">
               {idx + 1}/{events.length}
             </span>
+
+            {isModified && (
+              <IconBtn
+                icon={RotateCcw}
+                label="Reset demo timeline"
+                onClick={() => {
+                  stopStream();
+                  patch(initState(baseline.events));
+                }}
+              />
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -953,8 +950,10 @@ export function WritingReplayPlayer({
                 onClick={() => seekTo(firstPaste)}
                 type="button"
               >
-                <TriangleAlert className="size-3" />
-                Paste burst
+                <TriangleAlert className="size-3 max-sm:hidden" />
+                <span>
+                  Paste<span className="max-sm:sr-only"> burst</span>
+                </span>
               </button>
             )}
             {firstAi !== -1 && (
@@ -970,8 +969,10 @@ export function WritingReplayPlayer({
                 onClick={() => seekTo(firstAi)}
                 type="button"
               >
-                <PlateAiIcon className="size-3" />
-                AI block
+                <PlateAiIcon className="size-3 max-sm:hidden" />
+                <span>
+                  AI<span className="max-sm:sr-only"> block</span>
+                </span>
               </button>
             )}
           </div>

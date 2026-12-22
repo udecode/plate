@@ -847,8 +847,9 @@ export function BoardCursorChatSurface({
             `[data-board-sticky="${anchor.sticky}"]`
           )
         : null;
+    // The pane hidden below `md` has no layout, so it parks at `initialPointer`.
     publishPt(
-      el && sticky && anchor
+      el?.clientWidth && sticky && anchor
         ? clampPt(
             sticky.offsetLeft + sticky.offsetWidth * anchor.x + anchor.dx,
             sticky.offsetTop + sticky.offsetHeight * anchor.y + anchor.dy,
@@ -1070,6 +1071,7 @@ export function CursorChatDemo(): React.ReactNode {
   const [editors, setEditors] =
     React.useState<ReturnType<typeof createDemoPeerEditors>>();
   const [surface, setSurface] = React.useState<'board' | 'doc'>('doc');
+  const [activePeer, setActivePeer] = React.useState(DEMO_PEERS[0].id);
   const [demoOutbox, setDemoOutbox] =
     React.useState<engine.CursorChatPresence | null>(null);
   const timersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
@@ -1132,7 +1134,30 @@ export function CursorChatDemo(): React.ReactNode {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
           <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2.5 sm:h-12 sm:flex-row sm:items-center sm:gap-3 sm:py-0">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex shrink-0 -space-x-0.5">
+              <div
+                aria-label="Teammate view"
+                className="flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 md:hidden"
+                data-slot="cursor-chat-peer-switch"
+                role="group"
+              >
+                {DEMO_PEERS.map(({ color, id, name }) => (
+                  <button
+                    aria-pressed={activePeer === id}
+                    className="relative inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-[color,background-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2"
+                    key={id}
+                    onClick={() => setActivePeer(id)}
+                    type="button"
+                  >
+                    <span
+                      aria-hidden
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: color }}
+                    />
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <div className="hidden shrink-0 -space-x-0.5 md:flex">
                 {DEMO_PEERS.map(({ color, id, labelColor, name }) => (
                   <span
                     aria-hidden
@@ -1173,7 +1198,7 @@ export function CursorChatDemo(): React.ReactNode {
                     role="tab"
                     type="button"
                   >
-                    <Icon className="size-3.5" />
+                    <Icon className="size-3.5 max-[359px]:hidden" />
                     {label}
                   </button>
                 ))}
@@ -1184,23 +1209,29 @@ export function CursorChatDemo(): React.ReactNode {
                 onClick={say}
                 size="sm"
               >
-                <MessageSquareText data-icon="inline-start" />
+                <MessageSquareText
+                  className="max-[359px]:hidden"
+                  data-icon="inline-start"
+                />
                 Say "{line.say}"
               </Button>
             </div>
           </div>
-          <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-2 divide-y divide-border lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0">
+          <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1 divide-border md:grid-cols-2 md:divide-x">
             {editors?.map((editor, i) => {
               const peer = DEMO_PEERS[i];
               return (
                 <EditorRoot editor={editor} key={peer.id}>
                   <DemoOutboxContext value={i === 1 ? demoOutbox : null}>
                     <section
-                      className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                      className={cn(
+                        'min-h-0 min-w-0 flex-col overflow-hidden md:flex',
+                        activePeer === peer.id ? 'flex' : 'hidden'
+                      )}
                       data-peer={peer.id}
                       data-slot="cursor-chat-peer-pane"
                     >
-                      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3">
+                      <header className="hidden h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 md:flex">
                         <div className="flex min-w-0 items-center gap-2 text-sm">
                           <span
                             aria-hidden
@@ -1212,7 +1243,7 @@ export function CursorChatDemo(): React.ReactNode {
                             {peer.role}
                           </span>
                         </div>
-                        <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
+                        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
                           Press
                           <kbd className="rounded border bg-background px-1.5 font-mono">
                             /
@@ -1223,7 +1254,7 @@ export function CursorChatDemo(): React.ReactNode {
                         <EditorContainer>
                           <Editor
                             aria-label={`${peer.name} collaborative editor`}
-                            className="size-full px-4 py-2.5 text-[13px] leading-[1.38] sm:px-8 sm:pt-7 sm:pb-8 sm:text-[15px] sm:leading-7 [&_h1]:mt-0 [&_h1]:mb-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h1]:tracking-tight sm:[&_h1]:mb-3 sm:[&_h1]:text-2xl [&_h2]:mt-3.5 [&_h2]:mb-0.5 [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:mt-5 sm:[&_h2]:mb-1.5 sm:[&_h2]:text-base [&_p]:py-0.5 sm:[&_p]:py-1"
+                            className="size-full px-4 py-3 text-sm leading-normal sm:px-8 sm:pt-7 sm:pb-8 sm:text-[15px] sm:leading-7 [&_h1]:mt-0 [&_h1]:mb-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h1]:tracking-tight sm:[&_h1]:mb-3 sm:[&_h1]:text-2xl [&_h2]:mt-3.5 [&_h2]:mb-0.5 [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:mt-5 sm:[&_h2]:mb-1.5 sm:[&_h2]:text-base [&_p]:py-0.5 sm:[&_p]:py-1"
                             variant="none"
                           />
                         </EditorContainer>

@@ -336,17 +336,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Part live editable prose with auto-growing whitespace pockets, watch handwritten marginalia reflow across 3 responsive stages, and toggle clean reading into an outer margin rail.',
-      docHref: '/docs/ink',
-      slug: 'spaceink-demo',
-      tier: 'Demo',
-      title: 'Editable SpaceInk & fluid marginalia',
-      topic: 'ink',
-    },
-    {
-      category: 'demos',
-      description:
-        'Charcoal Pen stays as human notes while violet Magic ink compiles into real Plate tables, typed global rewrites, bullets, callouts, and block deletions in one undoable Play press.',
+        'Mark up a draft in violet Magic ink, then press Play once to get tables, global rewrites, split paragraphs, bullets, callouts, and deletions. Charcoal pen stays as your notes.',
       docHref: '/docs/ink',
       slug: 'magic-ink-demo',
       tier: 'Demo',
@@ -356,18 +346,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Press and drag B, I, U, or Align to dial continuous font weight, forward/reverse slant, underline heft, and 2D alignment plus leading with 1-step Plate undo.',
-      docHref: '/docs/basic-styles',
-      previewHeight: 'compact',
-      slug: 'scrubbable-formatting-demo',
-      tier: 'Demo',
-      title: 'Scrubbable formatting controls',
-      topic: 'docs',
-    },
-    {
-      category: 'demos',
-      description:
-        'Drop a CSV or Parquet file into Markdown and scrub filter pills to re-query 50,000 rows in browser DuckDB-WASM with live reactive charts and zero server.',
+        'Drop a CSV or Parquet file into a Markdown notebook, then filter 50,000 rows with DuckDB in your browser and watch every chart update.',
       docHref: '/docs/code-block',
       slug: 'sql-notebook-demo',
       tier: 'Demo',
@@ -377,53 +356,32 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button, and a block while you type or scroll.',
-      docHref: '/docs/ink#timeline-and-anchor-geometry',
-      previewHeight: 'compact',
-      slug: 'timeline-demo',
-      tier: 'Demo',
-      title: 'Timeline spotlight tour',
-      topic: 'docs',
-    },
-    {
-      category: 'demos',
-      description:
-        'Ask a field journal a question and watch the answer handwrite onto a ruled sheet.',
-      docHref: '/docs/ink',
-      slug: 'pengpt-demo',
-      tier: 'Demo',
-      title: 'Handwriting reply',
-      topic: 'ai',
-    },
-    {
-      category: 'demos',
-      description:
-        'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
-      docHref: '/docs/ink',
-      slug: 'ink-steer-chat-demo',
-      tier: 'Demo',
-      title: 'Ink steer chat',
-      topic: 'ai',
-    },
-    {
-      category: 'demos',
-      description:
-        'Agent cursors cluster sticky notes into frames and draft a summary.',
-      docHref: '/docs/board',
-      slug: 'board-fairies-demo',
-      tier: 'Demo',
-      title: 'Board fairies',
-      topic: 'ink',
-    },
-    {
-      category: 'demos',
-      description:
-        'Morph a launch spec into a board, move cards or tune an agent-streamed quote, then fold it all back as tracked diffs.',
+        'Morph a launch spec into a board, move cards or tune a live quote, then fold every change back as tracked diffs.',
       docHref: '/docs/board',
       slug: 'doc-canvas-morph-demo',
       tier: 'Demo',
       title: 'Doc to board morph',
       topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
+        'Scrub a signed timeline of an essay to see which words were typed, pasted, or written by AI.',
+      docHref: '/docs/suggestion',
+      slug: 'writing-replay-demo',
+      tier: 'Demo',
+      title: 'Writing replay',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
+        'Scratch out or circle parts of an AI response in red ink, then tap Steer to get tracked edits on just those spots.',
+      docHref: '/docs/ink',
+      slug: 'ink-steer-chat-demo',
+      tier: 'Demo',
+      title: 'Ink steer chat',
+      topic: 'ai',
     },
     {
       category: 'demos',
@@ -438,7 +396,27 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Speech bubbles on live carets and emoji bursts from teammate cursors.',
+        'Open space inside live prose for handwritten notes, watch them reflow as the page resizes, then slide them into a margin rail for clean reading.',
+      docHref: '/docs/ink',
+      slug: 'spaceink-demo',
+      tier: 'Demo',
+      title: 'Editable SpaceInk & fluid marginalia',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
+        'Ask a field journal a question and watch the answer handwrite onto a ruled sheet.',
+      docHref: '/docs/ink',
+      slug: 'pengpt-demo',
+      tier: 'Demo',
+      title: 'Handwriting reply',
+      topic: 'ai',
+    },
+    {
+      category: 'demos',
+      description:
+        'Chat in speech bubbles on your live caret and burst emoji from teammate cursors in a shared doc and board.',
       docHref: '/docs/sync',
       previewHeight: 'compact',
       slug: 'cursor-chat-demo',
@@ -449,11 +427,22 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Scratch out words, slice paragraphs, and circle phrases with a pen.',
-      docHref: '/docs/ink',
-      slug: 'ink-gestures-demo',
+        'Press and drag B, I, U, or Align to dial in weight, slant, underline thickness, alignment, and line spacing, with one undo step per drag.',
+      docHref: '/docs/basic-styles',
+      previewHeight: 'compact',
+      slug: 'scrubbable-formatting-demo',
       tier: 'Demo',
-      title: 'Ink-to-action gestures',
+      title: 'Scrubbable formatting controls',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
+        'Drop agents onto a board and watch their cursors sort sticky notes into frames and draft a summary.',
+      docHref: '/docs/board',
+      slug: 'board-fairies-demo',
+      tier: 'Demo',
+      title: 'Board fairies',
       topic: 'ink',
     },
     {
@@ -468,11 +457,22 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Scrub a signed authorship timeline that separates typed, pasted, and AI text.',
-      docHref: '/docs/suggestion',
-      slug: 'writing-replay-demo',
+        'Scratch out words, slice paragraphs, and circle phrases with a pen.',
+      docHref: '/docs/ink',
+      slug: 'ink-gestures-demo',
       tier: 'Demo',
-      title: 'Writing replay',
+      title: 'Ink-to-action gestures',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
+        'Play or scrub a spotlight tour that stays locked to live text, a toolbar button, and a block while you type or scroll.',
+      docHref: '/docs/ink#timeline-and-anchor-geometry',
+      previewHeight: 'compact',
+      slug: 'timeline-demo',
+      tier: 'Demo',
+      title: 'Timeline spotlight tour',
       topic: 'docs',
     },
   ];

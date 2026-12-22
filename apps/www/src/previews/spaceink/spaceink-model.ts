@@ -5,6 +5,7 @@ import {
   ElementApi,
   type ElementNode,
   NodeApi,
+  TextApi,
   type Value,
 } from 'platejs';
 import type { InkBrush, InkCopy, InkMark, InkStroke } from 'platejs/ink';
@@ -348,6 +349,29 @@ export function resolveSpaceInkProgramCards(
   return [...map.values()];
 }
 
+const lineRangesOf = (ed: Editor, blockId: string, text: string) => {
+  const block = ed.read.nodes.byId(blockId)?.node;
+  const lines = ed
+    .plugin(InkPlugin)
+    .api.measureAnchor({ blockId, kind: 'text', text })?.lineBoxes;
+  if (!lines || !ElementApi.isElement(block)) return [];
+  // Ink offsets count an inline pocket as one character.
+  const flat = block.children
+    .map((c) => (TextApi.isText(c) ? c.text : '\uFFFC'))
+    .join('');
+  const from = flat.indexOf(text);
+  if (from === -1) return [];
+  return lines.flatMap((line) => {
+    const start = Math.max(from, line.startOffset);
+    const words = flat
+      .slice(start, Math.min(from + text.length, line.endOffset))
+      .trimEnd();
+    return words ? [{ end: start + words.length, start }] : [];
+  });
+};
+
+// One stroke per visual line: samples map onto the target's bounding box, which
+// for a wrapped phrase also covers the words around it.
 const addMark = (
   ed: Editor,
   blockId: string,
@@ -355,13 +379,16 @@ const addMark = (
   brush: InkBrush,
   samples: ReturnType<typeof wave>,
   history?: 'skip'
-) =>
-  ed.plugin(InkPlugin).api.addAnchoredMark({
-    brush,
-    history,
-    samples,
-    target: { blockId, kind: 'text', text },
-  });
+) => {
+  for (const [i, range] of lineRangesOf(ed, blockId, text).entries()) {
+    ed.plugin(InkPlugin).api.addAnchoredMark({
+      brush,
+      history: history ?? (i > 0 ? 'merge' : undefined),
+      samples,
+      target: { blockId, kind: 'range', ...range },
+    });
+  }
+};
 
 const SEED_MARKS = [
   [
@@ -372,7 +399,7 @@ const SEED_MARKS = [
   ],
   [
     'spaceink-p3',
-    'a page that refuses to move',
+    'A page that refuses to move',
     { color: '#f59e0b', opacity: 0.32, size: 14 },
     [18, 0.52, 0.02, 0.5],
   ],

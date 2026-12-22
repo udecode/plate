@@ -486,6 +486,10 @@ export function RecordsChartSvg({
     const zeroX = coord(xOf(BigInt(0)));
     const step = plotH / entries.length;
     const barH = coord(Math.max(8, Math.min(32, step * 0.62)));
+    const axisLabel = (scaled: bigint) =>
+      format
+        ? formatAxisTick(scaled, format)
+        : formatRoundedDecimal(formatScaledDecimal(scaled), 2);
     body = (
       <>
         <line
@@ -511,7 +515,7 @@ export function RecordsChartSvg({
             x={padLeft}
             y={height - 10}
           >
-            {formatRoundedDecimal(formatScaledDecimal(min), 2)}
+            {axisLabel(min)}
           </text>
           <text
             className="tabular-nums"
@@ -519,7 +523,7 @@ export function RecordsChartSvg({
             x={padLeft + plotW}
             y={height - 10}
           >
-            {formatRoundedDecimal(formatScaledDecimal(max), 2)}
+            {axisLabel(max)}
           </text>
         </g>
         {entries.map((entry, i) => {

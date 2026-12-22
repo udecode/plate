@@ -4,9 +4,12 @@ import {
   type Editor,
   ElementApi,
   NodeApi,
+  type Path,
+  PathApi,
   TextApi,
   type Value,
 } from 'platejs';
+import { pointAtOffset } from 'platejs/ai/artifacts';
 import { applyPreserveCase, findTextMatches } from 'platejs/find';
 import {
   BaseInkPlugin,
@@ -47,6 +50,7 @@ export type MagicAction = Readonly<{
       }
     | { readonly kind: 'to-table'; readonly rowCount: number }
     | { readonly kind: 'delete-block' }
+    | { readonly kind: 'split-block'; readonly offset: number }
     | { readonly kind: 'structure-block'; readonly target: StructureTarget }
   );
 
@@ -285,6 +289,7 @@ type StrokeMetrics = Readonly<{
   isHorizontal: boolean;
   isLoop: boolean;
   isScribble: boolean;
+  isSlice: boolean;
   isVertical: boolean;
   maxX: number;
   maxY: number;
@@ -300,6 +305,7 @@ const analyzeStroke = (samples: readonly InkSample[]): StrokeMetrics => {
       isHorizontal: false,
       isLoop: false,
       isScribble: false,
+      isSlice: false,
       isVertical: false,
       maxX: 0,
       maxY: 0,
@@ -392,13 +398,14 @@ const analyzeStroke = (samples: readonly InkSample[]): StrokeMetrics => {
     loopFill >= 0.42;
   const isScribble = !isLoop && xReversals >= 2 && w >= 42;
   const isHorizontal = !isLoop && !isScribble && w >= 16 && w >= h * 1.55;
-  const isVertical = !isLoop && !isScribble && h >= 18 && h >= w * 1.3;
+  const isVertical = !isLoop && !isScribble && h >= 18 && h >= w * 1.1;
 
   return {
     h,
     isHorizontal,
     isLoop,
     isScribble,
+    isSlice: isVertical && endDist >= pathLen * 0.72,
     isVertical,
     maxX,
     maxY,
@@ -460,6 +467,76 @@ const crossedWord = (
     }
   }
   return null;
+};
+
+const nearestBy = <T>(items: readonly T[], distance: (item: T) => number) =>
+  [...items].sort((a, b) => distance(a) - distance(b)).at(0);
+
+// The word gap a slice lands on, or null when it isn't a cut through one paragraph.
+const slicedGap = (
+  mark: InkMark,
+  stroke: StrokeMetrics,
+  readCopy: (id: string) => InkCopy | undefined
+) => {
+  if (mark.margin) return null;
+  const midY = (stroke.minY + stroke.maxY) / 2;
+  const lines = mark.blocks.flatMap((blk) => {
+    const copy = readCopy(blk.copy);
+    if (!copy) return [];
+    return copy.lines.map((line, i) => ({
+      blk,
+      copy,
+      line,
+      midY: blk.top + line.top + line.height / 2,
+      start: copy.lines[i - 1]?.end ?? 0,
+    }));
+  });
+  const midX = (stroke.minX + stroke.maxX) / 2;
+  const xCovered = lines.filter((l) => {
+    const lx = midX - l.blk.left;
+    return lx >= l.line.left - 12 && lx <= l.line.left + l.line.width + 12;
+  });
+  const hit = nearestBy(xCovered.length > 0 ? xCovered : lines, (l) =>
+    Math.abs(l.midY - midY)
+  );
+  if (!hit) return null;
+
+  const { blk, copy, line, start } = hit;
+  const x = (stroke.minX + stroke.maxX) / 2 - blk.left;
+  const overshoot = line.height * 0.75;
+  const crossesText =
+    Math.abs(hit.midY - midY) <= stroke.h / 2 &&
+    x >= line.left - 12 &&
+    x <= line.left + line.width + 12;
+  const staysInBlock =
+    stroke.minY >= blk.top - overshoot &&
+    stroke.maxY <= blk.top + copy.height + overshoot;
+  if (!crossesText || !staysInBlock) return null;
+
+  const run = nearestBy(
+    blk.runs.filter((r) => r.start >= start && r.end <= line.end),
+    (r) => Math.abs(r.left + r.width / 2 - x)
+  );
+  const span = run ?? { ...line, start };
+  const ratio = Math.max(0, Math.min(1, (x - span.left) / (span.width || 1)));
+  const at = span.start + ratio * (span.end - span.start);
+  const gap = nearestBy(
+    [...copy.text.matchAll(/(?<=\S)\s+(?=\S)/gu)].map((m) => ({
+      end: m.index + m[0].length,
+      start: m.index,
+    })),
+    (g) => Math.min(Math.abs(g.start - at), Math.abs(g.end - at))
+  );
+
+  return gap ? { blockId: copy.block, offset: gap.end, text: copy.text } : null;
+};
+
+// A mark keeps the text it was drawn on, so shift its offset past later edits.
+const liveOffsetOf = (drawnText: string, liveText: string, offset: number) => {
+  if (liveText.startsWith(drawnText.slice(0, offset))) return offset;
+  return liveText.endsWith(drawnText.slice(offset))
+    ? liveText.length - (drawnText.length - offset)
+    : null;
 };
 
 const primaryBlockOf = (
@@ -599,22 +676,28 @@ export const classifyMagicMarks = (
         }
       }
     }
-    const hasH = cluster.some((m) => metrics.get(m.id)?.isHorizontal);
-    const hasV = cluster.some((m) => metrics.get(m.id)?.isVertical);
-    if (!hasH || !hasV) continue;
-
-    const blockId = cluster
+    const crossing = cluster.filter((m) => {
+      const a = metrics.get(m.id);
+      return cluster.some((other) => {
+        const b = metrics.get(other.id);
+        return a && b && a.isVertical !== b.isVertical && boxesNear(a, b, 8);
+      });
+    });
+    const blockId = crossing
       .map((m) => primaryBlockOf(m, ink.copy))
       .find((id): id is string => Boolean(id && textBlock(id)));
     const targetBlk = blockId ? textBlock(blockId) : null;
     if (!blockId || !targetBlk || tableBlocks.has(blockId)) continue;
 
+    const grid = cluster.filter(
+      (m) => crossing.includes(m) || primaryBlockOf(m, ink.copy) === blockId
+    );
     tableBlocks.add(blockId);
-    for (const m of cluster) used.add(m.id);
+    for (const m of grid) used.add(m.id);
     actions.push({
       blockId,
       kind: 'to-table',
-      markIds: cluster.map((m) => m.id),
+      markIds: grid.map((m) => m.id),
       rowCount: parseParagraphToTable(targetBlk.text).rows.length,
     });
   }
@@ -688,6 +771,37 @@ export const classifyMagicMarks = (
     }
   }
 
+  const splits = new Map<
+    string,
+    { blockId: string; markIds: string[]; offset: number }
+  >();
+  for (const mark of marks) {
+    const s = metrics.get(mark.id);
+    if (!s?.isSlice || used.has(mark.id)) continue;
+    const gap = slicedGap(mark, s, ink.copy);
+    const blk = gap && textBlock(gap.blockId);
+    if (
+      !blk ||
+      blk.node.type !== 'paragraph' ||
+      tableBlocks.has(gap.blockId) ||
+      structuredBlocks.has(gap.blockId) ||
+      deletedBlocks.has(gap.blockId)
+    ) {
+      continue;
+    }
+    const offset = liveOffsetOf(gap.text, blk.text, gap.offset);
+    if (offset === null) continue;
+    const key = `${gap.blockId}:${offset}`;
+    const prev = splits.get(key);
+    if (prev) prev.markIds.push(mark.id);
+    else {
+      splits.set(key, { blockId: gap.blockId, markIds: [mark.id], offset });
+    }
+  }
+  for (const split of splits.values()) {
+    actions.push({ ...split, kind: 'split-block' });
+  }
+
   const children = editor.read.children();
   for (const [key, rw] of rewrites) {
     const count = findTextMatches(children, rw.fromWord, {
@@ -742,7 +856,32 @@ export const executeMagicActions = (
       });
     }
 
-    // Structural transforms run first so word rewrites also update new table/list/callout text.
+    // Splits run before anything shifts a path, from the last cut up, so each
+    // offset still holds and ink on a trailing half follows its words.
+    const splits = runnable
+      .filter((action) => action.kind === 'split-block')
+      .map((action) => ({
+        ...action,
+        path: tx.nodes.byId(action.blockId)?.path ?? [],
+      }))
+      .sort((a, b) => PathApi.compare(b.path, a.path) || b.offset - a.offset);
+    for (const { blockId, offset } of splits) {
+      const entry = tx.nodes.byId(blockId);
+      if (!entry) continue;
+      const head = NodeApi.string(entry.node).slice(0, offset).trimEnd();
+      const anchor = pointAtOffset(entry.node, entry.path, head.length);
+      const focus = pointAtOffset(entry.node, entry.path, offset);
+      if (!anchor || !focus) continue;
+      tx.text.delete({ at: { anchor, focus } });
+      tx.nodes.split({
+        always: true,
+        at: anchor,
+        match: (_node: unknown, path: Path) => PathApi.equals(path, entry.path),
+      });
+      summary.push('Split');
+    }
+
+    // Structural transforms run before word rewrites, which then also update new table/list/callout text.
     for (const action of runnable) {
       if (action.kind === 'to-table') {
         const entry = tx.nodes.byId(action.blockId);

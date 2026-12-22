@@ -160,8 +160,9 @@ const noteStyle = (
   if (stage === 'bare-margin') {
     return { left: 'calc(100% + 26px)', top: 2, width: w };
   }
+  // A short cue sits in the gap above its paragraph, clear of the first line.
   return n.shortLabel
-    ? { right: px >= 44 ? -Math.min(36, px - 6) : -4, top: -10 }
+    ? { right: px >= 44 ? -Math.min(36, px - 6) : -4, top: -14 }
     : { right: -Math.max(12, Math.min(96, px - 8)), top: 2, width: w };
 };
 
@@ -426,7 +427,8 @@ function SpaceInkBlockSlot({ children, element }: RenderNodeWrapperProps) {
             <div
               className={cn(
                 'pointer-events-auto select-none',
-                STAGE_CLS[stage]
+                STAGE_CLS[stage],
+                stage === 'crossing-pill' && n.shortLabel && 'px-2 py-0'
               )}
               contentEditable={false}
               data-ink-ui=""
@@ -447,7 +449,11 @@ function SpaceInkBlockSlot({ children, element }: RenderNodeWrapperProps) {
                 style={{
                   color: n.color,
                   fontFamily: M.HANDWRITING_FONT,
-                  fontSize: n.shortLabel ? '22px' : '19px',
+                  fontSize: !n.shortLabel
+                    ? '19px'
+                    : stage === 'crossing-pill'
+                      ? '17px'
+                      : '22px',
                 }}
               >
                 {n.text}
@@ -483,9 +489,7 @@ function MarginRail({
       aria-label="Margin rail"
       className={cn(
         'flex flex-col gap-2.5 bg-[#F7F4EC]/75 dark:bg-zinc-900/75',
-        compact
-          ? 'border-t px-4 pt-4 pb-24'
-          : 'w-56 shrink-0 border-l px-3.5 py-5'
+        compact ? 'border-t px-4 py-4' : 'w-56 shrink-0 border-l px-3.5 py-5'
       )}
       data-ink-ui=""
       data-slot="spaceink-margin-rail"
@@ -607,75 +611,88 @@ function SpaceInkDock({
   };
   return (
     <div
-      aria-label="SpaceInk tools"
       className={cn(
-        'pointer-events-auto absolute bottom-3.5 left-1/2 z-40 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-full border px-2 py-1.5 shadow-lg backdrop-blur-md',
+        'relative z-40 flex shrink-0 justify-center px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]',
+        'before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-[#FCFBF8] before:to-transparent dark:before:from-zinc-900',
         PAPER
       )}
       data-ink-ui=""
-      data-slot="spaceink-dock"
-      role="toolbar"
     >
-      {tray ? (
-        <>
-          <span className="px-1.5 text-xs text-muted-foreground">Part:</span>
-          {(['wrapped', 'between-lines', 'between-words'] as const).map((k) => (
-            <Btn
-              className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium hover:bg-amber-600 hover:text-white"
-              data-insert-pocket={k}
-              key={k}
-              onClick={() => {
-                if (clean) setClean(false);
-                setBrush(null);
-                M.insertSpaceInkPocket(editor, k);
-                setTray(false);
-              }}
-            >
-              {LAYOUT_LABEL[k]}
+      <div
+        aria-label="SpaceInk tools"
+        className={cn(
+          'flex max-w-full items-center gap-1 rounded-full border px-2 py-1.5 shadow-lg',
+          PAPER
+        )}
+        data-slot="spaceink-dock"
+        role="toolbar"
+      >
+        {tray ? (
+          <>
+            <span className="px-1.5 text-xs text-muted-foreground">Part:</span>
+            {(['wrapped', 'between-lines', 'between-words'] as const).map(
+              (k) => (
+                <Btn
+                  className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium hover:bg-amber-600 hover:text-white"
+                  data-insert-pocket={k}
+                  key={k}
+                  onClick={() => {
+                    if (clean) setClean(false);
+                    setBrush(null);
+                    M.insertSpaceInkPocket(editor, k);
+                    setTray(false);
+                  }}
+                >
+                  {LAYOUT_LABEL[k]}
+                </Btn>
+              )
+            )}
+            <Btn className={cn(PILL, IDLE)} onClick={() => setTray(false)}>
+              Done
             </Btn>
-          ))}
-          <Btn className={cn(PILL, IDLE)} onClick={() => setTray(false)}>
-            Done
-          </Btn>
-        </>
-      ) : (
-        <>
-          <Btn
-            aria-pressed={!tool}
-            className={cn(PILL, !tool ? 'bg-foreground text-background' : IDLE)}
-            onClick={() => setBrush(null)}
-          >
-            Edit
-          </Btn>
-          {BRUSHES.map(([id, label, brush, activeCls, Icon]) => {
-            const on = activeId === id;
-            return (
-              <Btn
-                aria-pressed={on}
-                className={cn(PILL, on ? activeCls : IDLE)}
-                data-highlighter={id === 'pen' ? undefined : id}
-                key={id}
-                onClick={() => setBrush(on ? null : brush)}
-              >
-                <Icon
-                  className="size-3.5"
-                  style={{ color: on ? undefined : brush.color }}
-                />
-                {label}
-              </Btn>
-            );
-          })}
-          <span className="mx-0.5 h-4 w-px bg-border" />
-          <Btn
-            className={cn(PILL, IDLE)}
-            data-slot="spaceink-add-pocket"
-            onClick={() => setTray(true)}
-          >
-            <PlusIcon className="size-3.5" />
-            <span className="max-[400px]:hidden">Pocket</span>
-          </Btn>
-        </>
-      )}
+          </>
+        ) : (
+          <>
+            <Btn
+              aria-pressed={!tool}
+              className={cn(
+                PILL,
+                !tool ? 'bg-foreground text-background' : IDLE
+              )}
+              onClick={() => setBrush(null)}
+            >
+              Edit
+            </Btn>
+            {BRUSHES.map(([id, label, brush, activeCls, Icon]) => {
+              const on = activeId === id;
+              return (
+                <Btn
+                  aria-pressed={on}
+                  className={cn(PILL, on ? activeCls : IDLE)}
+                  data-highlighter={id === 'pen' ? undefined : id}
+                  key={id}
+                  onClick={() => setBrush(on ? null : brush)}
+                >
+                  <Icon
+                    className="size-3.5"
+                    style={{ color: on ? undefined : brush.color }}
+                  />
+                  {label}
+                </Btn>
+              );
+            })}
+            <span className="mx-0.5 h-4 w-px bg-border" />
+            <Btn
+              className={cn(PILL, IDLE)}
+              data-slot="spaceink-add-pocket"
+              onClick={() => setTray(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              <span className="max-[400px]:hidden">Pocket</span>
+            </Btn>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -880,7 +897,7 @@ function SpaceInkSurface({ onReset }: { onReset: () => void }) {
               <div className="relative mx-auto" style={{ width: usable }}>
                 <Editor
                   aria-label="Editable SpaceInk essay"
-                  className="pt-8 pb-24 outline-none sm:pt-10 [&_.editor-paragraph]:mb-4 [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.55em] [&_h2]:leading-tight [&_h2]:font-semibold [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:font-sans [&>div:nth-child(2)]:text-xs [&>div:nth-child(2)]:text-muted-foreground"
+                  className="pt-8 pb-10 outline-none sm:pt-10 [&_.editor-paragraph]:mb-4 [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.55em] [&_h2]:leading-tight [&_h2]:font-semibold [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:font-sans [&>div:nth-child(2)]:text-xs [&>div:nth-child(2)]:text-muted-foreground"
                   style={{
                     fontFamily: font,
                     fontSize: `${px}px`,
@@ -903,8 +920,8 @@ function SpaceInkSurface({ onReset }: { onReset: () => void }) {
             </EditorContainer>
           </EditorFrame>
           {!isMobile && rail}
-          <SpaceInkDock clean={clean} setClean={setClean} />
         </div>
+        <SpaceInkDock clean={clean} setClean={setClean} />
       </div>
     </SpaceInkCtx.Provider>
   );

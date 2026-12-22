@@ -23,7 +23,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'doc-canvas-morph-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Morph a Checkout v2 launch spec into a live board, drag a card into Ship Now or tune an agent-streamed A2UI quote, then fold every change back into the doc as tracked word-level diffs with the live quote widget embedded.',
+      'Morph a Checkout v2 launch spec into a live board, drag a card into Ship Now or tune a live pricing quote, then fold every change back into the doc as tracked word-level diffs with the live quote widget embedded.',
     files: [
       'previews/doc-canvas-morph/doc-canvas-morph-demo.tsx',
       'previews/doc-canvas-morph/doc-canvas-morph.tsx',
@@ -78,7 +78,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'magic-ink-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Keep passive charcoal Pen notes on the page while violet Magic ink compiles into real Plate blocks on Play: sketch a grid to turn pricing prose into an editable table, cross out a word and type its replacement right on the paper for a global rewrite, circle a paragraph into bullets or a callout, or scribble to delete with single-step undo.',
+      'Keep passive charcoal Pen notes on the page while violet Magic ink compiles into real Plate blocks on Play: sketch a grid to turn pricing prose into an editable table, cross out a word and type its replacement right on the paper for a global rewrite, slice vertically to split a paragraph, circle a paragraph into bullets or a callout, or scribble to delete with single-step undo.',
     files: [
       'previews/magic-ink/magic-ink-demo.tsx',
       'previews/magic-ink/magic-ink-model.ts',
@@ -120,7 +120,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'sql-notebook-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Drop a CSV or Parquet file into a live Markdown notebook and scrub filter pills to re-query 50,000 rows in browser DuckDB-WASM with reactive charts and zero server.',
+      'Drop a CSV or Parquet file into a live Markdown notebook and scrub filter pills to re-query 50,000 rows locally in the browser with reactive charts.',
     files: [
       'previews/sql-notebook/sql-notebook-demo.tsx',
       'previews/sql-notebook/sql-notebook.tsx',

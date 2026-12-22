@@ -8,6 +8,7 @@ import {
   PenToolIcon,
   PlayIcon,
   RotateCcwIcon,
+  ScissorsIcon,
   Table2Icon,
   Trash2Icon,
   XIcon,
@@ -91,6 +92,70 @@ const OverlayCtx = React.createContext<OverlayState>({
   onStructure: () => undefined,
 });
 
+const TAG_TONES = {
+  rose: {
+    clear: 'text-rose-500/80 hover:bg-rose-100 dark:hover:bg-rose-950',
+    tag: 'border-rose-300/80 text-rose-700 dark:border-rose-700/80 dark:text-rose-300',
+  },
+  violet: {
+    clear: 'text-violet-500/80 hover:bg-violet-100 dark:hover:bg-violet-950',
+    tag: 'border-violet-300/80 text-violet-700 dark:border-violet-700/80 dark:text-violet-300',
+  },
+} as const;
+
+const actionKeyOf = (action: M.MagicAction) =>
+  action.kind === 'rewrite-word'
+    ? `rw:${action.key}`
+    : action.kind === 'split-block'
+      ? `${action.kind}:${action.blockId}:${action.offset}`
+      : `${action.kind}:${action.blockId}`;
+
+function MagicTag({
+  children,
+  className,
+  clearLabel,
+  slot,
+  style,
+  tone,
+  onClear,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  clearLabel: string;
+  slot: string;
+  style: React.CSSProperties;
+  tone: keyof typeof TAG_TONES;
+  onClear: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        'pointer-events-auto absolute inline-flex h-6 items-center gap-1 rounded-full border bg-white/95 ps-2 pe-1 text-xs font-medium shadow-xs backdrop-blur-sm dark:bg-zinc-900/95 [&>svg]:size-3 [&>svg]:shrink-0',
+        TAG_TONES[tone].tag,
+        className
+      )}
+      data-ink-passthrough=""
+      data-slot={slot}
+      style={style}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {children}
+      <button
+        aria-label={clearLabel}
+        className={cn(
+          'grid size-4 cursor-pointer place-items-center rounded-full',
+          TAG_TONES[tone].clear
+        )}
+        data-ink-passthrough=""
+        type="button"
+        onClick={onClear}
+      >
+        <XIcon className="size-2.5" />
+      </button>
+    </div>
+  );
+}
+
 function MagicPaperOverlay() {
   const editor = useEditor();
   const { actions, onClear, onReplace, onRun, onStructure } =
@@ -119,13 +184,27 @@ function MagicPaperOverlay() {
             kind: 'text',
             text: action.fromWord,
           });
-        if (hit) next[`rw:${action.key}`] = hit.box;
+        if (hit) next[actionKeyOf(action)] = hit.box;
+      } else if (action.kind === 'split-block') {
+        const hit = ink.measureAnchor({
+          blockId: action.blockId,
+          end: action.offset + 1,
+          kind: 'range',
+          start: action.offset,
+        });
+        if (hit) {
+          next[actionKeyOf(action)] = {
+            ...hit.blockBox,
+            left: hit.box.left,
+            width: 0,
+          };
+        }
       } else {
         const hit = ink.measureAnchor({
           blockId: action.blockId,
           kind: 'block',
         });
-        if (hit) next[`${action.kind}:${action.blockId}`] = hit.blockBox;
+        if (hit) next[actionKeyOf(action)] = hit.blockBox;
       }
     }
     setBoxes(next);
@@ -161,9 +240,11 @@ function MagicPaperOverlay() {
       ref={hostRef}
     >
       {actions.map((action) => {
+        const key = actionKeyOf(action);
+        const box = boxes[key];
+        if (!box) return null;
+
         if (action.kind === 'rewrite-word') {
-          const box = boxes[`rw:${action.key}`];
-          if (!box) return null;
           const left = Math.max(8, Math.min(layerWidth - 140, box.left - 2));
           const top = Math.max(2, box.top - 26);
           return (
@@ -172,7 +253,7 @@ function MagicPaperOverlay() {
               data-ink-passthrough=""
               data-rewrite-word={action.key}
               data-slot="magic-rewrite-inline"
-              key={`rw:${action.key}`}
+              key={key}
               style={{ left, top }}
               onPointerDown={(e) => e.stopPropagation()}
             >
@@ -219,14 +300,12 @@ function MagicPaperOverlay() {
           );
         }
 
-        const box = boxes[`${action.kind}:${action.blockId}`];
-        if (!box) return null;
         const tagTop = Math.max(2, box.top - 16);
         const tagRight = Math.max(8, layerWidth - (box.left + box.width));
 
         if (action.kind === 'to-table') {
           return (
-            <React.Fragment key={`tbl:${action.blockId}`}>
+            <React.Fragment key={key}>
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute rounded-lg border border-dashed border-violet-400/65 bg-violet-500/[0.04]"
@@ -237,32 +316,23 @@ function MagicPaperOverlay() {
                   width: box.width + 12,
                 }}
               />
-              <div
-                className="pointer-events-auto absolute inline-flex h-6 items-center gap-1 rounded-full border border-violet-300/80 bg-white/95 ps-2 pe-1 text-xs font-medium text-violet-700 shadow-xs backdrop-blur-sm dark:border-violet-700/80 dark:bg-zinc-900/95 dark:text-violet-300"
-                data-ink-passthrough=""
-                data-slot="magic-tag-table"
+              <MagicTag
+                clearLabel="Clear table sketch"
+                slot="magic-tag-table"
                 style={{ right: tagRight, top: tagTop }}
-                onPointerDown={(e) => e.stopPropagation()}
+                tone="violet"
+                onClear={() => onClear(action.markIds)}
               >
-                <Table2Icon className="size-3 shrink-0" />
+                <Table2Icon />
                 <span>Table · {action.rowCount} rows</span>
-                <button
-                  aria-label="Clear table sketch"
-                  className="grid size-4 cursor-pointer place-items-center rounded-full text-violet-500/80 hover:bg-violet-100 dark:hover:bg-violet-950"
-                  data-ink-passthrough=""
-                  type="button"
-                  onClick={() => onClear(action.markIds)}
-                >
-                  <XIcon className="size-2.5" />
-                </button>
-              </div>
+              </MagicTag>
             </React.Fragment>
           );
         }
 
         if (action.kind === 'delete-block') {
           return (
-            <React.Fragment key={`del:${action.blockId}`}>
+            <React.Fragment key={key}>
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute rounded-lg bg-rose-500/[0.07] ring-1 ring-rose-400/40"
@@ -273,26 +343,37 @@ function MagicPaperOverlay() {
                   width: box.width + 10,
                 }}
               />
-              <div
-                className="pointer-events-auto absolute inline-flex h-6 items-center gap-1 rounded-full border border-rose-300/80 bg-white/95 ps-2 pe-1 text-xs font-medium text-rose-700 shadow-xs backdrop-blur-sm dark:border-rose-700/80 dark:bg-zinc-900/95 dark:text-rose-300"
-                data-ink-passthrough=""
-                data-slot="magic-tag-delete"
+              <MagicTag
+                clearLabel="Clear delete scribble"
+                slot="magic-tag-delete"
                 style={{ right: tagRight, top: tagTop }}
-                onPointerDown={(e) => e.stopPropagation()}
+                tone="rose"
+                onClear={() => onClear(action.markIds)}
               >
-                <Trash2Icon className="size-3 shrink-0" />
+                <Trash2Icon />
                 <span>Delete</span>
-                <button
-                  aria-label="Clear delete scribble"
-                  className="grid size-4 cursor-pointer place-items-center rounded-full text-rose-500/80 hover:bg-rose-100 dark:hover:bg-rose-950"
-                  data-ink-passthrough=""
-                  type="button"
-                  onClick={() => onClear(action.markIds)}
-                >
-                  <XIcon className="size-2.5" />
-                </button>
-              </div>
+              </MagicTag>
             </React.Fragment>
+          );
+        }
+
+        if (action.kind === 'split-block') {
+          return (
+            <MagicTag
+              className="-translate-x-1/2"
+              clearLabel="Clear split slice"
+              key={key}
+              slot="magic-tag-split"
+              style={{
+                left: Math.max(42, Math.min(layerWidth - 42, box.left)),
+                top: tagTop,
+              }}
+              tone="violet"
+              onClear={() => onClear(action.markIds)}
+            >
+              <ScissorsIcon />
+              <span>Split</span>
+            </MagicTag>
           );
         }
 
@@ -302,7 +383,7 @@ function MagicPaperOverlay() {
             data-ink-passthrough=""
             data-slot="magic-tag-structure"
             data-structure-target={action.target}
-            key={`str:${action.blockId}`}
+            key={key}
             style={{ right: tagRight, top: tagTop }}
             onPointerDown={(e) => e.stopPropagation()}
           >
@@ -442,6 +523,9 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
           }
           if (x.kind === 'structure-block' && y.kind === 'structure-block') {
             return x.target === y.target;
+          }
+          if (x.kind === 'split-block' && y.kind === 'split-block') {
+            return x.offset === y.offset;
           }
           return true;
         }),
@@ -592,11 +676,11 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
 
             {!statusPill && (
               <p
-                className="rounded-full bg-[#FAF9F6]/95 px-2.5 py-0.5 text-center text-xs text-stone-600 select-none dark:bg-zinc-950/95 dark:text-zinc-400"
+                className="rounded-full bg-[#FAF9F6]/95 px-2.5 py-0.5 text-center text-xs text-balance text-stone-600 select-none dark:bg-zinc-950/95 dark:text-zinc-400"
                 data-slot="magic-whisper"
               >
                 Strike a word to rewrite · # for table · circle for bullets ·
-                scribble to delete
+                slice to split · scribble to delete
               </p>
             )}
 
