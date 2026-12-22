@@ -2,7 +2,6 @@
 
 import { cn } from 'cn';
 import {
-  AtSignIcon,
   BookOpenIcon,
   FileCodeIcon,
   FileTextIcon,
@@ -12,7 +11,9 @@ import {
   QuoteIcon,
   XIcon,
   ZapIcon,
+  AtSignIcon,
 } from 'lucide-react';
+import { classifyPromptChipKind } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import {
@@ -49,6 +50,7 @@ import {
   formatPromptCite,
   formatPromptMention,
   parsePromptMessage,
+  type PromptCite,
 } from '@/registry/components/editor/prompt-message';
 import {
   PromptComposerActions,
@@ -309,29 +311,235 @@ function renderContextIcon(icon: PromptContextItem['icon']) {
   return <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
+function formatReplyCite(cite: PromptCite, maxLength = 64) {
+  const raw = (cite.comment?.trim() || cite.text).replace(/\s+/g, ' ').trim();
+  if (raw.length <= maxLength) return raw;
+
+  const slice = raw.slice(0, maxLength);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut =
+    lastSpace >= Math.floor(maxLength * 0.5)
+      ? slice.slice(0, lastSpace)
+      : slice;
+
+  return `${cut.replace(/[,.;:\s]+$/, '')}…`;
+}
+
+function promptChipPrefix(ref: string) {
+  const kind = classifyPromptChipKind(ref);
+  if (kind === 'skill') return '$';
+  if (kind === 'ref') return '#';
+
+  return '@';
+}
+
 function renderUserText(text: string) {
-  return parsePromptMessage(text).map((segment, index) => {
+  const segments = parsePromptMessage(text);
+  const counts = new Map<string, number>();
+  const nextKey = (base: string) => {
+    const count = (counts.get(base) ?? 0) + 1;
+    counts.set(base, count);
+
+    return `${base}:${count}`;
+  };
+
+  return segments.map((segment, index) => {
     if (segment.type === 'mention') {
+      const nextText =
+        segments[index + 1]?.type === 'text' ? segments[index + 1] : null;
+      const nextStartsWithPunctuation =
+        nextText?.type === 'text' && /^[,.;:!?)]/.test(nextText.text);
+
       return (
         <span
-          key={`m-${index}`}
-          className="mx-0.5 inline-flex items-center rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 align-baseline text-xs font-medium text-foreground"
+          key={nextKey(`m:${segment.ref}`)}
+          className={cn(
+            'inline-flex items-center rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 align-baseline text-xs font-medium text-foreground',
+            !nextStartsWithPunctuation && 'me-0.5'
+          )}
         >
-          @{segment.label || segment.ref}
+          {promptChipPrefix(segment.ref)}
+          {segment.label || segment.ref}
         </span>
       );
     }
 
     if (segment.type === 'cite') {
       return (
-        <React.Fragment key={`c-${index}`}>
-          {segment.cite.comment ?? segment.cite.text}
-        </React.Fragment>
+        <span
+          key={nextKey(`c:${segment.cite.sourceId}:${segment.cite.start}`)}
+          className="my-1.5 block min-w-0 first:mt-0 last:mb-0"
+          data-slot="prompt-sent-cite"
+        >
+          <span className="flex items-start gap-1.5 rounded-lg border border-border/70 bg-background/85 px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">
+            <QuoteIcon
+              aria-hidden
+              className="mt-1 size-3 shrink-0 text-muted-foreground/80"
+            />
+            <span className="line-clamp-2 min-w-0">{segment.cite.text}</span>
+          </span>
+          {segment.cite.comment ? (
+            <span className="mt-1 block text-foreground">
+              {segment.cite.comment}
+            </span>
+          ) : null}
+        </span>
       );
     }
 
-    return <React.Fragment key={`t-${index}`}>{segment.text}</React.Fragment>;
+    let content = segment.text;
+    if (segments[index - 1]?.type === 'cite') {
+      content = content.replace(/^[ \t]+/, '');
+    }
+    if (segments[index + 1]?.type === 'cite') {
+      content = content.replace(/[ \t]+$/, '');
+    }
+    if (!content) return null;
+
+    return (
+      <React.Fragment key={nextKey(`t:${content}`)}>{content}</React.Fragment>
+    );
   });
+}
+
+function formatAttachmentSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function resolveActiveContextItems({
+  contextItems,
+  draftFiles,
+  draftText,
+  initialFiles,
+  initialValue,
+  sentMessages,
+  sources,
+}: {
+  contextItems: readonly PromptContextItem[];
+  draftFiles: readonly File[];
+  draftText: string;
+  initialFiles: readonly File[];
+  initialValue: string;
+  sentMessages: readonly PromptChatMessage[];
+  sources: readonly PromptContextSource[];
+}): readonly PromptContextItem[] {
+  if (contextItems.length === 0) return [];
+
+  const initialParts = parsePromptMessage(initialValue);
+  const initialMentionTitles = new Set(
+    initialParts
+      .filter(
+        (part) =>
+          part.type === 'mention' &&
+          classifyPromptChipKind(part.ref) !== 'skill'
+      )
+      .map((part) =>
+        part.type === 'mention'
+          ? `${promptChipPrefix(part.ref)}${part.label || part.ref}`
+          : ''
+      )
+  );
+  const initialHasCite = initialParts.some((part) => part.type === 'cite');
+  const initialFileNames = new Set(initialFiles.map((file) => file.name));
+
+  const activeTexts = [draftText, ...sentMessages.map((msg) => msg.text)];
+  const activeMentionMap = new Map<
+    string,
+    { label: string; ref: string; title: string }
+  >();
+  let activeHasCite = false;
+
+  for (const currentText of activeTexts) {
+    for (const part of parsePromptMessage(currentText)) {
+      if (part.type === 'cite') {
+        activeHasCite = true;
+      } else if (
+        part.type === 'mention' &&
+        classifyPromptChipKind(part.ref) !== 'skill'
+      ) {
+        const label = part.label || part.ref;
+        const title = `${promptChipPrefix(part.ref)}${label}`;
+        if (!activeMentionMap.has(title)) {
+          activeMentionMap.set(title, { label, ref: part.ref, title });
+        }
+      }
+    }
+  }
+
+  const activeFilesMap = new Map<string, { name: string; size?: number }>();
+  for (const file of draftFiles) {
+    if (!activeFilesMap.has(file.name)) {
+      activeFilesMap.set(file.name, { name: file.name, size: file.size });
+    }
+  }
+  for (const msg of sentMessages) {
+    for (const filename of msg.attachments ?? []) {
+      if (!activeFilesMap.has(filename)) {
+        activeFilesMap.set(filename, { name: filename });
+      }
+    }
+  }
+
+  const keptItems = contextItems.filter((item) => {
+    if (item.icon === 'quote' && initialHasCite) return activeHasCite;
+    if (initialMentionTitles.has(item.title)) {
+      return activeMentionMap.has(item.title);
+    }
+    if (initialFileNames.has(item.title)) {
+      return activeFilesMap.has(item.title);
+    }
+
+    return true;
+  });
+
+  const coveredTitles = new Set(keptItems.map((item) => item.title));
+  const dynamicItems: PromptContextItem[] = [];
+
+  for (const mention of activeMentionMap.values()) {
+    if (coveredTitles.has(mention.title)) continue;
+    let matchedSource: PromptContextSource | undefined;
+    let matchedDescription: string | undefined;
+
+    for (const source of sources) {
+      const entry = source.items?.find(
+        (candidate) =>
+          candidate.ref === mention.ref || candidate.label === mention.label
+      );
+      if (entry) {
+        matchedSource = source;
+        matchedDescription = entry.description;
+        break;
+      }
+    }
+
+    dynamicItems.push({
+      badge: matchedSource?.label,
+      content: matchedDescription ?? mention.ref,
+      icon: 'file',
+      id: `mention:${mention.ref}`,
+      title: mention.title,
+    });
+    coveredTitles.add(mention.title);
+  }
+
+  for (const file of activeFilesMap.values()) {
+    if (coveredTitles.has(file.name)) continue;
+    dynamicItems.push({
+      badge:
+        file.size !== undefined ? formatAttachmentSize(file.size) : undefined,
+      content: 'Attached to this prompt.',
+      icon: 'file',
+      id: `file:${file.name}`,
+      mono: true,
+      title: file.name,
+    });
+    coveredTitles.add(file.name);
+  }
+
+  return [...keptItems, ...dynamicItems];
 }
 
 function ContextCard({ item }: { item: PromptContextItem }) {
@@ -435,6 +643,18 @@ export function PromptComposer({
   });
 
   const hasContext = contextItems.length > 0;
+  const sentUserMessages = messages
+    .slice(initialMessages.length)
+    .filter((message) => message.role === 'user');
+  const activeContextItems = resolveActiveContextItems({
+    contextItems,
+    draftFiles: files,
+    draftText: text,
+    initialFiles,
+    initialValue,
+    sentMessages: sentUserMessages,
+    sources,
+  });
 
   const focus = () => editorRef.current?.focus();
 
@@ -497,16 +717,23 @@ export function PromptComposer({
         return;
       }
 
-      const mentions = parsePromptMessage(item.text).filter(
+      const parsedParts = parsePromptMessage(item.text);
+      const mentions = parsedParts.filter(
         (segment) => segment.type === 'mention'
       );
+      const cites = parsedParts.filter((segment) => segment.type === 'cite');
 
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
         const summaryParts: string[] = [];
         if (mentions.length > 0) {
           summaryParts.push(
-            `Context: ${mentions.map((m) => m.label).join(', ')}`
+            `Context: ${mentions.map((m) => `${promptChipPrefix(m.ref)}${m.label}`).join(', ')}`
+          );
+        }
+        if (cites.length > 0) {
+          summaryParts.push(
+            `Quoted: ${cites.map((c) => `"${formatReplyCite(c.cite)}"`).join(', ')}`
           );
         }
         if (itemFiles.length > 0) {
@@ -522,7 +749,7 @@ export function PromptComposer({
           {
             id: createMessageId('a'),
             role: 'assistant',
-            text: `Queued prompt received${details}. Wire onSubmitPrompt to connect your model endpoint.`,
+            text: `Prompt received${details}. Wire onSubmitPrompt to connect your model endpoint.`,
           },
         ]);
         setStatus('ready');
@@ -550,9 +777,15 @@ export function PromptComposer({
 
   const contextCards = (
     <>
-      {contextItems.map((item) => (
-        <ContextCard key={item.id} item={item} />
-      ))}
+      {activeContextItems.length > 0 ? (
+        activeContextItems.map((item) => (
+          <ContextCard key={item.id} item={item} />
+        ))
+      ) : (
+        <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+          No files or quotes in context yet.
+        </p>
+      )}
       {contextFooter}
     </>
   );
@@ -801,7 +1034,7 @@ export function PromptComposer({
                   </DropdownMenu>
                   {hasContext ? (
                     <button
-                      aria-label={`Show context (${contextItems.length})`}
+                      aria-label={`Show context (${activeContextItems.length})`}
                       className={cn(
                         'extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:h-9 max-sm:px-3 pointer-coarse:h-9 pointer-coarse:px-3',
                         contextOpen && 'lg:hidden'
@@ -819,7 +1052,7 @@ export function PromptComposer({
                       <FileTextIcon className="size-3.5 text-muted-foreground" />
                       Context
                       <span className="text-muted-foreground tabular-nums">
-                        {contextItems.length}
+                        {activeContextItems.length}
                       </span>
                     </button>
                   ) : null}

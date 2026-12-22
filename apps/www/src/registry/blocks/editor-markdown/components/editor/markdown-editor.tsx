@@ -226,6 +226,59 @@ function MarkdownCopyButton({ markdown }: { markdown: string }) {
     </>
   );
 }
+type ToMarkdownTableHandler = (...args: readonly unknown[]) => string;
+
+type ToMarkdownExtensionLike = {
+  extensions?: readonly ToMarkdownExtensionLike[];
+  handlers?: Record<string, ToMarkdownTableHandler | undefined>;
+};
+
+const findLastTableHandler = (
+  extensions: readonly ToMarkdownExtensionLike[]
+): ToMarkdownTableHandler | undefined => {
+  for (let i = extensions.length - 1; i >= 0; i -= 1) {
+    const ext = extensions[i];
+    if (!ext) continue;
+    if (ext.handlers?.table) return ext.handlers.table;
+    if (ext.extensions) {
+      const nested = findLastTableHandler(ext.extensions);
+      if (nested) return nested;
+    }
+  }
+
+  return undefined;
+};
+
+// remark-gfm with tablePipeAlign: false emits single-dash delimiter rows (`| - | - |`);
+// pad delimiter cells to at least three dashes so table edits keep standard `| --- |` rows.
+function remarkCompactTableDelimiter(this: { data: () => unknown }) {
+  const data = this.data() as {
+    toMarkdownExtensions?: ToMarkdownExtensionLike[];
+  };
+  const extensions = data.toMarkdownExtensions;
+  if (!extensions) return;
+
+  const baseTable = findLastTableHandler(extensions);
+  if (!baseTable) return;
+
+  extensions.push({
+    handlers: {
+      table: (...args) => {
+        const serialized = baseTable(...args);
+        const lines = serialized.split('\n');
+
+        if (lines.length >= 2) {
+          lines[1] = lines[1].replaceAll(/-+/g, (dashes) =>
+            dashes.length < 3 ? '---' : dashes
+          );
+        }
+
+        return lines.join('\n');
+      },
+    },
+  });
+}
+
 const MarkdownEditorKit = [
   ...BasicBlocksKit,
   BoldPlugin.configure({
@@ -271,6 +324,7 @@ const MarkdownEditorKit = [
     initialState: {
       remarkPlugins: [
         [remarkGfm, { tablePipeAlign: false }],
+        remarkCompactTableDelimiter,
         remarkCjkFriendly,
         remarkCjkFriendlyGfmStrikethrough,
       ],

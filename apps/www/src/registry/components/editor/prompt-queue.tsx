@@ -12,6 +12,7 @@ import {
   SquareIcon,
   XIcon,
 } from 'lucide-react';
+import { classifyPromptChipKind } from 'platejs/ai/prompt';
 import { isComposingKeyEvent } from 'platejs/dom';
 import * as React from 'react';
 
@@ -268,26 +269,42 @@ function QueuedPromptPreview({ item }: { item: QueuedPrompt }) {
     return <span className="italic">Attachments</span>;
   }
 
-  return parsePromptMessage(item.text).map((part, index) => {
+  const counts = new Map<string, number>();
+  const nextKey = (base: string) => {
+    const count = (counts.get(base) ?? 0) + 1;
+    counts.set(base, count);
+
+    return `${base}:${count}`;
+  };
+
+  return parsePromptMessage(item.text).map((part) => {
     if (part.type === 'text') {
-      return <React.Fragment key={`${index}-text`}>{part.text}</React.Fragment>;
+      return (
+        <React.Fragment key={nextKey(`text:${part.text}`)}>
+          {part.text}
+        </React.Fragment>
+      );
     }
     if (part.type === 'mention') {
+      const chipKind = classifyPromptChipKind(part.ref);
+      const chipPrefix =
+        chipKind === 'skill' ? '$' : chipKind === 'ref' ? '#' : '@';
+
       return (
         <span
-          key={`${index}-${part.ref}`}
-          className="mx-0.5 rounded-sm bg-background/80 px-1 font-medium text-foreground ring-1 ring-border"
+          key={nextKey(`mention:${part.ref}`)}
+          className="mx-0.5 inline-flex items-center rounded-sm border border-border bg-background/80 px-1 py-px leading-4 font-medium text-foreground"
         >
-          @{part.label}
+          {chipPrefix}
+          {part.label}
         </span>
       );
     }
 
     return (
       <span
-        // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Preview segments never reorder.
-        key={`${index}-cite`}
-        className="mx-0.5 inline-flex max-w-44 items-center gap-1 rounded-sm bg-background/80 px-1 align-baseline font-medium text-foreground ring-1 ring-border"
+        key={nextKey(`cite:${part.cite.sourceId}:${part.cite.start}`)}
+        className="mx-0.5 inline-flex max-w-44 items-center gap-1 rounded-sm border border-border bg-background/80 px-1 py-px align-baseline leading-4 font-medium text-foreground"
       >
         <QuoteIcon aria-hidden className="size-2.5 shrink-0" />
         <span className="truncate">{promptCiteLabel(part.cite, 32)}</span>
@@ -390,8 +407,8 @@ export function PromptQueueRail({
               data-slot="prompt-queue-item"
               data-state={editing ? 'editing' : 'queued'}
             >
-              <div className="flex min-w-0 flex-1 flex-col gap-1 py-0.5">
-                <p className="line-clamp-2 [overflow-wrap:anywhere] whitespace-pre-wrap">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <p className="line-clamp-2 leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap">
                   <QueuedPromptPreview item={item} />
                 </p>
                 {(citeCount > 0 || fileCount > 0) && (
