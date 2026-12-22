@@ -496,7 +496,10 @@ export function TocElement({
     equalityFn: sameHeadingOutlineEntries,
   });
 
-  const visibleEntries = omitLeadingDocumentTitle(headingEntries);
+  const visibleEntries =
+    hoistState?.status === 'active'
+      ? headingEntries
+      : omitLeadingDocumentTitle(headingEntries);
   const minLevel =
     visibleEntries.length > 0
       ? Math.min(...visibleEntries.map(({ item }) => item.level))
