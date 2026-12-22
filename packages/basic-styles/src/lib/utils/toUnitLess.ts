@@ -1,4 +1,4 @@
-const digitRegex = /\d+/;
+const digitRegex = /\d*\.?\d+/;
 
 // return '0' if value not valid
 export const toUnitLess = (value: string): string => {
