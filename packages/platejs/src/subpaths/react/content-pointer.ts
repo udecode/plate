@@ -1,5 +1,4 @@
 import type { ContentBindings } from './content-events';
-import { mountTapOrder } from './tap-order';
 import {
   captureTrailingBlockPointerDown,
   isEligibleTrailingBlockClick,
@@ -8,11 +7,21 @@ import {
   tryFocusOrAppendTrailingBlockBelow,
 } from './trailing-block';
 
+const TAP_ORDER_MOUNT_SYMBOL = Symbol.for('platejs.vnext.tapOrderMount');
+
 export function bindContentPointer({ editor, el }: ContentBindings) {
+  const mountTap = (
+    globalThis as Record<
+      symbol,
+      | ((view: Window | null | undefined) => (() => void) | undefined)
+      | undefined
+    >
+  )[TAP_ORDER_MOUNT_SYMBOL];
   const stopTap =
-    editor?.kit.pluginsByKey.has('authored') ||
-    editor?.kit.pluginsByKey.has('comments')
-      ? mountTapOrder(el.ownerDocument.defaultView)
+    mountTap &&
+    (editor?.kit.pluginsByKey.has('authored') ||
+      editor?.kit.pluginsByKey.has('comments'))
+      ? mountTap(el.ownerDocument.defaultView)
       : undefined;
   let press: TrailingBlockPointerDown | null = null;
   const hasTrailing = Boolean(editor?.kit.pluginsByKey.has('trailingBlock'));

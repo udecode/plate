@@ -29,6 +29,12 @@ import {
 } from '../../react';
 import { wrapReactHandle } from '../../react/plugin';
 import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
+import {
+  isHeldPress,
+  isLatePress,
+  isStrayClick,
+  registerTapOrder,
+} from '../../react/tap-order';
 
 type AnnotationPointerEvent = {
   readonly button: number;
@@ -42,32 +48,6 @@ type AnnotationPointerContext = Readonly<{
   editor: Editor;
   event: AnnotationPointerEvent;
 }>;
-
-const TAP_ORDER_SYMBOL = Symbol.for('platejs.vnext.tapOrder');
-
-interface TapOrderSharedState {
-  readonly latePresses: WeakSet<Event>;
-  readonly strayClicks: WeakSet<Event>;
-  readonly unreleasedPresses: WeakMap<Event, { dragOrMenu: Event | null }>;
-}
-
-const getTapOrderState = (): TapOrderSharedState | undefined =>
-  (globalThis as Record<symbol, TapOrderSharedState | undefined>)[
-    TAP_ORDER_SYMBOL
-  ];
-
-const isHeldPress = (press: Event, buttons: number): boolean => {
-  const shared = getTapOrderState();
-  if (!shared) return (buttons & 1) !== 0;
-  const state = shared.unreleasedPresses.get(press);
-  return !!state && (!state.dragOrMenu || state.dragOrMenu.defaultPrevented);
-};
-
-const isLatePress = (event: Event): boolean =>
-  Boolean(getTapOrderState()?.latePresses.has(event));
-
-const isStrayClick = (event: Event): boolean =>
-  Boolean(getTapOrderState()?.strayClicks.has(event));
 
 const isInsideNestedEditableHost = (event: {
   readonly currentTarget?: Element | null;
@@ -106,6 +86,7 @@ function createCommentPointerHandlers({
   keyAt: (event: AnnotationPointerEvent) => string | null;
   select: (context: AnnotationPointerContext) => void;
 }>) {
+  registerTapOrder();
   const dragStarts = new WeakMap<
     Element,
     { key: string | null; press: Event }

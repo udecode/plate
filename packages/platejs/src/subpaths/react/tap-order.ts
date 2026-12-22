@@ -1,4 +1,5 @@
 const TAP_ORDER_SYMBOL = Symbol.for('platejs.vnext.tapOrder');
+const TAP_ORDER_MOUNT_SYMBOL = Symbol.for('platejs.vnext.tapOrderMount');
 
 interface TapOrderSharedState {
   readonly latePresses: WeakSet<Event>;
@@ -6,11 +7,29 @@ interface TapOrderSharedState {
   readonly unreleasedPresses: WeakMap<Event, { dragOrMenu: Event | null }>;
 }
 
+const getTapOrderState = (): TapOrderSharedState | undefined =>
+  (globalThis as Record<symbol, TapOrderSharedState | undefined>)[
+    TAP_ORDER_SYMBOL
+  ];
+
+export const isHeldPress = (press: Event, buttons: number): boolean => {
+  const shared = getTapOrderState();
+  if (!shared) return (buttons & 1) !== 0;
+  const state = shared.unreleasedPresses.get(press);
+  return !!state && (!state.dragOrMenu || state.dragOrMenu.defaultPrevented);
+};
+
+export const isLatePress = (event: Event): boolean =>
+  Boolean(getTapOrderState()?.latePresses.has(event));
+
+export const isStrayClick = (event: Event): boolean =>
+  Boolean(getTapOrderState()?.strayClicks.has(event));
+
 const RECORDERS =
   /*#__PURE__*/
   new WeakMap<Window, { mounts: number; readonly stop: () => void }>();
 
-export function mountTapOrder(
+function mountTapOrder(
   view: Window | null | undefined
 ): (() => void) | undefined {
   if (!view) return undefined;
@@ -110,4 +129,14 @@ export function mountTapOrder(
       }
     });
   };
+}
+
+export function registerTapOrder(): void {
+  (
+    globalThis as Record<
+      symbol,
+      | ((view: Window | null | undefined) => (() => void) | undefined)
+      | undefined
+    >
+  )[TAP_ORDER_MOUNT_SYMBOL] = mountTapOrder;
 }
