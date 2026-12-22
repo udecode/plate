@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.125
+
+### Patch Changes
+
+- [`89ba75e`](https://github.com/udecode/plate/commit/89ba75e3f28265058daaac130b4969ef34598ff7) by [@zbeyens](https://github.com/zbeyens) – Fix Unicode case-folding offsets and matching in `platejs/search` (`findTextMatches`) and `platejs/workspace/query` (`splitSearchHighlights`, `buildSearchSnippet`) for Turkish `İ`, Greek final sigma, and astral cased pairs
+
 ## 54.0.0-beta.124
 
 ### Patch Changes
