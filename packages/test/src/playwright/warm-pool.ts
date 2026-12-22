@@ -412,54 +412,91 @@ export const acquireWarmPageEntry = async ({
     const page = await context.newPage();
     await page
       .addInitScript(() => {
-        const win = window as {
+        type WarmTrackingWindow = Window & {
           __EDITOR_CACHES_DIRTY__?: boolean;
           __EDITOR_IDB_DIRTY__?: boolean;
           __EDITOR_POINTER_DIRTY__?: boolean;
           __EDITOR_STORAGE_TRACKED__?: boolean;
           __EDITOR_SW_DIRTY__?: boolean;
         };
-        win.__EDITOR_STORAGE_TRACKED__ = true;
+        let targetWin: WarmTrackingWindow;
+        if (window === window.top) {
+          targetWin = window;
+          targetWin.__EDITOR_STORAGE_TRACKED__ = true;
+        } else {
+          try {
+            if (
+              !window.top ||
+              window.origin === 'null' ||
+              window.top.origin !== window.origin
+            ) {
+              return;
+            }
+            targetWin = window.top;
+          } catch {
+            return;
+          }
+        }
         window.addEventListener(
           'pointermove',
           (event) => {
             if (event.clientX !== 0 || event.clientY !== 0) {
-              win.__EDITOR_POINTER_DIRTY__ = true;
+              targetWin.__EDITOR_POINTER_DIRTY__ = true;
             }
           },
           { capture: true, passive: true }
         );
-        if (
-          typeof caches !== 'undefined' &&
-          typeof caches.open === 'function'
-        ) {
-          const origOpen = caches.open.bind(caches);
-          caches.open = (...args) => {
-            win.__EDITOR_CACHES_DIRTY__ = true;
-            return origOpen(...args);
-          };
+        let cacheStorage: CacheStorage | undefined;
+        try {
+          cacheStorage = window.caches;
+        } catch {
+          cacheStorage = undefined;
         }
-        if (
-          typeof indexedDB !== 'undefined' &&
-          typeof indexedDB.open === 'function'
-        ) {
-          const origOpen = indexedDB.open.bind(indexedDB);
-          indexedDB.open = (...args) => {
-            win.__EDITOR_IDB_DIRTY__ = true;
-            return origOpen(...args);
-          };
+        if (cacheStorage && typeof cacheStorage.open === 'function') {
+          try {
+            const origOpen = cacheStorage.open.bind(cacheStorage);
+            cacheStorage.open = (...args) => {
+              targetWin.__EDITOR_CACHES_DIRTY__ = true;
+              return origOpen(...args);
+            };
+          } catch {
+            targetWin.__EDITOR_CACHES_DIRTY__ = true;
+          }
         }
-        if (
-          'serviceWorker' in navigator &&
-          typeof navigator.serviceWorker?.register === 'function'
-        ) {
-          const origRegister = navigator.serviceWorker.register.bind(
-            navigator.serviceWorker
-          );
-          navigator.serviceWorker.register = (...args) => {
-            win.__EDITOR_SW_DIRTY__ = true;
-            return origRegister(...args);
-          };
+        let idb: IDBFactory | undefined;
+        try {
+          idb = window.indexedDB;
+        } catch {
+          idb = undefined;
+        }
+        if (idb && typeof idb.open === 'function') {
+          try {
+            const origOpen = idb.open.bind(idb);
+            idb.open = (...args) => {
+              targetWin.__EDITOR_IDB_DIRTY__ = true;
+              return origOpen(...args);
+            };
+          } catch {
+            targetWin.__EDITOR_IDB_DIRTY__ = true;
+          }
+        }
+        let serviceWorker: ServiceWorkerContainer | undefined;
+        try {
+          serviceWorker =
+            'serviceWorker' in navigator ? navigator.serviceWorker : undefined;
+        } catch {
+          serviceWorker = undefined;
+        }
+        if (serviceWorker && typeof serviceWorker.register === 'function') {
+          try {
+            const origRegister = serviceWorker.register.bind(serviceWorker);
+            serviceWorker.register = (...args) => {
+              targetWin.__EDITOR_SW_DIRTY__ = true;
+              return origRegister(...args);
+            };
+          } catch {
+            targetWin.__EDITOR_SW_DIRTY__ = true;
+          }
         }
       })
       .catch(() => {});
