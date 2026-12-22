@@ -23,6 +23,8 @@ const globOptions = { cwd: repoRoot, dot: true, followSymbolicLinks: false };
 const scriptPattern = /\.[cm]?[jt]sx?$/u;
 
 const packageTasks = new Map();
+const taskClosureCache = new Map();
+const taskInputFilesCache = new Map();
 
 const readPackageTasks = (packageName) => {
   if (!packageTasks.has(packageName)) {
@@ -94,6 +96,9 @@ export const taskDependencies = (taskId) => {
 };
 
 export const taskClosure = (taskId) => {
+  const cached = taskClosureCache.get(taskId);
+  if (cached) return cached;
+
   const closure = new Set();
   const visit = (id) => {
     if (closure.has(id)) return;
@@ -105,13 +110,18 @@ export const taskClosure = (taskId) => {
 
   visit(taskId);
 
-  return [...closure];
+  const list = [...closure];
+  taskClosureCache.set(taskId, list);
+  return list;
 };
 
 const taskInputs = (taskId) => readPackageTask(taskId).task.inputs ?? [];
 
 // Turbo also hashes each task's package.json and turbo.json.
 export const taskInputFiles = (taskId) => {
+  const cached = taskInputFilesCache.get(taskId);
+  if (cached) return cached;
+
   const [packageName] = splitTaskId(taskId);
   const packageDir = entrypointDags[packageName].packageRoot;
   const include = [];
@@ -133,13 +143,15 @@ export const taskInputFiles = (taskId) => {
     (negated ? exclude : include).push(repoGlob);
   }
 
-  return [
+  const files = [
     ...new Set([
       ...globSync(include, { ...globOptions, ignore: exclude }),
       `${packageDir}/package.json`,
       `${packageDir}/turbo.json`,
     ]),
   ];
+  taskInputFilesCache.set(taskId, files);
+  return files;
 };
 
 export const taskHash = (taskId) => {

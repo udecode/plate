@@ -525,11 +525,17 @@ export function openCache(
       work.private === current().work.private
     );
   };
-  // A run whose checks all have recorded passes never stamps. The snapshot
-  // after the stamp tells whether a write before it changed the files.
+  // A run whose checks all have recorded passes never stamps. When `state` is
+  // not yet taken, stamping before `current()` keeps both aligned without a
+  // redundant second snapshot; otherwise `sameWork()` checks for prior writes.
   const watch = () => {
     if (fresh || marked) return;
-    current();
+    if (state === undefined) {
+      marked = stamp(root);
+      current();
+      faithful = true;
+      return;
+    }
     marked = stamp(root);
     faithful = sameWork();
   };

@@ -855,6 +855,25 @@ export const runGitPrivateSync = (
   }
 };
 
+export const runGitPrivateImports = async (
+  files = [],
+  { cwd = process.cwd(), env = null } = {}
+) => {
+  let stderr = '';
+  const root = withRunEnv(env, () => checkoutRoot(cwd));
+  const found = await withRunEnv(env, () =>
+    crossingImports(root, files.length > 0 ? new Set(files) : undefined)
+  );
+  for (const line of found) stderr += `${line}\n`;
+  if (found.length > 0) {
+    stderr +=
+      '[git-private] Invariant: public files never import plate-private files or unit test runners.\n';
+    stderr +=
+      '[git-private] Fix: remove the private/test-runner import from public source, or move the importing file under a .gitprivate path and rerun node tooling/scripts/git-private.mjs imports.\n';
+  }
+  return { status: found.length > 0 ? 1 : 0, stderr, stdout: '' };
+};
+
 const main = async (argv) => {
   const [command, ...rest] = argv;
   if (!command || command === '--help') {

@@ -3,7 +3,8 @@
 export const TEST_NODE_FILE_PATTERNS = [
   'tooling/device/**/*.test.mjs',
   'tooling/scripts/**/*.test.mjs',
-  // oxlint's RuleTester refuses to run under Bun.
+  // oxlint's RuleTester refuses to run under Bun; plate-baseline uses Node worker_threads.
+  'tooling/oxlint/plate-baseline.test.mjs',
   'tooling/oxlint/plate-plugin.test.mjs',
   'tooling/oxlint/rules/**/*.test.mjs',
   'apps/plite/scripts/**/*.test.mjs',

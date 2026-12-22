@@ -201,9 +201,27 @@ export function syncOriginRefs(
   };
 }
 
-export const versionAt = (runner, ref) =>
-  JSON.parse(runner.git('show', `${ref}:packages/${PACKAGE}/package.json`))
-    .version;
+const VERSION_AT_SHA_RE = /^[0-9a-f]{40}$/u;
+const versionAtCache = new WeakMap();
+
+export const versionAt = (runner, ref) => {
+  if (typeof ref === 'string' && VERSION_AT_SHA_RE.test(ref)) {
+    let byRef = versionAtCache.get(runner);
+    if (!byRef) {
+      byRef = new Map();
+      versionAtCache.set(runner, byRef);
+    }
+    if (byRef.has(ref)) return byRef.get(ref);
+    const ver = JSON.parse(
+      runner.git('show', `${ref}:packages/${PACKAGE}/package.json`)
+    ).version;
+    byRef.set(ref, ver);
+    return ver;
+  }
+  return JSON.parse(
+    runner.git('show', `${ref}:packages/${PACKAGE}/package.json`)
+  ).version;
+};
 
 const onNpm = (runner, version) =>
   runner.sh('npm', ['view', tagOf(version), 'version']).stdout.trim() ===
@@ -332,11 +350,31 @@ const resolveLastRelease = (ghRelease, npmBeta) => {
   return null;
 };
 
+const preJsonCache = new WeakMap();
+
 const consumedChangesetsAt = (runner, ref) => {
+  const cacheable = typeof ref === 'string' && VERSION_AT_SHA_RE.test(ref);
+  if (cacheable) {
+    const cached = preJsonCache.get(runner)?.get(ref);
+    if (cached) return cached;
+  }
   const result = runner.sh('git', ['show', `${ref}:.changeset/pre.json`]);
-  if (result.status !== 0) return new Set();
-  const pre = JSON.parse(result.stdout);
-  return new Set(Array.isArray(pre?.changesets) ? pre.changesets : []);
+  let set;
+  if (result.status !== 0) {
+    set = new Set();
+  } else {
+    const pre = JSON.parse(result.stdout);
+    set = new Set(Array.isArray(pre?.changesets) ? pre.changesets : []);
+  }
+  if (cacheable) {
+    let byRef = preJsonCache.get(runner);
+    if (!byRef) {
+      byRef = new Map();
+      preJsonCache.set(runner, byRef);
+    }
+    byRef.set(ref, set);
+  }
+  return set;
 };
 
 export const unreleasedChangesetsAt = (runner, green, publishedVersion) => {
@@ -401,13 +439,18 @@ export const isPrPinnedToGreen = (runner, pr, green) => {
 };
 
 export function releaseDue({
+  beta: preBeta = null,
+  changesets: preChangesets = null,
+  nextVersion: preNextVersion = null,
   now = new Date(),
+  pr: prePr = undefined,
+  prPinnedToGreen: prePrPinnedToGreen = undefined,
   repo = REPO,
   runner = makeRunner(),
   synced: preSynced = null,
 } = {}) {
-  const beta = published(runner);
-  const pr = versionPr(runner, repo);
+  const beta = preBeta ?? published(runner);
+  const pr = prePr !== undefined ? prePr : versionPr(runner, repo);
   const synced =
     preSynced && preSynced.tagVersion === beta.version
       ? preSynced
@@ -438,7 +481,7 @@ export function releaseDue({
       why: missing.why,
     };
   }
-  const nextVersion = versionAt(runner, nextSha);
+  const nextVersion = preNextVersion ?? versionAt(runner, nextSha);
   if (nextVersion !== beta.version && !onNpm(runner, nextVersion)) {
     return {
       ...facts,
@@ -469,8 +512,12 @@ export function releaseDue({
       why: `Local CI green commit ${green.slice(0, 10)} is at ${tagOf(greenVersion)}, not ${tagOf(beta.version)}`,
     };
   }
-  const changesets = unreleasedChangesetsAt(runner, green, beta.version);
-  const prPinnedToGreen = isPrPinnedToGreen(runner, pr, green);
+  const changesets =
+    preChangesets ?? unreleasedChangesetsAt(runner, green, beta.version);
+  const prPinnedToGreen =
+    prePrPinnedToGreen !== undefined
+      ? prePrPinnedToGreen
+      : isPrPinnedToGreen(runner, pr, green);
   const detailed = { ...facts, changesets, prPinnedToGreen };
   if (changesets.length === 0) {
     return {

@@ -332,7 +332,16 @@ function planBetaRelease({
   const commitsAhead = hasCommitsAhead(runner, green, publishedVersion);
 
   if (requestedMode === 'auto') {
-    const decision = releaseDue({ now, repo, runner, synced });
+    const decision = releaseDue({
+      changesets,
+      nextVersion,
+      now,
+      pr,
+      prPinnedToGreen: prPinned,
+      repo,
+      runner,
+      synced,
+    });
     if (decision.due) {
       return {
         action: 'version',

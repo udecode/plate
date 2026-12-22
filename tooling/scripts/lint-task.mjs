@@ -2,7 +2,7 @@
 // formatted, then `bun fmt --check` and `bun lint --type-aware` verify both.
 // `land.mjs` passes `--allow-ignored`, because a docs-only commit has nothing
 // to lint and must still land.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -165,6 +165,19 @@ function checkAddedCommentSlop(repoRoot, filePaths) {
   return findings;
 }
 
+function formatToolOutput(stdout, stderr) {
+  return `${stdout}${stderr}`
+    .split('\n')
+    .filter(
+      (line) =>
+        !/MODULE_TYPELESS_PACKAGE_JSON|Reparsing as ES module|To eliminate this warning|--trace-warnings/u.test(
+          line
+        )
+    )
+    .join('\n')
+    .trim();
+}
+
 function runTool(args, { binPath, cwd, quiet = false }) {
   // Bun's automatic agent format omits the file count on a clean lint run.
   const flags = args.slice(1);
@@ -175,18 +188,41 @@ function runTool(args, { binPath, cwd, quiet = false }) {
     // Resolve repo-local bun and tools by name, as under `pnpm exec`.
     env: { ...process.env, PATH: binPath },
   });
-  const output = `${result.stdout}${result.stderr}`
-    .split('\n')
-    .filter(
-      (line) =>
-        !/MODULE_TYPELESS_PACKAGE_JSON|Reparsing as ES module|To eliminate this warning|--trace-warnings/u.test(
-          line
-        )
-    )
-    .join('\n')
-    .trim();
+  const output = formatToolOutput(result.stdout, result.stderr);
   if (!quiet && output) console.info(output);
   return { output, status: result.status };
+}
+
+function runToolAsync(args, { binPath, cwd, quiet = false }) {
+  const flags = args.slice(1);
+  if (flags[0] === 'lint') flags.splice(1, 0, '--format=pretty');
+  return new Promise((resolveRun) => {
+    const child = spawn(args[0], flags, {
+      cwd,
+      env: { ...process.env, PATH: binPath },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf-8');
+    child.stderr.setEncoding('utf-8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', (error) => {
+      const output = formatToolOutput(stdout, `${stderr}\n${error.message}`);
+      if (!quiet && output) console.info(output);
+      resolveRun({ output, status: 1 });
+    });
+    child.on('close', (code) => {
+      const output = formatToolOutput(stdout, stderr);
+      if (!quiet && output) console.info(output);
+      resolveRun({ output, status: code ?? 1 });
+    });
+  });
 }
 
 function partitionPaths(root, paths) {
@@ -267,7 +303,7 @@ function ensurePrivateAppDeps(appRoot, appDir) {
   return false;
 }
 
-function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
+async function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   const appRoot = join(root, appDir);
   if (!ensurePrivateAppDeps(appRoot, appDir)) {
     return { clean: false, linted: 0 };
@@ -277,7 +313,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
     ? `${rootBin}${delimiter}${appBin}${delimiter}${process.env.PATH ?? ''}`
     : `${rootBin}${delimiter}${process.env.PATH ?? ''}`;
   const runInApp = (args, options = {}) =>
-    runTool(args, { binPath, cwd: appRoot, ...options });
+    runToolAsync(args, { binPath, cwd: appRoot, ...options });
 
   const lintTargets = appRelFiles.filter((relPath) => {
     const stat = lstatSync(join(appRoot, relPath), { throwIfNoEntry: false });
@@ -287,7 +323,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   let lintCount = 0;
   let lintStatus = 0;
   if (lintTargets.length > 0) {
-    const lint = runInApp([
+    const lint = await runInApp([
       'bun',
       'lint',
       '--no-script',
@@ -309,7 +345,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
     lintStatus = lint.status;
   }
 
-  let fmt = runInApp(
+  let fmt = await runInApp(
     [
       'bun',
       'fmt',
@@ -321,7 +357,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
     { quiet: true }
   );
   if (fmt.status !== 0) {
-    runInApp(
+    await runInApp(
       [
         'bun',
         'fmt',
@@ -332,7 +368,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
       ],
       { quiet: true }
     );
-    fmt = runInApp([
+    fmt = await runInApp([
       'bun',
       'fmt',
       '--no-script',
@@ -341,7 +377,7 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
       ...appRelFiles,
     ]);
     if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
-      const recheck = runInApp(
+      const recheck = await runInApp(
         [
           'bun',
           'lint',
@@ -376,10 +412,10 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   };
 }
 
-function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
+async function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
   const binPath = `${rootBin}${delimiter}${process.env.PATH ?? ''}`;
   const runAtRoot = (args, options = {}) =>
-    runTool(args, { binPath, cwd: root, ...options });
+    runToolAsync(args, { binPath, cwd: root, ...options });
   const configs = PRIVATE_SHARED_OXLINT_CONFIGS.filter((cfg) =>
     existsSync(join(root, cfg))
   );
@@ -390,19 +426,39 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
 
   let lintCount = 0;
   let lintStatus = 0;
-  if (lintTargets.length > 0) {
-    for (const config of configs) {
-      const lint = runAtRoot([
-        'bun',
-        'lint',
-        '--no-script',
-        '--fix',
-        '--no-error-on-unmatched-pattern',
-        '-c',
-        config,
-        '--',
-        ...lintTargets,
-      ]);
+  if (lintTargets.length > 0 && configs.length > 0) {
+    // Run --fix on the first config to apply autofixes safely, then verify remaining configs in parallel.
+    const first = await runAtRoot([
+      'bun',
+      'lint',
+      '--no-script',
+      '--fix',
+      '--no-error-on-unmatched-pattern',
+      '-c',
+      configs[0],
+      '--',
+      ...lintTargets,
+    ]);
+    const rest = await Promise.all(
+      configs
+        .slice(1)
+        .map((config) =>
+          runAtRoot([
+            'bun',
+            'lint',
+            '--no-script',
+            '--no-error-on-unmatched-pattern',
+            '-c',
+            config,
+            '--',
+            ...lintTargets,
+          ])
+        )
+    );
+    const results = [first, ...rest];
+    for (let index = 0; index < results.length; index += 1) {
+      const lint = results[index];
+      const config = configs[index];
       const count = lint.output.match(
         /(?:No problems in|Linted) (\d+) files?/u
       )?.[1];
@@ -417,7 +473,7 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
     }
   }
 
-  let fmt = runAtRoot(
+  let fmt = await runAtRoot(
     [
       'bun',
       'fmt',
@@ -430,7 +486,7 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
     { quiet: true }
   );
   if (fmt.status !== 0) {
-    runAtRoot(
+    await runAtRoot(
       [
         'bun',
         'fmt',
@@ -442,7 +498,7 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
       ],
       { quiet: true }
     );
-    fmt = runAtRoot([
+    fmt = await runAtRoot([
       'bun',
       'fmt',
       '--no-script',
@@ -452,20 +508,24 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
       ...sharedRelFiles,
     ]);
     if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
-      for (const config of configs) {
-        const recheck = runAtRoot(
-          [
-            'bun',
-            'lint',
-            '--no-script',
-            '--no-error-on-unmatched-pattern',
-            '-c',
-            config,
-            '--',
-            ...lintTargets,
-          ],
-          { quiet: true }
-        );
+      const rechecks = await Promise.all(
+        configs.map((config) =>
+          runAtRoot(
+            [
+              'bun',
+              'lint',
+              '--no-script',
+              '--no-error-on-unmatched-pattern',
+              '-c',
+              config,
+              '--',
+              ...lintTargets,
+            ],
+            { quiet: true }
+          )
+        )
+      );
+      for (const recheck of rechecks) {
         if (recheck.status !== 0 && recheck.output) {
           console.info(recheck.output);
         }
@@ -491,7 +551,7 @@ function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
   };
 }
 
-function main() {
+async function main() {
   const root = process.cwd();
   const BIN = join(root, 'node_modules', '.bin');
 
@@ -621,14 +681,15 @@ function main() {
     }
   }
 
-  for (const [appDir, appRelFiles] of privateAppGroups) {
-    const result = runPrivateAppLint(root, BIN, appDir, appRelFiles);
-    linted += result.linted;
-    if (!result.clean) clean = false;
-  }
-
-  if (sharedPrivateFiles.length > 0) {
-    const result = runPrivateSharedLint(root, BIN, sharedPrivateFiles);
+  const privateTasks = [
+    ...[...privateAppGroups].map(([appDir, appRelFiles]) =>
+      runPrivateAppLint(root, BIN, appDir, appRelFiles)
+    ),
+    ...(sharedPrivateFiles.length > 0
+      ? [runPrivateSharedLint(root, BIN, sharedPrivateFiles)]
+      : []),
+  ];
+  for (const result of await Promise.all(privateTasks)) {
     linted += result.linted;
     if (!result.clean) clean = false;
   }
@@ -714,5 +775,5 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  main();
+  await main();
 }
