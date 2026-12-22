@@ -429,7 +429,6 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
       description:
         'Press and drag B, I, U, or Align to dial in weight, slant, underline thickness, alignment, and line spacing, with one undo step per drag.',
       docHref: '/docs/basic-styles',
-      previewHeight: 'compact',
       slug: 'scrubbable-formatting-demo',
       tier: 'Demo',
       title: 'Scrubbable formatting controls',

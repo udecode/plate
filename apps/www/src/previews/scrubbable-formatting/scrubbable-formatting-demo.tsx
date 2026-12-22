@@ -1,12 +1,19 @@
 'use client';
 
-import { Redo2Icon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
+import { cn } from 'cn';
 import {
-  BaseLineHeightPlugin,
-  BaseTextAlignPlugin,
+  MoveHorizontalIcon,
+  MoveIcon,
+  MoveVerticalIcon,
+  Redo2Icon,
+  RotateCcwIcon,
+  Undo2Icon,
+} from 'lucide-react';
+import {
   definePlugin,
   type Editor as PlateEditor,
   ElementApi,
+  PathApi,
   property,
   RangeApi,
   TextApi,
@@ -21,40 +28,91 @@ import * as React from 'react';
 
 import { AlignKit } from '@/registry/components/editor/align';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { Editor, EditorFrame } from '@/registry/components/editor/editor';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
 import { LineHeightKit } from '@/registry/components/editor/line-height';
 
 type Kind = 'align' | 'slant' | 'underline' | 'weight';
 type State = ReturnType<typeof readScrubFormatting>;
-type Patch = Partial<Omit<State, 'hasRangeSelection'>>;
+type Patch = Partial<
+  Pick<State, 'align' | 'lineHeight' | 'slant' | 'underline' | 'weight'>
+>;
 
 const ALIGNS = ['left', 'center', 'right'] as const;
 type Align = (typeof ALIGNS)[number];
+
 const AXES = {
-  lineHeight: [1.05, 2.2, 1.45, 0.05, 2, 0.0085, 0],
-  slant: [-20, 20, 0, 2, 1, 0.2, 0.8],
-  underline: [0, 4.5, 0, 0.3, 1, 0.032, 0.2],
-  weight: [200, 900, 400, 25, 0, 3.5, 0],
+  lineHeight: {
+    decimals: 2,
+    max: 2.2,
+    min: 1.05,
+    perPx: 0.0085,
+    snap: 0,
+    step: 0.05,
+  },
+  slant: { decimals: 1, max: 20, min: -20, perPx: 0.2, snap: 0.8, step: 2 },
+  underline: {
+    decimals: 1,
+    max: 4.5,
+    min: 0,
+    perPx: 0.032,
+    snap: 0.2,
+    step: 0.3,
+  },
+  weight: { decimals: 0, max: 900, min: 200, perPx: 3.5, snap: 0, step: 25 },
 } as const;
+const DEFAULTS = { slant: 0, underline: 0, weight: 400 } as const;
+
 const DIALS = [
-  ['weight', 'weight', 'Weight dial (200 to 900)'],
-  ['slant', 'slant', 'Slant dial (forward or reverse italic)'],
-  ['underline', 'underline', 'Underline heft dial'],
-  ['align', 'lineHeight', 'Alignment and leading 2D dial'],
+  {
+    axis: 'weight',
+    className: 'cursor-ew-resize',
+    Cue: MoveHorizontalIcon,
+    kind: 'weight',
+    label: 'Weight dial (200 to 900)',
+  },
+  {
+    axis: 'slant',
+    className: 'cursor-ew-resize',
+    Cue: MoveHorizontalIcon,
+    kind: 'slant',
+    label: 'Slant dial (forward or reverse italic)',
+  },
+  {
+    axis: 'underline',
+    className: 'cursor-ns-resize',
+    Cue: MoveVerticalIcon,
+    kind: 'underline',
+    label: 'Underline heft dial',
+  },
+  {
+    axis: 'lineHeight',
+    className: 'cursor-move',
+    Cue: MoveIcon,
+    kind: 'align',
+    label: 'Alignment and leading 2D dial',
+  },
 ] as const;
-const PILL =
-  'relative inline-flex h-11 shrink-0 touch-none items-center justify-center rounded-2xl transition-colors outline-none select-none focus-visible:ring-[3px] focus-visible:ring-[#EB4320]/45 sm:h-12';
-const IDLE =
-  'bg-black/[0.055] text-zinc-900 hover:bg-black/[0.09] active:bg-black/[0.12] dark:bg-white/[0.08] dark:text-zinc-100 dark:hover:bg-white/[0.13]';
-const EDITOR_CLS =
-  "min-h-[240px] px-5 pt-6 pb-8 text-[20px] tracking-[-0.015em] [text-wrap:pretty] [overflow-wrap:anywhere] text-zinc-950 outline-none sm:min-h-[280px] sm:px-7 sm:pt-7 sm:pb-10 sm:text-[28px] dark:text-zinc-50 [&_[style*='--ss']]:inline-block [&_[style*='--ss']]:[transform-origin:50%_65%] [&_[style*='--ss']]:[transform:skewX(var(--ss))] [&_[style*='--su']]:[background-image:linear-gradient(currentColor,currentColor)] [&_[style*='--su']]:[box-decoration-break:clone] [&_[style*='--su']]:[background-size:100%_var(--su)] [&_[style*='--su']]:[background-position:0_92%] [&_[style*='--su']]:bg-no-repeat [&_[style*='--su']]:pb-[0.1em] [&_[style*='--su']]:[-webkit-box-decoration-break:clone] [&_[style*='--sw']]:[font-variation-settings:'wght'_var(--sw)] [&_[data-editor-node='element']]:py-0";
+
+const EDITOR_CLASS = cn(
+  'relative z-10 mx-auto min-h-full max-w-[880px] px-6 pt-8 pb-12 text-[17px] tracking-[-0.011em] whitespace-pre-wrap [text-wrap:pretty] [overflow-wrap:anywhere] text-zinc-800 outline-none selection:bg-transparent selection:text-current sm:px-10 sm:pt-16 sm:text-[21px] dark:text-zinc-200 [&>div]:pb-4',
+  '[&_:is(h1,h2,h6)]:m-0 [&_:is(h1,h2,h6)]:p-0 [&_:is(h1,h2,h6)]:[font-family:inherit] [&_:is(h1,h2,h6)]:font-normal',
+  '[&_h1]:text-[56px] [&_h1]:tracking-[-0.035em] [&_h1]:whitespace-pre-line [&_h1]:text-balance [&_h1]:text-zinc-950 sm:[&_h1]:text-[84px] dark:[&_h1]:text-zinc-50',
+  '[&_h2]:pt-4 [&_h2]:text-[22px] [&_h2]:tracking-[-0.02em] [&_h2]:text-balance [&_h2]:text-zinc-600 sm:[&_h2]:pt-5 sm:[&_h2]:text-[30px] dark:[&_h2]:text-zinc-400',
+  '[&_h6]:pt-5 [&_h6]:pb-3 [&_h6]:text-sm [&_h6]:tracking-normal [&_h6]:text-zinc-500 sm:[&_h6]:pt-6 sm:[&_h6]:pb-6 dark:[&_h6]:text-zinc-400',
+  "[&_[style*='--ss']]:inline-block [&_[style*='--ss']]:[transform:skewX(var(--ss))] [&_[style*='--ss']]:[transform-origin:50%_60%] [&_h1_[style*='--ss']]:[transform:translateX(var(--sx,0px))_skewX(var(--ss))]",
+  "[&_[style*='--su']]:[--su-h:max(1px,round(nearest,min(calc(var(--su-n)*0.048em),calc(var(--su-n)*1.5px)),1px))] [&_[style*='--su']]:[box-decoration-break:clone] [&_[style*='--su']]:[border-bottom:var(--su-h)_solid_currentColor] [&_[style*='--su']]:pb-[max(2px,round(up,0.08em,1px))] [&_[style*='--su']]:[-webkit-box-decoration-break:clone]"
+);
 
 const clamp = (v: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, v));
 const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 const num = (v: unknown, def: number) =>
   typeof v === 'number' && Number.isFinite(v) ? v : def;
-const tp = (d: number) => ({
+const textNumber = (d: number) => ({
   placement: 'text' as const,
   value: property.number({ default: d, omitDefault: true }),
 });
@@ -67,7 +125,13 @@ export const ScrubFormattingPlugin = definePlugin('scrubFormatting', {
         ? [...(n as { text: string }).text.matchAll(/\S+/gu)].map((m) => ({
             attributes: {
               'data-scrub-slant': `${deg}`,
-              style: { '--ss': `${-deg}deg` },
+              style:
+                deg > 0
+                  ? {
+                      '--ss': `${-deg}deg`,
+                      '--sx': `${round(-deg * 0.0038, 4)}em`,
+                    }
+                  : { '--ss': `${-deg}deg` },
             },
             key: `s:${path.join(',')}:${m.index}`,
             range: {
@@ -82,41 +146,179 @@ export const ScrubFormattingPlugin = definePlugin('scrubFormatting', {
     leaf: ({ scrubUnderline: u, scrubWeight: w }: Record<string, unknown>) => {
       const s: Record<string, string | number> = {};
       if (typeof w === 'number') s['--sw'] = `${(s.fontWeight = w)}`;
-      if (typeof u === 'number' && u > 0) s['--su'] = `${u}px`;
+      if (typeof u === 'number' && u > 0) {
+        s['--su'] = `${u}px`;
+        s['--su-n'] = `${u}`;
+      }
       return s['--sw'] || s['--su'] ? { style: s, tags: ['span'] } : {};
     },
   },
   schema: {
     properties: {
-      scrubSlant: tp(0),
-      scrubUnderline: tp(0),
-      scrubWeight: tp(400),
+      scrubSlant: textNumber(DEFAULTS.slant),
+      scrubUnderline: textNumber(DEFAULTS.underline),
+      scrubWeight: textNumber(DEFAULTS.weight),
     },
   },
 });
 
+/** Leading each block is set at before anyone touches the dial. */
+const blockLeading = (block: Record<string, unknown>) =>
+  block.type === 'heading'
+    ? block.level === 1
+      ? 1.05
+      : block.level === 2
+        ? 1.35
+        : 1.5
+    : 1.6;
+
 export const createInitialScrubValue = () =>
-  (
-    [
-      [
-        'Dial ',
-        { scrubWeight: 780, text: 'weight' },
-        ' from hairline to heavy,',
+  [
+    {
+      children: [
+        { scrubWeight: 300, text: 'The ' },
+        { scrubWeight: 860, text: 'weight' },
+        { scrubWeight: 300, text: ' of a word' },
       ],
-      ['tilt ', { scrubSlant: 15, text: 'italics' }, ' forward or back,'],
-      [
-        'and give ',
-        { scrubUnderline: 3.2, scrubWeight: 620, text: 'underlines' },
-        ' real mass.',
+      level: 1,
+      type: 'heading',
+    },
+    {
+      children: [
+        {
+          scrubSlant: 10,
+          text: 'Before a sentence tells you anything, it has already stood a certain way on the page.',
+        },
       ],
-    ] as const
-  ).map(([a, m, b], i) => ({
-    children: [{ text: a }, m, { text: b }],
+      level: 2,
+      type: 'heading',
+    },
+    {
+      children: [
+        { scrubWeight: 600, text: 'Ines Marlow' },
+        { text: '  ·  Letterpress notes, spring' },
+      ],
+      level: 6,
+      type: 'heading',
+    },
+    {
+      children: [
+        {
+          text: 'My grandfather set type by hand, and he judged a page with his thumb before he read a word of it. Bold was never volume to him. It was ',
+        },
+        { scrubWeight: 760, text: 'more metal against the paper' },
+        {
+          text: ', a line he could find in the dark because it had bitten deeper.',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      children: [
+        { text: 'Italics came out of Venice in 1501, a narrow, ' },
+        { scrubSlant: 14, text: 'leaning' },
+        {
+          text: ' hand that let a whole Virgil travel in a coat pocket. The underline is older and blunter: one stroke that says ',
+        },
+        { scrubUnderline: 2.8, scrubWeight: 560, text: 'look here' },
+        { text: ', exactly as heavy as the hand that drew it.' },
+      ],
+      type: 'paragraph',
+    },
+  ].map((block, i) => ({
+    ...block,
     id: `scrub-${i + 1}`,
-    lineHeight: 1.45,
+    lineHeight: blockLeading(block),
     textAlign: 'left',
-    type: 'paragraph',
   }));
+
+/** The value covering most of the scope, and whether anything disagrees. */
+const summarize = <T,>(rows: ReadonlyArray<readonly [T, number]>, def: T) => {
+  const totals = new Map<T, number>();
+  for (const [value, size] of rows) {
+    totals.set(value, (totals.get(value) ?? 0) + size);
+  }
+  let [value, best] = [def, 0];
+  for (const [candidate, size] of totals) {
+    if (size > best) [value, best] = [candidate, size];
+  }
+  return { mixed: totals.size > 1, value };
+};
+
+export const readScrubFormatting = (editor: PlateEditor) => {
+  const sel = editor.read.selection();
+  const range = sel && !RangeApi.isCollapsed(sel) ? sel : null;
+  const at = range ?? [];
+  const [start, end] = range ? RangeApi.edges(range) : [];
+
+  const weights: Array<readonly [number, number]> = [];
+  const slants: Array<readonly [number, number]> = [];
+  const underlines: Array<readonly [number, number]> = [];
+  for (const [leaf, path] of editor.read.nodes.entries({
+    at,
+    match: TextApi.isText,
+  })) {
+    const from = start && PathApi.equals(path, start.path) ? start.offset : 0;
+    const to =
+      end && PathApi.equals(path, end.path) ? end.offset : leaf.text.length;
+    if (to <= from) continue;
+    weights.push([num(leaf.scrubWeight, DEFAULTS.weight), to - from]);
+    slants.push([num(leaf.scrubSlant, DEFAULTS.slant), to - from]);
+    underlines.push([num(leaf.scrubUnderline, DEFAULTS.underline), to - from]);
+  }
+
+  const aligns: Array<readonly [Align, number]> = [];
+  const leadings: Array<readonly [number, number]> = [];
+  let releaded = false;
+  for (const [block] of editor.read.nodes.entries({
+    at,
+    match: ElementApi.isElement,
+  })) {
+    const seeded = blockLeading(block);
+    const leading = num(block.lineHeight, seeded);
+    aligns.push([ALIGNS.find((a) => a === block.textAlign) ?? 'left', 1]);
+    leadings.push([leading, 1]);
+    releaded ||= leading !== seeded;
+  }
+
+  const align = summarize<Align>(aligns, 'left');
+  const lineHeight = summarize(leadings, 1.6);
+  const slant = summarize<number>(slants, DEFAULTS.slant);
+  const underline = summarize<number>(underlines, DEFAULTS.underline);
+  const weight = summarize<number>(weights, DEFAULTS.weight);
+  const mixed = {
+    align: align.mixed,
+    lineHeight: lineHeight.mixed,
+    slant: slant.mixed,
+    underline: underline.mixed,
+    weight: weight.mixed,
+  };
+
+  return {
+    align: align.value,
+    applied: {
+      align:
+        (!mixed.align && align.value !== 'left') ||
+        (!mixed.lineHeight && releaded),
+      slant: !mixed.slant && slant.value !== DEFAULTS.slant,
+      underline: !mixed.underline && underline.value !== DEFAULTS.underline,
+      weight: !mixed.weight && weight.value !== DEFAULTS.weight,
+    },
+    hasRangeSelection: range !== null,
+    lineHeight: lineHeight.value,
+    mixed,
+    slant: slant.value,
+    underline: underline.value,
+    weight: weight.value,
+  };
+};
+
+const shallowEqual = <T extends object>(a: T, b: T) =>
+  (Object.keys(a) as Array<keyof T>).every((k) => a[k] === b[k]);
+const sameState = (a: State, b: State) =>
+  shallowEqual(a.mixed, b.mixed) &&
+  shallowEqual(a.applied, b.applied) &&
+  shallowEqual({ ...a, applied: 0, mixed: 0 }, { ...b, applied: 0, mixed: 0 });
 
 export const dragScrubPatch = (
   kind: Kind,
@@ -127,43 +329,22 @@ export const dragScrubPatch = (
   const f = kind === 'align' ? 'lineHeight' : kind;
   const ax = AXES[f];
   const delta = kind === 'align' || kind === 'underline' ? dy : dx;
-  const raw = clamp(round(s[f] + delta * ax[5], ax[4]), ax[0], ax[1]);
-  const val = ax[6] && Math.abs(raw) < ax[6] ? 0 : raw;
-  return kind === 'align'
-    ? {
-        align:
-          ALIGNS[clamp(ALIGNS.indexOf(s.align) + Math.round(dx / 44), 0, 2)],
-        lineHeight: val,
-      }
-    : { [kind]: val };
-};
+  const raw = clamp(
+    round(s[f] + delta * ax.perPx, ax.decimals),
+    ax.min,
+    ax.max
+  );
+  const value = Math.abs(raw) < ax.snap ? 0 : raw;
+  if (kind !== 'align') return { [kind]: value };
 
-export const readScrubFormatting = (editor: PlateEditor) => {
-  const sel = editor.read.selection();
-  const hasRangeSelection = Boolean(sel && !RangeApi.isCollapsed(sel));
-  const start = sel && RangeApi.start(sel);
-  const p = start?.path ?? [0, 0];
-  let leaf = editor.read.nodes.get(p)?.[0];
-  if (
-    hasRangeSelection &&
-    start &&
-    TextApi.isText(leaf) &&
-    start.offset === leaf.text.length
-  ) {
-    leaf =
-      editor.read.nodes.get([...p.slice(0, -1), (p.at(-1) ?? 0) + 1])?.[0] ??
-      leaf;
+  const column = Math.round(dx / 44);
+  const patch: Patch = {};
+  // Sliding sideways must not flatten mixed leading, nor the reverse.
+  if (column !== 0 || !s.mixed.align) {
+    patch.align = ALIGNS[clamp(ALIGNS.indexOf(s.align) + column, 0, 2)];
   }
-  const t = (TextApi.isText(leaf) ? leaf : {}) as Record<string, unknown>;
-  const a = editor.plugin(BaseTextAlignPlugin).read.value();
-  return {
-    align: (a === 'center' || a === 'right' ? a : 'left') as Align,
-    hasRangeSelection,
-    lineHeight: num(editor.plugin(BaseLineHeightPlugin).read.value(), 1.45),
-    slant: num(t.scrubSlant, 0),
-    underline: num(t.scrubUnderline, 0),
-    weight: num(t.scrubWeight, 400),
-  };
+  if (Math.abs(dy) >= 12 || !s.mixed.lineHeight) patch.lineHeight = value;
+  return patch;
 };
 
 export const applyScrubPatch = (
@@ -176,24 +357,44 @@ export const applyScrubPatch = (
     const at = sel && !RangeApi.isCollapsed(sel) ? sel : [];
     const o = { at, match: TextApi.isText, split: true };
     for (const [k, v, d] of [
-      ['scrubWeight', patch.weight, 400],
-      ['scrubSlant', patch.slant, 0],
-      ['scrubUnderline', patch.underline, 0],
+      ['scrubWeight', patch.weight, DEFAULTS.weight],
+      ['scrubSlant', patch.slant, DEFAULTS.slant],
+      ['scrubUnderline', patch.underline, DEFAULTS.underline],
     ] as const) {
       if (v === undefined) continue;
       if (v === d) tx.nodes.unset(k, o);
       else tx.nodes.set({ [k]: v }, o);
     }
-    const blk: Record<string, unknown> = {};
-    if (patch.align) blk.textAlign = patch.align;
-    if (patch.lineHeight !== undefined) blk.lineHeight = patch.lineHeight;
-    if (blk.textAlign || blk.lineHeight) {
-      tx.nodes.set(blk, { at, match: ElementApi.isElement });
+    const block: Record<string, unknown> = {};
+    if (patch.align) block.textAlign = patch.align;
+    if (patch.lineHeight !== undefined) block.lineHeight = patch.lineHeight;
+    if (Object.keys(block).length > 0) {
+      tx.nodes.set(block, { at, match: ElementApi.isElement });
     }
   });
 
-const stepAxis = (f: keyof typeof AXES, v: number, d: number) =>
-  clamp(round(v + d * AXES[f][3], AXES[f][4]), AXES[f][0], AXES[f][1]);
+/**
+ * One drag, one undo step. The batch opens on the first move that changes the
+ * document, so a still start never merges into the previous gesture.
+ */
+export const startScrub = (editor: PlateEditor, kind: Kind) => {
+  const start = readScrubFormatting(editor);
+  let opened = false;
+  return (dx: number, dy: number) => {
+    const before = editor.read.value();
+    applyScrubPatch(
+      editor,
+      dragScrubPatch(kind, start, dx, dy),
+      opened ? 'merge' : 'new-batch'
+    );
+    opened ||= editor.read.value() !== before;
+  };
+};
+
+const stepAxis = (f: keyof typeof AXES, v: number, d: number) => {
+  const ax = AXES[f];
+  return clamp(round(v + d * ax.step, ax.decimals), ax.min, ax.max);
+};
 
 export const stepScrubDial = (
   editor: PlateEditor,
@@ -204,15 +405,17 @@ export const stepScrubDial = (
   const s = readScrubFormatting(editor);
   const d =
     { ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1 }[key] ?? 0;
-  const edge = { '0': 2, End: 1, Home: 0 }[key];
   let next: Patch | null = null;
   if (key === 'Enter' || key === ' ') {
     next =
       kind === 'align'
         ? { align: ALIGNS[(ALIGNS.indexOf(s.align) + 1) % 3] }
         : kind === 'weight'
-          ? { weight: s.weight >= 600 ? 400 : 750 }
-          : { [kind]: s[kind] ? 0 : kind === 'slant' ? 15 : 1.8 };
+          ? { weight: !s.mixed.weight && s.weight >= 600 ? 400 : 750 }
+          : {
+              [kind]:
+                !s.mixed[kind] && s[kind] ? 0 : kind === 'slant' ? 15 : 1.8,
+            };
   } else if (kind === 'align' && d) {
     next =
       key === 'ArrowLeft' || key === 'ArrowRight'
@@ -222,63 +425,93 @@ export const stepScrubDial = (
     const flip =
       kind !== 'underline' && (key === 'ArrowUp' || key === 'ArrowDown');
     next = { [kind]: stepAxis(kind, s[kind], flip ? -d : d) };
-  } else if (kind !== 'align' && edge !== undefined) {
-    next = { [kind]: AXES[kind][edge] };
+  } else if (kind !== 'align') {
+    const edge = {
+      '0': DEFAULTS[kind],
+      End: AXES[kind].max,
+      Home: AXES[kind].min,
+    }[key];
+    if (edge !== undefined) next = { [kind]: edge };
   }
   if (!next) return false;
   applyScrubPatch(editor, next);
   return true;
 };
 
-const fmtReadout = (kind: Kind, s: State) =>
-  kind === 'weight'
-    ? `Weight ${Math.round(s.weight)}`
-    : kind === 'slant'
-      ? `Slant ${s.slant > 0 ? '+' : ''}${s.slant.toFixed(0)}°`
-      : kind === 'underline'
-        ? s.underline
-          ? `Heft ${s.underline.toFixed(1)}px`
-          : 'Underline off'
-        : `${s.align[0].toUpperCase()}${s.align.slice(1)} · ${s.lineHeight.toFixed(2)}×`;
+const formatState = (s: State) => ({
+  align: s.mixed.align
+    ? 'Align Mixed'
+    : `${s.align[0].toUpperCase()}${s.align.slice(1)}`,
+  lineHeight: s.mixed.lineHeight
+    ? 'Leading Mixed'
+    : `Leading ${s.lineHeight.toFixed(2)}×`,
+  slant: s.mixed.slant
+    ? 'Slant Mixed'
+    : `Slant ${s.slant > 0 ? '+' : ''}${s.slant.toFixed(0)}°`,
+  underline: s.mixed.underline
+    ? 'Underline Mixed'
+    : s.underline
+      ? `Underline ${s.underline.toFixed(1)}px`
+      : 'Underline off',
+  weight: s.mixed.weight ? 'Weight Mixed' : `Weight ${Math.round(s.weight)}`,
+});
 
-const FootBtn = ({
-  children,
-  className = '',
-  icon: Icon,
-  ...p
-}: React.ComponentProps<'button'> & { icon: typeof Undo2Icon }) => (
-  <button
-    className={`inline-flex h-10 w-10 items-center justify-center rounded-lg text-zinc-700 hover:bg-black/[0.06] disabled:pointer-events-none disabled:opacity-35 sm:h-8 sm:w-8 dark:text-zinc-300 dark:hover:bg-white/10 ${className}`}
-    type="button"
-    {...p}
-  >
-    <Icon className="size-3.5" />
-    {children}
-  </button>
-);
+const formatDial = (kind: Kind, s: State) => {
+  const text = formatState(s);
+  if (kind !== 'align') return text[kind];
+  return s.mixed.lineHeight
+    ? text.align
+    : `${text.align} · ${s.lineHeight.toFixed(2)}×`;
+};
 
-const glyph = (kind: Kind, s: State) =>
-  kind === 'weight' ? (
-    <span style={{ fontWeight: s.weight }}>B</span>
-  ) : kind === 'slant' ? (
-    <i
-      className="h-3.5 w-0.5 rounded-full bg-current"
-      style={{ transform: `rotate(${s.slant * 1.45}deg)` }}
-    />
-  ) : kind === 'underline' ? (
-    <span className="flex flex-col items-center text-[18px] leading-none">
-      U
-      <i
-        className="mt-0.5 w-4 rounded-full bg-current"
-        style={{
-          height: Math.max(1, s.underline),
-          opacity: s.underline ? 1 : 0.2,
-        }}
-      />
-    </span>
-  ) : (
+function DialGlyph({ kind, state: s }: { kind: Kind; state: State }) {
+  if (kind === 'weight') {
+    return (
+      <span
+        className="inline-flex w-[15px] justify-center"
+        style={{ fontWeight: s.mixed.weight ? 700 : s.weight }}
+      >
+        B
+      </span>
+    );
+  }
+  if (kind === 'slant') {
+    return (
+      <svg
+        aria-hidden
+        className="h-[14.5px] w-2.5 overflow-visible"
+        fill="none"
+        stroke="currentColor"
+        style={{ transform: `skewX(${s.mixed.slant ? -12 : -s.slant}deg)` }}
+        viewBox="0 0 10 14.5"
+      >
+        <path d="M5 .8v12.9" strokeWidth="2.2" />
+        <path d="M1.2.8h7.6M1.2 13.7h7.6" strokeWidth="1.6" />
+      </svg>
+    );
+  }
+  if (kind === 'underline') {
+    const heft = s.mixed.underline ? 2 : s.underline;
+    return (
+      <span className="relative inline-flex w-[15px] justify-center font-medium">
+        U
+        <i
+          className={cn(
+            'absolute inset-x-0 top-[calc(100%-1px)] rounded-full bg-current',
+            !heft && 'opacity-30'
+          )}
+          style={{ height: Math.max(1, heft) }}
+        />
+      </span>
+    );
+  }
+  return (
     <span
-      className={`flex w-4 flex-col ${s.align === 'center' ? 'items-center' : s.align === 'right' ? 'items-end' : 'items-start'}`}
+      className={cn(
+        'flex w-4 flex-col',
+        s.align === 'center' && 'items-center',
+        s.align === 'right' && 'items-end'
+      )}
       style={{ gap: 1.4 + ((s.lineHeight - 1.05) / 1.15) * 3.8 }}
     >
       <i className="h-0.5 w-4 rounded-full bg-current" />
@@ -286,6 +519,114 @@ const glyph = (kind: Kind, s: State) =>
       <i className="h-0.5 w-3.5 rounded-full bg-current" />
     </span>
   );
+}
+
+const THUMB = 'absolute size-2 rounded-full bg-[#FF6B47]';
+const progress = (f: keyof typeof AXES, v: number) =>
+  (v - AXES[f].min) / (AXES[f].max - AXES[f].min);
+
+function ScrubHud({
+  anchor,
+  kind,
+  state: s,
+}: {
+  anchor: DOMRect;
+  kind: Kind;
+  state: State;
+}) {
+  const above = anchor.top >= 44;
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        'pointer-events-none fixed z-50 flex h-8 -translate-x-1/2 items-center gap-2.5 rounded-full bg-zinc-950 px-3 text-[13px] font-medium whitespace-nowrap text-white tabular-nums shadow-[0_6px_20px_-6px_rgba(0,0,0,0.45)] dark:ring-1 dark:ring-white/15',
+        above && '-translate-y-full'
+      )}
+      data-slot="scrub-hud"
+      style={{
+        left: clamp(
+          anchor.left + anchor.width / 2,
+          88,
+          document.documentElement.clientWidth - 88
+        ),
+        top: above ? anchor.top - 8 : anchor.bottom + 8,
+      }}
+    >
+      {kind === 'align' ? (
+        <span className="relative size-5 rounded-[5px] bg-white/15">
+          <i className="absolute inset-x-1 top-1/2 h-px bg-white/25" />
+          <i className="absolute inset-y-1 left-1/2 w-px bg-white/25" />
+          <i
+            className={THUMB}
+            style={{
+              transform: `translate(${ALIGNS.indexOf(s.align) * 6}px, ${progress('lineHeight', s.lineHeight) * 12}px)`,
+            }}
+          />
+        </span>
+      ) : kind === 'underline' ? (
+        <span className="relative h-5 w-2">
+          <i className="absolute inset-y-0 left-[3px] w-0.5 rounded-full bg-white/30" />
+          <i
+            className={THUMB}
+            style={{
+              transform: `translateY(${progress(kind, s.underline) * 12}px)`,
+            }}
+          />
+        </span>
+      ) : (
+        <span className="relative h-2 w-12">
+          <i className="absolute inset-x-0 top-[3px] h-0.5 rounded-full bg-white/30" />
+          <i
+            className={THUMB}
+            style={{
+              transform: `translateX(${progress(kind, s[kind]) * 40}px)`,
+            }}
+          />
+        </span>
+      )}
+      <span>{formatDial(kind, s)}</span>
+    </div>
+  );
+}
+
+function FooterButton({
+  children,
+  className,
+  icon: Icon,
+  ...props
+}: React.ComponentProps<'button'> & { icon: typeof Undo2Icon }) {
+  return (
+    <button
+      className={cn(
+        'inline-flex size-9 items-center justify-center rounded-lg text-zinc-700 outline-none hover:bg-black/[0.06] focus-visible:ring-[3px] focus-visible:ring-[#EB4320]/45 disabled:pointer-events-none disabled:opacity-35 sm:size-8 dark:text-zinc-300 dark:hover:bg-white/10',
+        className
+      )}
+      // Keeps the caret, and the mobile keyboard, exactly as they were.
+      onPointerDown={(e) => e.preventDefault()}
+      type="button"
+      {...props}
+    >
+      <Icon className="size-3.5" />
+      {children}
+    </button>
+  );
+}
+
+const nudgeCue = (el: SVGSVGElement | null) => {
+  if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return undefined;
+  }
+  const nudge = el.animate(
+    { transform: ['none', 'translateX(3px)', 'translateX(-3px)', 'none'] },
+    {
+      delay: 900,
+      duration: 700,
+      easing: 'cubic-bezier(0.77, 0, 0.175, 1)',
+      iterations: 2,
+    }
+  );
+  return () => nudge.cancel();
+};
 
 export default function ScrubbableFormattingDemo() {
   const editor = useCreateEditor({
@@ -297,157 +638,309 @@ export default function ScrubbableFormattingDemo() {
       ScrubFormattingPlugin,
     ],
   });
-  const { canRedo, canUndo, redo, undo } = useEditorHistory({ editor });
-  const state = useEditorSelector(editor, readScrubFormatting, {
-    equalityFn: (a, b) =>
-      Object.keys(a).every((k) => a[k as keyof State] === b[k as keyof State]),
+  const { canRedo, canUndo, redo, undo } = useEditorHistory({
+    editor,
+    focusPolicy: 'preserve',
   });
-  const [mono, setMono] = React.useState(false);
-  const [drag, setDrag] = React.useState<
-    readonly [Kind, number, number, number, number] | null
-  >(null);
-  const ref = React.useRef<
-    [Kind, number, number, number, State, boolean] | null
-  >(null);
-  const fontFamily = mono
-    ? 'var(--font-mono), ui-monospace, monospace'
-    : "'Inter', -apple-system, system-ui, sans-serif";
+  const state = useEditorSelector(editor, readScrubFormatting, {
+    equalityFn: sameState,
+  });
+  const [active, setActive] = React.useState<{
+    anchor: DOMRect;
+    kind: Kind;
+  } | null>(null);
+  const [selectionRects, setSelectionRects] = React.useState<
+    ReadonlyArray<{ height: number; left: number; top: number; width: number }>
+  >([]);
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const gesture = React.useRef<{
+    moved: boolean;
+    pointerId: number;
+    scrub: ReturnType<typeof startScrub>;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const measureSelection = React.useCallback(() => {
+    const host = containerRef.current;
+    const domSel = window.getSelection();
+    if (
+      !host ||
+      !domSel ||
+      domSel.isCollapsed ||
+      domSel.rangeCount === 0 ||
+      !host.contains(domSel.anchorNode) ||
+      !host.contains(domSel.focusNode)
+    ) {
+      setSelectionRects((prev) => (prev.length ? [] : prev));
+      return;
+    }
+    const box = host.getBoundingClientRect();
+    const range = domSel.getRangeAt(0);
+    const slanted = [
+      ...host.querySelectorAll<HTMLElement>('[data-scrub-slant]'),
+    ]
+      .filter((el) => range.intersectsNode(el))
+      .map((el) => ({
+        deg: Number(el.dataset.scrubSlant) || 0,
+        rect: el.getBoundingClientRect(),
+      }));
+    const raw = [...range.getClientRects()].filter(
+      (r) => r.width > 0.5 && r.height > 0.5
+    );
+    // Drop boxes fully contained inside a sibling rect on the same line,
+    // and trim skewed empty-ascent air on slanted words so adjacent letters stay clear.
+    const rects = raw
+      .filter(
+        (r, i) =>
+          !raw.some(
+            (o, j) =>
+              i !== j &&
+              o.left <= r.left + 0.5 &&
+              o.right >= r.right - 0.5 &&
+              o.top <= r.top + 0.5 &&
+              o.bottom >= r.bottom - 0.5
+          )
+      )
+      .map((r) => {
+        let { left, right } = r;
+        const cy = r.top + r.height / 2;
+        const match = slanted.find(
+          ({ rect }) =>
+            cy >= rect.top &&
+            cy <= rect.bottom &&
+            Math.abs(rect.left + rect.width / 2 - (r.left + r.width / 2)) <=
+              Math.max(8, rect.width * 0.15)
+        );
+        if (match && match.deg !== 0) {
+          const { deg, rect } = match;
+          const tan = Math.abs(Math.tan((deg * Math.PI) / 180));
+          const skewTop = 0.6 * rect.height * tan;
+          const skewBot = 0.4 * rect.height * tan;
+          const baseLeft = deg < 0 ? rect.left + skewTop : rect.left + skewBot;
+          const baseRight =
+            deg < 0 ? rect.right - skewBot : rect.right - skewTop;
+          const edge = Math.min(0.08 * rect.height, 5);
+          left = baseLeft + (deg < 0 ? -0.22 : 0.22) * rect.height * tan - edge;
+          right = baseRight + (deg < 0 ? 0.28 : 0.3) * rect.height * tan + edge;
+        }
+        return {
+          height: r.height,
+          left: left - box.left + host.scrollLeft,
+          top: r.top - box.top + host.scrollTop,
+          width: Math.max(1, right - left),
+        };
+      });
+    setSelectionRects(rects);
+  }, []);
+
+  React.useLayoutEffect(() => {
+    measureSelection();
+  }, [measureSelection, state]);
+
+  React.useEffect(() => {
+    document.addEventListener('selectionchange', measureSelection);
+    window.addEventListener('resize', measureSelection);
+    return () => {
+      document.removeEventListener('selectionchange', measureSelection);
+      window.removeEventListener('resize', measureSelection);
+    };
+  }, [measureSelection]);
 
   React.useEffect(() => {
     if (document.getElementById('plate-scrub-inter-vf')) return;
     document.head.append(
       Object.assign(document.createElement('link'), {
-        href: 'https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap',
+        href: 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,100..900&display=swap',
         id: 'plate-scrub-inter-vf',
         rel: 'stylesheet',
       })
     );
   }, []);
 
-  const onPtr = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const { clientX: x, clientY: y, currentTarget: el, pointerId: p } = e;
-    if (e.type === 'pointerdown') {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
-      e.preventDefault();
-      el.setPointerCapture(p);
-      const k = el.dataset.dial as Kind;
-      ref.current = [k, x, y, p, readScrubFormatting(editor), false];
-      setDrag([k, x, y, 0, 0]);
+  const onPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    kind: Kind
+  ) => {
+    if (gesture.current || (e.button !== 0 && e.pointerType === 'mouse')) {
       return;
     }
-    if (ref.current?.[3] !== p) return;
-    const [k, ox, oy, , s, moved] = ref.current;
-    if (e.type === 'pointermove') {
-      const [dx, dy] = [x - ox, y - oy];
-      const m = moved || Math.hypot(dx, dy) >= 5;
-      if (m) {
-        applyScrubPatch(
-          editor,
-          dragScrubPatch(k, s, dx, dy),
-          moved ? 'merge' : 'new-batch'
-        );
-      }
-      ref.current[5] = m;
-      setDrag([
-        k,
-        ox,
-        oy,
-        k === 'underline' ? 0 : dx,
-        k === 'weight' || k === 'slant' ? 0 : dy,
-      ]);
-      return;
+    const el = e.currentTarget;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    // preventDefault keeps the text selection but also leaves an embedding
+    // page holding the keyboard, so claim it for arrow keys and undo.
+    if (document.activeElement?.closest('[contenteditable="true"]')) {
+      window.focus();
+    } else {
+      el.focus({ focusVisible: false, preventScroll: true });
     }
-    if (el.hasPointerCapture(p)) el.releasePointerCapture(p);
-    if (!moved) stepScrubDial(editor, k, 'Enter');
-    ref.current = null;
-    setDrag(null);
+    gesture.current = {
+      moved: false,
+      pointerId: e.pointerId,
+      scrub: startScrub(editor, kind),
+      x: e.clientX,
+      y: e.clientY,
+    };
+    setActive({ anchor: el.getBoundingClientRect(), kind });
   };
 
-  const sel = state.hasRangeSelection;
-  const len = drag ? Math.hypot(drag[3], drag[4]) : 0;
+  const onPointerMove = (e: React.PointerEvent) => {
+    const g = gesture.current;
+    if (g?.pointerId !== e.pointerId) return;
+    const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
+    g.moved ||= Math.hypot(dx, dy) >= 5;
+    if (g.moved) g.scrub(dx, dy);
+  };
+
+  const onPointerEnd = (e: React.PointerEvent, kind: Kind) => {
+    const g = gesture.current;
+    if (g?.pointerId !== e.pointerId) return;
+    if (!g.moved && e.type === 'pointerup') {
+      stepScrubDial(editor, kind, 'Enter');
+    }
+    gesture.current = null;
+    setActive(null);
+  };
+
+  const text = formatState(state);
 
   return (
     <EditorRoot editor={editor}>
       <EditorFrame
-        className="items-center justify-center overflow-y-auto bg-[#ECEBE6] px-3 py-4 sm:px-6 sm:py-8 dark:bg-zinc-950"
+        className="items-center bg-[#ECEBE6] pt-9 font-['Inter',var(--font-sans),system-ui,sans-serif] sm:px-10 sm:pt-8 sm:pb-6 dark:bg-zinc-950"
         data-slot="scrubbable-formatting-demo"
       >
-        <div className="flex w-full max-w-[540px] flex-col gap-3">
-          <div className="overflow-hidden rounded-[24px] border border-black/[0.08] bg-[#FAF9F6] shadow-[0_22px_60px_-24px_rgba(0,0,0,0.18),0_2px_8px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-zinc-900">
+        <div className="flex min-h-0 w-full max-w-[1200px] flex-1 flex-col overflow-hidden rounded-t-[24px] border border-black/[0.08] bg-[#FCFBF9] shadow-[0_22px_60px_-24px_rgba(0,0,0,0.18),0_2px_8px_rgba(0,0,0,0.04)] max-sm:border-x-0 max-sm:border-b-0 sm:rounded-b-[24px] dark:border-white/10 dark:bg-zinc-900">
+          <div className="shrink-0 border-b border-black/[0.06] px-3 py-2.5 sm:px-10 sm:py-3 dark:border-white/[0.08]">
             <div
-              className="flex items-center gap-1.5 border-b border-black/[0.06] px-3 py-3 sm:gap-2 sm:px-4 sm:py-3.5 dark:border-white/[0.08]"
+              aria-label="Formatting dials"
+              className="mx-auto flex max-w-[800px] items-center gap-1.5 sm:gap-2"
               role="toolbar"
-              style={{ fontFamily }}
             >
-              {DIALS.map(([kind, f, label], i) => (
+              {DIALS.map(({ axis, className, Cue, kind, label }) => (
                 <button
                   aria-label={label}
-                  aria-valuemax={AXES[f][1]}
-                  aria-valuemin={AXES[f][0]}
-                  aria-valuenow={state[f]}
-                  aria-valuetext={fmtReadout(kind, state)}
-                  className={`${PILL} text-[20px] ${i === 3 ? "ml-2 w-14 before:pointer-events-none before:absolute before:-left-2 before:h-6 before:w-px before:bg-black/[0.08] before:content-[''] sm:w-16 dark:before:bg-white/10" : 'w-11 sm:w-12'} ${drag?.[0] === kind ? 'bg-[#EB4320] text-white shadow-[0_8px_20px_-6px_rgba(235,67,32,0.55)]' : IDLE}`}
+                  aria-valuemax={AXES[axis].max}
+                  aria-valuemin={AXES[axis].min}
+                  aria-valuenow={state[axis]}
+                  aria-valuetext={formatDial(kind, state)}
+                  className={cn(
+                    'inline-flex h-11 touch-none items-center justify-center gap-2 rounded-2xl text-[20px] leading-none transition-colors duration-150 outline-none select-none focus-visible:ring-[3px] focus-visible:ring-[#EB4320]/45 max-sm:flex-1 sm:h-12 sm:px-4',
+                    kind === 'weight' && 'max-sm:flex-[1.7]',
+                    className,
+                    active?.kind === kind
+                      ? 'bg-[#EB4320] text-white'
+                      : state.applied[kind]
+                        ? 'bg-[#EB4320]/[0.13] text-[#A32A0E] hover:bg-[#EB4320]/20 dark:bg-[#EB4320]/25 dark:text-[#FFB29E] dark:hover:bg-[#EB4320]/35'
+                        : 'bg-black/[0.045] text-zinc-900 hover:bg-black/[0.08] dark:bg-white/[0.07] dark:text-zinc-100 dark:hover:bg-white/[0.12]'
+                  )}
+                  data-applied={state.applied[kind]}
                   data-dial={kind}
                   key={kind}
                   onKeyDown={(e) =>
                     stepScrubDial(editor, kind, e.key) && e.preventDefault()
                   }
-                  onPointerCancel={onPtr}
-                  onPointerDown={onPtr}
-                  onPointerMove={onPtr}
-                  onPointerUp={onPtr}
+                  onPointerCancel={(e) => onPointerEnd(e, kind)}
+                  onPointerDown={(e) => onPointerDown(e, kind)}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={(e) => onPointerEnd(e, kind)}
                   role="slider"
                   type="button"
                 >
-                  {glyph(kind, state)}
+                  <DialGlyph kind={kind} state={state} />
+                  {kind === 'weight' && (
+                    <span
+                      className={cn(
+                        'text-[13px] font-medium',
+                        active?.kind !== 'weight' &&
+                          !state.applied.weight &&
+                          'text-[#C83615] dark:text-[#FF8566]'
+                      )}
+                    >
+                      Drag
+                    </span>
+                  )}
+                  <Cue
+                    aria-hidden
+                    className={cn(
+                      'size-3.5',
+                      kind === 'weight' &&
+                        active?.kind !== 'weight' &&
+                        !state.applied.weight
+                        ? 'text-[#C83615] opacity-85 dark:text-[#FF8566]'
+                        : 'opacity-65'
+                    )}
+                    ref={kind === 'weight' ? nudgeCue : undefined}
+                  />
                 </button>
               ))}
-              <button
-                aria-label={mono ? 'Switch to sans' : 'Switch to mono'}
-                className={`${PILL} ${IDLE} ml-auto w-11 text-[15px] font-medium sm:w-12`}
-                data-dial="font"
-                onClick={() => setMono((m) => !m)}
-                type="button"
-              >
-                Aa
-              </button>
             </div>
+          </div>
+          <EditorContainer className="relative" ref={containerRef}>
+            {selectionRects.length > 0 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-0"
+              >
+                {selectionRects.map((r, i) => (
+                  <span
+                    className="absolute rounded-[3px] bg-[#EB4320]/18 dark:bg-[#EB4320]/30"
+                    key={i}
+                    style={{
+                      height: r.height,
+                      left: r.left,
+                      top: r.top,
+                      width: r.width,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
             <Editor
               aria-label="Scrubbable formatting editor"
-              className={EDITOR_CLS}
-              placeholder="Type or drag any dial above..."
-              style={{ fontFamily }}
+              className={EDITOR_CLASS}
+              placeholder="Write a line worth setting…"
               variant="none"
             />
-            <div className="flex items-center justify-between gap-1.5 border-t border-black/[0.06] bg-black/[0.018] px-3 py-1.5 text-xs text-zinc-600 sm:px-4 sm:py-2 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-zinc-400">
-              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap tabular-nums">
-                <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
-                  <i
-                    className={`size-1.5 rounded-full ${sel ? 'bg-[#EB4320]' : 'bg-emerald-500'}`}
-                  />
-                  <span className="sm:hidden">{sel ? 'Sel' : 'All'}</span>
-                  <span className="hidden sm:inline">
-                    {sel ? 'Selection' : 'Whole text'}
-                  </span>
+          </EditorContainer>
+          <div className="shrink-0 border-t border-black/[0.06] px-4 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] text-xs text-zinc-600 sm:px-10 dark:border-white/[0.08] dark:text-zinc-400">
+            <div className="mx-auto flex max-w-[800px] items-center justify-between gap-3">
+              <div
+                className="flex h-5 min-w-0 flex-wrap gap-x-3 overflow-hidden leading-5 whitespace-nowrap tabular-nums sm:gap-x-4"
+                data-slot="scrub-readout"
+              >
+                <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                  {state.hasRangeSelection ? 'Selection' : 'Whole text'}
                 </span>
-                <span className="truncate [word-spacing:0.3em] sm:[word-spacing:0.45em]">{`W${Math.round(state.weight)} S${state.slant > 0 ? '+' : ''}${state.slant.toFixed(0)}° U${state.underline.toFixed(1)} L${state.lineHeight.toFixed(2)}×`}</span>
+                <span>{text.weight}</span>
+                {(state.mixed.slant || state.applied.slant) && (
+                  <span>{text.slant}</span>
+                )}
+                {(state.mixed.underline || state.applied.underline) && (
+                  <span>{text.underline}</span>
+                )}
+                {(state.mixed.align || state.align !== 'left') && (
+                  <span>{text.align}</span>
+                )}
+                <span>{text.lineHeight}</span>
               </div>
               <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-                <FootBtn
+                <FooterButton
                   aria-label="Undo last scrub"
                   disabled={!canUndo}
                   icon={Undo2Icon}
                   onClick={() => undo()}
                 />
-                <FootBtn
+                <FooterButton
                   aria-label="Redo scrub"
                   disabled={!canRedo}
                   icon={Redo2Icon}
                   onClick={() => redo()}
                 />
-                <FootBtn
-                  aria-label="Reset specimen"
-                  className="sm:w-auto sm:gap-1 sm:px-2"
+                <FooterButton
+                  aria-label="Reset text"
+                  className="sm:w-auto sm:gap-1.5 sm:px-2.5"
                   icon={RotateCcwIcon}
                   onClick={() =>
                     editor.update({ history: 'new-batch' }, (tx) =>
@@ -456,39 +949,12 @@ export default function ScrubbableFormattingDemo() {
                   }
                 >
                   <span className="hidden sm:inline">Reset</span>
-                </FootBtn>
+                </FooterButton>
               </div>
             </div>
           </div>
-          <p className="text-center text-xs text-balance text-zinc-600 dark:text-zinc-400">
-            Drag B / I horizontally, U vertically, or Align in 2D · Arrow keys
-            adjust · ⌘Z undoes in 1 step
-          </p>
         </div>
-        {drag && (
-          <div
-            aria-hidden
-            className="pointer-events-none fixed z-50"
-            data-slot="scrub-vector-overlay"
-            style={{ left: drag[1], top: drag[2] }}
-          >
-            <div className="absolute -top-9 left-0 -translate-x-1/2 -translate-y-full rounded-full bg-zinc-950 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-white tabular-nums shadow-md dark:bg-zinc-100 dark:text-zinc-950">
-              {fmtReadout(drag[0], state)}
-            </div>
-            {len >= 8 && (
-              <div
-                className="absolute h-[3.5px] origin-left rounded-full bg-[#EB4320] shadow-[0_0_0_1.5px_#FAF9F6]"
-                style={{
-                  transform: `translateY(-50%) rotate(${Math.atan2(drag[4], drag[3])}rad)`,
-                  width: len,
-                }}
-              >
-                <i className="absolute top-1/2 -right-0.5 size-2.5 -translate-y-1/2 rotate-45 border-t-[3px] border-r-[3px] border-[#EB4320]" />
-              </div>
-            )}
-            <i className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-zinc-900 bg-white ring-4 ring-white/60" />
-          </div>
-        )}
+        {active && <ScrubHud {...active} state={state} />}
       </EditorFrame>
     </EditorRoot>
   );
