@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-chart-axis-headroom",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-chart-axis-headroom.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fit vertical chart axes to data with 3-5 clean tick steps",
+  "targets": [
+    {
+      "name": "records-static",
+      "files": [
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-records-fit-vertical-chart-axes-ae6b3259",
+      "kind": "fix",
+      "summary": "Fit vertical chart axes to data with 3-5 clean tick steps",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-chart-axis-headroom",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

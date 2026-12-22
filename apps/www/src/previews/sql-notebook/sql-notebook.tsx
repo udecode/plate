@@ -2,9 +2,11 @@
 
 import { cn } from 'cn';
 import { DatabaseIcon, UploadIcon } from 'lucide-react';
+import { NodeApi } from 'platejs';
 import { EditorRoot, useCreateEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   Editor,
   EditorContainer,
@@ -15,8 +17,10 @@ import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import {
   BTN_CLS,
   CARD_CLS,
+  highlightNotebookMarkdown,
   INITIAL_NOTEBOOK_DOC,
   type INITIAL_NOTEBOOK_STATE,
+  NO_LIGATURES_CLS,
   SegmentedChoices,
   type SqlCellNode,
   SqlNotebookKit,
@@ -27,17 +31,21 @@ import * as eng from './sql-notebook-engine';
 export { toChartData } from './sql-notebook-engine';
 
 type NotebookState = typeof INITIAL_NOTEBOOK_STATE;
-const PILL =
-  'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap';
+/** The dot, then the label on either side of the `-WASM` that phones drop. */
 const STATUS = {
-  booting: ['bg-amber-500', 'Booting DuckDB'],
-  offline: ['bg-rose-500', 'DuckDB offline'],
-  ready: ['bg-emerald-500', 'DuckDB'],
+  booting: ['bg-amber-500', 'Booting DuckDB', ''],
+  offline: ['bg-rose-500', 'DuckDB', ' offline'],
+  ready: ['bg-emerald-500', 'DuckDB', ''],
 } as const;
-const PRESETS = [
-  ['saas-revenue', '50k Parquet', 'sql-preset-parquet'],
-  ['usage-billing', '50k CSV', 'sql-preset-csv'],
-] as const;
+const PRESET_OF: Record<string, eng.PresetDatasetId> = {
+  csv: 'usage-billing',
+  parquet: 'saas-revenue',
+};
+const DEFAULT_SOURCE: eng.DatasetSource = {
+  kind: 'preset',
+  presetId: 'saas-revenue',
+  version: 1,
+};
 
 function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
   const { store } = editor.plugin(SqlNotebookPlugin);
@@ -47,17 +55,53 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
     eng.DEFAULT_SQL_CELLS
   );
   let client: eng.DuckDbWasmClient | null = null;
-  let desired: eng.DatasetSource = {
-    kind: 'preset',
-    presetId: 'saas-revenue',
-    version: 1,
-  };
+  let desired = DEFAULT_SOURCE;
   let [mounted, seq, ver, mounting] = [0, 0, 1, false];
   const patch = (p: Partial<NotebookState>) => store.set(p);
-  const note = (text: string, err = false, extra?: Partial<NotebookState>) =>
-    patch({ notice: [err, text], ...extra });
-  const errOf = (e: unknown, fb: string) =>
-    e instanceof Error ? e.message : fb;
+  const fail = (what: string, e?: unknown, extra?: Partial<NotebookState>) =>
+    patch({
+      notice: e instanceof Error ? `${what} ${e.message}` : what,
+      ...extra,
+    });
+
+  /** Prose this notebook wrote, by role. Text the reader edited no longer matches, so it stays. */
+  const written = new Map<string, keyof eng.NotebookProse>();
+  const remember = (prose: eng.NotebookProse) => {
+    written.set(prose.title, 'title').set(prose.note, 'note');
+  };
+  remember(eng.notebookProse('saas-revenue', store.get('table').fileName));
+
+  function writeDocument(
+    prose: eng.NotebookProse,
+    cells: readonly eng.NotebookCellSpec[] = []
+  ) {
+    const sqlById = new Map(cells.map((c) => [c.id, c.sql]));
+    mounting = true;
+    try {
+      // Undo must not bring back prose or SQL that describes another dataset. Text edits, unlike
+      // replaced children, also keep the reader's own undo steps valid.
+      editor.update({ history: 'skip' }, (tx) => {
+        editor.read.children().forEach((raw, i) => {
+          const n = raw as SqlCellNode;
+          const sql = sqlById.get(n.cellId);
+          if (sql !== undefined && sql !== n.sql) {
+            tx.nodes.set({ sql }, { at: [i] });
+          }
+          const text = NodeApi.string(n);
+          const role = written.get(text);
+          if (!role || prose[role] === text) return;
+          const start = editor.read.points.start([i]);
+          const end = editor.read.points.end([i]);
+          if (!start || !end) return;
+          tx.text.delete({ at: { anchor: start, focus: end } });
+          tx.text.insert(prose[role], { at: start });
+        });
+      });
+    } finally {
+      mounting = false;
+    }
+    remember(prose);
+  }
 
   async function run(runSeq: number, force?: readonly string[] | true) {
     const cells = (editor.read.children() as SqlCellNode[])
@@ -87,56 +131,52 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
   }
 
   async function mount(source: eng.DatasetSource) {
-    desired = source;
+    const previous = store.get('preset');
     const preset = source.kind === 'preset' ? source.presetId : 'custom';
     if (!client) {
       if (source.kind === 'preset') {
-        patch({ preset, table: eng.createPresetTableMeta(source.presetId) });
+        const table = eng.createPresetTableMeta(source.presetId);
+        writeDocument(eng.notebookProse(preset, table.fileName));
+        patch({ notice: null, preset, table });
+      } else if (store.get('status') === 'offline') {
+        fail(`DuckDB-WASM is offline, so ${source.fileName} cannot open.`);
+        return;
       } else {
-        note(`Queued ${source.fileName}`, false, { preset });
+        const table = { ...store.get('table'), fileName: source.fileName };
+        patch({ preset, table });
       }
+      desired = source;
       return;
     }
     patch({ preset });
     seq += 1;
-    const [t0, runSeq] = [performance.now(), seq];
+    const runSeq = seq;
     try {
       const meta = await client.mount(source);
       if (seq !== runSeq) return;
       mounted = source.version;
-      const byId = new Map(
-        eng.buildCellsForSchema(meta.columns).map((c) => [c.id, c])
+      writeDocument(
+        eng.notebookProse(preset, meta.fileName),
+        eng.buildCellsForSchema(meta.columns)
       );
-      mounting = true;
-      try {
-        editor.update((tx) => {
-          editor.read.children().forEach((raw, i) => {
-            const n = raw as SqlCellNode;
-            const u =
-              n.type === 'sqlQueryCell' ? byId.get(n.cellId) : undefined;
-            if (u && n.sql !== u.sql) tx.nodes.set({ sql: u.sql }, { at: [i] });
-          });
-        });
-      } finally {
-        mounting = false;
-      }
       const reset =
-        source.version > 1 ? { filters: eng.DEFAULT_NOTEBOOK_FILTERS } : {};
+        source.version > 1 && source.kind !== 'preset'
+          ? { filters: eng.DEFAULT_NOTEBOOK_FILTERS }
+          : {};
       patch({ ...reset, table: meta });
       await run(runSeq, true);
       if (seq !== runSeq) return;
-      const ms = Math.max(0.5, Number((performance.now() - t0).toFixed(1)));
-      if (source.version > 1) {
-        note(
-          `Mounted ${meta.fileName} · ${meta.rowCount.toLocaleString('en-US')} rows in ${ms} ms`,
-          false,
-          { status: 'ready' }
-        );
-      } else {
-        patch({ status: 'ready' });
-      }
+      patch({
+        notice: null,
+        status: 'ready',
+      });
     } catch (error) {
-      if (seq === runSeq) note(errOf(error, 'Could not mount dataset.'), true);
+      if (seq !== runSeq) return;
+      // A file queued during boot can fail before any table exists to fall back on.
+      if (!mounted && source.kind !== 'preset') await mount(DEFAULT_SOURCE);
+      else patch({ preset: previous });
+      const name = source.kind === 'preset' ? preset : source.fileName;
+      fail(`Could not open ${name}.`, error, { status: 'ready' });
     }
   }
 
@@ -147,7 +187,7 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
           ? new Uint8Array(await file.arrayBuffer())
           : null;
         if (bytes && !eng.isParquetHeader(bytes)) {
-          note(`${file.name} needs a valid PAR1 Parquet header.`, true);
+          fail(`${file.name} needs a valid PAR1 Parquet header.`);
           return;
         }
         ver += 1;
@@ -162,7 +202,7 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
               }
         );
       } catch (error) {
-        note(errOf(error, `Could not read ${file.name}.`), true);
+        fail(`Could not read ${file.name}.`, error);
       }
     },
     loadPreset: (presetId: eng.PresetDatasetId) => {
@@ -202,15 +242,8 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
           return undefined;
         },
         (error: unknown) => {
-          if (!dead) {
-            note(
-              `DuckDB-WASM failed: ${errOf(error, 'worker unavailable')}`,
-              true,
-              {
-                status: 'offline',
-              }
-            );
-          }
+          if (dead) return;
+          fail('DuckDB-WASM failed to start.', error, { status: 'offline' });
         }
       );
       return () => {
@@ -236,16 +269,13 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
   const ctrl = React.useMemo(() => createNotebookController(editor), [editor]);
   React.useEffect(() => ctrl.start(), [ctrl]);
   const ui = usePluginStore(editor, SqlNotebookPlugin, (s) => s);
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
   const md =
     ui.viewMode === 'markdown'
-      ? eng.serializeNotebookMarkdown(
-          editor.read.children(),
-          ui.table,
-          ui.filters,
-          ui.summary
-        )
+      ? eng.serializeNotebookMarkdown(editor.read.children(), ui)
       : '';
-  const [dotCls, engineLabel] = STATUS[ui.status];
+  const [dotCls, engineName, engineState] = STATUS[ui.status];
+  const isQueued = ui.preset === 'custom' && ui.status !== 'ready';
   const onFile = (f?: File) => {
     if (f) void ctrl.ingestFile(f);
   };
@@ -262,89 +292,84 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
         onFile(e.dataTransfer.files?.[0]);
       }}
     >
-      <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-border/80 bg-background/95 px-3 py-1 select-none md:flex md:h-11 md:py-0">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/80 bg-background px-3.5 py-1.5 text-xs select-none sm:gap-x-3 sm:px-6 md:h-11 md:flex-nowrap md:py-0">
+        <SegmentedChoices
+          items={{ parquet: 'FY25 actuals', csv: 'FY26 forecast' }}
+          label="Dataset"
+          pfx="sql-preset-"
+          val={
+            Object.keys(PRESET_OF).find((k) => PRESET_OF[k] === ui.preset) ?? ''
+          }
+          onPick={(v) => ctrl.loadPreset(PRESET_OF[v])}
+        />
+        <span className="order-2 basis-full md:hidden" />
         <div
-          className={cn(
-            PILL,
-            'max-w-full min-w-0 shrink justify-self-start border-border/80 bg-muted/40'
-          )}
+          aria-live="polite"
+          className="flex min-w-0 flex-1 items-center gap-1.5 max-md:order-2"
           data-slot="sql-active-dataset"
         >
-          <DatabaseIcon className="size-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-          <MiddleTruncate className="max-w-[200px] font-mono">
+          <DatabaseIcon className="size-3.5 shrink-0 text-muted-foreground max-sm:hidden" />
+          <MiddleTruncate className="font-mono">
             {ui.table.fileName}
           </MiddleTruncate>
-          <span className="hidden shrink-0 pl-1 font-mono text-muted-foreground tabular-nums lg:inline">
-            {ui.table.rowCount.toLocaleString('en-US')} rows ·{' '}
-            {eng.formatBytes(ui.table.fileSizeBytes)}
+          <span className="hidden shrink-0 font-mono text-muted-foreground tabular-nums lg:inline">
+            {isQueued
+              ? 'waiting for DuckDB-WASM'
+              : `as sales · ${ui.table.rowCount.toLocaleString('en-US')} rows`}
           </span>
         </div>
-        <div className="order-last col-span-2 flex min-w-0 flex-wrap items-center gap-1 py-0.5 sm:gap-1.5 md:order-none md:flex-1 md:flex-nowrap md:px-1 md:py-0">
-          {PRESETS.map(([id, label, slot]) => (
-            <button
-              key={id}
-              className={cn(
-                PILL,
-                ui.preset === id
-                  ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300'
-                  : 'border-border/70 bg-background text-muted-foreground hover:text-foreground'
-              )}
-              data-slot={slot}
-              type="button"
-              onClick={() => ctrl.loadPreset(id)}
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            className={`${PILL} border-dashed border-border text-muted-foreground hover:text-foreground`}
-            data-slot="sql-upload-trigger"
-            type="button"
-            onClick={() => fileRef.current?.click()}
-          >
-            <UploadIcon className="size-3" />
-            Drop file
-          </button>
-          <input
-            ref={fileRef}
-            accept=".csv,.tsv,.parquet"
-            aria-label="Upload CSV or Parquet file"
-            className="hidden"
-            data-slot="sql-file-input"
-            type="file"
-            onChange={(e) => {
-              onFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
+        <span
+          className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-muted-foreground max-md:order-2"
+          data-slot="sql-engine-badge"
+        >
+          <span className={cn('size-1.5 rounded-full', dotCls)} />
+          <span>
+            {engineName}
+            <span className="max-sm:hidden">-WASM</span>
+            {engineState}
+          </span>
+        </span>
+        <div className="flex max-md:order-2">
+          <SegmentedChoices
+            items={{ notebook: 'Notebook', markdown: '.md' }}
+            label="View"
+            pfx="sql-view-"
+            val={ui.viewMode}
+            onPick={(v) =>
+              ctrl.patch({ viewMode: v as NotebookState['viewMode'] })
+            }
           />
-          <span
-            className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground"
-            data-slot="sql-engine-badge"
-          >
-            <span className={cn('size-1.5 rounded-full', dotCls)} />
-            {engineLabel}
-          </span>
         </div>
-        <SegmentedChoices
-          items={{ notebook: 'Notebook', markdown: '.md' }}
-          pfx="sql-view-"
-          val={ui.viewMode}
-          onPick={(v) =>
-            ctrl.patch({ viewMode: v as NotebookState['viewMode'] })
-          }
+        <button
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-input bg-background px-2.5 font-medium whitespace-nowrap text-foreground shadow-xs outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:ml-auto"
+          data-slot="sql-upload-trigger"
+          title="Upload or drop a CSV or Parquet file"
+          type="button"
+          onClick={() => fileRef.current?.click()}
+        >
+          <UploadIcon className="size-3.5" />
+          Upload file
+        </button>
+        <input
+          ref={fileRef}
+          accept=".csv,.tsv,.parquet"
+          aria-label="Upload CSV or Parquet file"
+          className="hidden"
+          data-slot="sql-file-input"
+          type="file"
+          onChange={(e) => {
+            onFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
         />
       </header>
       {ui.notice && (
         <div
-          className={cn(
-            'flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-xs',
-            ui.notice[0]
-              ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-              : 'border-emerald-500/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
-          )}
+          className="flex shrink-0 items-center justify-between border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-700 dark:text-rose-300"
           data-slot="sql-drop-notice"
+          role="alert"
         >
-          <span className="truncate font-mono">{ui.notice[1]}</span>
+          <span className="truncate">{ui.notice}</span>
           <button
             className="ml-3 shrink-0 underline opacity-75 hover:opacity-100"
             type="button"
@@ -354,11 +379,12 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
           </button>
         </div>
       )}
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20 px-3 py-2.5">
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background p-0 sm:bg-muted/20 sm:px-3 sm:py-2">
         <div
           className={cn(
-            'mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col',
-            CARD_CLS
+            'mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col',
+            CARD_CLS,
+            'max-sm:rounded-none max-sm:border-0 max-sm:shadow-none'
           )}
         >
           {ui.viewMode === 'markdown' && (
@@ -366,26 +392,26 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
               className="flex min-h-0 flex-1 flex-col"
               data-slot="sql-markdown-pane"
             >
-              <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-4 py-2 text-xs">
+              <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-3.5 py-2 text-xs sm:px-6">
                 <span className="font-mono text-muted-foreground">
-                  q4-revenue-notebook.md
+                  {eng.markdownFileName(ui.preset, ui.table.fileName)}
                 </span>
                 <button
                   className={BTN_CLS}
                   type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(md);
-                    ctrl.patch({ notice: [false, 'Copied Markdown.'] });
-                  }}
+                  onClick={() => copyToClipboard(md)}
                 >
-                  Copy .md
+                  {isCopied ? 'Copied' : 'Copy .md'}
                 </button>
               </div>
               <pre
-                className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap"
+                className={cn(
+                  'min-h-0 flex-1 overflow-auto px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap sm:px-6 sm:py-3.5',
+                  NO_LIGATURES_CLS
+                )}
                 data-slot="sql-markdown-source"
               >
-                {md}
+                {highlightNotebookMarkdown(md)}
               </pre>
             </div>
           )}
@@ -399,7 +425,7 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
               <EditorContainer className="h-auto min-h-full">
                 <Editor
                   aria-label="SQL in Markdown BI Notebook"
-                  className="px-5 py-3 text-sm leading-relaxed sm:px-6 sm:py-3.5 [&_h1:first-child]:mt-0"
+                  className="px-3.5 py-2.5 text-sm leading-relaxed sm:px-6 sm:py-3.5 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight sm:[&_h1]:text-2xl [&_h1:first-child]:mt-0"
                   variant="none"
                 />
               </EditorContainer>

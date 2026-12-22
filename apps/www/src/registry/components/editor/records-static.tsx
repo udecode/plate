@@ -198,39 +198,34 @@ const ratioOf = (numerator: bigint, denominator: bigint) =>
 
 const coord = (n: number) => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
 
-const niceCeiling = (value: number): number => {
-  if (!Number.isFinite(value) || value <= 0) return 1;
+const NICE_AXIS_STEPS: ReadonlyArray<readonly [number, number]> = [
+  [1, 4],
+  [1.2, 4],
+  [1.5, 3],
+  [1.6, 4],
+  [2, 4],
+  [2.5, 5],
+  [3, 3],
+  [4, 4],
+  [5, 5],
+  [6, 3],
+  [8, 4],
+  [10, 5],
+];
+
+const niceAxisScale = (value: number): readonly [number, number] => {
+  if (!Number.isFinite(value) || value <= 0) return [1, 4];
   const base = 10 ** Math.floor(Math.log10(value));
   const norm = value / base;
-  const niceNorm =
-    norm <= 1
-      ? 1
-      : norm <= 2
-        ? 2
-        : norm <= 2.5
-          ? 2.5
-          : norm <= 4
-            ? 4
-            : norm <= 5
-              ? 5
-              : 10;
-  const ceiling = niceNorm * base;
+  const idx = NICE_AXIS_STEPS.findIndex(([step]) => norm <= step);
+  const picked = idx === -1 ? NICE_AXIS_STEPS.length - 1 : idx;
+  const [step, ticks] = NICE_AXIS_STEPS[picked];
+  const ceiling = step * base;
   if (value > ceiling * 0.96) {
-    const nextNorm =
-      niceNorm === 1
-        ? 1.2
-        : niceNorm === 2
-          ? 2.5
-          : niceNorm === 2.5
-            ? 3
-            : niceNorm === 4
-              ? 5
-              : niceNorm === 5
-                ? 6
-                : 12;
-    return nextNorm * base;
+    const next = NICE_AXIS_STEPS[picked + 1];
+    return next ? [next[0] * base, next[1]] : [12 * base, 4];
   }
-  return ceiling;
+  return [ceiling, ticks];
 };
 
 const trimDecimals = (value: number) => Number(value.toFixed(1)).toString();
@@ -577,15 +572,19 @@ export function RecordsChartSvg({
     if (max === min) max = min + BigInt(DECIMAL_SCALE);
     const maxNum = Number(max) / DECIMAL_SCALE;
     const minNum = Number(min) / DECIMAL_SCALE;
+    let tickCount = 4;
     if (max > BigInt(0) && Number.isFinite(maxNum) && maxNum <= 1e14) {
-      max = BigInt(Math.round(niceCeiling(maxNum) * DECIMAL_SCALE));
+      const [scaledMax, ticks] = niceAxisScale(maxNum);
+      max = BigInt(Math.round(scaledMax * DECIMAL_SCALE));
+      tickCount = ticks;
     }
     if (
       min < BigInt(0) &&
       Number.isFinite(minNum) &&
       Math.abs(minNum) <= 1e14
     ) {
-      min = -BigInt(Math.round(niceCeiling(Math.abs(minNum)) * DECIMAL_SCALE));
+      const [scaledMin] = niceAxisScale(Math.abs(minNum));
+      min = -BigInt(Math.round(scaledMin * DECIMAL_SCALE));
     }
     const span = max - min;
     const yOf = (scaled: bigint) =>
@@ -594,7 +593,6 @@ export function RecordsChartSvg({
     const step = plotW / entries.length;
     const xOf = (i: number) => coord(padLeft + step * i + step / 2);
     const barW = coord(Math.max(6, Math.min(44, step * 0.62)));
-    const tickCount = 4;
     const axisLabels =
       min === BigInt(0) && max > BigInt(0)
         ? Array.from({ length: tickCount + 1 }, (_, i) => {

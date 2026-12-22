@@ -7,7 +7,9 @@ import {
 } from 'platejs/database/records';
 
 export type PresetDatasetId = 'saas-revenue' | 'usage-billing';
+export type ChartMode = 'bar' | 'line' | 'table';
 export type NotebookFilters = typeof DEFAULT_NOTEBOOK_FILTERS;
+export type NotebookProse = { note: string; title: string };
 export type NotebookSummaryMetrics = typeof EMPTY_SUMMARY;
 export type NotebookCellSpec = { id: string; sql: string };
 export type NotebookTableMeta = ReturnType<typeof createPresetTableMeta>;
@@ -49,16 +51,23 @@ export const DEFAULT_NOTEBOOK_FILTERS = {
   quarter: 'All',
   region: 'All',
 };
+/** `totalMrr` is the latest month when the rows are months, otherwise the whole result. */
 export const EMPTY_SUMMARY = {
   accounts: 0,
   avgMrr: 0,
   expansionMrr: 0,
+  firstMonth: '',
+  firstMrr: 0,
+  latestMonth: '',
+  monthCount: 0,
+  periodRevenue: 0,
   totalArr: 0,
   totalMrr: 0,
 };
 export const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(
   ' '
 );
+const FILTER_DIMENSIONS = ['region', 'plan', 'quarter'] as const;
 type Col = { kind: 'number' | 'string'; name: string };
 const SALES_COLS: readonly Col[] =
   'month quarter region plan segment account mrr expansion_mrr seats'
@@ -69,7 +78,7 @@ const WHERE =
 export const DEFAULT_SQL_CELLS: readonly NotebookCellSpec[] = [
   {
     id: 'revenue_by_month',
-    sql: `SELECT month, SUM(mrr) AS revenue, SUM(expansion_mrr) AS expansion, COUNT(*) AS accounts\nFROM sales\n${WHERE}\nGROUP BY month\nORDER BY month ASC`,
+    sql: `SELECT month, SUM(mrr) AS revenue, SUM(expansion_mrr) AS expansion, COUNT(*) AS accounts\nFROM sales\n${WHERE}\nGROUP BY month\nORDER BY strptime(month, '%b') ASC`,
   },
   {
     id: 'segment_breakdown',
@@ -85,49 +94,107 @@ export const createPresetTableMeta = (id: PresetDatasetId) => ({
     region: ['NA', 'EMEA', 'APAC'],
   } as Record<string, readonly string[]>,
   fileName:
-    id === 'usage-billing' ? 'eu_usage_50k.csv' : 'saas_revenue_50k.parquet',
-  fileSizeBytes: id === 'usage-billing' ? 3_124_800 : 1_482_400,
-  rowCount: 50_000,
+    id === 'usage-billing'
+      ? 'fy26_forecast_75k.csv'
+      : 'saas_revenue_50k.parquet',
+  fileSizeBytes: id === 'usage-billing' ? 4_687_200 : 1_482_400,
+  rowCount: id === 'usage-billing' ? 75_000 : 50_000,
 });
 
-export function buildPresetSql(id: PresetDatasetId): string {
-  const [s, mp, mu, r1, r2, p1, p2] =
-    id === 'usage-billing'
-      ? [91_407, 0.72, 1.18, 0.36, 0.76, 0.4, 0.75]
-      : [42_026, 0.85, 1, 0.48, 0.81, 0.52, 0.84];
-  const h = (k: number) => `((hash(i * ${k} + ${s}) % 1000000) / 1000000.0)`;
-  return `CREATE OR REPLACE TABLE sales AS WITH raw AS (SELECT i, least(6, 1 + floor(pow(${h(7)}, ${mp}) * 6)::INTEGER) AS m, CASE WHEN ${h(13)} < ${r1} THEN 1 WHEN ${h(13)} < ${r2} THEN 2 ELSE 3 END AS r, CASE WHEN ${h(17)} < ${p1} THEN 1 WHEN ${h(17)} < ${p2} THEN 2 ELSE 3 END AS p, CASE WHEN ${h(23)} < 0.32 THEN 4 WHEN ${h(23)} < 0.58 THEN 2 WHEN ${h(23)} < 0.78 THEN 3 WHEN ${h(23)} < 0.91 THEN 1 ELSE 5 END AS sg, 0.58 + ${h(29)} * 1.15 AS sp, ${h(31)} AS re, ${h(37)} AS rs FROM range(50000) AS t(i)), priced AS (SELECT (['Jul','Aug','Sep','Oct','Nov','Dec'])[m] AS month, CASE WHEN m <= 3 THEN 'Q3' ELSE 'Q4' END AS quarter, (['NA','EMEA','APAC'])[r] AS region, (['Starter','Pro','Enterprise'])[p] AS plan, (['SaaS','Fintech','DevTools','AI Labs','Health'])[sg] AS segment, (['Northstar','Vanguard','Meridian','Helios','Kestrel','Cobalt','Redwood','Lattice'])[1 + (i % 8)] || ' ' || (['Cloud','Labs','Systems','AI','Data','Pay','Ops','Grid'])[1 + ((i // 8) % 8)] AS account, p, re, rs, round(([420, 2150, 8600])[p] * ${mu} * ([1.24, 0.94, 0.78])[r] * ([0.84, 0.91, 0.98, 1.06, 1.15, 1.28])[m] * sp)::INTEGER AS mrr FROM raw) SELECT month, quarter, region, plan, segment, account, mrr, round(mrr * CASE WHEN p = 3 THEN 0.08 + re * 0.24 WHEN p = 2 THEN 0.03 + re * 0.14 ELSE -0.02 + re * 0.08 END)::INTEGER AS expansion_mrr, CASE WHEN p = 3 THEN 40 + floor(rs * 210)::INTEGER WHEN p = 2 THEN 10 + floor(rs * 38)::INTEGER ELSE 2 + floor(rs * 10)::INTEGER END AS seats FROM priced`;
+/** The controls a table supports. The filter bar and its `.md` tag both read this. */
+export const filterControlsOf = (table: NotebookTableMeta) => ({
+  dimensions: FILTER_DIMENSIONS.filter((k) => table.distinctFilters[k]?.length),
+  hasMinMrr: table.columns.some((c) => c.name === 'mrr'),
+});
+
+const fileWords = (fileName: string) =>
+  fileName
+    .replace(/\.[^.]+$/, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+
+export function notebookProse(
+  preset: PresetDatasetId | 'custom',
+  fileName: string
+): NotebookProse {
+  if (preset === 'saas-revenue') {
+    return {
+      note: 'Segment mix held steady across regions, with AI Labs and Fintech driving over half of recurring revenue. Next review: verify Enterprise renewal pacing before locking FY26 quota targets.',
+      title: 'FY25 SaaS Revenue, Jul–Dec',
+    };
+  }
+  if (preset === 'usage-billing') {
+    return {
+      note: 'Forecast assumptions preserve segment mix while stepping up enterprise seat expansion through Q4. Next step: stress-test EMEA and APAC ramp against Q3 pipeline coverage.',
+      title: 'FY26 Revenue Forecast, Jul–Dec',
+    };
+  }
+  return {
+    note: `Local DuckDB-WASM analysis over ${fileName}.`,
+    title:
+      fileWords(fileName)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ') || 'Untitled',
+  };
 }
+
+export const markdownFileName = (
+  preset: PresetDatasetId | 'custom',
+  fileName: string
+) =>
+  preset === 'saas-revenue'
+    ? 'fy25-saas-revenue.md'
+    : preset === 'usage-billing'
+      ? 'fy26-revenue-forecast.md'
+      : `${fileWords(fileName).join('-').toLowerCase() || 'notebook'}.md`;
+
+export function buildPresetSql(id: PresetDatasetId): string {
+  const isForecast = id === 'usage-billing';
+  const [s, rows, mp, mu, r1, r2, p1, p2] = isForecast
+    ? [91_407, 75_000, 0.9, 1.12, 0.48, 0.81, 0.47, 0.79]
+    : [42_026, 50_000, 0.85, 1, 0.48, 0.81, 0.52, 0.84];
+  const mScale = isForecast
+    ? '[0.96, 1.01, 1.06, 1.11, 1.16, 1.22]'
+    : '[0.84, 0.91, 0.98, 1.06, 1.15, 1.28]';
+  const entExp = isForecast ? '0.10 + re * 0.16' : '0.08 + re * 0.24';
+  const h = (k: number) => `((hash(i * ${k} + ${s}) % 1000000) / 1000000.0)`;
+  return `CREATE OR REPLACE TABLE sales AS WITH raw AS (SELECT i, least(6, 1 + floor(pow(${h(7)}, ${mp}) * 6)::INTEGER) AS m, CASE WHEN ${h(13)} < ${r1} THEN 1 WHEN ${h(13)} < ${r2} THEN 2 ELSE 3 END AS r, CASE WHEN ${h(17)} < ${p1} THEN 1 WHEN ${h(17)} < ${p2} THEN 2 ELSE 3 END AS p, CASE WHEN ${h(23)} < 0.32 THEN 4 WHEN ${h(23)} < 0.58 THEN 2 WHEN ${h(23)} < 0.78 THEN 3 WHEN ${h(23)} < 0.91 THEN 1 ELSE 5 END AS sg, 0.58 + ${h(29)} * 1.15 AS sp, ${h(31)} AS re, ${h(37)} AS rs FROM range(${rows}) AS t(i)), priced AS (SELECT (['Jul','Aug','Sep','Oct','Nov','Dec'])[m] AS month, CASE WHEN m <= 3 THEN 'Q3' ELSE 'Q4' END AS quarter, (['NA','EMEA','APAC'])[r] AS region, (['Starter','Pro','Enterprise'])[p] AS plan, (['Retail','Fintech','DevTools','AI Labs','Health'])[sg] AS segment, (['Northstar','Vanguard','Meridian','Helios','Kestrel','Cobalt','Redwood','Lattice'])[1 + (i % 8)] || ' ' || (['Cloud','Labs','Systems','AI','Data','Pay','Ops','Grid'])[1 + ((i // 8) % 8)] AS account, p, re, rs, round(([420, 2150, 8600])[p] * ${mu} * ([1.24, 0.94, 0.78])[r] * (${mScale})[m] * sp)::INTEGER AS mrr FROM raw) SELECT month, quarter, region, plan, segment, account, mrr, round(mrr * CASE WHEN p = 3 THEN ${entExp} WHEN p = 2 THEN 0.03 + re * 0.14 ELSE -0.02 + re * 0.08 END)::INTEGER AS expansion_mrr, CASE WHEN p = 3 THEN 40 + floor(rs * 210)::INTEGER WHEN p = 2 THEN 10 + floor(rs * 38)::INTEGER ELSE 2 + floor(rs * 10)::INTEGER END AS seats FROM priced`;
+}
+
+const isSalesSchema = (cols: readonly Col[]) =>
+  [
+    'month',
+    'mrr',
+    'expansion_mrr',
+    'region',
+    'plan',
+    'quarter',
+    'segment',
+  ].every((name) => cols.some((c) => c.name === name));
+
+/** The columns the revenue cell and the breakdown cell group by. */
+const groupColumnsOf = (cols: readonly Col[]) => {
+  if (isSalesSchema(cols)) return ['month', 'segment'] as const;
+  const [d0 = cols[0], d1 = d0] = cols.filter((c) => c.kind === 'string');
+  return [d0.name, d1.name] as const;
+};
 
 export function buildCellsForSchema(
   cols: readonly Col[]
 ): readonly NotebookCellSpec[] {
-  const names = new Set(cols.map((c) => c.name));
-  if (
-    [
-      'month',
-      'mrr',
-      'expansion_mrr',
-      'region',
-      'plan',
-      'quarter',
-      'segment',
-    ].every((c) => names.has(c))
-  ) {
-    return DEFAULT_SQL_CELLS;
-  }
+  if (isSalesSchema(cols)) return DEFAULT_SQL_CELLS;
   const q = (n: string) =>
     /^\w+$/.test(n) ? n : `"${n.replaceAll('"', '""')}"`;
-  const [d0, d1] = cols.filter((c) => c.kind === 'string');
+  const [d0, d1] = groupColumnsOf(cols);
   const m = cols.find((c) => c.kind === 'number');
-  const sel = (d: Col | undefined, ex: string, n: number) =>
-    d && m
-      ? `SELECT ${q(d.name)}, SUM(${q(m.name)}) AS revenue${ex}, COUNT(*) AS accounts\nFROM sales\nGROUP BY ${q(d.name)}\nORDER BY revenue DESC\nLIMIT ${n}`
+  const sel = (d: string, ex: string, n: number) =>
+    m
+      ? `SELECT ${q(d)}, SUM(${q(m.name)}) AS revenue${ex}, COUNT(*) AS accounts\nFROM sales\nGROUP BY ${q(d)}\nORDER BY revenue DESC\nLIMIT ${n}`
       : `SELECT * FROM sales LIMIT ${n}`;
   const avg = m ? `, AVG(${q(m.name)}) AS avg_value` : '';
   return [
-    { id: 'revenue_by_month', sql: sel(d0 ?? cols[0], '', 12) },
-    { id: 'segment_breakdown', sql: sel(d1 ?? d0 ?? cols[0], avg, 5) },
+    { id: 'revenue_by_month', sql: sel(d0, '', 12) },
+    { id: 'segment_breakdown', sql: sel(d1, avg, 5) },
   ];
 }
 
@@ -274,16 +341,42 @@ export function createNotebookCalcDag(
       const pId = str(ctx.read(ref('c:primary')), 'revenue_by_month');
       const res = ctx.read(ref(`c:res:${pId}`)) as SqlQueryResult | undefined;
       if (!res || res.error || !res.rows.length) return EMPTY_SUMMARY;
-      let [totalMrr, expansionMrr, accounts] = [0, 0, 0];
+      let [periodRevenue, totalExpansion, totalAccounts] = [0, 0, 0];
+      const byMonth = new Map<string, [number, number, number]>();
       for (const r of res.rows) {
-        totalMrr += Number(r.revenue ?? r.mrr ?? r.sum_mrr ?? 0) || 0;
-        expansionMrr += Number(r.expansion ?? r.expansion_mrr ?? 0) || 0;
-        accounts += Number(r.accounts ?? r.count_rows ?? 0) || 0;
+        const revenue = Number(r.revenue ?? r.mrr ?? r.sum_mrr ?? 0) || 0;
+        const rowAccounts =
+          Number(r.accounts ?? r.account_months ?? r.count_rows ?? 0) || 0;
+        const rowExpansion = Number(r.expansion ?? r.expansion_mrr ?? 0) || 0;
+        const month = String(r.month);
+        periodRevenue += revenue;
+        totalExpansion += rowExpansion;
+        totalAccounts += rowAccounts;
+        const prev = byMonth.get(month) ?? [0, 0, 0];
+        byMonth.set(month, [
+          prev[0] + revenue,
+          prev[1] + rowAccounts,
+          prev[2] + rowExpansion,
+        ]);
       }
+      const months = [...byMonth.keys()].every((m) => MONTHS.includes(m))
+        ? [...byMonth].sort(([a], [b]) => MONTHS.indexOf(a) - MONTHS.indexOf(b))
+        : [];
+      const [firstMonth, firstStats] = months.at(0) ?? ['', [0, 0, 0]];
+      const [latestMonth, latestStats] = months.at(-1) ?? [
+        '',
+        [periodRevenue, totalAccounts, totalExpansion],
+      ];
+      const [totalMrr, accounts, expansionMrr] = latestStats;
       return {
         accounts,
         avgMrr: accounts > 0 ? Math.round(totalMrr / accounts) : 0,
         expansionMrr,
+        firstMonth,
+        firstMrr: firstStats[0],
+        latestMonth,
+        monthCount: months.length,
+        periodRevenue,
         totalArr: totalMrr * 12,
         totalMrr,
       };
@@ -430,7 +523,7 @@ export function createDuckDbClient(
           const cnt = await rowsOf('SELECT COUNT(*) AS n FROM sales');
           activeRows = Number(normVal(cnt[0]?.n ?? 0));
           const distinctFilters: Record<string, string[]> = {};
-          for (const col of ['region', 'plan', 'quarter']) {
+          for (const col of FILTER_DIMENSIONS) {
             if (!columns.some((c) => c.name === col)) continue;
             const vs = await rowsOf(
               `SELECT DISTINCT ${col} AS v FROM sales WHERE ${col} IS NOT NULL ORDER BY 1 LIMIT 6`
@@ -554,9 +647,13 @@ export const formatCurrencyCompact = (n: number) => {
   if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(1)}k`;
   return `${s}$${Math.round(a).toLocaleString('en-US')}`;
 };
+export const formatMeasure = (n: number, format: 'currency' | 'number') =>
+  format === 'currency'
+    ? formatCurrencyCompact(n)
+    : formatCurrencyCompact(n).replace('$', '');
 /** A custom file whose summed column is not money drops the `$` from its charts. */
 export const chartFormatOf = (cols: readonly Col[]) =>
-  buildCellsForSchema(cols) === DEFAULT_SQL_CELLS ||
+  isSalesSchema(cols) ||
   /\barr\b|amount|cost|mrr|price|revenue|spend|usd/i.test(
     cols.find((c) => c.kind === 'number')?.name ?? ''
   )
@@ -569,6 +666,15 @@ export const formatBytes = (b: number) =>
       ? `${Math.round(b / 1000)} KB`
       : `${b} B`;
 
+const chartFieldsOf = (res: SqlQueryResult | undefined, x = 'month') => {
+  const xField = res?.columns[0] ?? x;
+  const yField =
+    res?.columns.find((c) => /^(?:revenue|mrr|sum_mrr|total)$/.test(c)) ??
+    res?.columns[1] ??
+    (res?.columns.length ? xField : 'revenue');
+  return { xField, yField };
+};
+
 /** Projects SQL rows onto native `platejs/database/records` `ChartProjection`. */
 export function toChartData(
   res: SqlQueryResult | undefined,
@@ -576,11 +682,7 @@ export function toChartData(
   horizontal = false,
   format: 'currency' | 'number' = 'currency'
 ) {
-  const xField = res?.columns[0] ?? 'month';
-  const yField =
-    res?.columns.find((c) => /^(?:revenue|mrr|sum_mrr|total)$/.test(c)) ??
-    res?.columns[1] ??
-    xField;
+  const { xField, yField } = chartFieldsOf(res);
   const rows = !res || res.error ? [] : [...res.rows];
   const mi = (r: Record<string, number | string>) =>
     MONTHS.indexOf(String(r[xField]));
@@ -603,16 +705,18 @@ export function toChartData(
     xField: 'x',
     yField: 'y',
   });
-  const displayOf = (n: number) =>
-    format === 'currency'
-      ? formatCurrencyCompact(n)
-      : formatCurrencyCompact(n).replace('$', '');
   const projection: ChartProjection = {
     ...base,
     buckets: base.buckets.map((b, i) => ({
       ...b,
-      count: Number(rows[i]?.accounts ?? rows[i]?.count_rows ?? 1) || 1,
-      display: displayOf(Number(rows[i]?.[yField] ?? 0)),
+      count:
+        Number(
+          rows[i]?.account_months ??
+            rows[i]?.accounts ??
+            rows[i]?.count_rows ??
+            1
+        ) || 1,
+      display: formatMeasure(Number(rows[i]?.[yField] ?? 0), format),
       label: String(rows[i]?.[xField] ?? ''),
     })),
     xField,
@@ -621,22 +725,120 @@ export function toChartData(
   return { projection, rows, xField, yField };
 }
 
+/** Reads the two live results as one line, so it moves with every filter. */
+export function describeTakeaway(
+  s: NotebookSummaryMetrics,
+  primary: SqlQueryResult,
+  breakdown: SqlQueryResult | undefined,
+  format: 'currency' | 'number',
+  preset?: PresetDatasetId | 'custom',
+  filters?: NotebookFilters
+): string {
+  if (primary.error) return 'The revenue query did not run. Fix it below.';
+  if (!primary.rows.length) return 'No rows match these filters.';
+  if (!s.periodRevenue && !s.accounts) {
+    return `${primary.scannedRows.toLocaleString('en-US')} rows loaded.`;
+  }
+  const show = (n: number) => formatMeasure(n, format);
+  const isTrend = s.monthCount > 1;
+  const scopeParts = filters
+    ? [
+        filters.region !== 'All' ? filters.region : '',
+        filters.plan !== 'All' ? filters.plan : '',
+        filters.quarter !== 'All' ? filters.quarter : '',
+        filters.minMrr > 0
+          ? `≥$${filters.minMrr.toLocaleString('en-US')} MRR`
+          : '',
+      ].filter(Boolean)
+    : [];
+  const scope = scopeParts.join(' · ');
+  const isForecast = preset === 'usage-billing';
+  let head = '';
+  if (s.latestMonth) {
+    const unit = format === 'currency' ? ' MRR' : '';
+    const pct = Math.round((s.totalMrr / s.firstMrr - 1) * 100);
+    const change =
+      isTrend && s.firstMrr > 0
+        ? `, ${pct < 0 ? `down ${Math.abs(pct)}%` : `up ${pct}%`} from ${s.firstMonth}`
+        : '';
+    if (isForecast) {
+      head = scope
+        ? `${scope} is forecast to close ${s.latestMonth} at ${show(s.totalMrr)}${unit}${change}`
+        : `${s.latestMonth} is forecast to close at ${show(s.totalMrr)}${unit}${change}`;
+    } else {
+      head = scope
+        ? `${scope} closed ${s.latestMonth} at ${show(s.totalMrr)}${unit}${change}`
+        : `${s.latestMonth} closed at ${show(s.totalMrr)}${unit}${change}`;
+    }
+  } else {
+    const count = s.accounts
+      ? ` across ${s.accounts.toLocaleString('en-US')} rows`
+      : '';
+    head = `${scope ? `${scope}: ` : ''}${show(s.periodRevenue)} total${count}`;
+  }
+  if (breakdown?.rows.length) {
+    const { xField, yField } = chartFieldsOf(breakdown);
+    const valueOf = (r: Record<string, number | string>) =>
+      Number(r[yField]) || 0;
+    const top = breakdown.rows.reduce((x, y) =>
+      valueOf(y) > valueOf(x) ? y : x
+    );
+    const topVal = valueOf(top);
+    if (isTrend && s.periodRevenue > 0) {
+      const share = Math.round((topVal / s.periodRevenue) * 100);
+      return `${head}. ${top[xField]} ${isForecast ? 'drives' : 'drove'} ${share}% of ${s.monthCount}-month revenue.`;
+    }
+    return `${head}. ${top[xField]} ${isForecast ? 'leads' : 'led'} at ${show(topVal)}.`;
+  }
+  return `${head}.`;
+}
+
 export function serializeNotebookMarkdown(
   children: readonly ElementNode[],
-  table: NotebookTableMeta,
-  filters: NotebookFilters,
-  summary: NotebookSummaryMetrics
+  {
+    chartMode,
+    filters,
+    results,
+    table,
+  }: {
+    chartMode: ChartMode;
+    filters: NotebookFilters;
+    results: Record<string, SqlQueryResult>;
+    table: NotebookTableMeta;
+  }
 ): string {
-  let title = 'Q4 SaaS Revenue Notebook';
+  let title = 'FY25 SaaS Revenue, Jul–Dec';
+  const hasExplicitInsight = children.some((n) => str(n.type) === 'sqlInsight');
   const blocks = children.flatMap((n) => {
     const [t, text] = [str(n.type), NodeApi.string(n).trim()];
     if (t === 'sqlQueryCell' && typeof n.cellId === 'string') {
       return [`\`\`\`sql name=${n.cellId}\n${str(n.sql).trim()}\n\`\`\``];
     }
-    if (t === 'sqlChart') {
-      const arr = formatCurrencyCompact(summary.totalArr);
+    if (t === 'sqlInsight') {
       return [
-        `<!-- Live ARR: ${arr} · ${summary.accounts.toLocaleString('en-US')} rows -->\n<Chart query="revenue_by_month" x="month" y="revenue" type="bar" />`,
+        '<Insight query="revenue_by_month" breakdown="segment_breakdown" />',
+      ];
+    }
+    if (t === 'sqlFilterBar') {
+      const { dimensions, hasMinMrr } = filterControlsOf(table);
+      const props = [
+        ...(dimensions.length ? [`dimensions="${dimensions.join(', ')}"`] : []),
+        ...(hasMinMrr ? ['minMrr'] : []),
+      ];
+      return props.length ? [`<Filters ${props.join(' ')} />`] : [];
+    }
+    if (t === 'sqlChart') {
+      const [x0, x1] = groupColumnsOf(table.columns);
+      const trend = chartFieldsOf(results.revenue_by_month, x0);
+      const split = chartFieldsOf(results.segment_breakdown, x1);
+      return [
+        ...(hasExplicitInsight
+          ? []
+          : [
+              '<Insight query="revenue_by_month" breakdown="segment_breakdown" />',
+            ]),
+        '<Metrics query="revenue_by_month" items="annual_run_rate, active_accounts, avg_mrr, expansion_mrr" />',
+        `<Chart query="revenue_by_month" x="${trend.xField}" y="${trend.yField}" type="${chartMode}" />\n<Chart query="segment_breakdown" x="${split.xField}" y="${split.yField}" type="bar" orientation="horizontal" />`,
       ];
     }
     if (!text) return [];
@@ -651,5 +853,5 @@ export function serializeNotebookMarkdown(
     if (t === 'blockquote') return [`> ${text}`];
     return t === 'paragraph' || t === 'p' ? [text] : [];
   });
-  return `---\ntitle: ${title}\ndataset: ${table.fileName}\nrows: ${table.rowCount}\nengine: duckdb-wasm\nfilters:\n  region: ${filters.region}\n  plan: ${filters.plan}\n  quarter: ${filters.quarter}\n  min_mrr: ${filters.minMrr}\n---\n\n${blocks.join('\n\n')}\n`;
+  return `---\ntitle: ${title}\ndataset: ${table.fileName}\ntable: sales\nrows: ${table.rowCount}\nengine: duckdb-wasm\nfilters:\n  region: ${filters.region}\n  plan: ${filters.plan}\n  quarter: ${filters.quarter}\n  min_mrr: ${filters.minMrr}\n---\n\n${blocks.join('\n\n')}\n`;
 }
