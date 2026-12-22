@@ -140,7 +140,7 @@ export const steps = [
   {
     name: 'release-artifacts',
     cores: 4,
-    holds: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
     after: ['public-types'],
     run: hasPrivateHalf(root)
       ? 'pnpm plite:release:packages && node tooling/scripts/measure-browser-handle.mjs --skip-build'

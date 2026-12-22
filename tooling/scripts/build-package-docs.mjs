@@ -1,11 +1,14 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -13,6 +16,13 @@ import { pathToFileURL } from 'node:url';
 
 import { ensureRegistry } from '../../apps/www/scripts/registry-cache.mjs';
 import { listDocPages, readRegistryItems } from './docs-sources.mjs';
+
+if (
+  import.meta.url === pathToFileURL(process.argv[1] ?? '').href &&
+  process.env.PLATE_SKIP_PACKAGE_DOCS === '1'
+) {
+  process.exit(0);
+}
 
 const { replaceComponentTags, replaceMdxPrimitives, replaceReferenceTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
@@ -375,7 +385,122 @@ function routeToOutputPath(route, baseRoute) {
   return `${route.slice(`${baseRoute}/`.length)}.md`;
 }
 
-export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
+const PACKAGE_DOCS_CACHE_VERSION = 'v1';
+const DOCS_RENDERER_FILES = [
+  'tooling/scripts/build-package-docs.mjs',
+  'tooling/scripts/docs-sources.mjs',
+  'apps/www/src/lib/docs-markdown.ts',
+  'apps/www/src/lib/docs-reference-markdown.ts',
+  'apps/www/src/previews/manifest.ts',
+];
+const DOCS_MANIFEST_FILES = [
+  API_REFERENCE_MANIFEST,
+  COMPONENT_PROPS_MANIFEST,
+  'apps/www/src/generated/spec-evidence-manifest.json',
+  REGISTRY_METADATA,
+  'apps/www/public/r/registry.json',
+];
+
+function cloneDirFast(src, dest) {
+  rmSync(dest, { force: true, recursive: true });
+  mkdirSync(path.dirname(dest), { recursive: true });
+  if (process.platform === 'darwin') {
+    const res = spawnSync('/bin/cp', ['-cR', src, dest], { stdio: 'ignore' });
+    if (res.status === 0) return;
+    rmSync(dest, { force: true, recursive: true });
+  }
+  cpSync(src, dest, { recursive: true });
+}
+
+function hashFileStat(hash, label, filePath) {
+  if (!existsSync(filePath)) {
+    hash.update(`${label}\0missing\n`);
+    return false;
+  }
+  const st = statSync(filePath);
+  hash.update(`${label}\0${st.size}\0${st.mtimeMs}\n`);
+  return true;
+}
+
+function collectDocsMetaFiles(root) {
+  const results = [];
+  const baseDir = path.join(root, DOCS_SOURCE);
+  const walk = (dir, prefix = DOCS_SOURCE) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = `${prefix}/${entry.name}`;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, rel);
+      } else if (entry.isFile() && entry.name === 'meta.json') {
+        results.push(rel);
+      }
+    }
+  };
+  if (existsSync(baseDir)) walk(baseDir);
+  return results.sort((a, b) => a.localeCompare(b));
+}
+
+function computePackageDocsCacheKey({
+  docPages,
+  packageJson,
+  root,
+  target,
+  targetName,
+}) {
+  const hash = createHash('sha256');
+  hash.update(`${PACKAGE_DOCS_CACHE_VERSION}\0${targetName}\n`);
+  hash.update(
+    `${JSON.stringify({
+      exports: packageJson.exports ?? null,
+      name: packageJson.name,
+      version: packageJson.version,
+    })}\n`
+  );
+
+  for (const rel of DOCS_MANIFEST_FILES) {
+    if (!hashFileStat(hash, rel, path.join(root, rel))) return null;
+  }
+  for (const rel of DOCS_RENDERER_FILES) {
+    hashFileStat(hash, rel, path.join(root, rel));
+  }
+
+  const publishedDir = path.join(root, 'apps/www/public/r');
+  if (existsSync(publishedDir)) {
+    const publishedEntries = readdirSync(publishedDir).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    hash.update(`public-r\0${publishedEntries.join(',')}\n`);
+  }
+
+  for (const metaRel of collectDocsMetaFiles(root)) {
+    hashFileStat(hash, metaRel, path.join(root, metaRel));
+  }
+
+  const sortedPages = [...docPages].sort((a, b) =>
+    a.file.localeCompare(b.file)
+  );
+  for (const { file, route } of sortedPages) {
+    hashFileStat(hash, `${file}\0${route}`, path.join(root, file));
+  }
+
+  if (target.bundledSkill) {
+    const skillFiles = listPlateSkillFiles(root);
+    for (const rel of skillFiles) {
+      hashFileStat(
+        hash,
+        `skill:${rel}`,
+        path.join(root, target.bundledSkill.sourceDir, rel)
+      );
+    }
+  }
+
+  return hash.digest('hex').slice(0, 24);
+}
+
+export function writePackageDocs(
+  targetName = 'platejs',
+  { cacheRoot, packageDir: explicitPackageDir, root = ROOT } = {}
+) {
   const target = PACKAGE_TARGETS[targetName];
   if (!target) {
     throw new Error(
@@ -383,16 +508,62 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
     );
   }
 
-  const packageDir = path.join(root, target.directory);
+  const packageDir =
+    explicitPackageDir ??
+    process.env.PLATE_PACKAGE_DOCS_TARGET_DIR ??
+    path.join(root, target.directory);
   const packageJson = JSON.parse(
     readFileSync(path.join(packageDir, 'package.json'), 'utf-8')
   );
   const outDir = path.join(packageDir, DOCS_DIR);
+  const skillDestDir = target.bundledSkill
+    ? path.join(packageDir, target.bundledSkill.targetDir)
+    : null;
+  const selectedDocPages = listDocPages(root).filter(({ file }) =>
+    target.includeFile(file, root)
+  );
+
+  const resolvedCacheRoot =
+    cacheRoot !== undefined
+      ? cacheRoot
+      : root === ROOT &&
+          process.env.PLATE_FORCE_PACKAGE_DOCS !== '1' &&
+          process.env.PLATE_DISABLE_PACKAGE_DOCS_CACHE !== '1'
+        ? path.join(root, 'node_modules/.cache/plate-release-docs')
+        : null;
+  const cacheKey = resolvedCacheRoot
+    ? computePackageDocsCacheKey({
+        docPages: selectedDocPages,
+        packageJson,
+        root,
+        target,
+        targetName,
+      })
+    : null;
+  const cacheEntryDir =
+    resolvedCacheRoot && cacheKey
+      ? path.join(resolvedCacheRoot, cacheKey)
+      : null;
+
+  if (
+    cacheEntryDir &&
+    existsSync(path.join(cacheEntryDir, 'docs/llms.txt')) &&
+    (!skillDestDir || existsSync(path.join(cacheEntryDir, 'skill/SKILL.md')))
+  ) {
+    cloneDirFast(path.join(cacheEntryDir, 'docs'), outDir);
+    if (skillDestDir) {
+      cloneDirFast(path.join(cacheEntryDir, 'skill'), skillDestDir);
+    }
+    return;
+  }
+
   let registryContext = null;
   const getRegistryContext = () => {
     if (registryContext) return registryContext;
 
-    ensureRegistry(path.join(root, 'apps/www'), { quiet: true });
+    if (process.env.PLATE_REGISTRY_READY !== '1') {
+      ensureRegistry(path.join(root, 'apps/www'), { quiet: true });
+    }
     const registryItems = readRegistryItems(root);
     const registryFiles = new Map(
       registryItems.map((item) => [
@@ -404,8 +575,7 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
 
     return registryContext;
   };
-  const pages = listDocPages(root)
-    .filter(({ file }) => target.includeFile(file, root))
+  const pages = selectedDocPages
     .map(({ file, route }) => ({
       out: routeToOutputPath(route, target.baseRoute),
       section: classifyPackedSection(file),
@@ -434,13 +604,28 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
     renderDocsIndex(packageJson, pages, { registryNames })
   );
 
-  if (target.bundledSkill) {
-    const skillDestDir = path.join(packageDir, target.bundledSkill.targetDir);
+  if (skillDestDir) {
     rmSync(skillDestDir, { force: true, recursive: true });
     mkdirSync(path.dirname(skillDestDir), { recursive: true });
     cpSync(path.join(root, target.bundledSkill.sourceDir), skillDestDir, {
       recursive: true,
     });
+  }
+
+  if (cacheEntryDir) {
+    const tmpDir = `${cacheEntryDir}.tmp.${process.pid}.${Date.now()}`;
+    try {
+      mkdirSync(tmpDir, { recursive: true });
+      cloneDirFast(outDir, path.join(tmpDir, 'docs'));
+      if (skillDestDir) {
+        cloneDirFast(skillDestDir, path.join(tmpDir, 'skill'));
+      }
+      renameSync(tmpDir, cacheEntryDir);
+    } catch {
+      // Another process may have populated the same content-addressed entry.
+    } finally {
+      rmSync(tmpDir, { force: true, recursive: true });
+    }
   }
 }
 

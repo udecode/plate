@@ -32,6 +32,25 @@ export const typescript5Compiler = join(
   'tsc'
 );
 
+function resolveNodeBinary() {
+  if (process.env.PLATE_NODE_BIN) return process.env.PLATE_NODE_BIN;
+  if (!globalThis.Bun) return process.execPath;
+  const pathEntries = (process.env.PATH ?? '').split(
+    process.platform === 'win32' ? ';' : ':'
+  );
+  const names = process.platform === 'win32' ? ['node.exe', 'node'] : ['node'];
+  for (const dir of pathEntries) {
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = join(dir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return 'node';
+}
+
+export const nodeBinary = resolveNodeBinary();
+
 export const identifierPattern = /^[A-Za-z_$][\w$]*$/;
 export const javascriptExtensionPattern = /\.(?:c|m)?js$/;
 export const leadingDotSlashPattern = /^\.\//;
@@ -259,6 +278,28 @@ const CAN_USE_DARWIN_CLONE =
   process.platform === 'darwin' && existsSync(DARWIN_CP);
 const CAN_USE_POSIX_RM = process.platform !== 'win32' && existsSync(POSIX_RM);
 
+let darwinClonefileLoader = null;
+
+function getDarwinClonefile() {
+  if (process.platform !== 'darwin' || !globalThis.Bun) {
+    return Promise.resolve(null);
+  }
+  if (!darwinClonefileLoader) {
+    darwinClonefileLoader = import('bun:ffi')
+      .then(({ dlopen }) => {
+        const lib = dlopen('/usr/lib/libSystem.B.dylib', {
+          clonefile: {
+            args: ['cstring', 'cstring', 'int'],
+            returns: 'int',
+          },
+        });
+        return lib.symbols.clonefile;
+      })
+      .catch(() => null);
+  }
+  return darwinClonefileLoader;
+}
+
 export async function removeDirectoryAsync(directory) {
   if (!existsSync(directory)) return;
   if (CAN_USE_POSIX_RM) {
@@ -282,7 +323,12 @@ async function copyFileFicloneAsync(srcPath, dstPath) {
 export async function cloneDirectoryAsync(
   source,
   destination,
-  { prefix = '', skipNodeModules = false, skipRelativePaths } = {}
+  {
+    prefix = '',
+    skipNodeModules = false,
+    skipRelativePaths,
+    symlinkFree = false,
+  } = {}
 ) {
   const canFastCloneWholeDir =
     CAN_USE_DARWIN_CLONE &&
@@ -292,6 +338,26 @@ export async function cloneDirectoryAsync(
 
   if (canFastCloneWholeDir) {
     await fsPromises.mkdir(dirname(destination), { recursive: true });
+    if (symlinkFree) {
+      const clonefile = await getDarwinClonefile();
+      if (clonefile) {
+        const status = clonefile(
+          Buffer.from(`${source}\0`),
+          Buffer.from(`${destination}\0`),
+          0
+        );
+        if (status === 0) {
+          if (skipRelativePaths?.size) {
+            await Promise.all(
+              [...skipRelativePaths].map((relPath) =>
+                removeDirectoryAsync(join(destination, relPath))
+              )
+            );
+          }
+          return;
+        }
+      }
+    }
     // Dereference symlinks (-L) + APFS copy-on-write (-c) into a physical tree.
     const result = await spawnAsync(DARWIN_CP, ['-cRL', source, destination], {
       cwd: repoRoot,
@@ -438,10 +504,10 @@ export function truncateOutput(output, maxLength = 6000) {
   return `${output.slice(0, half)}\n... ${output.length - maxLength} characters omitted ...\n${output.slice(-half)}`;
 }
 
-export async function runCommandAsync(command, args, { cwd }) {
+export async function runCommandAsync(command, args, { cwd, env }) {
   const result = await spawnAsync(command, args, {
     cwd,
-    env: { ...process.env, CI: 'true' },
+    env: { ...process.env, CI: 'true', ...env },
   });
 
   if (result.error) throw result.error;

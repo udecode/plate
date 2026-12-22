@@ -9,6 +9,7 @@ import {
   ensureDirectory,
   getOptionalPeerNames,
   javascriptExtensionPattern,
+  nodeBinary,
   repoRoot,
   runCommandAsync,
   spawnAsync,
@@ -188,6 +189,7 @@ export async function verifyIsolatedPackedConsumerAsync({
   runtimeProofPeers = [],
   runtimeProofs = [],
   specifiers,
+  stagedDepCache,
   stagedPackedDirs,
   typecheck = true,
   typePackages,
@@ -264,7 +266,10 @@ export async function verifyIsolatedPackedConsumerAsync({
 
   await Promise.all(
     packedCopyOps.map(({ destination, skipRelativePaths, source }) =>
-      cloneDirectoryAsync(source, destination, { skipRelativePaths })
+      cloneDirectoryAsync(source, destination, {
+        skipRelativePaths,
+        symlinkFree: Boolean(stagedPackedDirs && !skipRelativePaths),
+      })
     )
   );
 
@@ -284,6 +289,7 @@ export async function verifyIsolatedPackedConsumerAsync({
     omittedPackages,
     requests: dependencyRequests,
     requiredOptionalPackages,
+    stagedDepCache,
     verifiedPackageDirs,
   });
 
@@ -339,7 +345,7 @@ export async function verifyIsolatedPackedConsumerAsync({
           }),
         ]
       : []),
-    runCommandAsync(process.execPath, ['runtime.mjs'], { cwd: directory }),
+    runCommandAsync(nodeBinary, ['runtime.mjs'], { cwd: directory }),
   ]);
 
   return dependencyClosure;
@@ -401,11 +407,9 @@ export async function verifyPackedCliGenerateAsync({
     ].join('\n')
   );
 
-  await runCommandAsync(
-    process.execPath,
-    [cliBinPath, 'generate', 'editor.ts'],
-    { cwd: projectDirectory }
-  );
+  await runCommandAsync(nodeBinary, [cliBinPath, 'generate', 'editor.ts'], {
+    cwd: projectDirectory,
+  });
 
   if (!existsSync(typesPath) || !existsSync(schemaPath)) {
     throw new Error(
@@ -426,7 +430,7 @@ export async function verifyPackedCliGenerateAsync({
   const schemaMtime = statSync(schemaPath).mtimeMs;
 
   await runCommandAsync(
-    process.execPath,
+    nodeBinary,
     [cliBinPath, 'generate', '--check', 'editor.ts'],
     { cwd: projectDirectory }
   );
@@ -446,7 +450,7 @@ export async function verifyPackedCliGenerateAsync({
   writeFileSync(typesPath, staleTypes);
 
   const staleResult = await spawnAsync(
-    process.execPath,
+    nodeBinary,
     [cliBinPath, 'generate', '--check', 'editor.ts'],
     {
       cwd: projectDirectory,

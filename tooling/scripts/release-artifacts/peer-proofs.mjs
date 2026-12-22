@@ -389,7 +389,7 @@ function assertPhysicalDependencyTree(directory, forbiddenPackages) {
 export async function assertPhysicalDependencyTreeAsync(
   directory,
   forbiddenPackages,
-  { skipDirectories = new Set() } = {}
+  { collectPackageNames, skipDirectories = new Set() } = {}
 ) {
   const walk = async (current) => {
     const entries = await fsPromises.readdir(current, { withFileTypes: true });
@@ -410,6 +410,9 @@ export async function assertPhysicalDependencyTreeAsync(
         const packageName = JSON.parse(
           await fsPromises.readFile(absolutePath, 'utf-8')
         ).name;
+        if (collectPackageNames && typeof packageName === 'string') {
+          collectPackageNames.add(packageName);
+        }
         if (forbiddenPackages.has(packageName)) {
           throw new Error(
             `${packageName} is present in the isolated dependency tree.`
@@ -614,6 +617,26 @@ export function materializeResolvedDependencyClosure(options) {
   };
 }
 
+function getStagedDependency(stagedDepCache, source) {
+  let entry = stagedDepCache.entries.get(source);
+  if (!entry) {
+    const stagedDir = join(
+      stagedDepCache.baseDir,
+      `dep-${stagedDepCache.entries.size}`
+    );
+    entry = (async () => {
+      await cloneDirectoryAsync(source, stagedDir, { skipNodeModules: true });
+      const packageNames = new Set();
+      await assertPhysicalDependencyTreeAsync(stagedDir, new Set(), {
+        collectPackageNames: packageNames,
+      });
+      return { packageNames, stagedDir };
+    })();
+    stagedDepCache.entries.set(source, entry);
+  }
+  return entry;
+}
+
 export async function materializeResolvedDependencyClosureAsync(options) {
   const { allowedForbiddenTransitives, copyOps, remainingForbidden } =
     buildDependencyClosurePlan(options);
@@ -627,20 +650,38 @@ export async function materializeResolvedDependencyClosureAsync(options) {
   ).length;
   const hoistedOps = copyOps.slice(0, hoistedCount);
   const nestedOps = copyOps.slice(hoistedCount);
+  const skipDirectories = new Set(options.verifiedPackageDirs);
+  const { stagedDepCache } = options;
 
-  await Promise.all(
-    hoistedOps.map(({ destination, source }) =>
-      cloneDirectoryAsync(source, destination, { skipNodeModules: true })
-    )
-  );
-  for (const { destination, source } of nestedOps) {
-    await cloneDirectoryAsync(source, destination, { skipNodeModules: true });
+  const cloneOp = async ({ destination, source }) => {
+    if (!stagedDepCache) {
+      await cloneDirectoryAsync(source, destination, { skipNodeModules: true });
+      return;
+    }
+    const { packageNames, stagedDir } = await getStagedDependency(
+      stagedDepCache,
+      source
+    );
+    for (const packageName of packageNames) {
+      if (remainingForbidden.has(packageName)) {
+        throw new Error(
+          `${packageName} is present in the isolated dependency tree.`
+        );
+      }
+    }
+    await cloneDirectoryAsync(stagedDir, destination, { symlinkFree: true });
+    skipDirectories.add(destination);
+  };
+
+  await Promise.all(hoistedOps.map(cloneOp));
+  for (const op of nestedOps) {
+    await cloneOp(op);
   }
 
   await assertPhysicalDependencyTreeAsync(
     options.destinationNodeModules,
     remainingForbidden,
-    { skipDirectories: options.verifiedPackageDirs }
+    { skipDirectories }
   );
 
   return {

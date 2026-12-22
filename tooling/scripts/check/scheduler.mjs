@@ -34,12 +34,17 @@ export const canAcquireLocks = ({
 };
 
 export const planUpfrontDistBuilds = (entries, prebuiltDist = new Set()) => {
+  let needsTest = false;
   let needsCli = false;
   let needsPlate = false;
   for (const { step } of entries) {
     const reads = step.reads ?? [];
+    if (reads.includes('packages/test/dist')) needsTest = true;
     if (reads.includes('packages/cli/dist')) needsCli = true;
     if (reads.includes('packages/platejs/dist')) needsPlate = true;
+  }
+  if (needsTest && !prebuiltDist.has('test')) {
+    return ['platejs', 'cli', 'test'];
   }
   if (needsCli && !prebuiltDist.has('cli')) {
     return ['platejs', 'cli'];
@@ -64,7 +69,8 @@ export const ensureUpfrontDistBuilds = async ({
     return { ok: true, status: 0 };
   }
   const args = [join(root, 'tooling/scripts/ensure-platejs-dist.mjs')];
-  if (targets.includes('cli')) args.push('--cli');
+  if (targets.includes('test')) args.push('--release-packages');
+  else if (targets.includes('cli')) args.push('--cli');
   if (fresh) args.push('--force');
   const child = spawnProcess(process.execPath, args, {
     cwd: root,

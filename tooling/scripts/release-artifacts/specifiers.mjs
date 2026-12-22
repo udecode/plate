@@ -98,9 +98,10 @@ function collectAstImportSpecifiers(source, plugins = []) {
         imports.add(node.source.value);
       } else if (
         node.type === 'TSImportType' &&
-        node.argument?.type === 'StringLiteral'
+        (node.argument?.type === 'StringLiteral' ||
+          node.source?.type === 'StringLiteral')
       ) {
-        imports.add(node.argument.value);
+        imports.add((node.argument ?? node.source).value);
       }
 
       for (const key in node) {
@@ -120,11 +121,114 @@ function collectAstImportSpecifiers(source, plugins = []) {
   return [...imports].sort(compareStrings);
 }
 
+const dtsFallbackPattern = /`|\bdeclare\s+module\b|\brequire\s*\(/u;
+const dtsFromPattern =
+  /\b(?:import|export)\b[^;'"]*\bfrom\s*(['"])([^'"\\\n]+)\1/gu;
+const dtsBareImportPattern = /(?:^|[;\n}])\s*import\s*(['"])([^'"\\\n]+)\1/gu;
+const dtsImportTypePattern =
+  /\bimport\s*\(\s*(['"])([^'"\\\n]+)\1\s*(?:,|\))/gu;
+
+let jsTranspiler = null;
+
+function getJsTranspiler() {
+  if (!globalThis.Bun?.Transpiler) return null;
+  jsTranspiler ??= new globalThis.Bun.Transpiler({ loader: 'js' });
+  return jsTranspiler;
+}
+
+function stripShebang(source) {
+  if (!source.startsWith('#!')) return source;
+  const newline = source.indexOf('\n');
+  return newline === -1 ? '' : source.slice(newline + 1);
+}
+
+function stripDtsComments(source) {
+  let out = '';
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"') {
+      const start = i;
+      i += 1;
+      while (i < len && source[i] !== ch) {
+        if (source[i] === '\\') {
+          return null;
+        }
+        if (source[i] === '\n') return null;
+        i += 1;
+      }
+      if (i >= len) return null;
+      i += 1;
+      const literal = source.slice(start, i);
+      if (/\b(?:import|export|from)\b/u.test(literal)) return null;
+      out += literal;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      i += 2;
+      while (i < len && source[i] !== '\n') i += 1;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      i += 2;
+      let closed = false;
+      while (i + 1 < len) {
+        if (source[i] === '*' && source[i + 1] === '/') {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) return null;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 export function collectImportSpecifiers(source) {
+  if (!hasModuleKeywordPattern.test(source)) return [];
+  const transpiler = getJsTranspiler();
+  if (transpiler) {
+    try {
+      const scanned = transpiler.scanImports(stripShebang(source));
+      if (scanned.length === 0) return [];
+      const imports = new Set();
+      for (const entry of scanned) {
+        if (entry?.path) imports.add(entry.path);
+      }
+      return [...imports].sort(compareStrings);
+    } catch {
+      // Fall back to @babel/parser on unusual syntax.
+    }
+  }
   return collectAstImportSpecifiers(source);
 }
 
 export function collectDeclarationImportSpecifiers(source) {
+  if (!hasModuleKeywordPattern.test(source)) return [];
+  if (!dtsFallbackPattern.test(source)) {
+    const stripped = stripDtsComments(source);
+    if (stripped !== null) {
+      const imports = new Set();
+      for (const match of stripped.matchAll(dtsFromPattern)) {
+        imports.add(match[2]);
+      }
+      for (const match of stripped.matchAll(dtsBareImportPattern)) {
+        imports.add(match[2]);
+      }
+      for (const match of stripped.matchAll(dtsImportTypePattern)) {
+        imports.add(match[2]);
+      }
+      return [...imports].sort(compareStrings);
+    }
+  }
   return collectAstImportSpecifiers(source, ['typescript']);
 }
 

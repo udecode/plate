@@ -127,6 +127,7 @@ export function needsReleasePackagesBuild(
 ) {
   if (needsPlateDistBuild(root, { env, force })) return true;
   if (needsCliDistBuild(root, { env, force })) return true;
+  if (!force && isDistPrebuilt('test', env)) return false;
   if (isSimplePackageDistStale(root, 'packages/test', ['index.js'])) {
     return true;
   }
