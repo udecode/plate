@@ -2414,6 +2414,8 @@
         "$TURBO_ROOT$/packages/platejs/src/features/footnote/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/ink/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/lint/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/features/list/indent-plugin.ts",
+        "$TURBO_ROOT$/packages/platejs/src/features/list/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/lock/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/math/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/media/index.ts",
