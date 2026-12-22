@@ -1038,7 +1038,9 @@ function DiscussionPopover({
     const root = selection ? SelectionApi.root(selection) : undefined;
 
     if (!selection || root === editor.read.view.root()) {
-      editableRef.current?.focus();
+      if (!editor.api.dom.focus({ preventScroll: true })) {
+        editableRef.current?.focus({ preventScroll: true });
+      }
     } else {
       (
         (root ? nestedView(root) : null) ?? createEditorView(editor, { root })

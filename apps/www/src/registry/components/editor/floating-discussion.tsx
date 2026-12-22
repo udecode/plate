@@ -855,9 +855,15 @@ function FloatingColumn({
             <SuggestionDiscussionCard
               createdAt={new Date(item.group.createdAt)}
               group={item.group}
-              onDecisionApplied={() =>
-                editableRef.current?.focus({ preventScroll: true })
-              }
+              onDecisionApplied={() => {
+                const navigation = editor.plugin(NavigationFeedbackPlugin);
+
+                if (navigation.installed) navigation.api.clear();
+                if (activeId === item.id) setActiveSuggestionId?.(null);
+                if (!editor.api.dom.focus({ preventScroll: true })) {
+                  editableRef.current?.focus({ preventScroll: true });
+                }
+              }}
               threadIds={item.threadIds}
             />
           )}

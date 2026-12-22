@@ -559,7 +559,10 @@ export function MarkdownEditor({
             className="flex shrink-0 items-center justify-between gap-2 border-b bg-transparent px-2 py-1.5 print:hidden"
             data-editor-keep-selection-visible=""
           >
-            <FixedToolbar className="w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0 [&_[data-slot=fixed-toolbar-overflow]]:ms-0">
+            <FixedToolbar
+              className="w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0 [&_[data-slot=fixed-toolbar-overflow]]:ms-0"
+              disabled={readOnly || isSource}
+            >
               <ToolbarGroup>
                 <UndoToolbarButton />
                 <RedoToolbarButton />

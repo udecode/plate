@@ -78,10 +78,12 @@ export function FixedToolbar({
   'aria-label': ariaLabel = 'Formatting toolbar',
   children,
   className,
+  disabled,
   ref,
   ...props
 }: Omit<React.ComponentProps<typeof Toolbar>, 'children'> & {
   children?: React.ReactNode;
+  disabled?: boolean;
 }) {
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
   const toolbarRef = useComposedRef(ref, setToolbar);
@@ -370,14 +372,15 @@ export function FixedToolbar({
           />
           <FloatingPopover
             isInside={() => pressInOverflowTreeRef.current}
-            open={overflowOpen}
-            onOpenChange={setOverflowOpen}
+            open={!disabled && overflowOpen}
+            onOpenChange={(nextOpen) => setOverflowOpen(!disabled && nextOpen)}
           >
             <FloatingPopoverTrigger>
               <ToolbarButton
                 aria-label="More toolbar items"
                 data-slot="fixed-toolbar-overflow-trigger"
-                pressed={overflowOpen}
+                disabled={disabled}
+                pressed={!disabled && overflowOpen}
                 tooltip="More tools"
                 onKeyDown={() => {
                   pointerOpenedRef.current = false;

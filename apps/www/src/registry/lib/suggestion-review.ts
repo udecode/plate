@@ -2,7 +2,10 @@ import {
   HistoryPlugin,
   type Location,
   type NodeKey,
+  type Point,
+  PointApi,
   type Range,
+  RangeApi,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -211,6 +214,38 @@ const readChangesById = (
   });
 };
 
+const lastSuggestionGroupEndPoint = (
+  editor: Editor,
+  groupId: string
+): Point | null => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (!authored.installed) return null;
+
+  let lastEnd: Point | null = null;
+  const consider = (ranges: readonly Range[] | undefined) => {
+    if (!ranges) return;
+    for (const range of ranges) {
+      const end = RangeApi.end(range);
+
+      if (!lastEnd || PointApi.compare(end, lastEnd) > 0) {
+        lastEnd = end;
+      }
+    }
+  };
+
+  const members = authored.read.groupMembers(groupId);
+
+  if (members) {
+    for (const member of members) {
+      consider(authored.read.change(member.id)?.ranges);
+    }
+  }
+  consider(authored.read.change(groupId)?.ranges);
+
+  return lastEnd;
+};
+
 /**
  * Accept or reject one pending suggestion group (with optional dependent
  * related changes), withdrawing own changes when the sync grant forbids
@@ -252,32 +287,48 @@ export const decideSuggestionGroup = ({
     groupChanges.length > 0 &&
     withdrawChanges.every((change) => change.authorId === editor.userId);
   const resolveSettledThreads = watchSuggestionThreads(editor);
+  const hadSelection = editor.read.selection() !== null;
+  const endPoint = hadSelection
+    ? null
+    : lastSuggestionGroupEndPoint(editor, group.id);
+  const endAnchor = endPoint ? editor.createAnchor(endPoint) : null;
 
-  const outcomeResult = editor.update.result((tx) =>
-    shouldWithdrawOwn
-      ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
-      : tx
-          .plugin(AuthoredPlugin)
-          .decide([
-            { action, groups: [group] },
-            ...(relatedChanges.length > 0
-              ? [{ action, changes: relatedChanges }]
-              : []),
-          ])
-  );
+  try {
+    const outcomeResult = editor.update.result((tx) =>
+      shouldWithdrawOwn
+        ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
+        : tx
+            .plugin(AuthoredPlugin)
+            .decide([
+              { action, groups: [group] },
+              ...(relatedChanges.length > 0
+                ? [{ action, changes: relatedChanges }]
+                : []),
+            ])
+    );
 
-  if (outcomeResult.status === 'refused') {
-    return classifySuggestionRefusal(outcomeResult.refusal);
+    if (outcomeResult.status === 'refused') {
+      return classifySuggestionRefusal(outcomeResult.refusal);
+    }
+
+    const result = outcomeResult.value;
+    if (!result) return { status: 'refused' };
+
+    if (result.status === 'applied' || result.status === 'unchanged') {
+      resolveSettledThreads();
+      if (!hadSelection && editor.read.selection() === null) {
+        const landed = endAnchor?.read();
+
+        if (landed) {
+          editor.update({ history: 'skip' }).selection.set(landed);
+        }
+      }
+    }
+
+    return result;
+  } finally {
+    endAnchor?.destroy();
   }
-
-  const result = outcomeResult.value;
-  if (!result) return { status: 'refused' };
-
-  if (result.status === 'applied' || result.status === 'unchanged') {
-    resolveSettledThreads();
-  }
-
-  return result;
 };
 
 /**
