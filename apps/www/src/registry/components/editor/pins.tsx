@@ -2,7 +2,6 @@
 
 import { cn } from 'cn';
 import {
-  BookmarkIcon,
   CheckIcon,
   CopyIcon,
   PinIcon,
@@ -15,6 +14,7 @@ import {
   type Anchor,
   captureTextQuoteAnchor,
   NodeApi,
+  PointApi,
   type Range,
   RangeApi,
   relocateTextQuoteAnchor,
@@ -100,7 +100,7 @@ const PIN_COLOR_META: Record<
 > = {
   amber: {
     badge:
-      'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+      'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300',
     dot: 'bg-amber-500',
     highlight:
       'rounded-xs bg-amber-400/25 decoration-amber-500/70 data-[pin-active=true]:bg-amber-400/40 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-amber-400/20 dark:data-[pin-active=true]:bg-amber-400/35',
@@ -108,7 +108,8 @@ const PIN_COLOR_META: Record<
     rail: 'bg-amber-500',
   },
   blue: {
-    badge: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    badge:
+      'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300',
     dot: 'bg-blue-500',
     highlight:
       'rounded-xs bg-blue-500/15 decoration-blue-500/70 data-[pin-active=true]:bg-blue-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-blue-400/20 dark:data-[pin-active=true]:bg-blue-400/35',
@@ -117,7 +118,7 @@ const PIN_COLOR_META: Record<
   },
   emerald: {
     badge:
-      'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
+      'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300',
     dot: 'bg-emerald-500',
     highlight:
       'rounded-xs bg-emerald-500/15 decoration-emerald-500/70 data-[pin-active=true]:bg-emerald-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-emerald-400/20 dark:data-[pin-active=true]:bg-emerald-400/35',
@@ -125,7 +126,8 @@ const PIN_COLOR_META: Record<
     rail: 'bg-emerald-500',
   },
   rose: {
-    badge: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    badge:
+      'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300',
     dot: 'bg-rose-500',
     highlight:
       'rounded-xs bg-rose-500/15 decoration-rose-500/70 data-[pin-active=true]:bg-rose-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-rose-400/20 dark:data-[pin-active=true]:bg-rose-400/35',
@@ -147,9 +149,15 @@ type TrackedPin = {
   status: PinResolutionStatus;
 };
 
+type DraftPinTarget = Readonly<{
+  color: PinColor;
+  range: Range;
+}>;
+
 type PinStoreRuntime = {
   activePinId: string | null;
   commitUnsubscribe: (() => void) | null;
+  draftPin: DraftPinTarget | null;
   editor: Editor;
   entries: TrackedPin[];
   hydrated: boolean;
@@ -292,6 +300,7 @@ const getOrCreatePinRuntime = (
     runtime = {
       activePinId: initialState?.activePinId ?? null,
       commitUnsubscribe: null,
+      draftPin: null,
       editor,
       entries: [],
       hydrated: false,
@@ -549,6 +558,13 @@ export const PinsPlugin = definePlugin('pins', {
         runtime.activePinId = pinId;
         emitRuntimeChange(runtime);
       },
+      /** Highlight a pending quote or block while the Pin composer is open. */
+      setDraftPin: (draft: DraftPinTarget | null): void => {
+        const runtime = getRuntime();
+
+        runtime.draftPin = draft;
+        emitRuntimeChange(runtime);
+      },
       /** Subscribe to pin list, status, or active-pin changes. */
       subscribe: (listener: () => void): (() => void) => {
         const runtime = getRuntime();
@@ -589,7 +605,7 @@ export const PinsPlugin = definePlugin('pins', {
         onPinsChange: store.get('onPinsChange'),
       });
       const triggerRefresh = () => {
-        if (runtime.entries.length > 0) {
+        if (runtime.entries.length > 0 || runtime.draftPin) {
           refresh({ nodeKeys: 'all' });
         } else {
           refresh({ clear: true, nodeKeys: [] });
@@ -604,7 +620,8 @@ export const PinsPlugin = definePlugin('pins', {
         if (
           runtime.paintRefreshers.size === 0 &&
           runtime.listeners.size === 0 &&
-          runtime.entries.length === 0
+          runtime.entries.length === 0 &&
+          !runtime.draftPin
         ) {
           runtime.commitUnsubscribe?.();
           runtime.commitUnsubscribe = null;
@@ -617,7 +634,9 @@ export const PinsPlugin = definePlugin('pins', {
 
       const runtime = pinRuntimesById.get(view.id);
 
-      if (!runtime || runtime.entries.length === 0) return EMPTY_DECORATIONS;
+      if (!runtime || (runtime.entries.length === 0 && !runtime.draftPin)) {
+        return EMPTY_DECORATIONS;
+      }
 
       const textRange = view.read.ranges.get(path);
 
@@ -651,6 +670,28 @@ export const PinsPlugin = definePlugin('pins', {
           key: `pin:${entry.pin.id}:${leafKey}`,
           range: intersection,
         });
+      }
+
+      if (runtime.draftPin && !RangeApi.isCollapsed(runtime.draftPin.range)) {
+        const intersection = RangeApi.intersection(
+          runtime.draftPin.range,
+          textRange
+        );
+
+        if (intersection && !RangeApi.isCollapsed(intersection)) {
+          const meta = PIN_COLOR_META[runtime.draftPin.color];
+
+          decorations.push({
+            attributes: {
+              className: meta.highlight,
+              'data-pin-active': 'true',
+              'data-pin-color': runtime.draftPin.color,
+              'data-pin-draft': 'true',
+            },
+            key: `pin:draft:${leafKey}`,
+            range: intersection,
+          });
+        }
       }
 
       return decorations.length > 0 ? decorations : EMPTY_DECORATIONS;
@@ -853,8 +894,27 @@ function MountedPinToolbarButton(
   const [label, setLabel] = React.useState('');
   const [note, setNote] = React.useState('');
   const capturedRangeRef = React.useRef<Range | null>(null);
+  const suppressTooltipUntilRef = React.useRef(0);
+  const [tooltipOpen, setTooltipOpen] = React.useState(false);
   const [previewText, setPreviewText] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!pinsPortal.installed) return undefined;
+
+    if (open && capturedRangeRef.current && previewText) {
+      pinsPortal.api.setDraftPin({
+        color,
+        range: capturedRangeRef.current,
+      });
+    } else {
+      pinsPortal.api.setDraftPin(null);
+    }
+
+    return () => {
+      pinsPortal.api.setDraftPin(null);
+    };
+  }, [color, open, pinsPortal, previewText]);
 
   if (!pinsPortal.installed) return null;
 
@@ -874,8 +934,11 @@ function MountedPinToolbarButton(
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
+      setTooltipOpen(false);
       captureCurrentSelection();
     } else {
+      suppressTooltipUntilRef.current = Date.now() + 400;
+      setTooltipOpen(false);
       setLabel('');
       setNote('');
       setError(null);
@@ -909,6 +972,8 @@ function MountedPinToolbarButton(
       return;
     }
 
+    suppressTooltipUntilRef.current = Date.now() + 400;
+    setTooltipOpen(false);
     setOpen(false);
     setLabel('');
     setNote('');
@@ -924,6 +989,14 @@ function MountedPinToolbarButton(
           {...props}
           data-slot="pin-toolbar-button"
           pressed={open}
+          tooltipProps={{
+            onOpenChange: (next) => {
+              setTooltipOpen(
+                next && !open && Date.now() >= suppressTooltipUntilRef.current
+              );
+            },
+            open: !open && tooltipOpen,
+          }}
           onMouseDown={(event) => {
             // Keep read-only and editable selections intact before popover focus shifts.
             event.preventDefault();
@@ -936,91 +1009,118 @@ function MountedPinToolbarButton(
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-80 p-3"
+        className={cn(previewText ? 'w-80 p-3' : 'w-auto max-w-64 px-3 py-2')}
         data-editor-keep-selection-visible=""
         data-slot="pin-popover"
       >
-        <form className="flex flex-col gap-2.5" onSubmit={handleSubmit}>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">
-              Pin quote or block
-            </span>
-            <div className="flex items-center gap-1" role="radiogroup">
-              {PIN_COLORS.map((swatch) => (
-                <button
-                  key={swatch}
-                  aria-checked={color === swatch}
-                  aria-label={PIN_COLOR_META[swatch].label}
-                  className={cn(
-                    'flex size-5 items-center justify-center rounded-full border transition-transform active:scale-[0.95]',
-                    color === swatch
-                      ? 'border-foreground ring-2 ring-ring/40'
-                      : 'border-transparent hover:scale-105'
-                  )}
-                  role="radio"
-                  type="button"
-                  onClick={() => setColor(swatch)}
-                >
-                  <span
-                    className={cn(
-                      'size-3 rounded-full',
-                      PIN_COLOR_META[swatch].dot
-                    )}
-                  />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {previewText ? (
-            <blockquote className="line-clamp-2 rounded-s-none rounded-e-md border-s-2 border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground/90">
-              {previewText}
+        {previewText ? (
+          <form className="flex flex-col gap-2.5" onSubmit={handleSubmit}>
+            <blockquote className="rounded-s-none rounded-e-md border-s-2 border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground/90">
+              <span className="line-clamp-2">{previewText}</span>
             </blockquote>
-          ) : (
-            <p className="rounded-md bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
-              Select a phrase or click inside a paragraph to pin it without
-              editing the document.
-            </p>
-          )}
 
-          <Input
-            className="h-8 text-xs"
-            placeholder="Label (optional)"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-          <Input
-            className="h-8 text-xs"
-            placeholder="Note for later (optional)"
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-          />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted-foreground">
+                Highlight color
+              </span>
+              <div className="flex items-center gap-1" role="radiogroup">
+                {PIN_COLORS.map((swatch) => (
+                  <button
+                    key={swatch}
+                    aria-checked={color === swatch}
+                    aria-label={PIN_COLOR_META[swatch].label}
+                    className={cn(
+                      'flex size-5 items-center justify-center rounded-full border outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 active:scale-[0.95]',
+                      color === swatch
+                        ? 'border-foreground ring-2 ring-ring/40'
+                        : 'border-transparent hover:scale-105'
+                    )}
+                    role="radio"
+                    type="button"
+                    onClick={() => setColor(swatch)}
+                  >
+                    <span
+                      className={cn(
+                        'size-3 rounded-full',
+                        PIN_COLOR_META[swatch].dot
+                      )}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          {error && (
-            <p className="text-xs text-destructive" role="alert">
-              {error}
-            </p>
-          )}
+            <Input
+              autoFocus
+              className="h-8 text-xs"
+              placeholder="Label (optional)"
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            <Input
+              className="h-8 text-xs"
+              placeholder="Note for later (optional)"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
 
-          <div className="flex justify-end gap-1.5">
-            <Button
-              size="sm"
-              type="button"
-              variant="ghost"
-              onClick={() => setOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button disabled={!previewText} size="sm" type="submit">
-              <PinIcon className="size-3.5" />
-              Save pin
-            </Button>
-          </div>
-        </form>
+            {error && (
+              <p className="text-xs text-destructive" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-1.5">
+              <Button
+                size="sm"
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  suppressTooltipUntilRef.current = Date.now() + 400;
+                  setTooltipOpen(false);
+                  setOpen(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button size="sm" type="submit">
+                <PinIcon className="size-3.5" />
+                Save pin
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Select text or click a paragraph, then click Pin.
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );
 }
+
+const comparePinsByDocumentOrder = (
+  a: ResolvedDocumentPin,
+  b: ResolvedDocumentPin
+): number => {
+  if (a.range && b.range) {
+    const [aStart, aEnd] = RangeApi.edges(a.range);
+    const [bStart, bEnd] = RangeApi.edges(b.range);
+    const startDiff = PointApi.compare(aStart, bStart);
+
+    if (startDiff !== 0) return startDiff;
+
+    const endDiff = PointApi.compare(aEnd, bEnd);
+
+    if (endDiff !== 0) return endDiff;
+  } else if (a.range) {
+    return -1;
+  } else if (b.range) {
+    return 1;
+  }
+
+  return a.pin.createdAt - b.pin.createdAt;
+};
 
 export function PinsDrawer({
   className,
@@ -1034,6 +1134,7 @@ export function PinsDrawer({
   const [filter, setFilter] = React.useState<'all' | PinSource>('all');
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(
     () => () => {
@@ -1042,12 +1143,45 @@ export function PinsDrawer({
     []
   );
 
-  const readerCount = pins.filter(
+  const sortedPins = [...pins].sort(comparePinsByDocumentOrder);
+  const readerCount = sortedPins.filter(
     (item) => item.pin.source === 'reader'
   ).length;
-  const agentCount = pins.filter((item) => item.pin.source === 'agent').length;
+  const agentCount = sortedPins.filter(
+    (item) => item.pin.source === 'agent'
+  ).length;
   const visiblePins =
-    filter === 'all' ? pins : pins.filter((item) => item.pin.source === filter);
+    filter === 'all'
+      ? sortedPins
+      : sortedPins.filter((item) => item.pin.source === filter);
+
+  React.useEffect(() => {
+    if (!activePinId) return;
+
+    const container = listRef.current;
+
+    if (!container) return;
+
+    const card = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-pin-card]')
+    ).find((el) => el.dataset.pinCard === activePinId);
+
+    if (!card) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const padding = 6;
+
+    if (
+      cardRect.top < containerRect.top + padding ||
+      cardRect.bottom > containerRect.bottom - padding
+    ) {
+      const targetTop =
+        container.scrollTop + (cardRect.top - containerRect.top) - padding;
+
+      container.scrollTop = Math.max(0, targetTop);
+    }
+  }, [activePinId, visiblePins.length]);
 
   const handleCopyLink = async (pinId: string) => {
     const ownerWindow = editor.api.dom.resolveWindow();
@@ -1077,18 +1211,40 @@ export function PinsDrawer({
       )}
       data-slot="pins-drawer"
     >
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-          <BookmarkIcon className="size-3.5 text-muted-foreground" />
-          <span>Pins</span>
-          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-            {pins.length}
-          </span>
+      <div className="flex items-center gap-1 border-b px-3 py-1.5">
+        <div
+          aria-label="Filter pins"
+          className="flex items-center gap-1"
+          role="tablist"
+        >
+          {(
+            [
+              ['all', `All (${sortedPins.length})`],
+              ['reader', `Reader (${readerCount})`],
+              ['agent', `Agent (${agentCount})`],
+            ] as const
+          ).map(([value, text]) => (
+            <button
+              key={value}
+              aria-selected={filter === value}
+              className={cn(
+                'rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                filter === value
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              role="tab"
+              type="button"
+              onClick={() => setFilter(value)}
+            >
+              {text}
+            </button>
+          ))}
         </div>
         {onClose && (
           <Button
             aria-label="Close pins drawer"
-            className="size-6"
+            className="ms-auto size-6 shrink-0"
             size="icon-sm"
             type="button"
             variant="ghost"
@@ -1100,36 +1256,9 @@ export function PinsDrawer({
       </div>
 
       <div
-        aria-label="Filter pins"
-        className="flex items-center gap-1 border-b px-3 py-1.5"
-        role="tablist"
+        ref={listRef}
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
       >
-        {(
-          [
-            ['all', `All (${pins.length})`],
-            ['reader', `Reader (${readerCount})`],
-            ['agent', `Agent (${agentCount})`],
-          ] as const
-        ).map(([value, text]) => (
-          <button
-            key={value}
-            aria-selected={filter === value}
-            className={cn(
-              'rounded-md px-2 py-1 text-xs font-medium transition-colors',
-              filter === value
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-            role="tab"
-            type="button"
-            onClick={() => setFilter(value)}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
         {visiblePins.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-foreground">
             No pins here yet. Select any phrase and click Pin to save a quote
@@ -1176,7 +1305,7 @@ export function PinsDrawer({
                       )}
                     >
                       {pin.source === 'agent' ? (
-                        <PlateAiIcon className="size-2.5" />
+                        <PlateAiIcon className="size-2.5" still />
                       ) : (
                         <UserIcon className="size-2.5" />
                       )}

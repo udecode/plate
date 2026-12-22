@@ -104,16 +104,16 @@ function PinsDemoShell({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-xs">
       <Toolbar
-        className="flex flex-wrap items-center gap-1.5 border-b bg-muted/30 px-2.5 py-1.5"
+        className="flex items-center gap-1.5 border-b bg-muted/30 px-2.5 py-1.5"
         data-slot="pins-toolbar"
       >
         <Button
           aria-pressed={readOnly}
-          className="h-7 gap-1.5 px-2.5 text-xs"
+          className="h-7 shrink-0 gap-1.5 px-2 text-xs sm:px-2.5"
           data-slot="mode-toggle"
           size="sm"
           type="button"
-          variant={readOnly ? 'secondary' : 'ghost'}
+          variant="secondary"
           onClick={onToggleReadOnly}
         >
           {readOnly ? (
@@ -129,12 +129,15 @@ function PinsDemoShell({
           )}
         </Button>
 
-        <div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+        <div
+          aria-hidden="true"
+          className="mx-0.5 h-4 w-px shrink-0 bg-border"
+        />
 
-        <PinToolbarButton />
+        <PinToolbarButton className="shrink-0" />
 
         <Button
-          className="h-7 gap-1.5 px-2.5 text-xs"
+          className="h-7 shrink-0 gap-1.5 px-2 text-xs sm:px-2.5"
           data-slot="run-ai-review"
           size="sm"
           type="button"
@@ -142,13 +145,21 @@ function PinsDemoShell({
           onClick={handleRunAiReview}
         >
           <PlateAiIcon className="size-3.5 text-blue-600 dark:text-blue-400" />
-          {agentRunCount > 0 ? 'Jump to AI citations' : 'Run AI review'}
+          {agentRunCount > 0 ? (
+            <>
+              <span className="hidden sm:inline">Jump to AI citations</span>
+              <span className="sm:hidden">AI citations</span>
+            </>
+          ) : (
+            'Run AI review'
+          )}
         </Button>
 
-        <div className="ms-auto flex items-center gap-1">
+        <div className="ms-auto flex shrink-0 items-center gap-1">
           <Button
             aria-expanded={drawerOpen}
-            className="h-7 gap-1.5 px-2.5 text-xs"
+            aria-label={`Pins (${pins.length})`}
+            className="h-7 shrink-0 gap-1.5 px-2 text-xs sm:px-2.5"
             data-slot="toggle-pins-drawer"
             size="sm"
             type="button"
@@ -156,7 +167,7 @@ function PinsDemoShell({
             onClick={onToggleDrawer}
           >
             <PanelRightIcon className="size-3.5" />
-            <span>Pins ({pins.length})</span>
+            <span className="hidden sm:inline">Pins ({pins.length})</span>
           </Button>
         </div>
       </Toolbar>
@@ -174,10 +185,7 @@ function PinsDemoShell({
         </EditorFrame>
 
         {drawerOpen && (
-          <PinsDrawer
-            className="h-64 shrink-0 md:h-auto md:w-80"
-            onClose={onToggleDrawer}
-          />
+          <PinsDrawer className="h-64 shrink-0 md:h-auto md:w-80" />
         )}
       </div>
     </div>
