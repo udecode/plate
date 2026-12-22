@@ -71,7 +71,38 @@ const wwwAutoScopedAffected = (shard) => {
   };
 };
 
-const WWW_EDITOR_SPECS = wwwShardSpecs('editor');
+// Longest-processing-time-first order for www-editor-browser so small specs
+// drain the tail instead of straggler heavy suites stretching wall-clock time.
+const WWW_EDITOR_SPEC_PRIORITY = [
+  'tests/browser/ai-copilot-agent.spec.ts',
+  'tests/browser/ink.spec.ts',
+  'tests/browser/details-voids-callout.spec.ts',
+  'tests/browser/showcase-demos.spec.ts',
+  'tests/browser/find-selection-menus.spec.ts',
+  'tests/browser/board.spec.ts',
+  'tests/browser/pagination-toc.spec.ts',
+  'tests/browser/media-docx.spec.ts',
+  'tests/browser/styles-toolbars.spec.ts',
+  'tests/browser/table.spec.ts',
+  'tests/browser/suggestion-review.spec.ts',
+  'tests/browser/home-starters-create.spec.ts',
+  'tests/browser/playground.spec.ts',
+  'tests/browser/dnd-column-lock.spec.ts',
+  'tests/browser/comment-discussion.spec.ts',
+  'tests/browser/code-block.spec.ts',
+];
+const sortEditorSpecsLpt = (specs) => {
+  const rank = new Map(
+    WWW_EDITOR_SPEC_PRIORITY.map((spec, index) => [spec, index])
+  );
+  return [...specs].sort(
+    (a, b) =>
+      (rank.get(a) ?? WWW_EDITOR_SPEC_PRIORITY.length) -
+        (rank.get(b) ?? WWW_EDITOR_SPEC_PRIORITY.length) || a.localeCompare(b)
+  );
+};
+
+const WWW_EDITOR_SPECS = sortEditorSpecsLpt(wwwShardSpecs('editor'));
 const WWW_CLIPBOARD_SPECS = wwwShardSpecs('clipboard');
 const WWW_TOKENS_SPECS = wwwShardSpecs('tokens');
 const WWW_FOCUS_SPECS = wwwShardSpecs('focus');
@@ -274,11 +305,11 @@ export const steps = [
     },
     {
       name: 'www-editor-browser',
-      cores: 8,
+      cores: 12,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_EDITOR_SPECS.join(' ')}`,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=12 ${WWW_EDITOR_SPECS.join(' ')}`,
       scopedRun:
-        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8',
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=12',
       fix: 'Fix the failing consolidated Plate browser suite and rerun pnpm check www-editor-browser',
       invariant:
         'All prod consolidated Plate UI/editor functional browser suites stay green in real Chromium with auto-mapped per-domain scoped runs from verification-index.mjs.',

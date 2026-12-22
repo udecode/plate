@@ -308,6 +308,7 @@ function deriveRouteSourceFiles(root, routes, editorComponents) {
       if (existsSync(path.join(root, candidate))) derived.add(candidate);
     }
     for (const fileName of editorComponents) {
+      if (/\.(?:spec|test)\./u.test(fileName)) continue;
       if (
         fileName === `${stem}.tsx` ||
         fileName === stem ||
