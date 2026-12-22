@@ -224,7 +224,17 @@ const insertCopilotInlineNodes = (
           (k) => k !== 'text' && (n as Record<string, unknown>)[k] !== undefined
         ))
   );
-  if (!hasRichNodes) {
+  const isCollapsed = RangeApi.isCollapsed(sel);
+  const selLeaf = isCollapsed
+    ? getNodeAtDoc(tx.getValue(), sel.anchor.path, SelectionApi.root(sel))
+    : null;
+  const canInsertPlainDirectly =
+    !hasRichNodes &&
+    isCollapsed &&
+    selLeaf !== null &&
+    typeof (selLeaf as { text?: unknown }).text === 'string' &&
+    Object.keys(normalizeTextMarks(selLeaf)).length === 0;
+  if (canInsertPlainDirectly) {
     const plain = nodes
       .map((n) =>
         typeof (n as { text?: unknown }).text === 'string'
@@ -233,6 +243,7 @@ const insertCopilotInlineNodes = (
       )
       .join('');
     if (plain.length > 0) {
+      tx.setStoredMarks?.(null);
       tx.text.insert(plain);
     }
     return;
@@ -317,7 +328,9 @@ const insertCopilotInlineNodes = (
         text: (lastInserted as { text: string }).text + afterText,
       };
     } else {
-      replacement.push({ ...leafRest, text: afterText });
+      replacement.push(
+        afterText.length > 0 ? { ...leafRest, text: afterText } : { text: '' }
+      );
       if (lastInserted && 'children' in lastInserted) {
         caretOffsetInReplacement = replacement.length - 1;
         caretTextOffset = 0;
@@ -339,6 +352,7 @@ const insertCopilotInlineNodes = (
     kind: 'text',
     ...(root !== undefined ? { root } : {}),
   });
+  tx.setStoredMarks?.(null);
 };
 
 const COPILOT_LANE_ID = 'copilot.suggestion';
