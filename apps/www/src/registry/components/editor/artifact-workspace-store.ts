@@ -129,6 +129,8 @@ export type ArtifactWorkspaceDerived = Readonly<{
   modalities: readonly AgentWorkspaceModalityDescriptor[];
   previewCheckpoint: ArtifactCheckpoint | undefined;
   previewSnapshot: EditorDocumentValue | undefined;
+  proposedCheckpointIds: ReadonlySet<string>;
+  rejectedCheckpointIds: ReadonlySet<string>;
   savedVersion: number | undefined;
   streaming: boolean;
   tier: AgentPermissionTier;
@@ -966,6 +968,30 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
 
   const seenPendingChanges = new Set<string>();
 
+  const updateCheckpointSnapshot = (
+    checkpointId: string,
+    document: EditorDocumentValue,
+    label?: string
+  ) => {
+    const clonedDoc = structuredClone(document);
+    const documentJson = canonicalizeWorkspaceJson(clonedDoc);
+    update((prev) => {
+      if (!prev.history.checkpoints.some((item) => item.id === checkpointId)) {
+        return {};
+      }
+      return {
+        history: {
+          checkpoints: prev.history.checkpoints.map((item) =>
+            item.id === checkpointId
+              ? { ...item, documentJson, ...(label ? { label } : {}) }
+              : item
+          ),
+          snapshots: { ...prev.history.snapshots, [checkpointId]: clonedDoc },
+        },
+      };
+    });
+  };
+
   const reconcileAuthoredTurns = (editor: Editor, artifactId: string) => {
     const authored = editor.plugin(AuthoredPlugin);
     if (!authored.installed) return;
@@ -977,6 +1003,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     );
     if (!hasPendingApproval) return;
     let changed = false;
+    const approvedCheckpointIds: string[] = [];
     const nextMessages = state.messages.map((item) => {
       if (
         !item.turn ||
@@ -1011,9 +1038,35 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       if (!nextStatus) return item;
       seenPendingChanges.delete(item.turn.changeId);
       changed = true;
+      if (nextStatus === 'approved' && item.checkpointId) {
+        approvedCheckpointIds.push(item.checkpointId);
+      }
       return { ...item, turn: { ...item.turn, status: nextStatus } };
     });
-    if (changed) update({ messages: nextMessages });
+    if (changed) {
+      if (approvedCheckpointIds.length > 0) {
+        const acceptedDoc = structuredClone(editor.read.value());
+        const documentJson = canonicalizeWorkspaceJson(acceptedDoc);
+        const approvedSet = new Set(approvedCheckpointIds);
+        update((prev) => ({
+          docs: { ...prev.docs, [artifactId]: acceptedDoc },
+          history: {
+            checkpoints: prev.history.checkpoints.map((cp) =>
+              approvedSet.has(cp.id) ? { ...cp, documentJson } : cp
+            ),
+            snapshots: {
+              ...prev.history.snapshots,
+              ...Object.fromEntries(
+                approvedCheckpointIds.map((id) => [id, acceptedDoc])
+              ),
+            },
+          },
+          messages: nextMessages,
+        }));
+      } else {
+        update({ messages: nextMessages });
+      }
+    }
   };
 
   const setPrompt = (prompt: string) => {
@@ -1046,7 +1099,22 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     const activeCheckpoints = activeDoc
       ? state.history.checkpoints.filter((i) => i.artifactId === activeDoc.id)
       : [];
-    const liveCheckpoint = activeCheckpoints.at(-1);
+    const proposedCheckpointIds = new Set<string>();
+    const rejectedCheckpointIds = new Set<string>();
+    for (const msg of state.messages) {
+      if (!msg.checkpointId || !msg.turn) continue;
+      if (msg.turn.status === 'approval' || msg.turn.status === 'review') {
+        proposedCheckpointIds.add(msg.checkpointId);
+      } else if (msg.turn.status === 'rejected') {
+        rejectedCheckpointIds.add(msg.checkpointId);
+      }
+    }
+    const liveCheckpoint = [...activeCheckpoints]
+      .reverse()
+      .find(
+        (cp) =>
+          !proposedCheckpointIds.has(cp.id) && !rejectedCheckpointIds.has(cp.id)
+      );
     const liveDoc = activeDoc
       ? (state.docs[activeDoc.id] ?? activeDoc.document)
       : undefined;
@@ -1083,6 +1151,8 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       previewSnapshot: activePreview
         ? state.history.snapshots[activePreview.checkpointId]
         : undefined,
+      proposedCheckpointIds,
+      rejectedCheckpointIds,
       savedVersion: getHydrationDisplayVersion(activeHydration),
       streaming: state.messages.some((i) => i.turn?.status === 'streaming'),
       tier: getTier(),
@@ -1271,6 +1341,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       editor.api.history.undo();
       update((prev) => ({ designSteps: prev.designSteps.slice(0, -1) }));
     },
+    updateCheckpointSnapshot,
     updateDesign: (editor: Editor, patch: ArtifactDesignTokenValues) => {
       if (!applyArtifactDesignRecordUpdate(editor, ARTIFACT_FRAME_ID, patch)) {
         return;

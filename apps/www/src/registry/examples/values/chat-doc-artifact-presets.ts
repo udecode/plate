@@ -24,7 +24,7 @@ const heading = (id: string, level: number, text: string) => ({
 });
 
 const GOALS_TEXT =
-  'We are hoping to maybe get most of the pilot customers moved over sometime before the holidays, assuming the migration tooling is ready and support has enough people.';
+  'We are hoping to maybe get most of the pilot customers moved over sometime before quarter end, assuming the migration tooling is ready and support has enough people.';
 const RISK_TEXT =
   'Biggest risk: large tables (50k+ rows) still take 40 seconds to hydrate on first open, which pilot admins flagged in three of the last five calls.';
 const WAVE_3_TEXT =
@@ -186,6 +186,33 @@ export const CHAT_DOC_MESSAGES: readonly AgentWorkspaceMessage[] = [
   },
 ];
 
+const LAUNCH_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  day: 'numeric',
+  month: 'long',
+});
+
+const buildSpecGoalsRewrite = () => {
+  const now = new Date();
+  const quarterEndMonth = Math.floor(now.getMonth() / 3) * 3 + 2;
+  const quarterEnd = new Date(now.getFullYear(), quarterEndMonth + 1, 0);
+  const daysLeft = Math.floor(
+    (quarterEnd.getTime() - now.getTime()) / 86_400_000
+  );
+  const shipDays = daysLeft >= 6 ? Math.min(21, daysLeft - 1) : 14;
+  const freezeDays = daysLeft >= 6 ? Math.max(2, Math.floor(shipDays / 2)) : 5;
+  const ship = LAUNCH_DATE_FORMAT.format(
+    new Date(now.getTime() + shipDays * 86_400_000)
+  );
+  const freeze = LAUNCH_DATE_FORMAT.format(
+    new Date(now.getTime() + freezeDays * 86_400_000)
+  );
+  return {
+    reply:
+      'Turned the goal into a dated commitment and named who owns each dependency.',
+    rewrite: `Move all 42 pilot customers to Workspace Sync by ${ship}. Priya owns migration tooling, frozen on ${freeze}, and Sam leads on-call support through launch week.`,
+  };
+};
+
 const REWRITES: Readonly<
   Record<string, Readonly<{ reply: string; rewrite: string }>>
 > = {
@@ -209,12 +236,6 @@ const REWRITES: Readonly<
     reply: 'Raised the ceiling for the bulk importer. Burst stays at 20.',
     rewrite: CODE_REWRITE,
   },
-  'spec-goals': {
-    reply:
-      'Turned the goal into a dated commitment and named who owns each dependency.',
-    rewrite:
-      'Move all 42 pilot customers to Workspace Sync by December 12. Priya owns migration tooling, frozen on November 28, and two support engineers stay on call through launch week.',
-  },
   'spec-risk': {
     reply: 'Kept the risk and named the fix with a target.',
     rewrite:
@@ -231,6 +252,8 @@ const FILLER =
   /\b(?:hoping to|maybe|sometime|really|just|basically|we think that|assuming)\s+/gi;
 
 export const scriptChatDocTurn: AgentTurnHandler = ({ before, blockId }) => {
+  if (blockId === 'spec-goals') return buildSpecGoalsRewrite();
+
   const scripted = REWRITES[blockId];
 
   if (scripted) return scripted;

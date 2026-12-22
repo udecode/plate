@@ -570,14 +570,20 @@ export const mergeHydratedWorkspaceHistory = (
 ): CheckpointHistory => {
   if (saved.checkpoints?.length) {
     const nextSnapshots: Record<string, EditorDocumentValue> = {};
+    let maxSavedVersion = 0;
     for (const entry of saved.checkpoints) {
+      if (entry.version > maxSavedVersion) maxSavedVersion = entry.version;
       const parsed = parseArtifactDocumentJson(entry.documentJson);
       if (parsed) nextSnapshots[entry.id] = parsed;
     }
+    const pendingLocal = history.checkpoints.filter(
+      (item) => item.artifactId === artifactId && item.version > maxSavedVersion
+    );
     return {
       checkpoints: [
         ...history.checkpoints.filter((item) => item.artifactId !== artifactId),
         ...saved.checkpoints,
+        ...pendingLocal,
       ],
       snapshots: { ...history.snapshots, ...nextSnapshots },
     };
@@ -598,8 +604,6 @@ export const mergeHydratedWorkspaceHistory = (
   return history;
 };
 
-const TURN_CHECKPOINT_LABEL_RE = /^Turn\s+\d+/u;
-
 /**
  * Links hydrated or persisted edit-turn messages to their matching checkpoints
  * and remaps local checkpoint ids to server-confirmed checkpoint ids.
@@ -616,11 +620,7 @@ export const reconcileMessageCheckpoints = (
     : null;
   const turnCheckpointsByArtifact = new Map<string, ArtifactCheckpoint[]>();
   for (const cp of checkpoints) {
-    if (
-      cp.version > 1 &&
-      !cp.targetCheckpointId &&
-      TURN_CHECKPOINT_LABEL_RE.test(cp.label)
-    ) {
+    if (cp.version > 1 && !cp.targetCheckpointId && cp.label !== 'Turn 0') {
       const list = turnCheckpointsByArtifact.get(cp.artifactId) ?? [];
       list.push(cp);
       turnCheckpointsByArtifact.set(cp.artifactId, list);

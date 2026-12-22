@@ -1309,12 +1309,6 @@ function SuggestionReviewBarContent({
       )}
       {showStepper && (
         <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
-          {!compact && (
-            <span
-              aria-hidden="true"
-              className="mr-0.5 hidden size-1.5 shrink-0 rounded-full bg-emerald-700 @[26rem]/bar:inline-block dark:bg-emerald-400"
-            />
-          )}
           <Button
             aria-label="Previous suggestion (Shift+F7)"
             className={iconButtonClass}
@@ -1404,16 +1398,13 @@ function SuggestionReviewBarContent({
         <div className="flex shrink-0 items-center gap-1">
           <Button
             aria-label="Accept suggestion (Mod+Shift+Y)"
-            className={cn(
-              actionButtonClass,
-              'hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
-            )}
+            className={actionButtonClass}
             disabled={!canAccept}
             onClick={() => decideGroup('accept')}
             size="xs"
             title="Accept suggestion and move to next (Mod+Shift+Y)"
             type="button"
-            variant="outline"
+            variant="default"
           >
             <CheckIcon className="size-3.5" />
             <span

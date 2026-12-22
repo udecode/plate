@@ -103,7 +103,7 @@ export function ArtifactHeader({
       <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
         {status ? (
           <div
-            className="me-0.5 flex shrink-0 items-center md:me-0"
+            className="me-0.5 hidden shrink-0 items-center md:me-0 @[460px]:flex"
             data-slot="artifact-header-status"
           >
             {status}

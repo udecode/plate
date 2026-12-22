@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   ArrowUpIcon,
+  ArrowUpRightIcon,
   CheckIcon,
   GitBranchIcon,
   LockIcon,
@@ -280,16 +281,16 @@ function CommentChip({
 
 function TurnStatus({
   active,
-  onDecide,
   onOpen,
   onRetry,
+  onReview,
   title,
   turn,
 }: Readonly<{
   active: boolean;
-  onDecide: (action: 'accept' | 'reject') => void;
   onOpen: () => void;
   onRetry?: () => void;
+  onReview: () => void;
   title: string;
   turn: AgentWorkspaceTurn;
 }>) {
@@ -330,38 +331,25 @@ function TurnStatus({
   }
 
   if (turn.status === 'approval') {
-    return active ? (
-      <div className={row}>
+    const changeCount = Math.max(1, turn.changeIds?.length ?? 1);
+    const label = active
+      ? changeCount === 1
+        ? '1 change to review'
+        : `${changeCount} changes to review`
+      : `Open ${title} to review`;
+
+    return (
+      <div className={row} data-slot="agent-turn-review-link">
         <Button
-          className="h-7 gap-1 px-2.5 text-xs"
-          onClick={() => onDecide('accept')}
-          size="sm"
-          type="button"
-        >
-          <CheckIcon className="size-3.5" />
-          Approve turn
-        </Button>
-        <Button
-          className="h-7 gap-1 px-2 text-xs"
-          onClick={() => onDecide('reject')}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <XIcon className="size-3.5" />
-          Reject
-        </Button>
-      </div>
-    ) : (
-      <div className={row}>
-        <Button
-          className="h-7 px-2.5 text-xs"
-          onClick={onOpen}
+          className="h-7 gap-1.5 px-2.5 text-xs font-medium text-foreground"
+          onClick={active ? onReview : onOpen}
           size="sm"
           type="button"
           variant="outline"
         >
-          Open {title} to approve
+          <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          {label}
+          <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground" />
         </Button>
       </div>
     );
@@ -414,23 +402,29 @@ function WorkspaceMessage({
   chatOnly = false,
   markdownEditor,
   message,
-  onDecide,
   onOpen,
   onRetry,
+  onReview,
 }: Readonly<{
   actions?: React.ReactNode;
   body?: React.ReactNode;
   chatOnly?: boolean;
   markdownEditor: Editor;
   message: AgentWorkspaceMessage;
-  onDecide: (action: 'accept' | 'reject') => void;
   onOpen: (artifactId: string) => void;
   onRetry?: () => void;
+  onReview: (artifactId: string) => void;
 }>) {
   const store = useWorkspaceStore();
   const state = useWorkspaceState();
-  const { activeDoc, activeModality, activePreview, titles } =
-    useWorkspaceDerived();
+  const {
+    activeDoc,
+    activeModality,
+    activePreview,
+    proposedCheckpointIds,
+    rejectedCheckpointIds,
+    titles,
+  } = useWorkspaceDerived();
   if (message.role === 'event') {
     return <AgentChatMessageRow kind="event" text={message.text} />;
   }
@@ -456,7 +450,12 @@ function WorkspaceMessage({
   const liveCheckpointId = turn
     ? [...checkpoints]
         .reverse()
-        .find((item) => item.artifactId === turn.artifactId)?.id
+        .find(
+          (item) =>
+            item.artifactId === turn.artifactId &&
+            !proposedCheckpointIds.has(item.id) &&
+            !rejectedCheckpointIds.has(item.id)
+        )?.id
     : undefined;
 
   return (
@@ -487,19 +486,20 @@ function WorkspaceMessage({
                   Boolean(state.activeEditor) &&
                   turn.artifactId === (activeDoc?.id ?? '')
                 }
-                onDecide={onDecide}
                 onOpen={() => onOpen(turn.artifactId)}
                 onRetry={onRetry}
+                onReview={() => onReview(turn.artifactId)}
                 title={titles[turn.artifactId] ?? 'the artifact'}
                 turn={turn}
               />
             ) : null}
             {checkpoint ? (
               <ArtifactVersionPills
-                liveId={liveCheckpointId}
+                liveId={liveCheckpointId ?? ''}
                 onSelect={store.previewVersion}
                 onToggleBookmark={store.toggleBookmark}
                 previewId={activePreview?.checkpointId ?? null}
+                proposedIds={proposedCheckpointIds}
                 versions={[checkpoint]}
               />
             ) : null}
@@ -533,9 +533,9 @@ export function AgentWorkspaceChatPane({
   inlineCard,
   messagesContainerRef,
   onClosePanel,
-  onDecideTurn,
   onOpenArtifact,
   onRetryTurn,
+  onReviewTurn,
   onSelectStarter,
   onSend,
   onStopTurn,
@@ -564,12 +564,9 @@ export function AgentWorkspaceChatPane({
   inlineCard?: React.ReactNode;
   messagesContainerRef?: React.RefObject<HTMLDivElement | null>;
   onClosePanel?: () => void;
-  onDecideTurn: (
-    message: AgentWorkspaceMessage,
-    action: 'accept' | 'reject'
-  ) => void;
   onOpenArtifact: (artifactId: string) => void;
   onRetryTurn: (message: AgentWorkspaceMessage) => (() => void) | undefined;
+  onReviewTurn: (artifactId: string) => void;
   onSelectStarter: (prompt: string, blockId?: string) => void;
   onSend: () => void;
   onStopTurn: () => void;
@@ -705,9 +702,9 @@ export function AgentWorkspaceChatPane({
                 chatOnly={chatOnly}
                 markdownEditor={markdownEditor}
                 message={displayMessage}
-                onDecide={(action) => onDecideTurn(message, action)}
                 onOpen={onOpenArtifact}
                 onRetry={onRetryTurn(message)}
+                onReview={onReviewTurn}
               />
             );
           })

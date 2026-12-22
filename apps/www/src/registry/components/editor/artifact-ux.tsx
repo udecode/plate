@@ -639,22 +639,28 @@ export function ArtifactVersionPills({
   onSelect,
   onToggleBookmark,
   previewId = null,
+  proposedIds,
   versions,
 }: {
   className?: string;
   /** The secondary version being compared against, when compare mode is active. */
   comparedId?: string | null;
   compareLabel?: string;
-  /** The live version; defaults to the last one. */
+  /** The live version; defaults to the last non-proposed one. */
   liveId?: string;
   onCompare?: () => void;
   onSelect: (id: string) => void;
   onToggleBookmark?: (id: string) => void;
   /** The previewed version, or null while the live version shows. */
   previewId?: string | null;
+  /** Pending checkpoint ids awaiting review (shown as Proposed without the live dot). */
+  proposedIds?: ReadonlySet<string>;
   versions: readonly ArtifactVersionPill[];
 }) {
-  const liveId = liveIdProp ?? versions.at(-1)?.id;
+  const liveId =
+    liveIdProp !== undefined
+      ? liveIdProp
+      : [...versions].reverse().find((item) => !proposedIds?.has(item.id))?.id;
   const shownId = previewId ?? liveId;
 
   return (
@@ -668,8 +674,9 @@ export function ArtifactVersionPills({
       role="toolbar"
     >
       {versions.map((item, index) => {
-        const live = item.id === liveId;
-        const shown = item.id === shownId;
+        const proposed = Boolean(proposedIds?.has(item.id));
+        const live = !proposed && item.id === liveId;
+        const shown = proposed || item.id === shownId;
         const showBookmark = Boolean(
           onToggleBookmark &&
           (item.bookmarked || shown || item.id === comparedId)
@@ -688,10 +695,18 @@ export function ArtifactVersionPills({
                 shown && 'border-border bg-background shadow-xs'
               )}
               data-slot="artifact-version-pill"
-              data-state={live ? 'live' : shown ? 'preview' : 'idle'}
+              data-state={
+                proposed
+                  ? 'proposed'
+                  : live
+                    ? 'live'
+                    : shown
+                      ? 'preview'
+                      : 'idle'
+              }
             >
               <button
-                aria-label={`${live ? 'Live' : 'Preview'} v${item.version}: ${item.label}`}
+                aria-label={`${proposed ? 'Proposed' : live ? 'Live' : 'Preview'} v${item.version}: ${item.label}`}
                 aria-pressed={shown}
                 className={cn(
                   'inline-flex h-6 items-center gap-1 rounded-full ps-2 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
@@ -707,7 +722,12 @@ export function ArtifactVersionPills({
                 {live ? (
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                 ) : null}
-                v{item.version}
+                <span>v{item.version}</span>
+                {proposed ? (
+                  <span className="font-normal text-muted-foreground">
+                    · Proposed
+                  </span>
+                ) : null}
               </button>
               {showBookmark ? (
                 <button
@@ -766,6 +786,7 @@ export function ArtifactVersionPicker({
   onSelect,
   onToggleBookmark,
   previewId = null,
+  proposedIds,
   savedLabel,
   versions,
 }: {
@@ -776,7 +797,7 @@ export function ArtifactVersionPicker({
   compareActive?: boolean;
   /** Renders a neutral skeleton pill until server-confirmed versions settle. */
   hydrating?: boolean;
-  /** The live version; defaults to the last one. */
+  /** The live version; defaults to the last non-proposed one. */
   liveId?: string;
   onCompare?: () => void;
   onExitPreview?: () => void;
@@ -785,13 +806,19 @@ export function ArtifactVersionPicker({
   onToggleBookmark?: (id: string) => void;
   /** The previewed version, or null while the live version shows. */
   previewId?: string | null;
+  /** Pending checkpoint ids awaiting review (shown as Proposed without the live dot). */
+  proposedIds?: ReadonlySet<string>;
   /** Persistence status shown in the footer, such as `Saved v3`. */
   savedLabel?: string;
   versions: readonly ArtifactVersionPill[];
 }) {
   const [open, setOpen] = React.useState(false);
-  const liveId = liveIdProp ?? versions.at(-1)?.id;
-  const shownId = previewId ?? liveId;
+  const latestId = versions.at(-1)?.id;
+  const liveId =
+    liveIdProp !== undefined
+      ? liveIdProp
+      : [...versions].reverse().find((item) => !proposedIds?.has(item.id))?.id;
+  const shownId = previewId ?? latestId ?? liveId;
   const shown = versions.find((item) => item.id === shownId) ?? versions.at(-1);
   const resolvedKey =
     artifactKey ??
@@ -804,7 +831,9 @@ export function ArtifactVersionPicker({
     key: string | undefined;
     pill: ArtifactVersionPill;
   }> | null>(null);
-  const previewing = Boolean(shown && shown.id !== liveId);
+  const previewing = Boolean(
+    previewId && shown && shown.id !== (latestId ?? liveId)
+  );
 
   if (!hydrating && !previewing && shown && shown.version > 0) {
     const sameKey = confirmedFloor?.key === resolvedKey;
@@ -866,17 +895,21 @@ export function ArtifactVersionPicker({
   const effectiveLiveId =
     !previewing && displayed.id !== shown?.id ? displayed.id : liveId;
 
+  const displayedProposed = Boolean(proposedIds?.has(displayed.id));
+
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
         <Button
-          aria-label={`Versions: ${previewing ? 'previewing' : 'live'} v${displayed.version}`}
+          aria-label={`Versions: ${previewing ? 'previewing' : displayedProposed ? 'proposed' : 'live'} v${displayed.version}`}
           className={cn(
             'extend-touch-target h-9 shrink-0 gap-1 rounded-md border border-transparent px-2 text-xs font-medium tabular-nums md:h-7',
             className
           )}
           data-slot="artifact-version-picker"
-          data-state={previewing ? 'preview' : 'live'}
+          data-state={
+            previewing ? 'preview' : displayedProposed ? 'proposed' : 'live'
+          }
           size="sm"
           type="button"
           variant="ghost"
@@ -884,7 +917,12 @@ export function ArtifactVersionPicker({
           {previewing ? (
             <span className="size-1.5 rounded-full bg-amber-500" />
           ) : null}
-          v{displayed.version}
+          <span>v{displayed.version}</span>
+          {displayedProposed ? (
+            <span className="ms-0.5 font-normal text-muted-foreground">
+              Proposed
+            </span>
+          ) : null}
           {displayed.bookmarked ? (
             <StarIcon className="size-3 fill-amber-400 text-amber-500" />
           ) : null}
@@ -920,7 +958,8 @@ export function ArtifactVersionPicker({
           className="flex max-h-72 flex-col gap-0.5 overflow-y-auto py-0.5"
         >
           {[...effectiveVersions].reverse().map((item) => {
-            const live = item.id === effectiveLiveId;
+            const proposed = Boolean(proposedIds?.has(item.id));
+            const live = !proposed && item.id === effectiveLiveId;
             const current = item.id === displayed.id;
 
             return (
@@ -931,10 +970,18 @@ export function ArtifactVersionPicker({
                   current && 'bg-muted'
                 )}
                 data-slot="artifact-version-picker-item"
-                data-state={live ? 'live' : current ? 'preview' : 'idle'}
+                data-state={
+                  proposed
+                    ? 'proposed'
+                    : live
+                      ? 'live'
+                      : current
+                        ? 'preview'
+                        : 'idle'
+                }
               >
                 <button
-                  aria-label={`${live ? 'Live' : 'Preview'} v${item.version}: ${item.label}`}
+                  aria-label={`${proposed ? 'Proposed' : live ? 'Live' : 'Preview'} v${item.version}: ${item.label}`}
                   aria-pressed={current}
                   className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   onClick={() => {
@@ -949,14 +996,18 @@ export function ArtifactVersionPicker({
                   <span className="min-w-0 flex-1 truncate text-sm">
                     {item.label}
                   </span>
-                  {live ? (
+                  {proposed ? (
+                    <span className="inline-flex shrink-0 items-center text-xs text-muted-foreground">
+                      Proposed
+                    </span>
+                  ) : live ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
                       <span className="size-1.5 rounded-full bg-emerald-500" />
                       Live
                     </span>
                   ) : null}
                 </button>
-                {onRestore && !live ? (
+                {onRestore && !live && !proposed ? (
                   <Button
                     aria-label={`Restore v${item.version}`}
                     className="size-6 shrink-0 text-muted-foreground hover:text-foreground"

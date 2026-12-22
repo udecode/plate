@@ -49,6 +49,7 @@ import { writeCachedWorkspaceArtifact } from './artifact-hydration';
 import {
   ARTIFACT_CANVAS_PADDING,
   ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_MENU_ITEM,
   ARTIFACT_SEGMENT,
   ARTIFACT_SEGMENT_GROUP,
   ARTIFACT_TYPOGRAPHY,
@@ -528,6 +529,7 @@ export function ArtifactDocPane({
     liveCheckpoint,
     previewCheckpoint,
     previewSnapshot,
+    proposedCheckpointIds,
     savedVersion,
   } = derived;
   const cacheScope = host.persist?.cacheScope;
@@ -555,6 +557,14 @@ export function ArtifactDocPane({
       userId={userId}
     >
       {(editor, hasLiveSync) => {
+        const latestCheckpoint = activeCheckpoints.at(-1);
+        const versionSavedLabel =
+          latestCheckpoint && proposedCheckpointIds.has(latestCheckpoint.id)
+            ? `v${latestCheckpoint.version} awaiting review`
+            : savedVersion
+              ? `Saved v${savedVersion}`
+              : undefined;
+
         const versionPicker =
           activeCheckpoints.length > 0 || hydratingVersion ? (
             <ArtifactVersionPicker
@@ -571,7 +581,8 @@ export function ArtifactDocPane({
               onSelect={store.previewVersion}
               onToggleBookmark={store.toggleBookmark}
               previewId={activePreview?.checkpointId ?? null}
-              savedLabel={savedVersion ? `Saved v${savedVersion}` : undefined}
+              proposedIds={proposedCheckpointIds}
+              savedLabel={versionSavedLabel}
               versions={activeCheckpoints}
             />
           ) : null;
@@ -618,7 +629,7 @@ export function ArtifactDocPane({
                 <Button
                   aria-label="Design"
                   aria-pressed={state.designOpen}
-                  className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[700px]:h-9 @[700px]:w-auto @[700px]:px-2 md:@[700px]:h-7 md:@[700px]:w-auto md:@[700px]:px-2"
+                  className="extend-touch-target hidden size-9 gap-1.5 px-0 text-xs md:size-7 @[440px]:inline-flex @[700px]:h-9 @[700px]:w-auto @[700px]:px-2 md:@[700px]:h-7 md:@[700px]:w-auto md:@[700px]:px-2"
                   data-slot="artifact-design-toggle"
                   data-state={state.designOpen ? 'on' : 'off'}
                   size="sm"
@@ -669,6 +680,20 @@ export function ArtifactDocPane({
             icon={renderKindIcon(
               active.kind,
               'size-4 shrink-0 text-muted-foreground'
+            )}
+            moreMenuItems={({ close }) => (
+              <button
+                className={cn(ARTIFACT_MENU_ITEM, '@[440px]:hidden')}
+                onClick={() => {
+                  close();
+                  store.setDesignOpen(true);
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <PaletteIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">Design</span>
+              </button>
             )}
             status={artifactStatus}
             title={active.title}

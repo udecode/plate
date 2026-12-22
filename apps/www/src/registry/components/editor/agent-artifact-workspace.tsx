@@ -380,6 +380,33 @@ function AgentArtifactWorkspaceView({
     });
   };
 
+  const reviewTurnInArtifact = (artifactId: string) => {
+    if (artifactId !== store.getSnapshot().activeTabId) {
+      selectTab(artifactId);
+    }
+    if (store.getSnapshot().paneMode !== 'edit') {
+      changePaneMode('edit');
+    } else if (store.getDerived().activePreview !== null) {
+      store.clearPreview();
+    }
+    const focusReviewBar = () => {
+      const bar = artifactPaneRef.current?.querySelector<HTMLElement>(
+        '[data-slot="suggestion-review-bar"]'
+      );
+      if (!bar) return;
+      bar.scrollIntoView({ block: 'nearest' });
+      const acceptButton = bar.querySelector<HTMLElement>(
+        'button[aria-label^="Accept suggestion"]'
+      );
+      acceptButton?.focus();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(focusReviewBar);
+    } else {
+      focusReviewBar();
+    }
+  };
+
   const handleRemix = async () => {
     turns.stopTurn('switched');
     await store.remix();
@@ -533,9 +560,9 @@ function AgentArtifactWorkspaceView({
       }
       messagesContainerRef={messagesContainerRef}
       onClosePanel={onClosePanel}
-      onDecideTurn={turns.decideTurn}
-      onOpenArtifact={selectTab}
+      onOpenArtifact={reviewTurnInArtifact}
       onRetryTurn={turns.retryTurn}
+      onReviewTurn={reviewTurnInArtifact}
       onSelectStarter={(prompt, blockId) => {
         if (!derived.streaming) {
           void turns.submitTurn(prompt, undefined, blockId);
