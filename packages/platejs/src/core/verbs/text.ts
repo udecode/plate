@@ -93,6 +93,7 @@ import {
   nodesEntries,
   nodesRemove,
   nodesReplace,
+  nodesReplaceChildren,
   nodesSet,
   nodesUnwrap,
   pointsAfter,
@@ -1739,7 +1740,14 @@ export const sliceReplace = (
         (isEmptyBlock && (startsNonText || listHead || keepTarget)))
     ) {
       if (violatesRoot(rebased.length - 1)) return false;
-      nodesReplace(tx, rebased, { at: blockPath, root });
+      if (keepTarget && isElementNode(head)) {
+        nodesReplaceChildren(tx, head.children, { at: blockPath, root });
+        if (rebased.length > 1) {
+          tx.insertNodes(parentPath, blockIdx + 1, rebased.slice(1), root);
+        }
+      } else {
+        nodesReplace(tx, rebased, { at: blockPath, root });
+      }
       selectEdge(draft, [...parentPath, blockIdx + rebased.length - 1], root);
       return true;
     }

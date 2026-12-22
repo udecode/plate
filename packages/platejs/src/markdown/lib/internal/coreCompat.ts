@@ -135,16 +135,7 @@ export const failInvariant: (message: string) => never = (message) => {
   throw new Error(message);
 };
 
-export const isUrl = (value: string): boolean => {
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || /\s/.test(trimmed)) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-};
+export { isUrl } from '../../../interchange/link-url';
 
 export const PLUGINS = {
   audio: 'audio',

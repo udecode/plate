@@ -597,11 +597,54 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
         html,
         text
       ) ??
+      (!html && /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : null) ??
       (uriListUrl && /^https?:\/\/\S+$/i.test(uriListUrl) ? uriListUrl : null);
-    if (droppedUrl && ctx.runInputRules(dropPt, 'paste', droppedUrl)) {
-      ctx.editable.focus({ preventScroll: true });
-      ctx.syncSelectionToDOM();
-      return true;
+    if (droppedUrl) {
+      if (
+        ctx.editor.kit.inputRules.some((r) => r.target === 'insertData') &&
+        ctx.editor.api.dom?.clipboard?.insertData
+      ) {
+        const rawTypes = Array.from(dt.types ?? []);
+        const dropData =
+          text && text.trim() === droppedUrl
+            ? dt
+            : {
+                files: dt.files,
+                getData: (type: string) =>
+                  type === 'text/plain' ? droppedUrl : dt.getData(type),
+                types: rawTypes.includes('text/plain')
+                  ? rawTypes
+                  : [...rawTypes, 'text/plain'],
+              };
+        const leaf = getNodeAtDoc(
+          ctx.editor.read.value(),
+          dropPt.path,
+          ctx.root
+        );
+        const safeDropPt = {
+          offset:
+            leaf && isTextNode(leaf)
+              ? Math.max(0, Math.min(dropPt.offset, leaf.text.length))
+              : dropPt.offset,
+          path: dropPt.path,
+        };
+        ctx.editor.tx(
+          (tx) => {
+            ctx.commitCollapsedSelection(tx, safeDropPt);
+          },
+          { merge: false, origin: 'dom:drag-drop', save: false }
+        );
+        if (ctx.editor.api.dom.clipboard.insertData(dropData)) {
+          ctx.editable.focus({ preventScroll: true });
+          ctx.syncSelectionToDOM();
+          return true;
+        }
+      }
+      if (ctx.runInputRules(dropPt, 'paste', droppedUrl)) {
+        ctx.editable.focus({ preventScroll: true });
+        ctx.syncSelectionToDOM();
+        return true;
+      }
     }
     if (html && ctx.editorSupportsRichHtml() && /<[a-z!/]/i.test(html)) {
       const boundSession = ctx.editor.getSession();

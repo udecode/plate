@@ -645,7 +645,11 @@ export function createInputClipboardController(
       editable,
       getLastInteractedEditable: ctx.getLastInteractedEditable,
       insertData: (dt, fallback) => {
-        if (!ctx.isDestroyed() && typeof dt?.getData === 'function') {
+        if (
+          !ctx.isDestroyed() &&
+          typeof dt?.getData === 'function' &&
+          !isPlainTextPaste(dt)
+        ) {
           const builtIn = decodeBuiltInClipboardSlice(
             dt,
             dt.getData('text/html') ?? ''
@@ -667,7 +671,12 @@ export function createInputClipboardController(
             );
             return true;
           }
-          if (tryDecodePluginTransferFormats(dt)) return true;
+          if (
+            !editor.kit.inputRules.some((r) => r.target === 'insertData') &&
+            tryDecodePluginTransferFormats(dt)
+          ) {
+            return true;
+          }
         }
         return fallback?.(dt);
       },
