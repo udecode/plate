@@ -1,5 +1,5 @@
 import type { Editor } from '../../../core';
-import { CollabHistoryPlugin } from '../../../history';
+import { HistoryPlugin } from '../../../history';
 import { type DatabaseEdit, databaseWriteEffect } from './BaseDatabasePlugin';
 import {
   createDatabaseAutoUpdateController,
@@ -445,7 +445,7 @@ export function createDatabaseRuntime(
 
   const ensureReplayRegistered = (editor: Editor) => {
     if (disposed || registeredEditors.has(editor)) return;
-    const historyPlugin = editor.plugin(CollabHistoryPlugin);
+    const historyPlugin = editor.plugin(HistoryPlugin);
     if (!historyPlugin.installed) return;
 
     const unregister = historyPlugin.api.register(databaseWriteEffect, {

@@ -31,6 +31,7 @@ import {
   schemaError,
   validateRecordSets,
 } from './schema';
+import { registerRichSchemaCompiler } from './service-registry';
 import type { Descendant, DocumentValue, ElementNode } from './types';
 import { isElementNode, isTextNode } from './types';
 
@@ -75,7 +76,7 @@ function extractPropertyDefault(raw: unknown) {
   return undefined;
 }
 
-export function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
+function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
   const { freeze } = Object;
   const {
     addGroup,
@@ -806,3 +807,7 @@ export function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
     validateRecord,
   };
 }
+
+export const ensureRichSchemaCompiler = (): void => {
+  registerRichSchemaCompiler(compileRichSchema);
+};

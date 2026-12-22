@@ -1,10 +1,10 @@
-export { PlateHistoryPlugin as HistoryPlugin } from '../../history/plate-linear';
 export {
   createEditor,
   type EditorWithPlugins,
   getEditorReadOnlyState,
   getEditorRuntimeOwner,
   getEditorViewingState,
+  HistoryPlugin,
   normalizePluginSpecInput,
   setEditorReadOnly,
   setEditorViewing,

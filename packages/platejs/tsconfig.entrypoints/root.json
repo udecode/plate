@@ -82,7 +82,6 @@
     "../src/ai/workspace/**/*",
     "../src/approvals/**/*",
     "../src/authored/**/*",
-    "../src/subpaths/authored/collab/**/*",
     "../src/subpaths/authored/react/**/*",
     "../src/features/board/**/*",
     "../src/subpaths/board/react/**/*",

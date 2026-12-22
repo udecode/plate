@@ -7,6 +7,7 @@ import {
   isString,
 } from './plugin-utils';
 import { definePlugin as _defineCorePlugin } from './plugins';
+import { ensureRichKitCompiler } from './plugins-rich';
 import type {
   EditorSchemaHandle,
   PropertyJsonDescriptor,
@@ -16,19 +17,30 @@ import {
   compileSchema as _compileCoreSchema,
   type CompiledSchema,
   type NodeSchema,
+  registerStorageContractBuilder,
   type SchemaIdentityConfig,
 } from './schema';
+import { ensureRichSchemaCompiler } from './schema-rich';
 import {
   computeSchemaPropertyId,
   rememberTargets,
   type SchemaPropertyKey,
   type SchemaTarget,
 } from './schema-targets';
+import { registerSetRootSelection } from './service-registry';
 import { setRootStorageContract } from './set-root-storage';
 import type { EditorJsonValue } from './tree-api';
+import { settleSetRootSelection } from './verbs/selection';
 
 const { freeze } = Object;
 type OptRec = Readonly<Record<string, unknown>>;
+
+const enableStorageContract = () => {
+  ensureRichKitCompiler();
+  ensureRichSchemaCompiler();
+  registerStorageContractBuilder(setRootStorageContract);
+  registerSetRootSelection(settleSetRootSelection);
+};
 
 type DefinedSchema<TDefinition> = EditorSchemaHandle<
   TDefinition extends {
@@ -49,6 +61,7 @@ export function compileSchema(
   schemaConfig?: SchemaIdentityConfig,
   aliases?: ReadonlyMap<string, string>
 ): CompiledSchema {
+  enableStorageContract();
   return _compileCoreSchema(
     defs,
     schemaConfig,
@@ -61,6 +74,7 @@ export function compileSchema(
 export function defineEditorSchema<
   const TDefinition extends Record<string, unknown> = Record<string, unknown>,
 >(name: string, definition: TDefinition): DefinedSchema<TDefinition> {
+  enableStorageContract();
   return Object.assign(
     {},
     _defineCorePlugin({ key: name, schema: definition }),
@@ -84,6 +98,7 @@ export interface PropertyFieldOptions {
 const buildPropertyMeta = (
   opts?: PropertyFieldOptions | ((v: unknown) => boolean)
 ): Record<string, unknown> => {
+  enableStorageContract();
   if (!isObj(opts)) return { omitDefault: false, required: false };
   return {
     ...(opts.default !== undefined ? { default: opts.default } : {}),
@@ -167,8 +182,10 @@ export const property =
 const unwrapContentRule = (input: unknown): unknown =>
   isObj(input) && 'allowed' in input ? input.allowed : input;
 
-const makeContentSpec = (allowed: OptRec, options?: OptRec) =>
-  freeze({ ...options, allowed: freeze(allowed) });
+const makeContentSpec = (allowed: OptRec, options?: OptRec) => {
+  enableStorageContract();
+  return freeze({ ...options, allowed: freeze(allowed) });
+};
 function createContentNamespace() {
   const argsSpec =
     (kind: string) =>
@@ -308,6 +325,7 @@ function schemaProperty<P extends 'element' | 'text'>(placement: P) {
     second?: unknown,
     options?: unknown
   ): Record<string, unknown> {
+    enableStorageContract();
     return isString(first) ||
       (isObj(first) && first.kind === 'prefix' && isString(first.prefix))
       ? freeze({ ...asObject(options), key: first, placement, value: second })

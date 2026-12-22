@@ -9,10 +9,9 @@ import {
 import { findAncestor, findEdgeTextPointIn, isEmptyNode } from './node-query';
 import { isNumber, isObj, isString } from './plugin-utils';
 import { findElement } from './schema';
-import { mintRawPath, rawChild, rawParent, type RawPath } from './scope-coords';
-import { TABLE_BOUNDARY_TYPES, TABLE_CELL_TYPES } from './selected-cells';
+import { TABLE_BOUNDARY_TYPES } from './selected-cells';
+import { getRichRuntimeHelpers } from './service-registry';
 import { normalizeRoot } from './step-validate';
-import { getNodeAtDoc } from './steps';
 import {
   childrenAt,
   findEdgeTextPoint,
@@ -138,23 +137,19 @@ const isVoidElement = (
         DEFAULT_VOID_TYPES.has(node.type)))
   );
 
-const rawAt = (_draft: TxDraft, path: Path, _root?: string): RawPath =>
-  mintRawPath(path);
-
 const isInlineElementAt = (
   draft: TxDraft,
   path: Path,
   root?: string
 ): boolean => {
   if (path.length < 2) return false;
-  const rp = rawAt(draft, path, root);
-  const node = getNode(draft, rp, root);
+  const node = getNode(draft, path, root);
   if (!isElementNode(node)) return false;
   const def = draft.activeSchema.nodes.get(node.type);
   if (def?.inline !== undefined) return def.inline;
   if (draft.activeSchema.isInline(node.type)) return true;
   if (isVoidElement(draft, node)) return DEFAULT_INLINE_TYPES.has(node.type);
-  const parent = getNode(draft, rawParent(rp), root);
+  const parent = getNode(draft, path.slice(0, -1), root);
   return (
     (isElementNode(parent) && parent.children.some(isTextNode)) ||
     DEFAULT_INLINE_TYPES.has(node.type)
@@ -168,7 +163,7 @@ const findAncestorPath = (
   pred: (node: ElementNode, p: Path) => boolean
 ): Path | null =>
   findAncestor(
-    (p, r) => getNodeAtDoc(draft.curValue, p, normalizeRoot(r)),
+    (p, r) => getNode(draft, p, r),
     path,
     root,
     null,
@@ -184,7 +179,7 @@ const findTextBlockPath = (draft: TxDraft, leafPath: Path, root?: string) => {
   return cur;
 };
 
-const hasVoidAncestor = (draft: TxDraft, path: Path, root?: string) =>
+export const hasVoidAncestor = (draft: TxDraft, path: Path, root?: string) =>
   findAncestorPath(draft, path, root, (n) => isVoidElement(draft, n)) !== null;
 
 const findTableBoundaryPath = (draft: TxDraft, path: Path, root?: string) =>
@@ -214,7 +209,7 @@ export const findAdjacentTextLeaf = (
   findAdjacentNode<readonly [TextNode, Path]>(
     path,
     reverse,
-    (parent) => childrenAt(draft, rawAt(draft, parent, root), root),
+    (parent) => childrenAt(draft, parent, root),
     (node, at) => [node, at],
     (node) =>
       policy === 'stopAtVoid'
@@ -233,7 +228,7 @@ const findEdgeNonVoidTextPoint = (
   root?: string
 ): Point | null =>
   findEdgeTextPointIn(
-    (p, r) => getNodeAtDoc(draft.curValue, p, normalizeRoot(r)),
+    (p, r) => getNode(draft, p, r),
     (r) => getRootChildren(draft, r),
     path,
     isEnd,
@@ -256,7 +251,7 @@ const isRequiredPrefixSlot = (
   if (!parent.length) {
     return !root && Boolean(draft.activeSchema.rootConstraint?.prefix[index]);
   }
-  const node = getNode(draft, rawAt(draft, parent, root), root);
+  const node = getNode(draft, parent, root);
   return (
     isElementNode(node) &&
     Boolean(draft.activeSchema.nodes.get(node.type)?.contentPrefix?.[index])
@@ -268,10 +263,10 @@ const pruneLeadingEmptyInline = (
   containerPath: Path,
   root?: string
 ) => {
-  for (let cur = rawAt(draft, containerPath, root); ;) {
+  for (let cur = containerPath; ;) {
     const node = getNode(draft, cur, root);
     const first = isElementNode(node) ? node.children[0] : undefined;
-    const firstPath = rawChild(cur, 0);
+    const firstPath = [...cur, 0];
     if (
       !isElementNode(first) ||
       isVoidElement(draft, first) ||
@@ -289,59 +284,10 @@ const pruneLeadingEmptyInline = (
 
 const clearTableCellsInSubtree = (
   draft: TxDraft,
-  path: RawPath,
+  path: Path,
   root?: string
 ): void => {
-  const { deleteText, insertNodes, removeNodes } = draft.operations;
-  const node = getNode(draft, path, root);
-  if (!isElementNode(node)) return;
-  if (!TABLE_CELL_TYPES.has(node.type)) {
-    for (let i = node.children.length - 1; i >= 0; i -= 1) {
-      clearTableCellsInSubtree(draft, rawChild(path, i), root);
-    }
-    return;
-  }
-  if (!node.children.length) return;
-  if (node.children.length > 1) {
-    removeNodes(path, 1, node.children.length - 1, root);
-  }
-  const firstPath = rawChild(path, 0);
-  const first = getNode(draft, firstPath, root);
-  if (!first) return;
-  if (isTextNode(first)) {
-    if (first.text.length) deleteText(firstPath, 0, first.text.length, root);
-    return;
-  }
-  const isVoidOrInline = (ch: Descendant) =>
-    isTextNode(ch) ||
-    (isElementNode(ch) && draft.activeSchema.isInline(ch.type));
-  if (
-    draft.activeSchema.isVoid(first.type) ||
-    TABLE_BOUNDARY_TYPES.has(first.type) ||
-    first.type === 'ol' ||
-    first.type === 'ul' ||
-    !first.children.every(isVoidOrInline)
-  ) {
-    removeNodes(path, 0, 1, root);
-    insertNodes(
-      path,
-      0,
-      [{ children: [{ text: '' }], type: 'paragraph' }],
-      root
-    );
-    return;
-  }
-  if (
-    first.children.length === 1 &&
-    isTextNode(first.children[0]) &&
-    !first.children[0].text
-  ) {
-    return;
-  }
-  if (first.children.length) {
-    removeNodes(firstPath, 0, first.children.length, root);
-  }
-  insertNodes(firstPath, 0, [{ text: '' }], root);
+  getRichRuntimeHelpers()?.clearTableCellsInSubtree(draft, path, root);
 };
 
 /** Removes `nodePath`, prunes emptied inline ancestors up to `blockPath`, and places caret safely. */
@@ -357,20 +303,19 @@ export const removeAndSettleInline = (
   removeNodes(curParent, curIdx, 1, root);
   const stopDepth = blockPath?.length ?? curParent.length;
   while (curParent.length > stopDepth) {
-    const parentNode = getNode(draft, rawAt(draft, curParent, root), root);
+    const parentNode = getNode(draft, curParent, root);
     if (!isElementNode(parentNode) || !isEmptyDraftNode(draft, parentNode)) {
       break;
     }
     [curParent, curIdx] = parentAndIndex(curParent);
     removeNodes(curParent, curIdx, 1, root);
   }
-  const rawCurParent = rawAt(draft, curParent, root);
-  const parent = getNode(draft, rawCurParent, root);
+  const parent = getNode(draft, curParent, root);
   if (!isElementNode(parent)) return null;
   if (mergeText) {
-    const offset = mergeTextAt(draft, rawCurParent, curIdx, root, false, true);
+    const offset = mergeTextAt(draft, curParent, curIdx, root, false, true);
     if (offset !== undefined) {
-      return { offset, path: rawChild(rawCurParent, curIdx - 1) };
+      return { offset, path: [...curParent, curIdx - 1] };
     }
   }
   for (const [ci, isEnd] of [
@@ -379,7 +324,7 @@ export const removeAndSettleInline = (
   ] as const) {
     const child = parent.children[ci];
     if (!child) continue;
-    const childPath = rawChild(rawCurParent, ci);
+    const childPath = [...curParent, ci];
     const pt = !blockPath
       ? findEdgeTextPoint(draft, childPath, isEnd, root)
       : isTextNode(child) || isInlineElementAt(draft, childPath, root)
@@ -389,7 +334,7 @@ export const removeAndSettleInline = (
   }
   const insertAt = Math.min(curIdx, parent.children.length);
   insertNodes(curParent, insertAt, [{ text: '' }], root);
-  return { offset: 0, path: rawChild(rawCurParent, insertAt) };
+  return { offset: 0, path: [...curParent, insertAt] };
 };
 
 export const deleteExpandedTextRange = (
@@ -403,7 +348,7 @@ export const deleteExpandedTextRange = (
   const schema = draft.activeSchema;
   const root = normalizeRoot(rawRoot);
   const resolveEp = (pt: Point) => {
-    const node = getNode(draft, rawAt(draft, pt.path, root), root);
+    const node = getNode(draft, pt.path, root);
     return !node
       ? null
       : isTextNode(node)
@@ -467,15 +412,13 @@ export const deleteExpandedTextRange = (
           eChild > sChild &&
           !isRequiredPrefixSlot(draft, anc, sChild, root)
         ) {
-          const rawAnc = rawAt(draft, anc, root);
-          const before = childrenAt(draft, rawAnc, root).length;
+          const before = childrenAt(draft, anc, root).length;
           removeNodes(anc, sChild, eChild - sChild, root);
           const landingBlock = [
             ...anc,
             Math.max(
               0,
-              eChild -
-                Math.max(0, before - childrenAt(draft, rawAnc, root).length)
+              eChild - Math.max(0, before - childrenAt(draft, anc, root).length)
             ),
           ];
           return {
@@ -493,9 +436,8 @@ export const deleteExpandedTextRange = (
     if (end.offset > start.offset) {
       deleteText(start.path, start.offset, end.offset - start.offset, root);
       const [parentPath, leafIdx] = parentAndIndex(start.path);
-      const rawParentPath = rawAt(draft, parentPath, root);
       const parent = parentPath.length
-        ? getNode(draft, rawParentPath, root)
+        ? getNode(draft, parentPath, root)
         : null;
       if (
         isElementNode(parent) &&
@@ -505,9 +447,9 @@ export const deleteExpandedTextRange = (
       ) {
         const prev = parent.children[leafIdx - 1];
         removeNodes(parentPath, leafIdx, 1, root);
-        mergeTextAt(draft, rawParentPath, leafIdx, root, false, true);
+        mergeTextAt(draft, parentPath, leafIdx, root, false, true);
         if (leafIdx > 0) {
-          const prevPath = rawChild(rawParentPath, leafIdx - 1);
+          const prevPath = [...parentPath, leafIdx - 1];
           const prevNow = getNode(draft, prevPath, root);
           if (isTextNode(prevNow)) {
             return {
@@ -538,7 +480,6 @@ export const deleteExpandedTextRange = (
     !sameBlock &&
     crossesTableBoundary(draft, startBlockPath, endBlockPath, root);
   const commonAncestor = start.path.slice(0, commonLen);
-  const rawCommonAncestor = rawAt(draft, commonAncestor, root);
   const sChild = start.path[commonLen];
   const eChild = end.path[commonLen];
 
@@ -554,9 +495,8 @@ export const deleteExpandedTextRange = (
       return;
     }
     const inTable = findTableBoundaryPath(draft, parentPath, root) !== null;
-    const rawPP = rawAt(draft, parentPath, root);
     for (let idx = to - 1; idx >= from; idx -= 1) {
-      const sibPath = rawChild(rawPP, idx);
+      const sibPath = [...parentPath, idx];
       const sib = getNode(draft, sibPath, root);
       if (
         forceClearTable ||
@@ -574,14 +514,14 @@ export const deleteExpandedTextRange = (
   const pruneEmptyStartInline = (): Point => {
     const cand = start.path.slice(0, -1);
     return cand.length > startBlockPath.length &&
-      isEmptyDraftNode(draft, getNode(draft, rawAt(draft, cand, root), root))
+      isEmptyDraftNode(draft, getNode(draft, cand, root))
       ? (removeAndSettleInline(draft, cand, startBlockPath, root, sameBlock) ??
           start)
       : start;
   };
 
   const trimEndpoint = ({ offset, path }: Point, fromStart: boolean) => {
-    const leaf = getNode(draft, rawAt(draft, path, root), root);
+    const leaf = getNode(draft, path, root);
     if (isTextNode(leaf)) {
       const len = fromStart
         ? leaf.text.length - offset
@@ -593,9 +533,7 @@ export const deleteExpandedTextRange = (
       removeOrClearRange(
         parent,
         fromStart ? path[depth] + 1 : 0,
-        fromStart
-          ? childrenAt(draft, rawAt(draft, parent, root), root).length
-          : path[depth]
+        fromStart ? childrenAt(draft, parent, root).length : path[depth]
       );
     }
   };
@@ -611,7 +549,7 @@ export const deleteExpandedTextRange = (
   if (crossesTable) return pruneEmptyStartInline();
 
   if (sameBlock) {
-    const rightPath = rawChild(rawCommonAncestor, sChild + 1);
+    const rightPath = [...commonAncestor, sChild + 1];
     const rightNode = getNode(draft, rightPath, root);
     if (rightNode) {
       if (isElementNode(rightNode)) {
@@ -624,27 +562,25 @@ export const deleteExpandedTextRange = (
     }
     const result = pruneEmptyStartInline();
     const [p, i] = parentAndIndex(result.path);
-    mergeTextAt(draft, rawAt(draft, p, root), i + 1, root, true, true);
+    mergeTextAt(draft, p, i + 1, root, true, true);
     return result;
   }
 
-  const commonBefore = childrenAt(draft, rawCommonAncestor, root).length;
+  const commonBefore = childrenAt(draft, commonAncestor, root).length;
   const result = pruneEmptyStartInline();
   const survivingEndBlockPath: Path = [
     ...commonAncestor,
     sChild +
       1 -
-      (commonBefore - childrenAt(draft, rawCommonAncestor, root).length),
+      (commonBefore - childrenAt(draft, commonAncestor, root).length),
     ...new Array<number>(Math.max(0, endBlockPath.length - commonLen - 1)).fill(
       0
     ),
   ];
   pruneLeadingEmptyInline(draft, survivingEndBlockPath, root);
 
-  const rawStartBlockPath = rawAt(draft, startBlockPath, root);
-  const rawSurvivingEndBlockPath = rawAt(draft, survivingEndBlockPath, root);
-  const startBlock = getNode(draft, rawStartBlockPath, root);
-  const endBlockAfter = getNode(draft, rawSurvivingEndBlockPath, root);
+  const startBlock = getNode(draft, startBlockPath, root);
+  const endBlockAfter = getNode(draft, survivingEndBlockPath, root);
   if (
     isVoidElement(draft, endBlockAfter) &&
     !isVoidElement(draft, startBlock)
@@ -658,9 +594,9 @@ export const deleteExpandedTextRange = (
   ) {
     removeNodeAt(draft, startBlockPath, root);
     return (
-      findEdgeTextPoint(draft, rawStartBlockPath, false, root) ?? {
+      findEdgeTextPoint(draft, startBlockPath, false, root) ?? {
         offset: 0,
-        path: rawChild(rawStartBlockPath, 0),
+        path: [...startBlockPath, 0],
       }
     );
   }
@@ -735,7 +671,7 @@ export const deleteExpandedTextRange = (
 
       removeNodeAt(draft, survivingEndBlockPath, root);
       for (
-        let cur = rawParent(rawSurvivingEndBlockPath);
+        let cur = survivingEndBlockPath.slice(0, -1);
         cur.length > commonLen;
       ) {
         const n = getNode(draft, cur, root);
@@ -747,21 +683,21 @@ export const deleteExpandedTextRange = (
           break;
         }
         removeNodeAt(draft, cur, root);
-        cur = rawParent(cur);
+        cur = cur.slice(0, -1);
       }
 
       if (!isTrivial) {
         const safeIdx = Math.min(
           insertIdx,
-          childrenAt(draft, rawStartBlockPath, root).length
+          childrenAt(draft, startBlockPath, root).length
         );
         insertNodes(startBlockPath, safeIdx, endKids, root);
-        mergeTextAt(draft, rawStartBlockPath, safeIdx, root, false, true);
+        mergeTextAt(draft, startBlockPath, safeIdx, root, false, true);
       }
     }
   }
 
-  if (!isTextNode(getNode(draft, rawAt(draft, result.path, root), root))) {
+  if (!isTextNode(getNode(draft, result.path, root))) {
     return (
       findEdgeNonVoidTextPoint(draft, startBlockPath, false, root) ?? result
     );
@@ -793,11 +729,7 @@ export const deleteAtPoint = (
     isNumber(rawDist) && Number.isFinite(rawDist) && rawDist >= 1
       ? Math.floor(rawDist)
       : 1;
-  const leaf = getNode(
-    draft,
-    rawAt(draft, targetPt.path, targetRoot),
-    targetRoot
-  );
+  const leaf = getNode(draft, targetPt.path, targetRoot);
   if (!leaf) return;
   if (!isTextNode(leaf) || hasVoidAncestor(draft, targetPt.path, targetRoot)) {
     const voidPath = findAncestorPath(
@@ -858,7 +790,7 @@ export const deleteAtPoint = (
   const hit = findAdjacentNode<Path>(
     anchorPt.path,
     isBackward,
-    (parent) => childrenAt(draft, rawAt(draft, parent, targetRoot), targetRoot),
+    (parent) => childrenAt(draft, parent, targetRoot),
     (node) => (node.text.length > 0 ? 'stop' : null),
     (node, path) =>
       isInlineElementAt(draft, path, targetRoot)
@@ -887,7 +819,7 @@ export const deleteAtPoint = (
   if (
     !sameBlock &&
     ([curBlockPath, adjBlockPath].some((p) => {
-      const n = getNode(draft, rawAt(draft, p, targetRoot), targetRoot);
+      const n = getNode(draft, p, targetRoot);
       return isElementNode(n) && schema.nodes.get(n.type)?.isolating;
     }) ||
       crossesTableBoundary(draft, curBlockPath, adjBlockPath, targetRoot))

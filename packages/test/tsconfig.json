@@ -22,9 +22,6 @@
       "platejs/ai/workspace": ["../platejs/src/ai/workspace/index.ts"],
       "platejs/approvals": ["../platejs/src/approvals/index.ts"],
       "platejs/authored": ["../platejs/src/authored/index.ts"],
-      "platejs/authored/collab": [
-        "../platejs/src/subpaths/authored/collab/index.ts"
-      ],
       "platejs/authored/react": [
         "../platejs/src/subpaths/authored/react/index.ts"
       ],

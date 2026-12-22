@@ -22,10 +22,6 @@ export {
   getProjectedNodeOrigin,
   recordProjectedCoalescedLeaves,
   getProjectedCoalescedLeaves,
-  type ProjectedMaskSegment,
-  recordProjectedMaskSegments,
-  getProjectedMaskLayers,
-  getProjectedMaskSegments,
   getPlainText,
 } from './clone';
 export * from './editor';

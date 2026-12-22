@@ -8,7 +8,6 @@ import {
   type EditorInternalControls,
   type EditorSurfaceRuntime,
   getBranchSourceMeta,
-  inputSteps,
   isInternalReadOnlyBypassActive,
   isMeaningfulDocStep,
   localAnnotationChecks,
@@ -41,8 +40,6 @@ import type {
   RootScope,
 } from './editor-types';
 import type { ElementIdDraft, elementIdServices } from './element-ids';
-import { decisionRepairs } from './element-ids';
-import { inputRulesService } from './input-rules';
 import { createKernelRead } from './kernel-read';
 import {
   flattenPlugins,
@@ -61,7 +58,6 @@ import {
   type PluginHandle,
   type PluginHandleAccess,
 } from './plugins';
-import { fillMissingContentRootsRich } from './plugins-rich';
 import {
   AuthoredPolicyPort,
   countWork,
@@ -86,6 +82,12 @@ import {
   normalizeElementChildren,
   type SchemaIdentity,
 } from './schema';
+import {
+  getDecisionRepairs,
+  getInputRulesService,
+  getRichRuntimeHelpers,
+  inputSteps,
+} from './service-registry';
 import {
   type AnchorHandle,
   createDocumentSession,
@@ -239,7 +241,7 @@ function normalizeInitialInput(
     hasInline ||= d.inline === true;
   }
   if (hasContentRoots) {
-    doc = fillMissingContentRootsRich(doc, schema);
+    doc = getRichRuntimeHelpers()?.fillMissingContentRoots(doc, schema) ?? doc;
   }
   doc = applyDocumentPropertyDefaults(doc, schema) as
     | DocumentValue
@@ -1033,7 +1035,7 @@ export function createEditor(
     lastCommitRef = commit;
     onViewCaretCommit(editor, commit);
     deliverCommit(targetSession, commit);
-    inputRulesService.afterInputCommit(commit);
+    getInputRulesService()?.afterInputCommit(commit);
     return commit;
   };
 
@@ -1206,8 +1208,9 @@ export function createEditor(
             }
           }
         }
-        if (ids && isRemote) {
-          for (const repair of decisionRepairs(
+        const repairFn = ids && isRemote ? getDecisionRepairs() : undefined;
+        if (repairFn) {
+          for (const repair of repairFn(
             curValue,
             steps,
             activeKit.schema,
@@ -1273,15 +1276,7 @@ export function createEditor(
     const beforeSel = readSource
       ? readSource.read.selection()
       : targetSession.selection;
-    const txProjector =
-      readSource ||
-      (isInternalReadOnlyBypassActive(targetSession) &&
-        !txProjectorStack.length &&
-        activeKit.stages.project.every(
-          (cap) => cap.id === AUTHORED_CAPABILITY_ID
-        ))
-        ? undefined
-        : resolveActiveTxProjector();
+    const txProjector = readSource ? undefined : resolveActiveTxProjector();
     const txEditor = readSource ?? txProjector?.txEditor ?? editor;
     const txKeySession = isFn(onReplaceNode) ? targetSession : onReplaceNode;
     const runner = createTransactionHandle({
@@ -1298,6 +1293,12 @@ export function createEditor(
       kit: activeKit,
       maxLength: options?.maxLength,
       onReplaceNode,
+      projectForRead: txProjector
+        ? (doc) =>
+            viewToDocumentValue(
+              txProjector.projectView(doc, beforeSel, targetSession.storedMarks)
+            )
+        : undefined,
       resolvePlugin: (handle) =>
         pluginRuntime.resolveTxPlugin(
           txEditor,
@@ -1317,13 +1318,7 @@ export function createEditor(
           txProjector.txEditor
         )
       : runner.txHandle;
-    return {
-      beforeSel,
-      beforeValue,
-      hasViewProjector: Boolean(txProjector?.txEditor),
-      runner,
-      userTx,
-    };
+    return { beforeSel, beforeValue, runner, userTx };
   };
 
   const finalizeRunnerMeta = (
@@ -1408,7 +1403,6 @@ export function createEditor(
           if (inst.interceptTx) interceptors.push(inst.interceptTx);
         });
       }
-      runner.hasInterceptors = interceptors.length > 0;
       let idx = 0;
       const dispatch = (): void => {
         if (idx < interceptors.length) {
@@ -1452,13 +1446,12 @@ export function createEditor(
       'Nested editor.tx()',
       (targetSession, stagedTracker, markCommitted) => {
         const ids = beginIds(targetSession, meta.origin);
-        const { beforeSel, beforeValue, hasViewProjector, runner, userTx } =
-          createPreparedTx(
-            targetSession,
-            stagedTracker,
-            targetSession.stateFields,
-            ids
-          );
+        const { beforeSel, beforeValue, runner, userTx } = createPreparedTx(
+          targetSession,
+          stagedTracker,
+          targetSession.stateFields,
+          ids
+        );
         if (controls.dispatchCommand) {
           const dispatch = controls.dispatchCommand;
           Object.assign(runner.txHandle, {
@@ -1473,32 +1466,17 @@ export function createEditor(
         }
         const bypassCorrections =
           meta.origin === 'sync:remote' && isTrustedRemoteActive(targetSession);
-        let pureReplacement: boolean;
-        try {
-          pureReplacement = runTransactionBody(
-            targetSession,
-            runner,
-            userTx,
-            fn,
-            bypassCorrections ||
-              meta.origin === 'authored:accept' ||
-              meta.origin === 'authored:reject',
-            false,
-            bypassCorrections
-          );
-        } catch (error) {
-          const rawCode =
-            error instanceof Error
-              ? (error as Error & { readonly code?: unknown }).code
-              : undefined;
-          const code = typeof rawCode === 'string' ? rawCode : undefined;
-          if (!hasViewProjector && code?.startsWith('lens-')) {
-            abortCapabilities(targetSession);
-            lastAdmissionRefusal = { allow: false, reason: code };
-            return null;
-          }
-          throw error;
-        }
+        const pureReplacement = runTransactionBody(
+          targetSession,
+          runner,
+          userTx,
+          fn,
+          bypassCorrections ||
+            meta.origin === 'authored:accept' ||
+            meta.origin === 'authored:reject',
+          false,
+          bypassCorrections
+        );
         activeTxRunner = null;
         if (runner.reconfiguration) {
           if (

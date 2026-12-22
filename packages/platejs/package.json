@@ -179,11 +179,6 @@
       "import": "./dist/authored/index.js",
       "default": "./dist/authored/index.js"
     },
-    "./authored/collab": {
-      "types": "./dist/authored/collab/index.d.ts",
-      "import": "./dist/authored/collab/index.js",
-      "default": "./dist/authored/collab/index.js"
-    },
     "./authored/react": {
       "types": "./dist/authored/react/index.d.ts",
       "import": "./dist/authored/react/index.js",

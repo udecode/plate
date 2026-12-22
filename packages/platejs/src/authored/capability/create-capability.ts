@@ -5,7 +5,7 @@ import {
   HOOK_ON_COMMIT,
   HOOK_PROJECT_READ,
 } from '../../core';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
+import { wrapProjectedTransaction } from '../../core/scope';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import {
   AUTHORED_CAPABILITY_ID,

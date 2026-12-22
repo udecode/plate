@@ -1,6 +1,6 @@
-import { AuthoredPlugin } from '../../../authored/plugin';
-import { definePlugin } from '../../../core';
-import { SyncPlugin } from '../../../sync';
+import { definePlugin } from '../core';
+import { SyncPlugin } from '../sync';
+import { AuthoredPlugin } from './plugin';
 
 /** Opt-in plugin pairing `AuthoredPlugin` with `SyncPlugin` for collaborative tracked changes and multiplayer replay. */
 export const AuthoredCollabPlugin =

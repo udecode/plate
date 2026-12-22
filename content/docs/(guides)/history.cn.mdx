@@ -3,7 +3,7 @@ title: "历史记录"
 description: "配置本地撤销与重做、绑定外部会话历史，并路由全局快捷键。"
 ---
 
-Plate 默认通过 `HistoryPlugin` 追踪线性撤销与重做历史。若需在并发编辑之间进行 OT 变基（rebasing）或重放异步会话效果（例如已完成的上传），请安装 `CollabHistoryPlugin`（来自 `platejs/history`）或 `SyncPlugin`。
+Plate 默认追踪本地撤销和重做批次。每个批次保留规范的文档变更、效果（effects）和选区。
 
 重新加载页面会创建本地栈为空的新编辑器。应用级版本历史和待处理的审阅提议与本地会话历史具有独立生命周期。
 

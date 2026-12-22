@@ -1,9 +1,9 @@
 import { pathCompare, sameValue } from './clone';
 import type { EditorSurfaceRuntime } from './commit-pipeline';
-import { inputSteps } from './commit-pipeline';
 import type { Editor, EditorRead } from './editor-types';
 import { isFunction, isObj, isString } from './plugin-utils';
 import type { PluginInputRule } from './plugins';
+import { inputSteps, registerInputRulesService } from './service-registry';
 import { getNodeAtDoc, invertStep } from './steps';
 import type { Range } from './tree-api';
 import { createTransactionHandle, type Transaction } from './tx';
@@ -406,11 +406,13 @@ function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
   return true;
 }
 
-export const inputRulesService = {
-  afterInputCommit,
-  armRevert,
-  dispatchInput,
-  isActive: (editor: Editor) => ACTIVE_INPUT_RULE_EDITORS.has(editor),
-  revertInput,
-  runKitInputRules,
-};
+export function ensureInputRulesService(): void {
+  registerInputRulesService({
+    afterInputCommit,
+    armRevert,
+    dispatchInput,
+    isActive: (editor) => ACTIVE_INPUT_RULE_EDITORS.has(editor),
+    revertInput,
+    runKitInputRules,
+  });
+}

@@ -9,11 +9,11 @@ import {
 } from '../../core';
 import { dispatchTransactionCommand } from '../../core/editor-commands';
 import { getEditorRuntimeOwner as _getEditorRuntimeOwnerBase } from '../../core/editor-create';
+import { ensureRichPluginRuntime } from '../../core/editor-plugins';
 import { asObject, asString, isObj } from '../../core/plugin-utils';
 import type { EditorViewOptions } from '../../core/public-types';
-import { createCoreEditorView, rootEditor } from '../../core/scope';
-import { attachTxScope, getTxScope } from '../../core/scope-coords';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
+import { createCoreEditorView } from '../../core/scope';
+import { registerViewFactory } from '../../core/service-registry';
 import {
   EditorLensError as _EditorLensError,
   defineLens as _defineLens,
@@ -38,7 +38,7 @@ export function getEditorRuntimeOwner(editor: Editor): Editor {
       'LENS_OWNER_ESCAPE'
     );
   }
-  return _getEditorRuntimeOwnerBase(rootEditor(editor));
+  return _getEditorRuntimeOwnerBase(editor);
 }
 
 const PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS = new Set([
@@ -73,18 +73,10 @@ function normalizeEditorViewLens(rawLens: unknown):
             ? () => ({ allow: false as const, reason: 'Lens is read-only' })
             : () => ({ allow: true as const });
     return {
-      ...(typeof rec.blockParent === 'function'
-        ? { blockParent: rec.blockParent as EditorLensPort['blockParent'] }
-        : {}),
       checkWrite: customCheck,
       createLensError: (msg, code) => new _EditorLensError(msg, code),
       name: typeof rec.name === 'string' ? rec.name : 'custom-lens',
       plugin: rec.plugin as import('../../core').AnyPluginHandle | undefined,
-      ...(typeof rec.prepareInsert === 'function'
-        ? {
-            prepareInsert: rec.prepareInsert as EditorLensPort['prepareInsert'],
-          }
-        : {}),
       projectValue: rec.projectValue as EditorLensPort['projectValue'],
       readOnly,
     };
@@ -105,6 +97,8 @@ export function createEditorView(
   readonly editor: Editor;
   readonly options: EditorViewOptions;
 } {
+  ensureRichPluginRuntime();
+  registerViewFactory(createEditorView as any, 2);
   const opts: EditorViewOptions = options ?? {};
   const rawProjection = asString(opts.projection) ?? opts.authored?.preview;
   const projectionMode =
@@ -124,9 +118,6 @@ export function createEditorView(
             projectAuthoredDocument(doc, { projection: mode }).document,
           projectionMode,
         }
-      : {}),
-    ...(scopedLens || projectionMode
-      ? { projectTransaction: wrapProjectedTransaction }
       : {}),
     rawOptions: opts,
     ...(opts.readOnly !== undefined ? { readOnly: opts.readOnly } : {}),
@@ -273,8 +264,6 @@ export function createEditorView(
         return Reflect.get(target, prop, receiver);
       },
     });
-    const inheritedScope = getTxScope(rawTx);
-    if (inheritedScope) attachTxScope(scopedTxProxy, inheritedScope);
     return scopedTxProxy;
   };
 

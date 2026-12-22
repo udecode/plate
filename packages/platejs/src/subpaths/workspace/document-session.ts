@@ -1,4 +1,3 @@
-import { HistoryReplayPort } from '../../core';
 import { type Editor, type EditorEffectType, HistoryPlugin } from '../root';
 import type { DocumentReplayResult } from './document-mutations';
 
@@ -209,16 +208,6 @@ export const createDocumentHistoryEffectHandler = <TStep>(
   register: (editor, isReadOnly, getLatest) => {
     const history = editor.plugin(HistoryPlugin);
     if (!history.installed) return () => {};
-    const port = editor.getPort(HistoryReplayPort);
-    if (
-      !port ||
-      !('register' in port) ||
-      typeof (port as { readonly register?: unknown }).register !== 'function'
-    ) {
-      throw new Error(
-        'Document history effect replay requires CollabHistoryPlugin or SyncPlugin.'
-      );
-    }
 
     return history.api.register(effect, {
       replay: async (step, { editor: replayEditor }) => {

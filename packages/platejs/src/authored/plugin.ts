@@ -10,10 +10,12 @@ import {
 import { getRawDocumentValue } from '../core/commit-pipeline';
 import { inputStages } from '../core/input-stages';
 import {
+  createCoreViewFromOptions,
   getEditorViewAuthored,
   isEditorViewComposing,
   onEditorViewCompositionEnd,
 } from '../core/scope';
+import { registerViewFactory } from '../core/service-registry';
 import { applyAuthoredEdit, isSuggestingModeActive } from './authored-input';
 import { createAuthoredCapability } from './capability/create-capability';
 import {
@@ -319,7 +321,10 @@ export const AuthoredPlugin = definePlugin({
         queryAuthoredViewBlocks(editor, cache, target),
     };
   },
-  capabilities: (options) => [createAuthoredCapability(options)],
+  capabilities: (options) => {
+    registerViewFactory(createCoreViewFromOptions, 1);
+    return [createAuthoredCapability(options)];
+  },
   commands: ({ around, editor }) => {
     const getPort = () =>
       editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;

@@ -91,10 +91,7 @@ export const platejsEntrypointDag = {
       directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
     ),
     approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
-    authored: headless(directory('authored', ['core'], [])),
-    'authored/collab': headless(
-      directory('subpaths/authored/collab', ['authored', 'core', 'sync'], [])
-    ),
+    authored: headless(directory('authored', ['core', 'sync'], [])),
     'authored/react': client(
       directory('subpaths/authored/react', ['authored', 'core', 'react'], [], {
         peerDependencies: ['react'],
@@ -782,7 +779,6 @@ export const platejsEntrypointDag = {
     'ai/workspace',
     'approvals',
     'authored',
-    'authored/collab',
     'authored/react',
     'board',
     'board/react',

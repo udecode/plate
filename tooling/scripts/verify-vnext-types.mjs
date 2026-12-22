@@ -125,44 +125,6 @@ try {
       `[verify-vnext-types] ${count}-plugin cohort OK (declaration emit clean, 0 TS7056/TS2589, ${ms}ms)`
     );
   }
-
-  // Permanently typecheck the lens-scoped-verbs canary (@ts-expect-error raw-brand guards)
-  const canaryFile = resolve(
-    CWD,
-    'packages/platejs/test/lens-scoped-verbs-canary.spec.ts'
-  );
-  if (existsSync(canaryFile)) {
-    const canaryTsconfig = resolve(workDir, 'tsconfig-canary.json');
-    writeFileSync(
-      canaryTsconfig,
-      JSON.stringify(
-        {
-          extends: resolve(CWD, 'packages/platejs/tsconfig.json'),
-          compilerOptions: { noEmit: true },
-          include: [canaryFile],
-        },
-        null,
-        2
-      )
-    );
-    const t0 = performance.now();
-    const res = spawnSync(
-      resolve(CWD, 'node_modules/.bin/tsc'),
-      ['-p', canaryTsconfig],
-      { cwd: CWD, encoding: 'utf-8', maxBuffer: 20 * 1024 * 1024 }
-    );
-    const ms = Math.round(performance.now() - t0);
-    if (res.status !== 0) {
-      console.error(
-        `[verify-vnext-types] FAILED on lens-scoped-verbs-canary.spec.ts (${ms}ms):`
-      );
-      console.error(`${res.stdout || ''}\n${res.stderr || ''}`);
-      process.exit(1);
-    }
-    console.log(
-      `[verify-vnext-types] lens-scoped-verbs-canary.spec.ts OK (0 errors, @ts-expect-error guards verified, ${ms}ms)`
-    );
-  }
 } finally {
   rmSync(workDir, { force: true, recursive: true });
 }

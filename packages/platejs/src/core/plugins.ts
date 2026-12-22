@@ -4,7 +4,6 @@ import {
   runPluginCorrections,
 } from './commit-pipeline';
 import {
-  attachPluginLifecycleHooks,
   definePlugin as defineLeafPlugin,
   getPluginLineage,
   HANDLE_META,
@@ -12,11 +11,14 @@ import {
   type PluginLifecycleHooks,
   pluginNodeType,
   readHandleMeta,
+  registerPluginLifecycleHooks,
   unwrapBaseHandle,
 } from './define-plugin';
 import { editOnly } from './edit-only';
+import { ensureRichPluginRuntime } from './editor-plugins';
 import type { Editor } from './editor-types';
-import type { inputContext } from './input-rules';
+import { decisionRepairs } from './element-ids';
+import { ensureInputRulesService, type inputContext } from './input-rules';
 import {
   asArr,
   asObject,
@@ -27,7 +29,7 @@ import {
   isObj,
   isString,
 } from './plugin-utils';
-import { richKitCompiler } from './plugins-rich';
+import { ensureRichKitCompiler } from './plugins-rich';
 import {
   type CapabilitySlot,
   type CodecEntry,
@@ -43,6 +45,12 @@ import {
   type NodeSchema,
   type SchemaIdentityConfig,
 } from './schema';
+import { ensureRichSchemaCompiler } from './schema-rich';
+import {
+  getRichKitCompiler,
+  registerDecisionRepairs,
+  registerSetRootSelection,
+} from './service-registry';
 import {
   compilerOf,
   pluginShortcutsFor,
@@ -52,8 +60,10 @@ import {
 } from './shortcut-compiler';
 import { isPlainRecord as isPlainObject } from './step-validate';
 import { linkSurfaces, type Surface } from './surfaces';
+import { ensureTransferFormatsService } from './transfer-formats';
 import type { Transaction } from './tx';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
+import { settleSetRootSelection } from './verbs/selection';
 
 type ExtraRec = Record<string, unknown>;
 type Ctx<T extends object = object> = Readonly<T & ExtraRec>;
@@ -1227,11 +1237,16 @@ const getFullPluginHooks = (named: boolean): PluginLifecycleHooks =>
     },
   });
 
-/** Attaches full lifecycle merge hooks to a leaf plugin handle before calling `.extend()`. */
-export function withFullPluginHooks<THandle extends AnyPluginHandle>(
-  handle: THandle
-): THandle {
-  return attachPluginLifecycleHooks(handle, getFullPluginHooks(false));
+/** Ensures full `.extend()` lifecycle hooks are registered for leaf plugins such as `HistoryPlugin`. */
+export function ensureFullPluginHooks(): void {
+  registerPluginLifecycleHooks(getFullPluginHooks);
+  ensureRichPluginRuntime();
+  ensureRichKitCompiler();
+  ensureRichSchemaCompiler();
+  ensureInputRulesService();
+  ensureTransferFormatsService();
+  registerDecisionRepairs(decisionRepairs);
+  registerSetRootSelection(settleSetRootSelection);
 }
 
 /** Defines a nominal PluginHandle with typed options, commands, API, and state. */
@@ -1246,6 +1261,7 @@ export function definePlugin<
   spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
   named = false
 ): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
+  ensureFullPluginHooks();
   return defineLeafPlugin(spec, named, getFullPluginHooks(named));
 }
 
@@ -1348,10 +1364,9 @@ function collectPlugins(plugins: readonly AnyPlugin[]) {
           failErr(`Plugin key collision "${key}"`);
         }
         if (isDep) continue;
-        const upgraded = richKitCompiler.mergeSiblingHandles(
-          existing.handle,
-          handle
-        );
+        const upgraded =
+          getRichKitCompiler()?.mergeSiblingHandles(existing.handle, handle) ??
+          handle;
         const baseOpts =
           upgraded !== existing.handle
             ? mergeDefinedOptions(
@@ -1431,6 +1446,7 @@ export function createKit(
   plugins: readonly AnyPlugin[],
   options?: CreateKitOptions
 ): CompiledKit {
+  ensureFullPluginHooks();
   const { compartmentPlugins, seen } = collectPlugins(plugins);
 
   for (const entry of seen.values()) {
@@ -1514,7 +1530,7 @@ export function createKit(
   const renderStaticByType = new Map<string, KitRenderStaticEntry>();
   const shortcuts = new Map<string, KitShortcutEntry[]>();
   let hookMask = 0;
-  const richSession = richKitCompiler.createSession(
+  const richSession = getRichKitCompiler()?.createSession(
     seen,
     mergedSchemaDraft,
     schemaDefs,

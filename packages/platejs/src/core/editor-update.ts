@@ -8,6 +8,7 @@ import {
 import {
   collectChangedNodeKeys,
   type EditorSurfaceRuntime,
+  findElement,
   refreshPluginProperties,
   resultSessions,
   withPluginProperties,
@@ -21,14 +22,13 @@ import type {
   EditorUpdateResult,
   UpdateContext,
 } from './editor-types';
-import { inputRulesService } from './input-rules';
 import { isFunction, isObj, isString } from './plugin-utils';
 import type { CompiledKit } from './plugins';
-import {
-  normalizeInitialRecordsRich,
-  validateCommitSchemaStepsRich,
-} from './plugins-rich';
 import { resolveSelectionRoot } from './selection-root';
+import {
+  getInputRulesService,
+  getRichRuntimeHelpers,
+} from './service-registry';
 import type { Transaction } from './tx';
 import { isPointLike, isRangeLike } from './tx-delete';
 import type {
@@ -155,7 +155,7 @@ export function runTextInsert(
       if (nextOpts === BLOCKED_AT) return;
       const input = isString(resolvedText) ? resolvedText : pathOrText;
       const ed = rt.getEditor();
-      const ir = ed.kit.inputRules.length ? inputRulesService : undefined;
+      const ir = ed.kit.inputRules.length ? getInputRulesService() : undefined;
       if (!ir || ir.isActive(ed)) {
         t.text.insert(input, nextOpts, text, targetRoot);
         return;
@@ -392,9 +392,12 @@ export function createEditorUpdate(
       break: {
         insert: (opts?: Record<string, unknown>) =>
           runMwSemantic('insertBreak', opts, (t, resolved) => {
-            inputRulesService.dispatchInput(rt, t, 'insertBreak', '', () =>
-              t.break.insert(resolved)
-            );
+            const ir = getInputRulesService();
+            if (ir) {
+              ir.dispatchInput(rt, t, 'insertBreak', '', () =>
+                t.break.insert(resolved)
+              );
+            } else t.break.insert(resolved);
           }),
       },
       command: executeCommand,
@@ -516,7 +519,7 @@ export function createEditorUpdate(
           rt.isWriteBlocked()
             ? null
             : runSemantic((t) => {
-                if (inputRulesService.revertInput(rt, t)) return;
+                if (getInputRulesService()?.revertInput(rt, t)) return;
                 rt.runWithCommandMiddleware(
                   'delete',
                   { ...opts, direction: 'backward' },
@@ -746,12 +749,23 @@ export function normalizeInitialRecords(
   explicitSchemaConfig?: unknown,
   unknownRecords?: 'omit' | 'reject'
 ): DocumentValue {
-  return normalizeInitialRecordsRich(
-    doc,
-    kit,
-    explicitSchemaConfig,
-    unknownRecords
+  const rich = getRichRuntimeHelpers()?.normalizeInitialRecords;
+  if (rich) return rich(doc, kit, explicitSchemaConfig, unknownRecords);
+  const { records } = doc;
+  const keys = isObj(records) ? Object.keys(records) : [];
+  if (!keys.length || !unknownRecords) return doc;
+  const invalid = keys.filter(
+    (n) => n !== 'shared-state' && n !== 'record-meta'
   );
+  if (!invalid.length) return doc;
+  if (unknownRecords !== 'omit') {
+    throw new Error(`Undeclared record set "${invalid[0]}" in editor schema.`);
+  }
+  const kept = { ...(records as Record<string, unknown>) };
+  for (const n of invalid) delete kept[n];
+  return invalid.length === keys.length
+    ? (({ records: _d, ...rest }) => rest)(doc)
+    : { ...doc, records: kept as DocumentValue['records'] };
 }
 
 export function validateCommitSchemaSteps(
@@ -762,12 +776,39 @@ export function validateCommitSchemaSteps(
   isHistoryReplay: boolean,
   isTrustedRemote = false
 ): Error | null {
-  return validateCommitSchemaStepsRich(
-    kit,
-    afterValue,
-    steps,
-    origin,
-    isHistoryReplay,
-    isTrustedRemote
-  );
+  const rich = getRichRuntimeHelpers()?.validateCommitSchemaSteps;
+  if (rich) {
+    return rich(
+      kit,
+      afterValue,
+      steps,
+      origin,
+      isHistoryReplay,
+      isTrustedRemote
+    );
+  }
+  const schemaIdentity = kit.schema.identity();
+  if (
+    schemaIdentity.kind !== 'named' ||
+    isTrustedRemote ||
+    origin === 'migrations:load' ||
+    isHistoryReplay
+  ) {
+    return null;
+  }
+  for (const step of steps) {
+    if (step.kind === 'spliceChildren' && step.insert.length) {
+      const undeclared = findElement(step.insert, ({ type }) =>
+        type === 'paragraph' || type === 'p' || kit.schema.element(type)
+          ? null
+          : type
+      );
+      if (undeclared !== null) {
+        return new Error(
+          `Undeclared element type "${undeclared}" is not permitted in named schema "${schemaIdentity.id}".`
+        );
+      }
+    }
+  }
+  return null;
 }

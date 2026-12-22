@@ -28,7 +28,7 @@ import {
   type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
+import { wrapProjectedTransaction } from '../../core/scope';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 
 /** Controls how footnote references and definitions derive their displayed label. */

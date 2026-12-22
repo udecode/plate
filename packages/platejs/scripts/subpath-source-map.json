@@ -14,7 +14,6 @@
   "./ai/workspace": "ai/workspace/index.ts",
   "./approvals": "approvals/index.ts",
   "./authored": "authored/index.ts",
-  "./authored/collab": "subpaths/authored/collab/index.ts",
   "./authored/react": "subpaths/authored/react/index.ts",
   "./board": "features/board/index.ts",
   "./board/react": "subpaths/board/react/index.ts",

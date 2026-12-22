@@ -12,7 +12,7 @@ import {
   getEditorViewAuthored,
   aliasEditorViewAuthored,
 } from '../../../core/scope';
-import { attachTxScope, getTxScope } from '../../../core/scope-coords';
+import { registerViewFactory } from '../../../core/service-registry';
 import { withViewCaretActor, aliasViewCaret } from '../../../core/view-carets';
 import { installAnchorCommitTracking } from '../../anchors/react/tracking';
 import type { Editor, EditorViewOptions } from '../../react/types';
@@ -77,6 +77,7 @@ export function createEditorView(
   readonly editor: Editor;
   readonly options: EditorViewOptions;
 } {
+  registerViewFactory(createEditorView as any, 3);
   const opts: EditorViewOptions = options ?? {};
   const authoredOpts = opts.authored as
     | {
@@ -221,113 +222,152 @@ export function createEditorView(
           hasSelection = true;
           nextSel = sel;
         };
-        const writeBag = new Proxy({}, { get: () => markWrite });
-        const collapseSel = (at: Point, root?: string) =>
-          recordSel({
-            anchor: at,
-            focus: at,
-            kind: 'text',
-            ...(root !== undefined ? { root } : {}),
-          });
-        const selBag = Object.assign(
-          () => (hasSelection ? nextSel : baseView.read.selection()),
-          {
-            clear: () => recordSel(null),
-            collapse: collapseSel,
-            select: recordSel,
-            set: recordSel,
-          }
-        );
-        const probeTarget: Record<PropertyKey, unknown> = {
+        const probeTx = {
+          break: { insert: markWrite },
           children: (r?: string) => baseView.read.children(r),
+          createRoot: markWrite,
+          deleteRecord: markWrite,
+          deleteRoot: markWrite,
+          deleteText: markWrite,
           getValue: () => baseView.read.value(),
+          insertNodes: markWrite,
+          insertText: markWrite,
+          joinNodes: markWrite,
+          marks: {
+            add: markWrite,
+            remove: markWrite,
+            set: markWrite,
+            setStored: markWrite,
+          },
+          moveNode: markWrite,
+          nodes: {
+            insert: markWrite,
+            move: markWrite,
+            remove: markWrite,
+            replace: markWrite,
+            replaceChildren: markWrite,
+            set: markWrite,
+            split: markWrite,
+            unset: markWrite,
+            unwrap: markWrite,
+            wrap: markWrite,
+          },
           pushStep: (step: {
             readonly kind?: string;
             readonly next?: Selection | null;
           }) => {
-            if (step?.kind === 'setSelection') recordSel(step.next ?? null);
-            else attemptedWrite = true;
+            if (step?.kind === 'setSelection') {
+              recordSel(step.next ?? null);
+            } else {
+              attemptedWrite = true;
+            }
           },
-          selection: selBag,
+          removeNodes: markWrite,
+          selection: Object.assign(
+            () => (hasSelection ? nextSel : baseView.read.selection()),
+            {
+              clear: () => recordSel(null),
+              collapse: (at: Point, root?: string) =>
+                recordSel({
+                  anchor: at,
+                  focus: at,
+                  kind: 'text',
+                  ...(root !== undefined ? { root } : {}),
+                }),
+              select: (sel: Selection | null) => recordSel(sel),
+              set: (sel: Selection | null) => recordSel(sel),
+            }
+          ),
+          setLeafMarks: markWrite,
+          setMeta: markWrite,
+          setNodeProps: markWrite,
+          setRecord: markWrite,
           setSelection: recordSel,
+          setStoredMarks: markWrite,
+          slice: { delete: markWrite, replace: markWrite },
+          splitLeaf: markWrite,
+          splitNode: markWrite,
           steps: [],
+          text: {
+            delete: markWrite,
+            deleteBackward: markWrite,
+            deleteForward: markWrite,
+            insert: markWrite,
+          },
         };
-        const probeTx = new Proxy(probeTarget, {
-          get: (t, p) =>
-            p in t
-              ? t[p]
-              : p === 'break' ||
-                  p === 'marks' ||
-                  p === 'nodes' ||
-                  p === 'slice' ||
-                  p === 'text'
-                ? writeBag
-                : markWrite,
-        });
         try {
           fn(probeTx as unknown as Parameters<Parameters<Editor['tx']>[0]>[0]);
         } catch {
           return null;
         }
-        return !attemptedWrite && hasSelection
-          ? commitSelectionOnly(nextSel, meta)
-          : null;
-      };
-
-      const bindPlain = (target: object, prop: PropertyKey) => {
-        const val = Reflect.get(target, prop, target);
-        return typeof val === 'function' && Object.keys(val).length === 0
-          ? val.bind(target)
-          : val;
+        if (attemptedWrite || !hasSelection) {
+          return null;
+        }
+        return commitSelectionOnly(nextSel, meta);
       };
 
       const wrappedRead =
         projectionMode !== undefined
           ? new Proxy(baseView.read, {
-              get: (target, prop) =>
-                prop === 'selection' && getActiveProjectionMode() !== undefined
-                  ? () => projectedViewSelection ?? target.selection()
-                  : bindPlain(target, prop),
+              get(target, prop, receiver) {
+                if (
+                  prop === 'selection' &&
+                  getActiveProjectionMode() !== undefined
+                ) {
+                  return () => projectedViewSelection ?? target.selection();
+                }
+                const val = Reflect.get(target, prop, receiver);
+                return typeof val === 'function' &&
+                  Object.keys(val).length === 0
+                  ? val.bind(target)
+                  : val;
+              },
             })
           : baseView.read;
 
       const wrappedUpdate = new Proxy(baseView.update, {
-        get: (target, prop) =>
-          prop === 'selection'
-            ? new Proxy(target.selection, {
-                get: (sTarget, sProp) => {
-                  if (sProp === 'set' || sProp === 'select') {
-                    return (sel: Selection | null) =>
-                      commitSelectionOnly(sel, { origin: 'api:selection' }) !==
-                      null;
-                  }
-                  if (sProp === 'clear') {
-                    return () =>
-                      commitSelectionOnly(null, { origin: 'api:selection' }) !==
-                      null;
-                  }
-                  if (sProp === 'collapse') {
-                    return (at: Point, root?: string) =>
-                      commitSelectionOnly(
-                        {
-                          anchor: at,
-                          focus: at,
-                          kind: 'text',
-                          ...(root !== undefined ? { root } : {}),
-                        },
-                        { origin: 'api:selection' }
-                      ) !== null;
-                  }
-                  const val = Reflect.get(sTarget, sProp, sTarget);
-                  return typeof val === 'function' ? val.bind(sTarget) : val;
-                },
-              })
-            : bindPlain(target, prop),
+        get(target, prop, receiver) {
+          if (prop === 'selection') {
+            const origSel = target.selection;
+            return new Proxy(origSel, {
+              get(sTarget, sProp, sReceiver) {
+                if (sProp === 'set' || sProp === 'select') {
+                  return (sel: Selection | null) =>
+                    commitSelectionOnly(sel, { origin: 'api:selection' }) !==
+                    null;
+                }
+                if (sProp === 'clear') {
+                  return () =>
+                    commitSelectionOnly(null, { origin: 'api:selection' }) !==
+                    null;
+                }
+                if (sProp === 'collapse') {
+                  return (at: Point, root?: string) =>
+                    commitSelectionOnly(
+                      {
+                        anchor: at,
+                        focus: at,
+                        kind: 'text',
+                        ...(root !== undefined ? { root } : {}),
+                      },
+                      { origin: 'api:selection' }
+                    ) !== null;
+                }
+                const val = Reflect.get(sTarget, sProp, sReceiver);
+                return typeof val === 'function' ? val.bind(sTarget) : val;
+              },
+            });
+          }
+          const val = Reflect.get(target, prop, receiver);
+          return typeof val === 'function' && Object.keys(val).length === 0
+            ? val.bind(target)
+            : val;
+        },
       });
 
       const origDestroy = baseView.destroy;
       const proxy = new Proxy(baseView, {
-        get: (target, prop) => {
+        get(target, prop, receiver) {
           if (prop === 'tx') return runSelectionOnlyTx;
           if (prop === 'read') return wrappedRead;
           if (prop === 'update') return wrappedUpdate;
@@ -337,9 +377,14 @@ export function createEditorView(
               origDestroy();
             };
           }
-          return prop === 'can'
-            ? Reflect.get(target, prop, target)
-            : bindPlain(target, prop);
+          const val = Reflect.get(target, prop, receiver);
+          return typeof val === 'function' &&
+            Object.keys(val).length === 0 &&
+            prop !== 'read' &&
+            prop !== 'update' &&
+            prop !== 'can'
+            ? val.bind(target)
+            : val;
         },
       }) as Editor & {
         readonly destroy: () => void;
@@ -390,25 +435,6 @@ export function createEditorView(
   const wrapProposeTx = (
     rawTx: import('../../../core').Transaction
   ): import('../../../core').Transaction => {
-    const emitSuggestion = (
-      kind: 'delete' | 'insert',
-      path: Path,
-      offset: number,
-      text: string,
-      targetRoot?: string
-    ) => {
-      const id = nextProposeSuggestionId(editor, authorId);
-      rawTx.setRecord('suggestions', id, {
-        authorId,
-        createdAt: Date.now(),
-        id,
-        kind,
-        offset,
-        path: path.slice(),
-        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-        text,
-      });
-    };
     const proposeInsert = (
       path: Path,
       offset: number,
@@ -419,14 +445,20 @@ export function createEditorView(
       const targetRoot = root ?? scopedRoot;
       const node = editor.read.node(path, targetRoot);
       const baseLen = node && isTextNode(node) ? node.text.length : 0;
-      emitSuggestion(
-        'insert',
-        path,
-        Math.max(0, Math.min(offset, baseLen)),
+      const clampedOffset = Math.max(0, Math.min(offset, baseLen));
+      const id = nextProposeSuggestionId(editor, authorId);
+      rawTx.setRecord('suggestions', id, {
+        authorId,
+        createdAt: Date.now(),
+        id,
+        kind: 'insert',
+        offset: clampedOffset,
+        path: path.slice(),
+        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
         text,
-        targetRoot
-      );
+      });
     };
+
     const proposeDelete = (
       path: Path,
       offset: number,
@@ -439,7 +471,18 @@ export function createEditorView(
       if (!node || !isTextNode(node)) return;
       const start = Math.max(0, Math.min(offset, node.text.length));
       const deleted = node.text.slice(start, start + length);
-      if (deleted) emitSuggestion('delete', path, start, deleted, targetRoot);
+      if (!deleted) return;
+      const id = nextProposeSuggestionId(editor, authorId);
+      rawTx.setRecord('suggestions', id, {
+        authorId,
+        createdAt: Date.now(),
+        id,
+        kind: 'delete',
+        offset: start,
+        path: path.slice(),
+        ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+        text: deleted,
+      });
     };
 
     const wrappedText = {
@@ -511,7 +554,7 @@ export function createEditorView(
       },
     };
 
-    const wrapped = Object.create(rawTx, {
+    return Object.create(rawTx, {
       deleteText: {
         configurable: true,
         enumerable: true,
@@ -524,9 +567,6 @@ export function createEditorView(
       },
       text: { configurable: true, enumerable: true, value: wrappedText },
     }) as import('../../../core').Transaction;
-    const inheritedScope = getTxScope(rawTx);
-    if (inheritedScope) attachTxScope(wrapped, inheritedScope);
-    return wrapped;
   };
 
   const proposeTx: Editor['tx'] = (fn, meta) => {
@@ -544,41 +584,47 @@ export function createEditorView(
     return baseView.tx((rawTx) => fn(wrapProposeTx(rawTx)), mergedMeta);
   };
 
-  const proposeTextOp =
-    (kind: 'deleteText' | 'insertText') =>
-    (...args: unknown[]) => {
-      if (hasAuthoredPort()) {
-        return runWithAuthoredSuggestMode(() =>
-          (baseView.api[kind] as (...a: unknown[]) => unknown)(...args)
+  const proposeInsertText = (...args: unknown[]) => {
+    if (hasAuthoredPort()) {
+      return runWithAuthoredSuggestMode(() =>
+        (baseView.api.insertText as (...a: unknown[]) => unknown)(...args)
+      );
+    }
+    return proposeTx((t) => {
+      const [first, second, third, fourth] = args;
+      if (Array.isArray(first)) {
+        t.insertText(
+          first as Path,
+          typeof second === 'number' ? second : 0,
+          typeof third === 'string' ? third : '',
+          typeof fourth === 'string' ? fourth : scopedRoot
         );
+      } else if (typeof first === 'string') {
+        t.text.insert(first, second, undefined, scopedRoot);
       }
-      return proposeTx((t) => {
-        const [a, b, c, d] = args;
-        if (Array.isArray(a)) {
-          if (kind === 'insertText') {
-            t.insertText(
-              a as Path,
-              typeof b === 'number' ? b : 0,
-              typeof c === 'string' ? c : '',
-              typeof d === 'string' ? d : scopedRoot
-            );
-          } else {
-            t.deleteText(
-              a as Path,
-              typeof b === 'number' ? b : 0,
-              typeof c === 'number' ? c : 1,
-              typeof d === 'string' ? d : scopedRoot
-            );
-          }
-        } else if (kind === 'insertText' && typeof a === 'string') {
-          t.text.insert(a, b, undefined, scopedRoot);
-        } else if (kind === 'deleteText') {
-          t.text.delete(a, undefined, undefined, scopedRoot);
-        }
-      });
-    };
-  const proposeInsertText = proposeTextOp('insertText');
-  const proposeDeleteText = proposeTextOp('deleteText');
+    });
+  };
+
+  const proposeDeleteText = (...args: unknown[]) => {
+    if (hasAuthoredPort()) {
+      return runWithAuthoredSuggestMode(() =>
+        (baseView.api.deleteText as (...a: unknown[]) => unknown)(...args)
+      );
+    }
+    return proposeTx((t) => {
+      const [first, second, third, fourth] = args;
+      if (Array.isArray(first)) {
+        t.deleteText(
+          first as Path,
+          typeof second === 'number' ? second : 0,
+          typeof third === 'number' ? third : 1,
+          typeof fourth === 'string' ? fourth : scopedRoot
+        );
+      } else {
+        t.text.delete(first, undefined, undefined, scopedRoot);
+      }
+    });
+  };
 
   const proposeUpdate = Object.assign(
     ((fnOrOptions: any, maybeFn?: any) => {

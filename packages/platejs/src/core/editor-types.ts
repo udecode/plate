@@ -788,7 +788,6 @@ export interface CoreEditorViewScope {
     mode: 'accepted' | 'proposed'
   ) => DocumentValue;
   readonly projectionMode?: 'accepted' | 'proposed';
-  readonly projectTransaction?: import('./commit-pipeline').ProjectedTxWrapper;
   readonly rawOptions?: Rec;
   readonly readOnly?: boolean;
   readonly root?: string;

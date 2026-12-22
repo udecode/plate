@@ -1,5 +1,5 @@
 import type { Editor } from './editor-types';
-import { hasInputRuleVeto } from './input-rules';
+import { ensureInputRulesService, hasInputRuleVeto } from './input-rules';
 import { asString, isFunction, isString } from './plugin-utils';
 import { AuthoredPolicyPort } from './ports';
 import type {
@@ -44,6 +44,7 @@ export function defineInputRule<TMatch = any>(
   ruleOrName: any,
   maybeRule?: any
 ): BaseInputRule<TMatch> {
+  ensureInputRulesService();
   const raw = isString(ruleOrName)
     ? { ...maybeRule, name: ruleOrName }
     : maybeRule !== undefined
@@ -149,6 +150,7 @@ export function createTextSubstitutionInputRule(
       },
   replacementArg?: string
 ): BaseInputRule {
+  ensureInputRulesService();
   if (
     !(matchOrOptions instanceof RegExp) &&
     Array.isArray(matchOrOptions.patterns) &&
@@ -419,6 +421,7 @@ export function createMarkInputRule(spec: {
   trigger?: string;
   trim?: 'allow' | 'reject';
 }): BaseInputRule {
+  ensureInputRulesService();
   const marker = spec.start ?? '';
   const trigger = spec.trigger ?? marker.at(-1) ?? '';
   const end = spec.end ?? marker.slice(0, -trigger.length);
@@ -486,6 +489,7 @@ export function createBlockFenceInputRule(spec: {
   readonly pattern?: RegExp;
   readonly type?: string;
 }): BaseInputRule {
+  ensureInputRulesService();
   if (!spec.fence) return { kind: 'block-fence', ...spec };
   const { fence } = spec;
   return defineInputRule({
@@ -566,6 +570,7 @@ export function makeInlineMarkRule(
   marks: Readonly<Record<string, unknown>>,
   opts?: { readonly noIntrawordOpener?: boolean }
 ): BaseInputRule {
+  ensureInputRulesService();
   return {
     inline: true,
     match,

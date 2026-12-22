@@ -6,11 +6,6 @@ import type {
   DOMLeafSpecHint,
 } from './plugins';
 import {
-  applyKitInjectsToSpecRich,
-  forEachInjectPropRich,
-  injectPropsRich,
-} from './plugins-rich';
-import {
   decodeUrlEntities,
   hasAsciiControl,
   isUnsafeCssValue,
@@ -21,6 +16,7 @@ import {
   words,
 } from './render-values';
 import type { CompiledSchema } from './schema';
+import { getRichRuntimeHelpers } from './service-registry';
 import type { Descendant, ElementNode, Path } from './types';
 
 export const joinCls = (a: string, b?: string): string =>
@@ -443,7 +439,7 @@ export function forEachInjectProp(
   onEntry: (k: string, v: unknown) => void
 ): void {
   if (kit.injects.length) {
-    forEachInjectPropRich(
+    getRichRuntimeHelpers()?.forEachInjectProp(
       kit,
       node,
       path,
@@ -465,8 +461,11 @@ export function injectProps(
   readOnly: boolean | undefined,
   leafAttr?: (key: string, value: unknown) => boolean
 ) {
-  return kit.injects.length
-    ? injectPropsRich(spec, node, path, kit, editor, readOnly, leafAttr)
+  const fn = kit.injects.length
+    ? getRichRuntimeHelpers()?.injectProps
+    : undefined;
+  return fn
+    ? fn(spec, node, path, kit, editor, readOnly, leafAttr)
     : {
         attrs: undefined as Record<string, string | undefined> | undefined,
         className: spec.className,
@@ -492,7 +491,16 @@ export function applyKitInjectsToSpec(
   ) {
     return spec;
   }
-  return applyKitInjectsToSpecRich(spec, el, path, kit, editor, readOnly);
+  return (
+    getRichRuntimeHelpers()?.applyKitInjectsToSpec(
+      spec,
+      el,
+      path,
+      kit,
+      editor,
+      readOnly
+    ) ?? spec
+  );
 }
 
 /** Allowed block text-alignment attribute values. */

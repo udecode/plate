@@ -54,9 +54,6 @@
       ],
       "platejs/approvals": ["../../packages/platejs/src/approvals/index.ts"],
       "platejs/authored": ["../../packages/platejs/src/authored/index.ts"],
-      "platejs/authored/collab": [
-        "../../packages/platejs/src/subpaths/authored/collab/index.ts"
-      ],
       "platejs/authored/react": [
         "../../packages/platejs/src/subpaths/authored/react/index.ts"
       ],
