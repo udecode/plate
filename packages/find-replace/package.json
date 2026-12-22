@@ -1,6 +1,6 @@
 {
   "name": "@platejs/find-replace",
-  "version": "53.0.0",
+  "version": "53.6.2",
   "description": "Find and replace plugin for Plate",
   "keywords": [
     "plate",
