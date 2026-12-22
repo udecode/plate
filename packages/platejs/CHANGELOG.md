@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.129
+
+### Patch Changes
+
+- [`3538694`](https://github.com/udecode/plate/commit/35386946fb567ea162e2229f46993d4380b82f82) by [@zbeyens](https://github.com/zbeyens) – Fix `openWorkspaceFilesystemBridge` 3-way conflict sidecar creation, open-editor refresh on `pulled-from-disk`, and `directoryHandleFileSystemAdapter` directory handle IO.
+
+- [`501e0c8`](https://github.com/udecode/plate/commit/501e0c84e36f2fa5748cb92705b4404d12aa5830) by [@zbeyens](https://github.com/zbeyens) – Guard `TablePlugin`, board, IME, and DOM keyboard handlers when `event.key` or `event.code` is missing (such as iPadOS Safari Apple Pencil Scribble events).
+
 ## 54.0.0-beta.128
 
 ### Patch Changes

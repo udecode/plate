@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.129
+
+### Patch Changes
+
+- [`34d709b`](https://github.com/udecode/plate/commit/34d709bf523202e374a3e981a0b0243d27dc5af6) by [@zbeyens](https://github.com/zbeyens) – Reuse the warm Playwright CDP session for `context.newCDPSession(page)`, verify `RegExp` text and selector readiness inline during `openExample` remounts, skip redundant intermediate scenario snapshots and passing trace writes, and fix native paste tracker cleanup and lock poll interval reuse.
+
 ## 54.0.0-beta.128
 
 ## 54.0.0-beta.127
