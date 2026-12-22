@@ -17,10 +17,14 @@ export const isOpenPopupBlockingEscape = (
 };
 
 export const boardLetterOf = (event: KeyboardEvent): string | undefined => {
-  if (event.key.length === 1 && /^[a-z]$/i.test(event.key)) {
+  if (
+    typeof event.key === 'string' &&
+    event.key.length === 1 &&
+    /^[a-z]$/i.test(event.key)
+  ) {
     return event.key.toLowerCase();
   }
-  if (/^Key[A-Z]$/.test(event.code)) {
+  if (typeof event.code === 'string' && /^Key[A-Z]$/.test(event.code)) {
     return event.code.slice(3).toLowerCase();
   }
 

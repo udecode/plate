@@ -628,7 +628,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       ) {
         core.edit(shapes[0].key);
       }
-    } else if (event.key.length !== 1) {
+    } else if (typeof event.key !== 'string' || event.key.length !== 1) {
       return false;
     }
 
@@ -661,7 +661,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       // WebKit navigates back on Backspace outside an editable element.
       event.key !== 'Backspace' &&
       event.key !== 'Delete' &&
-      event.key.length !== 1
+      (typeof event.key !== 'string' || event.key.length !== 1)
     ) {
       return false;
     }

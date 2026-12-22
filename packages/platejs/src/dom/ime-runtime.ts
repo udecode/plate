@@ -123,6 +123,7 @@ export const isMobileAutocapitalizeShift = (
   !e.metaKey &&
   !e.ctrlKey &&
   !e.altKey &&
+  typeof e.key === 'string' &&
   e.key.length === 1;
 
 /** Handles CJK/Android composition `beforeinput` updates. */

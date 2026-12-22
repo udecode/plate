@@ -669,3 +669,520 @@ export const clientPassiveEventListeners = {
     type: 'suggestion',
   },
 };
+
+const KEYBOARD_EVENT_PROPS = new Set(['code', 'key']);
+
+const KEYBOARD_EVENT_SIBLING_PROPS = new Set([
+  'altKey',
+  'ctrlKey',
+  'getModifierState',
+  'isComposing',
+  'keyCode',
+  'metaKey',
+  'repeat',
+  'shiftKey',
+  'which',
+]);
+
+const KEYBOARD_HANDLER_NAME =
+  /^(?:on|handle)?(?:composition)?key(?:down|up|press)(?:capture|event)?$/iu;
+
+const KEYBOARD_LISTENER_EVENTS = new Set(['keydown', 'keypress', 'keyup']);
+
+const typeAnnotationMentionsKeyboardEvent = (node) => {
+  if (!node || typeof node !== 'object') return false;
+  if (
+    node.type === 'Identifier' &&
+    (node.name.includes('KeyboardEvent') || node.name === 'GridKey')
+  ) {
+    return true;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent' || key === 'range' || key === 'loc') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeAnnotationMentionsKeyboardEvent(item)) return true;
+      }
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      typeAnnotationMentionsKeyboardEvent(value)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const enclosingFunctionOf = (node) => {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (isFunctionValue(cur)) return cur;
+  }
+  return null;
+};
+
+const isKeyboardHandlerFunction = (fn) => {
+  if (!fn) return false;
+  if (fn.id?.name && KEYBOARD_HANDLER_NAME.test(fn.id.name)) return true;
+  const { parent } = fn;
+  if (!parent) return false;
+  if (
+    parent.type === 'VariableDeclarator' &&
+    parent.id?.type === 'Identifier' &&
+    KEYBOARD_HANDLER_NAME.test(parent.id.name)
+  ) {
+    return true;
+  }
+  if (
+    parent.type === 'Property' &&
+    parent.value === fn &&
+    ((parent.key?.type === 'Identifier' &&
+      KEYBOARD_HANDLER_NAME.test(parent.key.name)) ||
+      (parent.key?.type === 'Literal' &&
+        typeof parent.key.value === 'string' &&
+        KEYBOARD_HANDLER_NAME.test(parent.key.value)))
+  ) {
+    return true;
+  }
+  if (
+    parent.type === 'JSXExpressionContainer' &&
+    parent.parent?.type === 'JSXAttribute' &&
+    parent.parent.name?.type === 'JSXIdentifier' &&
+    KEYBOARD_HANDLER_NAME.test(parent.parent.name.name)
+  ) {
+    return true;
+  }
+  if (parent.type === 'CallExpression') {
+    const callee = stripTsWrappers(parent.callee);
+    if (
+      callee?.type === 'MemberExpression' &&
+      memberName(callee) === 'addEventListener'
+    ) {
+      const eventArg = stripTsWrappers(parent.arguments[0]);
+      if (
+        eventArg?.type === 'Literal' &&
+        KEYBOARD_LISTENER_EVENTS.has(eventArg.value)
+      ) {
+        return true;
+      }
+    }
+    const hookName = callHookName(callee);
+    if (
+      (hookName === 'useCallback' || hookName === 'useEffectEvent') &&
+      parent.parent?.type === 'VariableDeclarator' &&
+      parent.parent.id?.type === 'Identifier' &&
+      KEYBOARD_HANDLER_NAME.test(parent.parent.id.name)
+    ) {
+      return true;
+    }
+  }
+  if (parent.type === 'ArrayExpression' && parent.elements.length >= 3) {
+    const eventArg = stripTsWrappers(parent.elements[1]);
+    if (
+      eventArg?.type === 'Literal' &&
+      KEYBOARD_LISTENER_EVENTS.has(eventArg.value) &&
+      parent.elements[2] === fn
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const hasSiblingKeyboardPropAccess = (fn, identName) => {
+  if (!fn?.body) return false;
+  let found = false;
+  walkSameFunctionScope(fn.body, (child) => {
+    if (found) return;
+    if (
+      child.type === 'MemberExpression' &&
+      stripTsWrappers(child.object)?.type === 'Identifier' &&
+      stripTsWrappers(child.object).name === identName &&
+      KEYBOARD_EVENT_SIBLING_PROPS.has(memberName(child))
+    ) {
+      found = true;
+    }
+    if (
+      child.type === 'VariableDeclarator' &&
+      child.id?.type === 'ObjectPattern' &&
+      stripTsWrappers(child.init)?.type === 'Identifier' &&
+      stripTsWrappers(child.init).name === identName
+    ) {
+      for (const prop of child.id.properties ?? []) {
+        if (
+          prop.type === 'Property' &&
+          prop.key?.type === 'Identifier' &&
+          KEYBOARD_EVENT_SIBLING_PROPS.has(prop.key.name)
+        ) {
+          found = true;
+        }
+      }
+    }
+  });
+  return found;
+};
+
+const isKeyboardEventIdentifier = (context, ident, fn) => {
+  const variable = resolvedVariable(context, ident);
+  const def = variable?.defs?.[0];
+  if (def) {
+    if (typeAnnotationMentionsKeyboardEvent(def.name?.typeAnnotation)) {
+      return true;
+    }
+    if (def.node?.type === 'VariableDeclarator') {
+      if (typeAnnotationMentionsKeyboardEvent(def.node.id?.typeAnnotation)) {
+        return true;
+      }
+      if (
+        (def.node.init?.type === 'TSAsExpression' ||
+          def.node.init?.type === 'TSTypeAssertion') &&
+        typeAnnotationMentionsKeyboardEvent(def.node.init.typeAnnotation)
+      ) {
+        return true;
+      }
+    }
+    if (def.type === 'Parameter') {
+      const param = def.node?.params?.find((p) => {
+        if (p === def.name) return true;
+        if (p.type === 'AssignmentPattern' && p.left === def.name) return true;
+        if (p.type === 'ObjectPattern') {
+          return p.properties?.some(
+            (prop) =>
+              prop.type === 'Property' &&
+              (prop.value === def.name ||
+                (prop.value?.type === 'AssignmentPattern' &&
+                  prop.value.left === def.name))
+          );
+        }
+        return false;
+      });
+      if (param && typeAnnotationMentionsKeyboardEvent(param.typeAnnotation)) {
+        return true;
+      }
+      if (isKeyboardHandlerFunction(def.node)) {
+        if (
+          param === def.name ||
+          (param?.type === 'AssignmentPattern' && param.left === def.name)
+        ) {
+          return true;
+        }
+        if (
+          param?.type === 'ObjectPattern' &&
+          /^(?:e|ev|evt|event)$/u.test(ident.name)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return hasSiblingKeyboardPropAccess(fn, ident.name);
+};
+
+const resolveKeyboardKeyTarget = (context, rawObject, fn) => {
+  const obj = stripTsWrappers(rawObject);
+  if (obj?.type === 'MemberExpression') {
+    const prop = memberName(obj);
+    if (!KEYBOARD_EVENT_PROPS.has(prop)) return null;
+    const rawEv = obj.object;
+    const ev = stripTsWrappers(rawEv);
+    const typedCast =
+      (rawEv?.type === 'TSAsExpression' || rawEv?.type === 'TSTypeAssertion') &&
+      typeAnnotationMentionsKeyboardEvent(rawEv.typeAnnotation);
+    if (
+      typedCast ||
+      (ev?.type === 'Identifier' && isKeyboardEventIdentifier(context, ev, fn))
+    ) {
+      return {
+        kind: 'member',
+        objectName: ev?.type === 'Identifier' ? ev.name : null,
+        prop,
+      };
+    }
+    return null;
+  }
+  if (obj?.type === 'Identifier') {
+    const variable = resolvedVariable(context, obj);
+    const def = variable?.defs?.[0];
+    if (def?.node?.type !== 'VariableDeclarator') return null;
+    const { id, init } = def.node;
+    if (!init) return null;
+    if (id?.type === 'ObjectPattern') {
+      const matchedProp = id.properties?.find(
+        (p) =>
+          p.type === 'Property' &&
+          p.value === def.name &&
+          p.key?.type === 'Identifier' &&
+          KEYBOARD_EVENT_PROPS.has(p.key.name)
+      );
+      if (!matchedProp) return null;
+      const ev = stripTsWrappers(init);
+      const typedCast =
+        (init.type === 'TSAsExpression' || init.type === 'TSTypeAssertion') &&
+        typeAnnotationMentionsKeyboardEvent(init.typeAnnotation);
+      if (
+        typedCast ||
+        (ev?.type === 'Identifier' &&
+          isKeyboardEventIdentifier(context, ev, fn))
+      ) {
+        return {
+          kind: 'ident',
+          name: obj.name,
+          prop: matchedProp.key.name,
+          sourceObjectName: ev?.type === 'Identifier' ? ev.name : null,
+        };
+      }
+    }
+    if (id === def.name) {
+      const initStripped = stripTsWrappers(init);
+      if (initStripped?.type === 'MemberExpression') {
+        const innerTarget = resolveKeyboardKeyTarget(context, initStripped, fn);
+        if (innerTarget?.kind === 'member') {
+          return {
+            kind: 'ident',
+            name: obj.name,
+            prop: innerTarget.prop,
+            sourceObjectName: innerTarget.objectName,
+          };
+        }
+      }
+    }
+  }
+  return null;
+};
+
+const matchesTargetExpr = (rawExpr, target) => {
+  const expr = stripTsWrappers(rawExpr);
+  if (!expr) return false;
+  if (target.kind === 'member') {
+    if (expr.type !== 'MemberExpression') return false;
+    if (memberName(expr) !== target.prop) return false;
+    const obj = stripTsWrappers(expr.object);
+    return (
+      target.objectName !== null &&
+      obj?.type === 'Identifier' &&
+      obj.name === target.objectName
+    );
+  }
+  if (expr.type === 'Identifier' && expr.name === target.name) return true;
+  if (
+    target.sourceObjectName !== null &&
+    expr.type === 'MemberExpression' &&
+    memberName(expr) === target.prop
+  ) {
+    const obj = stripTsWrappers(expr.object);
+    return obj?.type === 'Identifier' && obj.name === target.sourceObjectName;
+  }
+  return false;
+};
+
+const isTypeofTarget = (rawExpr, target) => {
+  const expr = stripTsWrappers(rawExpr);
+  return (
+    expr?.type === 'UnaryExpression' &&
+    expr.operator === 'typeof' &&
+    matchesTargetExpr(expr.argument, target)
+  );
+};
+
+const isStringLiteral = (rawExpr, value) => {
+  const expr = stripTsWrappers(rawExpr);
+  return (
+    expr?.type === 'Literal' &&
+    typeof expr.value === 'string' &&
+    (value === undefined || expr.value === value)
+  );
+};
+
+const isPositiveStringGuard = (rawExpr, target) => {
+  const expr = stripTsWrappers(rawExpr);
+  if (!expr) return false;
+  if (matchesTargetExpr(expr, target)) return true;
+  if (expr.type === 'UnaryExpression' && expr.operator === '!') {
+    return isNegativeStringGuard(expr.argument, target);
+  }
+  if (expr.type === 'LogicalExpression' && expr.operator === '&&') {
+    return (
+      isPositiveStringGuard(expr.left, target) ||
+      isPositiveStringGuard(expr.right, target)
+    );
+  }
+  if (expr.type === 'CallExpression') {
+    const callee = stripTsWrappers(expr.callee);
+    if (
+      callee?.type === 'Identifier' &&
+      (callee.name === 'Boolean' || callee.name === 'isString') &&
+      expr.arguments.length === 1 &&
+      matchesTargetExpr(expr.arguments[0], target)
+    ) {
+      return true;
+    }
+  }
+  if (
+    expr.type === 'BinaryExpression' &&
+    (expr.operator === '===' || expr.operator === '==')
+  ) {
+    if (
+      (isTypeofTarget(expr.left, target) &&
+        isStringLiteral(expr.right, 'string')) ||
+      (isTypeofTarget(expr.right, target) &&
+        isStringLiteral(expr.left, 'string'))
+    ) {
+      return true;
+    }
+    if (
+      (matchesTargetExpr(expr.left, target) && isStringLiteral(expr.right)) ||
+      (matchesTargetExpr(expr.right, target) && isStringLiteral(expr.left))
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isNegativeStringGuard = (rawExpr, target) => {
+  const expr = stripTsWrappers(rawExpr);
+  if (!expr) return false;
+  if (expr.type === 'UnaryExpression' && expr.operator === '!') {
+    return isPositiveStringGuard(expr.argument, target);
+  }
+  if (expr.type === 'LogicalExpression' && expr.operator === '||') {
+    return (
+      isNegativeStringGuard(expr.left, target) ||
+      isNegativeStringGuard(expr.right, target)
+    );
+  }
+  if (expr.type === 'BinaryExpression') {
+    if (
+      (expr.operator === '!==' || expr.operator === '!=') &&
+      ((isTypeofTarget(expr.left, target) &&
+        isStringLiteral(expr.right, 'string')) ||
+        (isTypeofTarget(expr.right, target) &&
+          isStringLiteral(expr.left, 'string')))
+    ) {
+      return true;
+    }
+    if (
+      (expr.operator === '==' &&
+        ((matchesTargetExpr(expr.left, target) &&
+          stripTsWrappers(expr.right)?.type === 'Literal' &&
+          stripTsWrappers(expr.right)?.value === null) ||
+          (matchesTargetExpr(expr.right, target) &&
+            stripTsWrappers(expr.left)?.type === 'Literal' &&
+            stripTsWrappers(expr.left)?.value === null))) ||
+      (expr.operator === '===' &&
+        ((matchesTargetExpr(expr.left, target) &&
+          stripTsWrappers(expr.right)?.type === 'Identifier' &&
+          stripTsWrappers(expr.right)?.name === 'undefined') ||
+          (matchesTargetExpr(expr.right, target) &&
+            stripTsWrappers(expr.left)?.type === 'Identifier' &&
+            stripTsWrappers(expr.left)?.name === 'undefined')))
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const statementAlwaysTerminates = (stmt) => {
+  if (!stmt) return false;
+  if (
+    stmt.type === 'ReturnStatement' ||
+    stmt.type === 'ThrowStatement' ||
+    stmt.type === 'ContinueStatement' ||
+    stmt.type === 'BreakStatement'
+  ) {
+    return true;
+  }
+  if (stmt.type === 'BlockStatement' && stmt.body.length > 0) {
+    return statementAlwaysTerminates(stmt.body.at(-1));
+  }
+  return false;
+};
+
+const isTargetGuarded = (node, target, fn) => {
+  if (node.optional) return true;
+  let child = node;
+  let cur = node.parent;
+  while (cur) {
+    if (cur.type === 'LogicalExpression' && cur.right === child) {
+      if (cur.operator === '&&' && isPositiveStringGuard(cur.left, target)) {
+        return true;
+      }
+      if (cur.operator === '||' && isNegativeStringGuard(cur.left, target)) {
+        return true;
+      }
+    }
+    if (cur.type === 'ConditionalExpression') {
+      if (cur.consequent === child && isPositiveStringGuard(cur.test, target)) {
+        return true;
+      }
+      if (cur.alternate === child && isNegativeStringGuard(cur.test, target)) {
+        return true;
+      }
+    }
+    if (cur.type === 'IfStatement') {
+      if (cur.consequent === child && isPositiveStringGuard(cur.test, target)) {
+        return true;
+      }
+      if (cur.alternate === child && isNegativeStringGuard(cur.test, target)) {
+        return true;
+      }
+    }
+    if (cur.type === 'BlockStatement' || cur.type === 'SwitchCase') {
+      const list = cur.type === 'BlockStatement' ? cur.body : cur.consequent;
+      const idx = list.indexOf(child);
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        const stmt = list[i];
+        if (stmt?.type !== 'IfStatement') continue;
+        if (
+          isNegativeStringGuard(stmt.test, target) &&
+          statementAlwaysTerminates(stmt.consequent)
+        ) {
+          return true;
+        }
+        if (
+          isPositiveStringGuard(stmt.test, target) &&
+          statementAlwaysTerminates(stmt.alternate)
+        ) {
+          return true;
+        }
+      }
+    }
+    if (cur === fn) break;
+    child = cur;
+    cur = cur.parent;
+  }
+  return false;
+};
+
+export const noUnguardedKeyboardEventKey = {
+  create(context) {
+    return {
+      MemberExpression(node) {
+        const fn = enclosingFunctionOf(node);
+        const target = resolveKeyboardKeyTarget(context, node.object, fn);
+        if (!target) return;
+        if (isTargetGuarded(node, target, fn)) return;
+        context.report({
+          data: {
+            access: context.sourceCode.getText(node),
+            prop: target.prop,
+          },
+          messageId: 'unguardedKey',
+          node,
+        });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require a string guard before dereferencing properties or methods on keyboard event `.key` or `.code`.',
+    },
+    messages: {
+      unguardedKey:
+        '`{{access}}` throws on synthetic, autofill, or iPadOS Apple Pencil Scribble keyboard events whose `.{{prop}}` is missing. Guard with `typeof event.{{prop}} === "string"` or optional chaining before dereferencing it.',
+    },
+    type: 'problem',
+  },
+};

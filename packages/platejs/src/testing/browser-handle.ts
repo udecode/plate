@@ -1670,7 +1670,7 @@ export function browserHandle(options: MountInspection): () => void {
         !event.metaKey &&
         !event.altKey &&
         !event.shiftKey &&
-        key.toLowerCase() === 'o')
+        key?.toLowerCase() === 'o')
     ) {
       const isOpenLine = key !== 'Enter';
       const entry = pushKernelTrace('keydown', {
@@ -1893,10 +1893,10 @@ export function browserHandle(options: MountInspection): () => void {
           event.ctrlKey &&
           !event.metaKey &&
           !event.altKey &&
-          (key.toLowerCase() === 'a' || key.toLowerCase() === 'e'))) &&
+          (key?.toLowerCase() === 'a' || key?.toLowerCase() === 'e'))) &&
       !event.altKey
     ) {
-      const reverse = key === 'Home' || key.toLowerCase() === 'a';
+      const reverse = key === 'Home' || key?.toLowerCase() === 'a';
       const extend = event.shiftKey;
       const command: Record<string, unknown> = {
         axis: 'line-boundary',

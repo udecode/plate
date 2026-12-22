@@ -8,6 +8,7 @@ import {
   jsHoistIntl,
   noDOMWindowTimer,
   noRawResizeObserver,
+  noUnguardedKeyboardEventKey,
   noUnjustifiedPreventDefault,
   noUnscopedHas,
   radixStateVariant,
@@ -262,6 +263,7 @@ export default {
       noStructuralMarkCopy
     ),
     'no-ts-suppression': withBaseline('no-ts-suppression', noTsSuppression),
+    'no-unguarded-keyboard-event-key': noUnguardedKeyboardEventKey,
     'no-unjustified-prevent-default': withBaseline(
       'no-unjustified-prevent-default',
       noUnjustifiedPreventDefault

@@ -225,6 +225,7 @@ export function navigationPoint(
   navigateVertical?: MountedBlockSlotView['navigateVertical'],
   hitPoint?: (x: number, y: number) => Point | null
 ): Point | null {
+  if (typeof key.key !== 'string') return null;
   const el = key.currentTarget instanceof Element ? key.currentTarget : null;
   const k = key.key;
   const verticalArrow = k === 'ArrowDown' || k === 'ArrowUp';

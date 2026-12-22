@@ -92,7 +92,11 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         !event.isComposing &&
         isImeProcessKey(event)
       ) {
-        navigateTable(editor, event, event.key);
+        navigateTable(
+          editor,
+          event,
+          typeof event.key === 'string' ? event.key : ''
+        );
       }
     },
     keyDown: ({
@@ -106,6 +110,24 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         ('nativeEvent' in event &&
           (event.nativeEvent as KeyboardEvent).isComposing)
       ) {
+        return undefined;
+      }
+      if (typeof event.key !== 'string') {
+        if (
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          !event.altKey &&
+          isImeProcessKey(event)
+        ) {
+          const handled = navigateTable(editor, event, '');
+          if (handled) {
+            // native-override: keep the DOM caret at the table navigation target.
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          return handled;
+        }
         return undefined;
       }
       const apple = usesAppleDOMHotkeys(event.currentTarget);

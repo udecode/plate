@@ -458,6 +458,16 @@ const config = defineConfig({
     },
     {
       files: [
+        'packages/*/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'apps/*/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+      ],
+      excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
+      rules: {
+        'plate/no-unguarded-keyboard-event-key': 'error',
+      },
+    },
+    {
+      files: [
         'packages/*/src/**/*.{cts,mts,ts,tsx}',
         'apps/www/src/registry/**/*.{ts,tsx}',
       ],

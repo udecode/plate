@@ -2278,9 +2278,11 @@ export function attachInputController(
       (ev) => {
         const ke = ev as KeyboardEvent;
         const k = curSel()?.kind;
-        if (k === 'grid' || (k === 'node' && ke.key.startsWith('Arrow'))) {
+        const isArrow =
+          typeof ke.key === 'string' && ke.key.startsWith('Arrow');
+        if (k === 'grid' || (k === 'node' && isArrow)) {
           sync();
-        } else if (ke.shiftKey && ke.key.startsWith('Arrow')) importSelection();
+        } else if (ke.shiftKey && isArrow) importSelection();
         const redo =
           android && !lease.active && !readOnly
             ? historyKey(ke, ctrl || Boolean(pendingDelete))
