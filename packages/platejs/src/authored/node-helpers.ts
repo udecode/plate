@@ -4,6 +4,7 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
+  getNodeAtDoc,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
@@ -128,6 +129,64 @@ export function isTableElement(
   node: unknown
 ): node is ElementNode & { readonly type: 'table' } {
   return isElementNode(node) && node.type === 'table';
+}
+
+export function isBlockContainerElement(
+  editor: Editor | undefined,
+  node: Descendant
+): boolean {
+  if (!isElementNode(node) || node.children.length === 0) return false;
+  if (isTableElement(node) || isVoidElementLike(editor, node)) return false;
+  return node.children.every(
+    (child) =>
+      isElementNode(child) &&
+      !editor?.kit.schema.isInline(child.type) &&
+      child.type !== 'link' &&
+      child.type !== 'a'
+  );
+}
+
+export function findEdgeContentBlockPath(
+  editor: Editor | undefined,
+  doc: DocumentValue,
+  startPath: Path,
+  root: string | undefined,
+  edge: 'first' | 'last',
+  skipStruck: boolean
+): Path | null {
+  const curPath = [...startPath];
+  for (;;) {
+    const cur = getNodeAtDoc(doc, curPath, root);
+    if (!cur || !isElementNode(cur)) return null;
+    const schemaDef = editor?.kit.schema.nodes.get(cur.type);
+    const isVoid = schemaDef
+      ? Boolean(editor?.kit.schema.isVoid(cur.type))
+      : isVoidElementLike(editor, cur);
+    if (isTableElement(cur) || isVoid || schemaDef?.isolating) {
+      return null;
+    }
+    if (!isBlockContainerElement(editor, cur)) {
+      return curPath;
+    }
+    let childIdx = -1;
+    if (edge === 'first') {
+      for (let i = 0; i < cur.children.length; i += 1) {
+        if (!skipStruck || !isStruckNode(cur.children[i])) {
+          childIdx = i;
+          break;
+        }
+      }
+    } else {
+      for (let i = cur.children.length - 1; i >= 0; i -= 1) {
+        if (!skipStruck || !isStruckNode(cur.children[i])) {
+          childIdx = i;
+          break;
+        }
+      }
+    }
+    if (childIdx < 0) return null;
+    curPath.push(childIdx);
+  }
 }
 
 export function isTableRowElement(

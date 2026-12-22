@@ -11,6 +11,7 @@ import {
   getAuthoredEntries,
   hasAuthoredKind,
   isStruckNode,
+  isTableElement,
   isVoidElementLike,
   makeCollapsedTextSel,
 } from '../node-helpers';
@@ -256,7 +257,11 @@ function handleEditingDeleteForward(
             );
             if (liveNextPath) {
               const liveNext = getNodeAtDoc(curDoc, liveNextPath, selRoot);
-              if (liveNext && isElementNode(liveNext)) {
+              if (
+                liveNext &&
+                isElementNode(liveNext) &&
+                !isTableElement(liveNext)
+              ) {
                 if (!hasAuthoredKind(liveNext, 'join')) {
                   ctx.origSetNodeProps(
                     liveNextPath,

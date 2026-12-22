@@ -189,7 +189,7 @@ function handleEditingJoinNodes(
       );
       if (liveNextPath) {
         const liveNext = getNodeAtDoc(curDoc, liveNextPath, docRoot);
-        if (liveNext && isElementNode(liveNext)) {
+        if (liveNext && isElementNode(liveNext) && !isTableElement(liveNext)) {
           if (!hasAuthoredKind(liveNext, 'join')) {
             ctx.origSetNodeProps(
               liveNextPath,

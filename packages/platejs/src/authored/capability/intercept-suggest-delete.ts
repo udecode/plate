@@ -5,11 +5,9 @@ import {
   pathEquals,
 } from '../../core';
 import {
-  getAuthoredEntries,
   isStruckNode,
   isVoidElementLike,
   makeCollapsedTextSel,
-  hasAuthoredKind,
 } from '../node-helpers';
 import { getHostEditor } from './session';
 import { applyInlineDelete } from './track-delete';
@@ -19,17 +17,11 @@ import {
   applyInlineRemoveNodes,
   backspaceAtReviewedBoundary,
 } from './track-remove';
-import {
-  type AuthoredTxContext,
-  recordTextDelete,
-  makeInlineMark,
-  mintBoundaryKey,
-} from './tx-context';
+import { type AuthoredTxContext, recordTextDelete } from './tx-context';
 import {
   findBlockAncestorPath,
   findFirstTextPoint,
   findLastTextPoint,
-  findNearestLiveBlockAfter,
   isInlineReviewMode,
   recordExpandedRangeDelete,
   comparePaths,
@@ -382,44 +374,9 @@ export function createSuggestTextDeleteHandlers(ctx: AuthoredTxContext) {
           return;
         }
         if (isStruckNode(nextBlock)) {
-          const liveNextPath = findNearestLiveBlockAfter(
-            ctx,
-            curDoc,
-            blockPath,
-            selRoot
-          );
-          if (liveNextPath) {
-            const liveNext = getNodeAtDoc(curDoc, liveNextPath, selRoot);
-            if (liveNext && isElementNode(liveNext)) {
-              ctx.session.allowInternalInlineAuthored = true;
-              if (!hasAuthoredKind(liveNext, 'join')) {
-                ctx.origSetNodeProps(
-                  liveNextPath,
-                  {
-                    authored: [
-                      ...getAuthoredEntries(liveNext),
-                      makeInlineMark(ctx, 'join', undefined, undefined, {
-                        key: mintBoundaryKey(ctx),
-                      }),
-                    ],
-                  },
-                  selRoot
-                );
-              }
-              const firstPt = findFirstTextPoint(
-                ctx,
-                ctx.tx.getValue(),
-                liveNextPath,
-                selRoot
-              );
-              if (firstPt) {
-                ctx.redirectedSelection = makeCollapsedTextSel(
-                  firstPt,
-                  selRoot
-                );
-                ctx.tx.setSelection(ctx.redirectedSelection);
-              }
-            }
+          applyInlineJoin(ctx, nextBlockPath, selRoot);
+          if (ctx.redirectedSelection) {
+            ctx.tx.setSelection(ctx.redirectedSelection);
           }
           return;
         }

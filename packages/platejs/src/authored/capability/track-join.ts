@@ -1,5 +1,6 @@
 import {
   cloneValue,
+  type Descendant,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
@@ -11,9 +12,12 @@ import {
 import { normalizeRoot } from '../../core/step-validate';
 import { GRID_DELETED_MESSAGE } from '../contracts';
 import {
+  findEdgeContentBlockPath,
   getAuthoredEntries,
   getMarkAuthor,
+  getMarkChangeId,
   hasAuthoredKind,
+  isBlockContainerElement,
   isStruckNode,
   isTableElement,
   makeCollapsedTextSel,
@@ -39,6 +43,158 @@ import {
   isBlockEmptyPlain,
 } from './tx-nav';
 import { checkInsideStruckTable, markSubtreeDeleted } from './tx-table';
+
+const markInsertedSubtree = (
+  ctx: AuthoredTxContext,
+  node: Descendant,
+  groupId: string
+): Descendant => {
+  if (isTextNode(node)) {
+    return {
+      ...node,
+      authored: [
+        ...getAuthoredEntries(node),
+        makeInlineMark(ctx, 'insert', undefined, groupId),
+      ],
+    };
+  }
+  if (isElementNode(node)) {
+    return {
+      ...node,
+      children: node.children.map((ch) =>
+        markInsertedSubtree(ctx, ch, groupId)
+      ),
+    };
+  }
+  return node;
+};
+
+const markEmptiedAncestorsDeleted = (
+  ctx: AuthoredTxContext,
+  startAncPath: Path,
+  minDepth: number,
+  docRoot: string | undefined,
+  groupId: string
+): void => {
+  for (
+    let ancPath = startAncPath;
+    ancPath.length >= minDepth;
+    ancPath = ancPath.slice(0, -1)
+  ) {
+    const ancNode = getNodeAtDoc(ctx.tx.getValue(), ancPath, docRoot);
+    if (
+      !ancNode ||
+      !isElementNode(ancNode) ||
+      isTableElement(ancNode) ||
+      isTargetLocked(ctx.session, ancPath, docRoot) ||
+      !ancNode.children.every((ch) => isStruckNode(ch))
+    ) {
+      break;
+    }
+    const existing = getAuthoredEntries(ancNode);
+    if (
+      !existing.some(
+        (m) => m.kind === 'delete' && getMarkChangeId(m) === groupId
+      )
+    ) {
+      ctx.origSetNodeProps(
+        ancPath,
+        {
+          authored: [
+            ...existing,
+            makeInlineMark(ctx, 'delete', undefined, groupId),
+          ],
+        },
+        docRoot
+      );
+    }
+  }
+};
+
+const pullContainerFirstBlock = (
+  ctx: AuthoredTxContext,
+  targetPath: Path,
+  insertParentPath: Path,
+  insertIdx: number,
+  containerPath: Path,
+  docRoot: string | undefined,
+  groupId: string
+): boolean => {
+  const editorInst = getHostEditor(ctx.session);
+  const curDoc = ctx.tx.getValue();
+  const targetNode = getNodeAtDoc(curDoc, targetPath, docRoot);
+  if (
+    !targetNode ||
+    !isElementNode(targetNode) ||
+    isTableElement(targetNode) ||
+    isVoidElementLike(editorInst, targetNode) ||
+    editorInst?.kit.schema.nodes.get(targetNode.type)?.isolating
+  ) {
+    return false;
+  }
+  const firstBlockPath = findEdgeContentBlockPath(
+    editorInst,
+    curDoc,
+    containerPath,
+    docRoot,
+    'first',
+    true
+  );
+  if (!firstBlockPath) return false;
+  const firstBlock = getNodeAtDoc(curDoc, firstBlockPath, docRoot);
+  if (
+    !firstBlock ||
+    !isElementNode(firstBlock) ||
+    isTargetLocked(ctx.session, firstBlockPath, docRoot)
+  ) {
+    return false;
+  }
+  if (
+    editorInst &&
+    !editorInst.kit.schema.canPlace(firstBlock.children, {
+      parentType: targetNode.type,
+    })
+  ) {
+    return false;
+  }
+  const clonedChildren = cloneValue(firstBlock.children).map((ch) =>
+    markInsertedSubtree(ctx, ch, groupId)
+  );
+  const insertedCopy: ElementNode = {
+    ...(typeof targetNode.level === 'number'
+      ? { level: targetNode.level }
+      : {}),
+    authored: [
+      makeInlineMark(ctx, 'join', undefined, groupId, {
+        key: mintBoundaryKey(ctx),
+      }),
+      makeInlineMark(ctx, 'insert', undefined, groupId),
+    ],
+    children: clonedChildren,
+    type: targetNode.type,
+  };
+  ctx.origInsertNodes(insertParentPath, insertIdx, [insertedCopy], docRoot);
+  const containerParentPath = containerPath.slice(0, -1);
+  const containerIdx = containerPath.at(-1) ?? 0;
+  const shiftedContainerPath =
+    pathEquals(insertParentPath, containerParentPath) &&
+    insertIdx <= containerIdx
+      ? [...containerParentPath, containerIdx + 1]
+      : containerPath;
+  const shiftedFirstBlockPath = [
+    ...shiftedContainerPath,
+    ...firstBlockPath.slice(containerPath.length),
+  ];
+  markSubtreeDeleted(ctx, shiftedFirstBlockPath, docRoot, groupId);
+  markEmptiedAncestorsDeleted(
+    ctx,
+    shiftedFirstBlockPath.slice(0, -1),
+    shiftedContainerPath.length,
+    docRoot,
+    groupId
+  );
+  return true;
+};
 
 export const applyInlineJoin = (
   ctx: AuthoredTxContext,
@@ -87,8 +243,59 @@ export const applyInlineJoin = (
     );
     if (liveNextPath) {
       const liveNext = getNodeAtDoc(curDoc, liveNextPath, docRoot);
-      if (liveNext && isElementNode(liveNext)) {
+      const editorInst = getHostEditor(ctx.session);
+      if (liveNext && isElementNode(liveNext) && !isTableElement(liveNext)) {
         ctx.session.allowInternalInlineAuthored = true;
+        if (isBlockContainerElement(editorInst, liveNext)) {
+          const targetPath = isBlockContainerElement(editorInst, prevBlock)
+            ? findEdgeContentBlockPath(
+                editorInst,
+                curDoc,
+                prevPath,
+                docRoot,
+                'last',
+                true
+              )
+            : prevPath;
+          if (targetPath) {
+            const groupId = forcedId ?? getTxSharedDeleteId(ctx);
+            const insertParentPath = isBlockContainerElement(
+              editorInst,
+              prevBlock
+            )
+              ? targetPath.slice(0, -1)
+              : liveNextPath.slice(0, -1);
+            const insertIdx = isBlockContainerElement(editorInst, prevBlock)
+              ? (targetPath.at(-1) ?? 0) + 1
+              : (liveNextPath.at(-1) ?? 0);
+            const pulled = pullContainerFirstBlock(
+              ctx,
+              targetPath,
+              insertParentPath,
+              insertIdx,
+              liveNextPath,
+              docRoot,
+              groupId
+            );
+            if (pulled) {
+              const targetPt =
+                findLastNonStruckTextPoint(
+                  ctx,
+                  ctx.tx.getValue(),
+                  prevPath,
+                  docRoot
+                ) ??
+                findLastTextPoint(ctx, ctx.tx.getValue(), prevPath, docRoot);
+              if (targetPt) {
+                ctx.redirectedSelection = makeCollapsedTextSel(
+                  targetPt,
+                  docRoot
+                );
+              }
+            }
+          }
+          return;
+        }
         if (!hasAuthoredKind(liveNext, 'join')) {
           ctx.origSetNodeProps(
             liveNextPath,
@@ -260,36 +467,38 @@ export const applyInlineJoin = (
       : null;
 
   const editorInst = getHostEditor(ctx.session);
-  const isBlockContainer = (el: ElementNode): boolean =>
-    el.children.length > 0 &&
-    !isVoidElementLike(editorInst, el) &&
-    !isTableElement(el) &&
-    el.children.every(
-      (c) => isElementNode(c) && !editorInst?.kit.schema.isInline(c.type)
-    );
+  const prevIsContainer = isBlockContainerElement(editorInst, prevBlock);
+  const blockIsContainer = isBlockContainerElement(editorInst, block);
 
-  // Joining a paragraph into a preceding block container (e.g. Backspace across a blockquote's edge).
-  if (
-    !isStruckNode(prevBlock) &&
-    isBlockContainer(prevBlock) &&
-    !isBlockContainer(block)
-  ) {
+  // Joining a content block into a preceding block container (e.g. Backspace across a blockquote or columnGroup edge).
+  if (!isStruckNode(prevBlock) && prevIsContainer && !blockIsContainer) {
     if (!hasAuthoredKind(block, 'delete')) {
+      const lastTargetPath = findEdgeContentBlockPath(
+        editorInst,
+        curDoc,
+        prevPath,
+        docRoot,
+        'last',
+        true
+      );
+      if (!lastTargetPath) return;
+      const lastTarget = getNodeAtDoc(curDoc, lastTargetPath, docRoot);
+      if (
+        !lastTarget ||
+        !isElementNode(lastTarget) ||
+        (editorInst &&
+          !editorInst.kit.schema.canPlace(block.children, {
+            parentType: lastTarget.type,
+          }))
+      ) {
+        return;
+      }
       const groupId = forcedId ?? getTxSharedDeleteId(ctx);
       const joinKey = mintBoundaryKey(ctx);
-      const clonedBlock = cloneValue(block);
-      const markedChildren = clonedBlock.children.map((ch) => {
-        if (isTextNode(ch)) {
-          return {
-            ...ch,
-            authored: [
-              ...getAuthoredEntries(ch),
-              makeInlineMark(ctx, 'insert', undefined, groupId),
-            ],
-          };
-        }
-        return ch;
-      });
+      const { id: _id, ...clonedBlock } = cloneValue(block);
+      const markedChildren = clonedBlock.children.map((ch) =>
+        markInsertedSubtree(ctx, ch, groupId)
+      );
       const insertedCopy: ElementNode = {
         ...clonedBlock,
         authored: [
@@ -302,8 +511,8 @@ export const applyInlineJoin = (
         children: markedChildren,
       };
       ctx.origInsertNodes(
-        prevPath,
-        prevBlock.children.length,
+        lastTargetPath.slice(0, -1),
+        (lastTargetPath.at(-1) ?? 0) + 1,
         [insertedCopy],
         docRoot
       );
@@ -315,11 +524,40 @@ export const applyInlineJoin = (
     return;
   }
 
+  // Joining a following block container into a preceding content block (e.g. Forward Delete before a blockquote or columnGroup).
+  if (!prevIsContainer && blockIsContainer) {
+    const effectivePrevPath = livePrevPath ?? prevPath;
+    const effectivePrev = getNodeAtDoc(curDoc, effectivePrevPath, docRoot);
+    if (
+      effectivePrev &&
+      isElementNode(effectivePrev) &&
+      !isBlockContainerElement(editorInst, effectivePrev)
+    ) {
+      const groupId = forcedId ?? getTxSharedDeleteId(ctx);
+      const pulled = pullContainerFirstBlock(
+        ctx,
+        effectivePrevPath,
+        parentPath,
+        blockIdx,
+        path,
+        docRoot,
+        groupId
+      );
+      if (pulled && !alreadyRedirectedInPrev && fallbackEndPrev) {
+        ctx.redirectedSelection = makeCollapsedTextSel(
+          fallbackEndPrev,
+          docRoot
+        );
+      }
+    }
+    return;
+  }
+
   if (
     !isStruckNode(prevBlock) &&
     prevBlock.type === block.type &&
-    isBlockContainer(prevBlock) &&
-    isBlockContainer(block)
+    prevIsContainer &&
+    blockIsContainer
   ) {
     if (!hasAuthoredKind(block, 'delete')) {
       const groupId = forcedId ?? getTxSharedDeleteId(ctx);
@@ -366,6 +604,41 @@ export const applyInlineJoin = (
     }
     if (!alreadyRedirectedInPrev && fallbackEndPrev) {
       ctx.redirectedSelection = makeCollapsedTextSel(fallbackEndPrev, docRoot);
+    }
+    return;
+  }
+
+  if (
+    !isStruckNode(prevBlock) &&
+    prevIsContainer &&
+    blockIsContainer &&
+    prevBlock.type !== block.type
+  ) {
+    const lastPrevPath = findEdgeContentBlockPath(
+      editorInst,
+      curDoc,
+      prevPath,
+      docRoot,
+      'last',
+      true
+    );
+    if (lastPrevPath) {
+      const groupId = forcedId ?? getTxSharedDeleteId(ctx);
+      const pulled = pullContainerFirstBlock(
+        ctx,
+        lastPrevPath,
+        lastPrevPath.slice(0, -1),
+        (lastPrevPath.at(-1) ?? 0) + 1,
+        path,
+        docRoot,
+        groupId
+      );
+      if (pulled && !alreadyRedirectedInPrev && fallbackEndPrev) {
+        ctx.redirectedSelection = makeCollapsedTextSel(
+          fallbackEndPrev,
+          docRoot
+        );
+      }
     }
     return;
   }

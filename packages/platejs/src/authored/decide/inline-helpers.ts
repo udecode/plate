@@ -11,7 +11,13 @@ import {
   pathEquals,
   type Transaction,
 } from '../../core';
-import { getAuthoredEntries, isStruckNode } from '../node-helpers';
+import {
+  findEdgeContentBlockPath,
+  getAuthoredEntries,
+  isBlockContainerElement,
+  isStruckNode,
+  isTableElement,
+} from '../node-helpers';
 import { mergeNeighborsInTx } from './merge-neighbors';
 
 const collectRootNames = (doc: DocumentValue): Array<string | undefined> => {
@@ -161,6 +167,26 @@ export const findPrecedingSurvivingSibling = (
   return null;
 };
 
+const pruneEmptyContainers = (
+  tx: Transaction,
+  startPath: Path,
+  minDepth: number,
+  root: string | undefined
+) => {
+  for (let cur = startPath; cur.length >= minDepth; cur = cur.slice(0, -1)) {
+    const node = getNodeAtDoc(tx.getValue(), cur, root);
+    if (
+      !node ||
+      !isElementNode(node) ||
+      node.children.length > 0 ||
+      isTableElement(node)
+    ) {
+      break;
+    }
+    tx.removeNodes(cur.slice(0, -1), cur.at(-1) ?? 0, 1, root);
+  }
+};
+
 export const joinBlockIntoTarget = (
   editor: Editor,
   matchesMark: (mark: Record<string, unknown>) => boolean,
@@ -181,6 +207,100 @@ export const joinBlockIntoTarget = (
   ) {
     return;
   }
+  if (isTableElement(targetNode) || isTableElement(sourceNode)) {
+    return;
+  }
+
+  const targetIsContainer = isBlockContainerElement(editor, targetNode);
+  const sourceIsContainer = isBlockContainerElement(editor, sourceNode);
+
+  if (
+    targetIsContainer !== sourceIsContainer ||
+    (targetIsContainer &&
+      sourceIsContainer &&
+      targetNode.type !== sourceNode.type)
+  ) {
+    const resolvedTargetPath = targetIsContainer
+      ? findEdgeContentBlockPath(
+          editor,
+          curDoc,
+          targetPath,
+          root,
+          'last',
+          false
+        )
+      : targetPath;
+    const resolvedSourcePath = sourceIsContainer
+      ? findEdgeContentBlockPath(
+          editor,
+          curDoc,
+          sourcePath,
+          root,
+          'first',
+          false
+        )
+      : sourcePath;
+    if (!resolvedTargetPath || !resolvedSourcePath) return;
+    const resolvedTarget = getNodeAtDoc(curDoc, resolvedTargetPath, root);
+    const resolvedSource = getNodeAtDoc(curDoc, resolvedSourcePath, root);
+    if (
+      !resolvedTarget ||
+      !resolvedSource ||
+      !isElementNode(resolvedTarget) ||
+      !isElementNode(resolvedSource) ||
+      !editor.kit.schema.canPlace(resolvedSource.children, {
+        parentType: resolvedTarget.type,
+      })
+    ) {
+      return;
+    }
+    const joinChildIdx = resolvedTarget.children.length;
+    if (carryEnds.length > 0) {
+      const targetMarks = getAuthoredEntries(resolvedTarget);
+      tx.setNodeProps(
+        resolvedTargetPath,
+        { authored: [...targetMarks, ...carryEnds] },
+        root
+      );
+    }
+    const clonedChildren = cloneValue(resolvedSource.children);
+    if (clonedChildren.length > 0) {
+      tx.insertNodes(resolvedTargetPath, joinChildIdx, clonedChildren, root);
+    }
+    tx.removeNodes(
+      resolvedSourcePath.slice(0, -1),
+      resolvedSourcePath.at(-1) ?? 0,
+      1,
+      root
+    );
+    if (sourceIsContainer) {
+      pruneEmptyContainers(
+        tx,
+        resolvedSourcePath.slice(0, -1),
+        sourcePath.length,
+        root
+      );
+    }
+    if (joinChildIdx > 0) {
+      mergeNeighborsInTx(
+        editor,
+        tx,
+        resolvedTargetPath,
+        Math.max(0, joinChildIdx - 1),
+        root
+      );
+    }
+    return;
+  }
+
+  if (
+    !editor.kit.schema.canPlace(sourceNode.children, {
+      parentType: targetNode.type,
+    })
+  ) {
+    return;
+  }
+
   const targetParent = targetPath.slice(0, -1);
   const sourceParent = sourcePath.slice(0, -1);
   const targetIdx = targetPath.at(-1) ?? 0;

@@ -81,6 +81,62 @@ export function countExtendedPendingInlineIds(
   }
 }
 
+const PROJECTED_INLINE_TYPES = new Set([
+  'a',
+  'comment',
+  'date',
+  'inline_equation',
+  'link',
+  'mention',
+  'span',
+]);
+
+const isProjectedBlockContainer = (el: ElementNode): boolean =>
+  el.children.length > 0 &&
+  el.type !== 'table' &&
+  el.children.every(
+    (c) => isElementNode(c) && !PROJECTED_INLINE_TYPES.has(c.type)
+  );
+
+const isProjectedVoidLike = (el: ElementNode): boolean =>
+  el.children.length === 1 &&
+  isTextNode(el.children[0]) &&
+  el.children[0].text === '' &&
+  el.type !== 'paragraph' &&
+  el.type !== 'p' &&
+  el.type !== 'code' &&
+  el.type !== 'codeBlock' &&
+  el.type !== 'heading' &&
+  el.type !== 'summary';
+
+function extractFirstProjectedContentBlock(children: readonly Descendant[]): {
+  readonly extracted: Descendant[];
+  readonly remaining: Descendant[];
+} | null {
+  if (children.length === 0) return null;
+  const first = children[0];
+  if (
+    !isElementNode(first) ||
+    first.type === 'table' ||
+    isProjectedVoidLike(first)
+  ) {
+    return null;
+  }
+  if (!isProjectedBlockContainer(first)) {
+    return {
+      extracted: [...first.children],
+      remaining: children.slice(1),
+    };
+  }
+  const nested = extractFirstProjectedContentBlock(first.children);
+  if (!nested) return null;
+  const remaining =
+    nested.remaining.length > 0
+      ? [{ ...first, children: nested.remaining }, ...children.slice(1)]
+      : children.slice(1);
+  return { extracted: nested.extracted, remaining };
+}
+
 export function resolveExtendedInlineProjectionNodes(
   nodes: readonly Descendant[],
   mode: AuthoredFormatProjection,
@@ -156,14 +212,42 @@ export function resolveExtendedInlineProjectionNodes(
           (mode === 'proposed' && hasJoin)) &&
         out.length > 0 &&
         isElementNode(out.at(-1));
+      let projectedChildren = nextChildren;
       if (shouldMergeIntoPrev) {
         const prevEl = out.at(-1) as ElementNode;
-        const mergedChildren = coalesceProjectedTextLeaves([
-          ...prevEl.children,
-          ...nextChildren,
-        ]);
-        out[out.length - 1] = { ...prevEl, children: mergedChildren };
-        continue;
+        const prevIsContainer = isProjectedBlockContainer(prevEl);
+        const curIsContainer =
+          node.type !== 'table' &&
+          nextChildren.length > 0 &&
+          nextChildren.every(
+            (c) => isElementNode(c) && !PROJECTED_INLINE_TYPES.has(c.type)
+          );
+        if (node.type !== 'table' && prevEl.type !== 'table') {
+          if (!prevIsContainer && curIsContainer) {
+            const pulled = extractFirstProjectedContentBlock(nextChildren);
+            if (pulled) {
+              out[out.length - 1] = {
+                ...prevEl,
+                children: coalesceProjectedTextLeaves([
+                  ...prevEl.children,
+                  ...pulled.extracted,
+                ]),
+              };
+              if (pulled.remaining.length === 0) continue;
+              projectedChildren = pulled.remaining;
+            }
+          } else if (
+            !prevIsContainer ||
+            (curIsContainer && prevEl.type === node.type)
+          ) {
+            const mergedChildren = coalesceProjectedTextLeaves([
+              ...prevEl.children,
+              ...nextChildren,
+            ]);
+            out[out.length - 1] = { ...prevEl, children: mergedChildren };
+            continue;
+          }
+        }
       }
 
       const cleaned: Record<string, unknown> = {};
@@ -195,7 +279,7 @@ export function resolveExtendedInlineProjectionNodes(
           }
         }
       }
-      cleaned.children = nextChildren;
+      cleaned.children = projectedChildren;
       out.push(cleaned as unknown as ElementNode);
     }
   }
