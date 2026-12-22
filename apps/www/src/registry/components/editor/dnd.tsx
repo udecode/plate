@@ -15,7 +15,7 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { type ElementNode, ElementApi, type NodeKey } from 'platejs';
+import { type ElementNode, ElementApi, NodeApi, type NodeKey } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
   BaseDndPlugin,
@@ -42,8 +42,10 @@ import {
   type Editor,
   type WrapRootProps,
   useEditor,
+  useEditorFocused,
   useEditorOverlay,
   useEditorOverlayOpen,
+  useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
@@ -1798,7 +1800,7 @@ type DndOverlayStateValue = Readonly<{
   ) => void;
   onMenuOpenChange: (open: boolean) => void;
   openMenu: (
-    event: React.MouseEvent<HTMLButtonElement>,
+    event: Pick<React.SyntheticEvent<HTMLButtonElement>, 'currentTarget'>,
     editor: Editor,
     element: ElementNode,
     nodeKey: NodeKey,
@@ -3382,8 +3384,7 @@ function ActiveDndOverlayController({
 
   const hoverSuppressed =
     inkDrawActive || editorOverlayOpen || typingSuppressed;
-  const visibleActiveMenu =
-    inkDrawActive || isCoarsePointer ? null : activeMenu;
+  const visibleActiveMenu = inkDrawActive ? null : activeMenu;
   const visibleHoveredKey =
     hoverSuppressed || isCoarsePointer ? null : hoveredKey;
 
@@ -3728,6 +3729,952 @@ function DndBlockHashNavigator({ editor }: { editor: Editor }) {
   );
 }
 
+const MOBILE_DRAG_THRESHOLD_PX = 6;
+const MOBILE_DRAG_AUTOSCROLL_BAND_PX = 48;
+const MOBILE_DRAG_AUTOSCROLL_STEP_PX = 14;
+const MOBILE_DRAG_INDENT_STEP_PX = 24;
+const MOBILE_DRAG_COMPACT_HEIGHT_PX = 140;
+const MOBILE_HANDLE_WIDTH_PX = 32;
+
+const getMobileListKind = (
+  node: unknown
+): 'bulleted' | 'numbered' | 'task' | null => {
+  if (!ElementApi.isElement(node)) return null;
+
+  const listRec = node as {
+    listStyleType?: unknown;
+    listType?: unknown;
+    type?: unknown;
+  };
+  const raw =
+    typeof listRec.listType === 'string'
+      ? listRec.listType
+      : typeof listRec.listStyleType === 'string'
+        ? listRec.listStyleType
+        : listRec.type === 'list'
+          ? 'bulleted'
+          : undefined;
+
+  if (!raw) return null;
+  if (raw === 'task' || raw === 'todo') return 'task';
+  if (
+    raw === 'numbered' ||
+    raw === 'decimal' ||
+    raw === 'decimal-leading-zero' ||
+    raw === 'lower-alpha' ||
+    raw === 'upper-alpha' ||
+    raw === 'lower-roman' ||
+    raw === 'upper-roman'
+  ) {
+    return 'numbered';
+  }
+
+  return 'bulleted';
+};
+
+const getMobileListDepth = (node: unknown): number => {
+  if (!ElementApi.isElement(node)) return 0;
+
+  const { indent } = node as { indent?: unknown };
+
+  if (typeof indent === 'number' && indent >= 1) {
+    return Math.floor(indent);
+  }
+
+  return getMobileListKind(node) !== null ? 1 : 0;
+};
+
+const collectMobileDragKeys = (
+  editor: Editor,
+  element: ElementNode,
+  path: readonly number[]
+): readonly NodeKey[] => {
+  const baseKeys = [...editor.read.transfer.nodes({ node: element })];
+
+  if (baseKeys.length === 0) {
+    const key = editor.key(element);
+
+    if (key) baseKeys.push(key);
+  }
+
+  if (baseKeys.length === 1 && getMobileListKind(element) !== null) {
+    const baseDepth = getMobileListDepth(element);
+    const parentPath = path.slice(0, -1);
+    const baseIdx = path.at(-1) ?? 0;
+    const parentEntry =
+      parentPath.length > 0 ? editor.read.nodes.get(parentPath) : null;
+    const siblings =
+      parentEntry && ElementApi.isElement(parentEntry[0])
+        ? parentEntry[0].children
+        : editor.read.children();
+
+    for (let i = baseIdx + 1; i < siblings.length; i += 1) {
+      const sibling = siblings[i];
+
+      if (!ElementApi.isElement(sibling)) break;
+
+      const rawIndent = (sibling as { indent?: unknown }).indent;
+      const siblingIndent =
+        typeof rawIndent === 'number' && rawIndent >= 1
+          ? Math.floor(rawIndent)
+          : 0;
+
+      if (siblingIndent <= baseDepth) break;
+
+      const siblingKey = editor.key(sibling);
+
+      if (siblingKey && !baseKeys.includes(siblingKey)) {
+        baseKeys.push(siblingKey);
+      }
+    }
+  }
+
+  return baseKeys;
+};
+
+const findMobileScrollContainer = (
+  el: HTMLElement | null
+): HTMLElement | null => {
+  const view = el?.ownerDocument.defaultView;
+
+  if (!el || !view) return null;
+
+  let node = el.parentElement;
+
+  while (
+    node &&
+    node !== el.ownerDocument.documentElement &&
+    node !== el.ownerDocument.body
+  ) {
+    const { overflowY } = view.getComputedStyle(node);
+
+    if (
+      overflowY === 'auto' ||
+      overflowY === 'scroll' ||
+      overflowY === 'overlay'
+    ) {
+      return node;
+    }
+
+    node = node.parentElement;
+  }
+
+  return null;
+};
+
+const createMobileDragGhost = (
+  editor: Editor,
+  editable: HTMLElement,
+  doc: Document,
+  element: ElementNode,
+  keys: readonly NodeKey[]
+): { anchorX: number; anchorY: number; node: HTMLDivElement } => {
+  const snippet = NodeApi.string(element).replace(/\s+/g, ' ').trim();
+  const buildCompact = () => {
+    const card = createCompactDragCard(doc, {
+      label:
+        keys.length > 1
+          ? `${keys.length} blocks`
+          : formatBlockTypeLabel(element),
+      snippet,
+    });
+
+    card.style.cssText =
+      'position:fixed;left:0;top:0;z-index:60;pointer-events:none;opacity:0.9;will-change:transform;';
+    card.setAttribute('data-mobile-drag-ghost', 'compact');
+
+    return { anchorX: 24, anchorY: 28, node: card };
+  };
+
+  if (
+    editor.read.schema.isVoid(element) ||
+    COMPACT_DRAG_TYPES.has(element.type)
+  ) {
+    return buildCompact();
+  }
+
+  const firstEl = findBlockElement(editable, keys[0]);
+
+  if (!firstEl) {
+    return buildCompact();
+  }
+
+  const firstRect = firstEl.getBoundingClientRect();
+  const wrapper = doc.createElement('div');
+  const inner = doc.createElement('div');
+
+  wrapper.style.cssText = `position:fixed;left:0;top:0;z-index:60;pointer-events:none;width:${Math.max(160, Math.round(firstRect.width || 280))}px;opacity:0.82;will-change:transform;`;
+  wrapper.setAttribute('data-mobile-drag-ghost', 'live');
+  wrapper.setAttribute('aria-hidden', 'true');
+  wrapper.inert = true;
+  inner.style.cssText =
+    'transform:scale(0.97);transition:transform 120ms cubic-bezier(0.23,1,0.32,1);';
+
+  const maxPreviews = 3;
+
+  for (const key of keys.slice(0, maxPreviews)) {
+    const domEl = findBlockElement(editable, key);
+
+    if (!domEl) continue;
+
+    const clone = domEl.cloneNode(true) as HTMLElement;
+
+    clone.removeAttribute('id');
+    clone.removeAttribute('contenteditable');
+    clone.removeAttribute('data-editor-dragging');
+    for (const descendant of clone.querySelectorAll(
+      '[id],[contenteditable],[data-editor-dragging]'
+    )) {
+      descendant.removeAttribute('id');
+      descendant.removeAttribute('contenteditable');
+      descendant.removeAttribute('data-editor-dragging');
+    }
+    inner.append(clone);
+  }
+
+  if (keys.length > maxPreviews) {
+    const badge = doc.createElement('div');
+
+    badge.className =
+      'mt-1 inline-flex rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs';
+    badge.textContent = `+${keys.length - maxPreviews} more`;
+    inner.append(badge);
+  }
+
+  wrapper.append(inner);
+  doc.body.append(wrapper);
+
+  if (wrapper.getBoundingClientRect().height > MOBILE_DRAG_COMPACT_HEIGHT_PX) {
+    wrapper.remove();
+
+    return buildCompact();
+  }
+
+  const win = doc.defaultView;
+
+  win?.requestAnimationFrame(() => {
+    inner.style.transform = 'scale(1)';
+  });
+
+  return {
+    anchorX: Math.min(Math.max(48, firstRect.width * 0.65), 220),
+    anchorY: 22,
+    node: wrapper,
+  };
+};
+
+type MobileDropResolution = {
+  desiredIndent: number | null;
+  indicatedTarget: NonNullable<
+    ReturnType<Editor['api']['dom']['drag']['resolveTarget']>
+  >;
+  rawTarget: NonNullable<
+    ReturnType<Editor['api']['dom']['drag']['resolveTarget']>
+  >;
+};
+
+const resolveMobileDropWithIndent = (
+  editor: Editor,
+  editable: HTMLElement,
+  rawTarget: ReturnType<Editor['api']['dom']['drag']['resolveTarget']>,
+  baseListKind: 'bulleted' | 'numbered' | 'task' | null,
+  clientX: number
+): MobileDropResolution | null => {
+  if (!rawTarget) return null;
+
+  if (baseListKind === null || rawTarget.axis !== 'y') {
+    return {
+      desiredIndent: null,
+      indicatedTarget: rawTarget,
+      rawTarget,
+    };
+  }
+
+  const edge = rawTarget.dropEdge ?? rawTarget.edge;
+  const targetEntry = editor.read.nodes.get(rawTarget.targetPath);
+  const targetNode = targetEntry?.[0];
+  let prevBlock: unknown = null;
+
+  if (edge === 'after') {
+    prevBlock = targetNode;
+  } else if (edge === 'before') {
+    const idx = rawTarget.targetPath.at(-1) ?? 0;
+
+    if (idx > 0) {
+      const prevPath = [...rawTarget.targetPath.slice(0, -1), idx - 1];
+
+      prevBlock = editor.read.nodes.get(prevPath)?.[0] ?? null;
+    }
+  }
+
+  const prevListDepth =
+    getMobileListKind(prevBlock) !== null ? getMobileListDepth(prevBlock) : 0;
+
+  if (prevListDepth <= 0) {
+    return {
+      desiredIndent: 1,
+      indicatedTarget: rawTarget,
+      rawTarget,
+    };
+  }
+
+  const win = editable.ownerDocument.defaultView;
+  const editableStyle = win?.getComputedStyle(editable);
+  const paddingLeft = Number.parseFloat(editableStyle?.paddingLeft ?? '0') || 0;
+  const contentLeft = editable.getBoundingClientRect().left + paddingLeft;
+  const maxIndent = prevListDepth + 1;
+  const rawIndent =
+    1 + Math.floor((clientX - contentLeft - 8) / MOBILE_DRAG_INDENT_STEP_PX);
+  const desiredIndent = Math.max(1, Math.min(maxIndent, rawIndent));
+  const indentOffsetPx = (desiredIndent - 1) * MOBILE_DRAG_INDENT_STEP_PX;
+  const maxShift = Math.max(0, rawTarget.line.width - 48);
+  const clampedShift = Math.min(indentOffsetPx, maxShift);
+  const baseLineX = Math.max(rawTarget.line.x, contentLeft);
+  const lineRight = rawTarget.line.x + rawTarget.line.width;
+  const nextX = Math.min(baseLineX + clampedShift, lineRight - 48);
+  const nextWidth = Math.max(48, lineRight - nextX);
+
+  return {
+    desiredIndent,
+    indicatedTarget: {
+      ...rawTarget,
+      line: {
+        ...rawTarget.line,
+        width: nextWidth,
+        x: nextX,
+      },
+    },
+    rawTarget,
+  };
+};
+
+const commitMobileBlockDrop = (
+  editor: Editor,
+  dragKeys: readonly NodeKey[],
+  resolution: MobileDropResolution,
+  baseListKind: 'bulleted' | 'numbered' | 'task' | null,
+  baseListDepth: number
+) => {
+  const { desiredIndent, rawTarget } = resolution;
+  const edge = rawTarget.dropEdge ?? rawTarget.edge;
+  const indentDelta =
+    baseListKind !== null &&
+    desiredIndent !== null &&
+    desiredIndent !== baseListDepth
+      ? desiredIndent - baseListDepth
+      : 0;
+  let donorListId: string | undefined;
+
+  if (baseListKind !== null) {
+    const targetEntry = editor.read.nodes.get(rawTarget.targetPath);
+    let prevSib: unknown = null;
+
+    if (edge === 'after') {
+      prevSib = targetEntry?.[0] ?? null;
+    } else if (edge === 'before') {
+      const idx = rawTarget.targetPath.at(-1) ?? 0;
+
+      if (idx > 0) {
+        prevSib =
+          editor.read.nodes.get([
+            ...rawTarget.targetPath.slice(0, -1),
+            idx - 1,
+          ])?.[0] ?? null;
+      }
+    }
+
+    const prevListId =
+      prevSib &&
+      ElementApi.isElement(prevSib) &&
+      getMobileListKind(prevSib) === baseListKind
+        ? (prevSib as { listId?: unknown }).listId
+        : undefined;
+
+    if (typeof prevListId === 'string') {
+      donorListId = prevListId;
+    }
+  }
+
+  editor.update({ history: 'new-batch' }, (tx) => {
+    const canMove = editor.read.transfer.check({
+      nodes: dragKeys,
+      to: {
+        edge,
+        key: rawTarget.key,
+        path: rawTarget.targetPath,
+      },
+    });
+
+    if (!canMove.admitted) return;
+
+    if (indentDelta !== 0 || donorListId !== undefined) {
+      for (const key of dragKeys) {
+        const preMovePath = editor.read.nodes.path(key);
+        const preMoveNode = preMovePath
+          ? editor.read.nodes.get(preMovePath)?.[0]
+          : null;
+
+        if (!preMovePath || !ElementApi.isElement(preMoveNode)) continue;
+
+        const props: Record<string, unknown> = {};
+
+        if (indentDelta !== 0 && getMobileListKind(preMoveNode) !== null) {
+          props.indent = Math.max(
+            1,
+            getMobileListDepth(preMoveNode) + indentDelta
+          );
+        }
+        if (
+          donorListId !== undefined &&
+          getMobileListKind(preMoveNode) === baseListKind
+        ) {
+          props.listId = donorListId;
+        }
+
+        if (Object.keys(props).length > 0) {
+          tx.nodes.set(props, { at: preMovePath });
+        }
+      }
+    }
+
+    editor.api.transfer.move({
+      nodes: dragKeys,
+      to: {
+        edge,
+        key: rawTarget.key,
+        path: rawTarget.targetPath,
+      },
+    });
+  });
+};
+
+const tryCapturePointer = (el: HTMLElement, pointerId: number) => {
+  if (typeof el.setPointerCapture !== 'function') return;
+
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    // Ignore synthetic pointer events without an active pointer id.
+  }
+};
+
+const tryReleasePointer = (el: HTMLElement, pointerId: number) => {
+  if (
+    typeof el.hasPointerCapture !== 'function' ||
+    typeof el.releasePointerCapture !== 'function'
+  ) {
+    return;
+  }
+
+  try {
+    if (el.hasPointerCapture(pointerId)) {
+      el.releasePointerCapture(pointerId);
+    }
+  } catch {
+    // Ignore already-released pointer captures.
+  }
+};
+
+function MobileRightBlockHandle({
+  activeMenu,
+  editableRef,
+  onMenuOpenChange,
+  openMenu,
+}: {
+  activeMenu: DndActiveMenu | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  onMenuOpenChange: (open: boolean) => void;
+  openMenu: DndOverlayStateValue['openMenu'];
+}) {
+  const editor = useEditor();
+  const editorFocused = useEditorFocused();
+  const readOnly = useEditorReadOnly();
+  const menuExtension = React.useContext(BlockHandleMenuContext);
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const handleRef = React.useRef<HTMLButtonElement>(null);
+  const suppressNextClickRef = React.useRef(false);
+  const [draggingNodeKey, setDraggingNodeKey] = React.useState<NodeKey | null>(
+    null
+  );
+  const activeMenuKey = activeMenu?.nodeKey ?? null;
+  const pinnedKey = activeMenuKey ?? draggingNodeKey;
+  const activeBlock = useEditorSelector(
+    (currentEditor) => {
+      if (readOnly) return null;
+
+      const lock = currentEditor.plugin(BaseLockPlugin);
+
+      if (pinnedKey) {
+        const pinnedEntry = currentEditor.read.nodes.get(pinnedKey);
+
+        if (pinnedEntry && ElementApi.isElement(pinnedEntry[0])) {
+          const ownLocked = lock.installed && lock.read.isOwnLocked(pinnedKey);
+          const inheritedLocked =
+            lock.installed && lock.read.isLocked(pinnedKey) && !ownLocked;
+
+          return {
+            element: pinnedEntry[0],
+            inheritedLocked,
+            nodeKey: pinnedKey,
+            ownLocked,
+            path: pinnedEntry[1],
+          };
+        }
+      }
+
+      if (!editorFocused) return null;
+
+      const selection = currentEditor.read.selection();
+      const selectedNodes = currentEditor.read.selection.nodes();
+      const blockEntry = selection?.focus
+        ? currentEditor.read.nodes.block({
+            at: selection.focus.path,
+            mode: 'lowest',
+          })
+        : selectedNodes[0] && ElementApi.isElement(selectedNodes[0][0])
+          ? ([selectedNodes[0][0], selectedNodes[0][1]] as const)
+          : null;
+
+      if (!blockEntry) return null;
+
+      let candidate: readonly [ElementNode, readonly number[]] | null = null;
+      let currentPath = blockEntry[1];
+
+      while (currentPath.length > 0) {
+        const found = currentEditor.read.nodes.get(currentPath);
+
+        if (
+          found &&
+          ElementApi.isElement(found[0]) &&
+          isBlockDraggable(currentEditor, found[0], found[1])
+        ) {
+          candidate = [found[0], found[1]];
+          break;
+        }
+
+        currentPath = currentPath.slice(0, -1);
+      }
+
+      if (!candidate) return null;
+
+      const nodeKey = currentEditor.key(candidate[0]);
+
+      if (!nodeKey) return null;
+
+      const ownLocked = lock.installed && lock.read.isOwnLocked(nodeKey);
+      const inheritedLocked =
+        lock.installed && lock.read.isLocked(nodeKey) && !ownLocked;
+
+      return {
+        element: candidate[0],
+        inheritedLocked,
+        nodeKey,
+        ownLocked,
+        path: candidate[1],
+      };
+    },
+    {
+      dependsOn: ['selection', 'structure', 'properties', 'configuration'],
+      equalityFn: (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.nodeKey === right.nodeKey &&
+          left.element === right.element &&
+          left.ownLocked === right.ownLocked &&
+          left.inheritedLocked === right.inheritedLocked &&
+          left.path.length === right.path.length &&
+          left.path.every((segment, index) => segment === right.path[index])),
+    }
+  );
+
+  React.useLayoutEffect(() => {
+    const containerEl = containerRef.current;
+    const editable = editableRef.current;
+
+    if (!containerEl || !editable || !activeBlock) return undefined;
+
+    const { element, nodeKey } = activeBlock;
+
+    const syncPosition = () => {
+      const blockEl = findBlockElement(editable, nodeKey);
+
+      if (!blockEl) {
+        containerEl.style.visibility = 'hidden';
+
+        return;
+      }
+
+      const offsetParent = containerEl.offsetParent as HTMLElement | null;
+      const blockRect = blockEl.getBoundingClientRect();
+      const editableRect = editable.getBoundingClientRect();
+      const win = blockEl.ownerDocument.defaultView;
+      const isRtl =
+        (win?.getComputedStyle(editable).direction ?? 'ltr') === 'rtl';
+      const gutterTop = readDndGutterTop(editor, element, blockEl) ?? 0;
+
+      if (offsetParent) {
+        const parentRect = offsetParent.getBoundingClientRect();
+        const doc = offsetParent.ownerDocument;
+        const isRootOffsetParent =
+          offsetParent === doc.body || offsetParent === doc.documentElement;
+        const scrollLeft = isRootOffsetParent ? 0 : offsetParent.scrollLeft;
+        const scrollTop = isRootOffsetParent ? 0 : offsetParent.scrollTop;
+        const scaleX =
+          offsetParent.offsetWidth > 0
+            ? parentRect.width / offsetParent.offsetWidth
+            : 1;
+        const scaleY =
+          offsetParent.offsetHeight > 0
+            ? parentRect.height / offsetParent.offsetHeight
+            : 1;
+        const trailingClientX = isRtl
+          ? editableRect.left + 2
+          : editableRect.right - MOBILE_HANDLE_WIDTH_PX - 2;
+        const left =
+          (trailingClientX - parentRect.left) / (scaleX || 1) +
+          scrollLeft -
+          offsetParent.clientLeft;
+        const top =
+          (blockRect.top - parentRect.top) / (scaleY || 1) +
+          scrollTop -
+          offsetParent.clientTop +
+          Math.max(0, Math.round(gutterTop) - 4);
+
+        containerEl.style.left = `${left}px`;
+        containerEl.style.top = `${top}px`;
+      } else {
+        containerEl.style.left = isRtl
+          ? `${editableRect.left + 2}px`
+          : `${editableRect.right - MOBILE_HANDLE_WIDTH_PX - 2}px`;
+        containerEl.style.top = `${blockRect.top + Math.max(0, Math.round(gutterTop) - 4)}px`;
+      }
+
+      containerEl.style.visibility = '';
+    };
+
+    syncPosition();
+
+    const blockEl = findBlockElement(editable, nodeKey);
+    const offsetParent = containerEl.offsetParent as HTMLElement | null;
+    const win = editable.ownerDocument.defaultView;
+    const stopResize = observeResize([editable, blockEl], syncPosition);
+
+    win?.addEventListener('resize', syncPosition);
+    win?.addEventListener('scroll', syncPosition, { passive: true });
+    if (offsetParent && offsetParent !== editable) {
+      offsetParent.addEventListener('scroll', syncPosition, { passive: true });
+    }
+    editable.addEventListener('scroll', syncPosition, true);
+
+    return () => {
+      stopResize();
+      win?.removeEventListener('resize', syncPosition);
+      win?.removeEventListener('scroll', syncPosition);
+      if (offsetParent && offsetParent !== editable) {
+        offsetParent.removeEventListener('scroll', syncPosition);
+      }
+      editable.removeEventListener('scroll', syncPosition, true);
+    };
+  }, [activeBlock, editableRef, editor]);
+
+  const cleanupDragRef = React.useRef<(() => void) | null>(null);
+
+  React.useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+      cleanupDragRef.current = null;
+    },
+    []
+  );
+
+  if (!activeBlock) return null;
+
+  const { element, inheritedLocked, nodeKey, ownLocked, path } = activeBlock;
+  const actionsOpen = activeMenu?.nodeKey === nodeKey;
+  const showLockHandle = ownLocked || inheritedLocked;
+  const canDrag = !ownLocked && !inheritedLocked;
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+
+    const button = event.currentTarget;
+    const editable = editableRef.current;
+    const doc = button.ownerDocument;
+    const win = doc.defaultView;
+
+    if (!editable || !win) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    tryCapturePointer(button, event.pointerId);
+
+    const { pointerId } = event;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const baseListKind = getMobileListKind(element);
+    const baseListDepth = getMobileListDepth(element);
+    const scrollContainer = findMobileScrollContainer(editable);
+
+    let started = false;
+    let dragKeys: readonly NodeKey[] = EMPTY_NODE_KEYS;
+    let draggedDomEls: HTMLElement[] = [];
+    let ghost: {
+      anchorX: number;
+      anchorY: number;
+      node: HTMLDivElement;
+    } | null = null;
+    let lastResolution: MobileDropResolution | null = null;
+    let lastClientX = startX;
+    let lastClientY = startY;
+    let scrollRaf = 0;
+
+    const updateDrop = (clientX: number, clientY: number) => {
+      lastClientX = clientX;
+      lastClientY = clientY;
+
+      if (ghost) {
+        const ghostWidth = ghost.node.offsetWidth || 240;
+        const maxGhostX = Math.max(8, win.innerWidth - ghostWidth - 8);
+        const ghostX = Math.max(
+          8,
+          Math.min(maxGhostX, Math.round(clientX - ghost.anchorX))
+        );
+        const ghostY = Math.round(clientY - ghost.anchorY - 14);
+
+        ghost.node.style.transform = `translate3d(${ghostX}px, ${ghostY}px, 0)`;
+      }
+
+      const rawTarget = editor.api.dom.drag.resolveTarget(
+        { clientX, clientY },
+        { nodes: dragKeys }
+      );
+      const resolution = resolveMobileDropWithIndent(
+        editor,
+        editable,
+        rawTarget,
+        baseListKind,
+        clientX
+      );
+
+      lastResolution = resolution;
+      editor.api.dom.drag.indicate(resolution?.indicatedTarget ?? null);
+    };
+
+    const tickAutoScroll = () => {
+      if (!started) return;
+
+      const scroller = scrollContainer;
+      const boundsTop = scroller
+        ? Math.max(0, scroller.getBoundingClientRect().top)
+        : 0;
+      const boundsBottom = scroller
+        ? Math.min(win.innerHeight, scroller.getBoundingClientRect().bottom)
+        : win.innerHeight;
+      let delta = 0;
+
+      if (lastClientY < boundsTop + MOBILE_DRAG_AUTOSCROLL_BAND_PX) {
+        const depth =
+          (boundsTop + MOBILE_DRAG_AUTOSCROLL_BAND_PX - lastClientY) /
+          MOBILE_DRAG_AUTOSCROLL_BAND_PX;
+
+        delta = -Math.max(
+          3,
+          Math.round(Math.min(1, depth) * MOBILE_DRAG_AUTOSCROLL_STEP_PX)
+        );
+      } else if (lastClientY > boundsBottom - MOBILE_DRAG_AUTOSCROLL_BAND_PX) {
+        const depth =
+          (lastClientY - (boundsBottom - MOBILE_DRAG_AUTOSCROLL_BAND_PX)) /
+          MOBILE_DRAG_AUTOSCROLL_BAND_PX;
+
+        delta = Math.max(
+          3,
+          Math.round(Math.min(1, depth) * MOBILE_DRAG_AUTOSCROLL_STEP_PX)
+        );
+      }
+
+      if (delta !== 0) {
+        if (scroller) {
+          scroller.scrollBy(0, delta);
+        } else {
+          win.scrollBy(0, delta);
+        }
+        updateDrop(lastClientX, lastClientY);
+      }
+
+      scrollRaf = win.requestAnimationFrame(tickAutoScroll);
+    };
+
+    const teardown = () => {
+      win.removeEventListener('pointermove', onPointerMove, true);
+      win.removeEventListener('pointerup', onPointerUp, true);
+      win.removeEventListener('pointercancel', onPointerCancel, true);
+      if (scrollRaf) {
+        win.cancelAnimationFrame(scrollRaf);
+        scrollRaf = 0;
+      }
+      if (ghost) {
+        ghost.node.remove();
+        ghost = null;
+      }
+      for (const el of draggedDomEls) {
+        el.removeAttribute('data-editor-dragging');
+      }
+      draggedDomEls = [];
+      editor.api.dom.drag.indicate(null);
+      setDraggingNodeKey(null);
+      tryReleasePointer(button, pointerId);
+      if (cleanupDragRef.current === teardown) {
+        cleanupDragRef.current = null;
+      }
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+
+      if (!started) {
+        const dist = Math.hypot(
+          moveEvent.clientX - startX,
+          moveEvent.clientY - startY
+        );
+
+        if (dist < MOBILE_DRAG_THRESHOLD_PX || !canDrag) return;
+
+        started = true;
+        suppressNextClickRef.current = true;
+        setDraggingNodeKey(nodeKey);
+        onMenuOpenChange(false);
+        editor.api.dom.blur();
+
+        dragKeys = collectMobileDragKeys(editor, element, path);
+        draggedDomEls = [];
+
+        for (const key of dragKeys) {
+          const domNode = findBlockElement(editable, key);
+
+          if (domNode) {
+            domNode.setAttribute('data-editor-dragging', '');
+            draggedDomEls.push(domNode);
+          }
+        }
+
+        ghost = createMobileDragGhost(editor, editable, doc, element, dragKeys);
+        if (!ghost.node.isConnected) {
+          doc.body.append(ghost.node);
+        }
+        scrollRaf = win.requestAnimationFrame(tickAutoScroll);
+      }
+
+      moveEvent.preventDefault();
+      updateDrop(moveEvent.clientX, moveEvent.clientY);
+    };
+
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+
+      const didDrag = started;
+      const finalResolution = lastResolution;
+
+      teardown();
+
+      if (didDrag) {
+        if (finalResolution && dragKeys.length > 0) {
+          commitMobileBlockDrop(
+            editor,
+            dragKeys,
+            finalResolution,
+            baseListKind,
+            baseListDepth
+          );
+        }
+      } else {
+        suppressNextClickRef.current = true;
+        openMenu(
+          { currentTarget: button },
+          editor,
+          element,
+          nodeKey,
+          menuExtension
+        );
+      }
+    };
+
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+
+      teardown();
+    };
+
+    cleanupDragRef.current?.();
+    cleanupDragRef.current = teardown;
+    win.addEventListener('pointermove', onPointerMove, true);
+    win.addEventListener('pointerup', onPointerUp, true);
+    win.addEventListener('pointercancel', onPointerCancel, true);
+  };
+
+  const isDragging = draggingNodeKey !== null;
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn(
+        'pointer-events-auto absolute z-40 flex size-8 items-center justify-center select-none print:hidden',
+        isDragging && 'pointer-events-none opacity-0'
+      )}
+      contentEditable={false}
+      data-dnd-mobile-handle-for={nodeKey}
+      data-dragging={isDragging ? 'true' : undefined}
+      data-editor-prevent-deselect
+      data-editor-selectable
+      data-slot="mobile-block-handle"
+    >
+      <button
+        ref={handleRef}
+        aria-expanded={actionsOpen}
+        aria-haspopup="menu"
+        aria-label={
+          ownLocked
+            ? 'Locked block actions'
+            : inheritedLocked
+              ? 'Locked by parent actions'
+              : 'Drag or open block menu'
+        }
+        className={cn(
+          'flex size-8 touch-none items-center justify-center rounded-md p-0 text-muted-foreground/70 transition-colors active:bg-accent/70 active:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
+          showLockHandle &&
+            'text-amber-700/70 dark:text-amber-400/75 [&_svg]:size-3.5'
+        )}
+        data-editor-prevent-deselect
+        data-editor-selectable
+        type="button"
+        onClick={(event) => {
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+
+            return;
+          }
+
+          openMenu(event, editor, element, nodeKey, menuExtension);
+        }}
+        onPointerDown={handlePointerDown}
+      >
+        {showLockHandle ? LOCK_HANDLE_ICON : DRAG_HANDLE_ICON}
+      </button>
+      {actionsOpen && activeMenu && (
+        <HandleActionsMenuContent
+          editor={activeMenu.editor}
+          element={activeMenu.element}
+          handleRef={handleRef}
+          menu={activeMenu.menu}
+          menuExtension={activeMenu.menuExtension}
+          open
+          onOpenChange={onMenuOpenChange}
+        />
+      )}
+    </div>
+  );
+}
+
 function DndAfterEditable(): React.ReactElement | null {
   const overlayState = React.useContext(DndOverlayStateContext);
 
@@ -3919,6 +4866,17 @@ function DndAfterEditableActive({
     <>
       <DndBlockHashNavigator editor={editor} />
       <DropIndicator />
+      {overlayState &&
+        overlayState.isCoarsePointer &&
+        !overlayState.hasTableCellSelection &&
+        !overlayState.inkDrawActive && (
+          <MobileRightBlockHandle
+            activeMenu={overlayState.activeMenu}
+            editableRef={overlayState.editableRef}
+            onMenuOpenChange={overlayState.onMenuOpenChange}
+            openMenu={overlayState.openMenu}
+          />
+        )}
       {overlayState &&
         visibleKeys.map((nodeKey) => (
           <DndBlockGutterOverlay

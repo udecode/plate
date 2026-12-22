@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-21-mobile-bottom-pill-keyboard-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-21-mobile-bottom-pill-keyboard-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-21",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Dock mobile keyboard toolbar as a floating bottom pill above visualViewport",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-21-floating-toolbar-dock-mobile-bottom-pill-9b4a1c72",
+      "kind": "behavior",
+      "summary": "Dock mobile keyboard toolbar as a floating bottom pill above visualViewport",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-21",
+          "entry": "2026-12-21-mobile-bottom-pill-keyboard-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
