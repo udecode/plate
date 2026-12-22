@@ -1,0 +1,95 @@
+'use client';
+
+import { CheckIcon, CircleAlertIcon, CopyIcon } from 'lucide-react';
+import * as React from 'react';
+
+import { copyToClipboardWithMeta } from '@/components/copy-button';
+import { cn } from '@/lib/utils';
+
+import type { HomeLocale } from './home-apps';
+
+const COPY = {
+  cn: {
+    blocked: '剪贴板被阻止',
+    copied: '已复制',
+    copyCommand: '复制安装命令',
+  },
+  en: {
+    blocked: 'Clipboard blocked',
+    copied: 'Copied',
+    copyCommand: 'Copy install command',
+  },
+} as const;
+
+/**
+ * Copies an install command. Icon-only below `sm`; pass a `min-w-*` wide enough
+ * for `label` so the swap to "Copied" never moves its neighbors.
+ */
+export function HomeCopyButton({
+  className,
+  command,
+  label,
+  locale,
+  slot,
+}: {
+  command: string;
+  label: string;
+  locale: HomeLocale;
+  slot: string;
+  className?: string;
+}) {
+  const copy = COPY[locale];
+  const [status, setStatus] = React.useState<'blocked' | 'copied' | 'idle'>(
+    'idle'
+  );
+
+  React.useEffect(() => {
+    if (status === 'idle') return undefined;
+
+    const timeout = window.setTimeout(() => setStatus('idle'), 2000);
+
+    return () => window.clearTimeout(timeout);
+  }, [status]);
+
+  return (
+    <button
+      aria-label={copy.copyCommand}
+      className={cn(
+        'group extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:size-8 max-sm:px-0 pointer-coarse:h-9 max-sm:pointer-coarse:size-9',
+        className
+      )}
+      data-slot={slot}
+      title={command}
+      type="button"
+      onClick={async () => {
+        setStatus(
+          (await copyToClipboardWithMeta(command)) ? 'copied' : 'blocked'
+        );
+      }}
+    >
+      <span
+        aria-live="polite"
+        className={cn(
+          'inline-flex shrink-0 items-center gap-1.5',
+          status === 'blocked' ? 'text-destructive' : 'text-foreground'
+        )}
+        role="status"
+      >
+        {status === 'copied' ? (
+          <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+        ) : status === 'blocked' ? (
+          <CircleAlertIcon className="size-3.5" />
+        ) : (
+          <CopyIcon className="size-3.5 text-muted-foreground group-hover:text-foreground" />
+        )}
+        <span className="max-sm:sr-only">
+          {status === 'copied'
+            ? copy.copied
+            : status === 'blocked'
+              ? copy.blocked
+              : label}
+        </span>
+      </span>
+    </button>
+  );
+}

@@ -231,11 +231,27 @@ function TemplateEmbedAttempt({
       )}
       {showFallback && (
         <div
-          className="absolute inset-0 z-20 flex items-center justify-center bg-background p-6"
+          className="absolute inset-0 z-20 flex items-center justify-center overflow-hidden bg-muted p-6 dark:bg-muted/40"
           data-slot="template-embed-fallback"
           role="alert"
         >
-          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+          {poster && (
+            <div
+              aria-hidden
+              className="absolute inset-x-6 top-6 bottom-0 overflow-hidden rounded-t-xl border border-b-0 bg-background shadow-sm sm:inset-x-10 sm:top-8"
+            >
+              <Image
+                alt=""
+                className="size-full object-cover object-left-top opacity-60"
+                height={760}
+                src={activeTheme === 'dark' ? poster.dark : poster.light}
+                width={1200}
+              />
+              {/* Clears the shot behind the card, so no cut line of text shows. */}
+              <div className="absolute inset-0 bg-radial from-background from-30% to-transparent to-65%" />
+            </div>
+          )}
+          <div className="relative flex max-w-sm flex-col items-center gap-2 rounded-xl border bg-background p-5 text-center shadow-lg">
             <p className="text-sm font-medium text-foreground">
               {handshakeFailed
                 ? `The live ${title} preview could not load.`

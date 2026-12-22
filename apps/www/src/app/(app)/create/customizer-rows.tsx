@@ -1,11 +1,13 @@
 'use client';
 
-import { LockIcon, LockOpenIcon } from 'lucide-react';
+import { ArrowRightIcon, LockIcon, LockOpenIcon } from 'lucide-react';
+import Link from 'next/link';
 import * as React from 'react';
 
 import {
   getPlateCreateOptions,
   isPlateCreateBase,
+  PLATE_CREATE_PRO_TEMPLATES,
   type PlateCreateConfig,
 } from '@/lib/plate-create';
 import {
@@ -247,6 +249,46 @@ export function getPickerRows({
   ];
 
   return { more, primary };
+}
+
+const PRO_LINK =
+  'inline-flex h-6 items-center rounded-md px-1 font-medium text-neutral-300 transition-colors outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 motion-reduce:transition-none max-md:h-11 max-md:px-2.5';
+
+/** Links the rail and the phone sheet to the live Pro templates. */
+export function ProBridge() {
+  return (
+    <div
+      className="flex min-w-0 items-center gap-0.5 text-xs max-md:text-sm"
+      data-slot="create-pro-bridge"
+    >
+      <span className="me-1 rounded-sm bg-white/10 px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-neutral-100 uppercase ring-1 ring-white/16">
+        Pro
+      </span>
+      {PLATE_CREATE_PRO_TEMPLATES.map((item) => (
+        <a
+          key={item.name}
+          className={PRO_LINK}
+          href={item.href}
+          rel="noreferrer"
+          target="_blank"
+          title={item.description}
+        >
+          {item.title}
+          <span className="sr-only"> live demo (opens in new tab)</span>
+        </a>
+      ))}
+      <Link
+        className={cn(PRO_LINK, 'group/pricing -me-1 ms-auto gap-1')}
+        href={PLATE_CREATE_PRO_TEMPLATES[0].pricingHref}
+      >
+        Pricing
+        <ArrowRightIcon
+          aria-hidden="true"
+          className="size-3 text-neutral-400 transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-white motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
+        />
+      </Link>
+    </div>
+  );
 }
 
 export function RowSample({ sample }: { sample: React.ReactNode }) {

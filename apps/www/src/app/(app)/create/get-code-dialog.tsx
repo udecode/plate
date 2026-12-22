@@ -88,8 +88,17 @@ export function CopyButton({
   );
 }
 
-const copyLabel = (state: CopyState, idle: string) =>
-  state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : idle;
+/** Stacks the idle and copied labels in one cell, so the wider one sets the width. */
+function CopyLabel({ idle, state }: { idle: string; state: CopyState }) {
+  if (state === 'failed') return 'Copy failed';
+
+  return (
+    <span className="grid text-start *:col-start-1 *:row-start-1">
+      <span className={cn(state === 'copied' && 'invisible')}>{idle}</span>
+      <span className={cn(state === 'idle' && 'invisible')}>Copied</span>
+    </span>
+  );
+}
 
 const CopyIcon = ({ state }: { state: CopyState }) =>
   state === 'copied' ? (
@@ -138,10 +147,32 @@ export function CliBar({
         text={command}
       >
         {(state) => (
-          <>
-            <CopyIcon state={state} />
-            {copyLabel(state, 'Copy')}
-          </>
+          <span className="grid place-items-center *:col-start-1 *:row-start-1">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5',
+                state !== 'idle' && 'invisible'
+              )}
+            >
+              <Copy aria-hidden="true" className="size-3.5" />
+              Copy
+            </span>
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5',
+                state !== 'copied' && 'invisible'
+              )}
+            >
+              <Check aria-hidden="true" className="size-3.5" />
+              Copied
+            </span>
+            {state === 'failed' && (
+              <span className="inline-flex items-center gap-1.5">
+                <Copy aria-hidden="true" className="size-3.5" />
+                Copy failed
+              </span>
+            )}
+          </span>
         )}
       </CopyButton>
     </div>
@@ -153,7 +184,7 @@ const chip = (active: boolean) =>
     'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3.5 pointer-coarse:text-sm',
     focusRing,
     active
-      ? 'bg-background font-medium text-foreground ring-[1.5px] ring-foreground'
+      ? 'bg-secondary font-medium text-foreground shadow-2xs ring-1 ring-foreground/25'
       : 'bg-transparent text-muted-foreground ring-1 ring-border hover:bg-muted/60 hover:text-foreground'
   );
 
@@ -317,7 +348,7 @@ function CopyCta({ label, text }: { label: string; text: string }) {
       {(state) => (
         <>
           <CopyIcon state={state} />
-          {copyLabel(state, label)}
+          <CopyLabel idle={label} state={state} />
         </>
       )}
     </CopyButton>

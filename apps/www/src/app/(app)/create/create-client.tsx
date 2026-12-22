@@ -24,6 +24,7 @@ import { type CreatePatch, Customizer } from './customizer';
 import { CliBar } from './get-code-dialog';
 
 const HOVER_SETTLE_MS = 50;
+const PREVIEW_REVEAL_FALLBACK_MS = 4000;
 const MAX_HISTORY = 50;
 const emptySubscribe = () => () => {};
 const getServerSearch = () => '';
@@ -48,6 +49,39 @@ function postConfig(
       type: 'plate-create-config',
     },
     window.location.origin
+  );
+}
+
+/** Sits where the default editor card lands, then fades once it is on screen. */
+function PreviewSkeleton({ hidden }: { hidden: boolean }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'pointer-events-none absolute inset-0 z-20 bg-background transition-[opacity,visibility] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+        hidden && 'invisible opacity-0'
+      )}
+      data-slot="create-preview-skeleton"
+    >
+      <div className="absolute inset-0 bg-muted/40 dark:bg-background" />
+      <div className="absolute inset-x-4 top-[max(2rem,calc(50%-380px))] mx-auto flex h-[min(760px,calc(100%-4rem))] max-w-[59rem] flex-col overflow-hidden rounded-xl border bg-card sm:inset-x-6 md:inset-x-10 md:top-[max(2.5rem,calc(50%-380px))]">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+          <div className="h-5 w-14 rounded bg-muted" />
+          <div className="h-5 w-24 rounded bg-muted max-sm:hidden" />
+          <div className="h-5 w-32 rounded bg-muted max-sm:hidden" />
+          <div className="ms-auto h-5 w-28 rounded bg-muted" />
+        </div>
+        <div className="flex flex-col px-5 pt-7 md:px-13">
+          <div className="h-8 w-1/3 min-w-40 rounded-md bg-muted" />
+          <div className="mt-5 h-3.5 rounded bg-muted" />
+          <div className="mt-2.5 h-3.5 w-3/5 rounded bg-muted" />
+          <div className="mt-11 h-6 w-2/5 rounded-md bg-muted" />
+          <div className="mt-5 h-3.5 w-1/2 rounded bg-muted" />
+          <div className="mt-3.5 h-3.5 w-2/5 rounded bg-muted" />
+          <div className="mt-3.5 h-3.5 w-5/12 rounded bg-muted" />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -118,6 +152,7 @@ function CreateClientInner({
     ((action: CreateShortcutAction) => void) | null
   >(null);
   const previewTimer = React.useRef<number | undefined>(undefined);
+  const revealTimer = React.useRef<number | undefined>(undefined);
   const shown = React.useMemo(
     () =>
       override
@@ -137,8 +172,9 @@ function CreateClientInner({
       if (event.source !== frameRef.current?.contentWindow) return;
 
       if (event.data?.type === 'plate-create-ready') {
-        setPreviewReady(true);
         postConfig(frameRef.current, shown);
+      } else if (event.data?.type === 'plate-create-shown') {
+        setPreviewReady(true);
       } else if (
         event.data?.type === 'plate-create-theme' &&
         event.data.theme
@@ -156,6 +192,8 @@ function CreateClientInner({
 
     return () => window.removeEventListener('message', onMessage);
   }, [shown]);
+
+  React.useEffect(() => () => window.clearTimeout(revealTimer.current), []);
 
   function pick(patch: CreatePatch) {
     const next = createPlateCreateConfig({
@@ -270,11 +308,11 @@ function CreateClientInner({
 
   const switcherMaskClass =
     switcherFade.start && switcherFade.end
-      ? 'mask-[linear-gradient(to_right,transparent,#000_2rem,#000_calc(100%-3.5rem),transparent)]'
+      ? 'mask-[linear-gradient(to_right,transparent,#000_1.5rem,#000_calc(100%-1.5rem),transparent)]'
       : switcherFade.start
-        ? 'mask-[linear-gradient(to_right,transparent,#000_2rem)]'
+        ? 'mask-[linear-gradient(to_right,transparent,#000_1.5rem)]'
         : switcherFade.end
-          ? 'mask-[linear-gradient(to_right,#000_calc(100%-3.5rem),transparent)]'
+          ? 'mask-[linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)]'
           : undefined;
 
   return (
@@ -288,7 +326,7 @@ function CreateClientInner({
             ref={switcherRef}
             aria-label="Editor"
             className={cn(
-              'no-scrollbar relative z-20 flex shrink-0 scroll-ps-4 scroll-pe-10 items-center gap-1 overflow-x-auto border-b bg-background p-1.5 md:hidden',
+              'no-scrollbar relative z-20 flex shrink-0 scroll-px-6 items-center gap-0.5 overflow-x-auto border-b bg-background p-1.5 md:hidden',
               switcherMaskClass
             )}
             data-slot="starter-strip"
@@ -302,9 +340,10 @@ function CreateClientInner({
                   key={item.name}
                   aria-pressed={active}
                   className={cn(
-                    'h-8 shrink-0 cursor-pointer rounded-full px-3.5 text-sm transition-colors outline-none pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                    // All six fit a 390px phone, and narrower ones scroll and fade.
+                    'h-8 shrink-0 grow cursor-pointer rounded-full px-2 text-xs font-medium transition-colors outline-none pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                     active
-                      ? 'bg-secondary font-medium text-foreground ring-1 ring-foreground/20'
+                      ? 'bg-secondary text-foreground ring-1 ring-foreground/20'
                       : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                   )}
                   data-active={active}
@@ -317,27 +356,18 @@ function CreateClientInner({
             })}
           </div>
           <div className="relative z-0 flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-            {!previewReady && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-10 flex justify-center bg-muted p-4 sm:p-8 dark:bg-background"
-              >
-                <div className="flex h-fit w-full max-w-3xl flex-col gap-4 rounded-xl border bg-card p-5">
-                  <div className="h-8 rounded-md bg-muted" />
-                  <div className="h-7 w-2/5 rounded-md bg-muted" />
-                  <div className="flex flex-col gap-2.5">
-                    <div className="h-4 rounded bg-muted" />
-                    <div className="h-4 w-11/12 rounded bg-muted" />
-                    <div className="h-4 w-4/5 rounded bg-muted" />
-                    <div className="h-4 w-3/5 rounded bg-muted" />
-                  </div>
-                </div>
-              </div>
-            )}
+            <PreviewSkeleton hidden={previewReady} />
             <iframe
               ref={frameRef}
               className="z-10 size-full flex-1 [body:has([data-slot=dropdown-menu-content])_&]:pointer-events-none"
-              onLoad={() => setPreviewReady(true)}
+              onLoad={() => {
+                // A frame that never announces itself still shows its own error.
+                window.clearTimeout(revealTimer.current);
+                revealTimer.current = window.setTimeout(
+                  () => setPreviewReady(true),
+                  PREVIEW_REVEAL_FALLBACK_MS
+                );
+              }}
               src={previewUrl}
               title="Plate create preview"
             />

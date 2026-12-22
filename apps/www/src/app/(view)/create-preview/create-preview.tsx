@@ -178,6 +178,37 @@ function PreviewContentFallback() {
   );
 }
 
+/**
+ * Tells `/create` the picked editor is on screen, so it can lift its skeleton.
+ * It answers each config too, because `/create` may hydrate after this frame.
+ */
+function AnnounceShown() {
+  React.useEffect(() => {
+    if (window.parent === window) return undefined;
+
+    const announce = () =>
+      window.parent.postMessage(
+        { type: 'plate-create-shown' },
+        window.location.origin
+      );
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.source === window.parent &&
+        event.data?.type === 'plate-create-config'
+      ) {
+        announce();
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    announce();
+
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  return null;
+}
+
 const emptySubscribe = () => () => {};
 const getWindowSearch = () => window.location.search;
 const getServerSearch = () => null;
@@ -480,6 +511,7 @@ function CreatePreviewBody({
           <IconLibraryContext value={config.iconLibrary}>
             <React.Suspense fallback={<PreviewContentFallback />}>
               <Page />
+              <AnnounceShown />
             </React.Suspense>
           </IconLibraryContext>
         </CreatePreviewConfigContext>

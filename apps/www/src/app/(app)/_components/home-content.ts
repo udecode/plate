@@ -443,30 +443,30 @@ export const HOME_PROMPT = {
 } as const;
 
 const PROMPT_FINDINGS =
-  'Found 3 deviations. Section 8.2 caps liability at $250,000 and the playbook requires 12 months of fees. Section 9.4 omits the 72-hour breach notice. Section 12.1 renews for 24 months and the playbook allows 12.';
+  'Found 3 deviations. Section 8.2 caps liability at $250,000, not 12 months of fees. Section 9.4 omits the 72-hour breach notice. Section 12.1 renews for 24 months, not 12.';
 
 const promptFile = formatPromptMention(HOME_PROMPT.file);
 
+/** Two exchanges, each short enough for the stage to show it uncropped. */
 export const HOME_PROMPT_MESSAGES: readonly PromptChatMessage[] = [
   {
     id: 'p-1',
     role: 'user',
-    text: `Compare ${promptFile} against ${formatPromptMention({
+    text: `Check ${promptFile} against ${formatPromptMention({
       label: 'playbooks/liability.md',
       ref: 'doc:playbooks/liability.md',
-    })} and flag every deviation.`,
+    })} and flag deviations.`,
   },
   { id: 'p-2', role: 'assistant', text: PROMPT_FINDINGS },
   {
-    attachments: [HOME_PROMPT.attachment],
     id: 'p-3',
     role: 'user',
-    text: 'Draft the Section 8.2 fix as a tracked suggestion. The diff from opposing counsel is attached.',
+    text: "Draft the 8.2 fix as a tracked suggestion from opposing counsel's diff.",
   },
   {
     id: 'p-4',
     role: 'assistant',
-    text: 'Staged one tracked change for General Counsel: $250,000 becomes 12 months of fees. Nothing is applied until a reviewer accepts it.',
+    text: 'Staged one tracked change for review: $250,000 becomes 12 months of fees.',
   },
 ];
 
@@ -494,13 +494,16 @@ export const HOME_PROMPT_DRAFT = [
   HOME_PROMPT.tail,
 ].join('');
 
-export const HOME_PROMPT_DIFF = `{
-  "clause": "8.2",
-  "op": "replace",
-  "from": "$250,000",
-  "to": "12 months of fees",
-  "author": "opposing-counsel"
-}`;
+export const HOME_PROMPT_REDLINE = {
+  clause: '8.2',
+  op: 'replace',
+  from: '$250,000',
+  to: '12 months of fees',
+  author: 'opposing-counsel',
+} as const;
+
+/** The attached file's bytes. The context rail shows the same record as a diff. */
+export const HOME_PROMPT_DIFF = JSON.stringify(HOME_PROMPT_REDLINE, null, 2);
 
 export type HomeReaction = Readonly<{
   count: number;

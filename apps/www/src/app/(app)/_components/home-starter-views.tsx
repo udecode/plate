@@ -2,7 +2,7 @@
 
 import { CheckIcon, RotateCcwIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import type { Value } from 'platejs';
+import { NodeApi, type Value } from 'platejs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,7 @@ import {
   HOME_PROMPT_DIFF,
   HOME_PROMPT_DRAFT,
   HOME_PROMPT_MESSAGES,
+  HOME_PROMPT_REDLINE,
 } from './home-content';
 
 function EditorSkeleton() {
@@ -124,6 +125,33 @@ function ClauseExcerpt({
       )}
       .
     </p>
+  );
+}
+
+function RedlineDiff() {
+  return (
+    <div className="flex flex-col gap-1.5" data-slot="home-prompt-redline">
+      <div className="overflow-hidden rounded-md border text-[13px] leading-5">
+        <p className="flex gap-2 bg-red-500/[0.06] px-2 py-1 text-red-700 dark:bg-red-400/10 dark:text-red-400">
+          <span aria-hidden className="select-none">
+            −
+          </span>
+          <del>{HOME_PROMPT_REDLINE.from}</del>
+        </p>
+        <p className="flex gap-2 border-t bg-emerald-500/[0.07] px-2 py-1 font-medium text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-400">
+          <span aria-hidden className="select-none">
+            +
+          </span>
+          <ins className="no-underline">{HOME_PROMPT_REDLINE.to}</ins>
+        </p>
+      </div>
+      <p className="text-xs leading-4 text-muted-foreground">
+        From{' '}
+        <span className="font-mono text-foreground">
+          {HOME_PROMPT_REDLINE.author}
+        </span>
+      </p>
+    </div>
   );
 }
 
@@ -219,8 +247,9 @@ const PROMPT_CONTRACT_CONTEXT: readonly PromptContextItem[] = [
     title: 'Cited reply',
   },
   {
-    content: HOME_PROMPT_DIFF,
-    icon: 'code',
+    badge: `§${HOME_PROMPT_REDLINE.clause} · Replace`,
+    content: <RedlineDiff />,
+    icon: 'file',
     id: 'diff',
     mono: true,
     title: HOME_PROMPT.attachment,
@@ -235,23 +264,33 @@ const PROMPT_CONTRACT_FOOTER = (
   </p>
 );
 
+/** Fits both exchanges above the composer without cropping the first one. */
+const TALL_STAGE_QUERY = '(min-width: 640px) and (min-height: 880px)';
+
 export function HomePromptView() {
   const [files] = React.useState(() => [
     new File([HOME_PROMPT_DIFF], HOME_PROMPT.attachment, {
       type: 'application/json',
     }),
   ]);
+  const [messages] = React.useState(() =>
+    window.matchMedia(TALL_STAGE_QUERY).matches
+      ? HOME_PROMPT_MESSAGES
+      : HOME_PROMPT_MESSAGES.slice(-2)
+  );
 
   return (
     <div
       className={cn(HOME_STAGE_BODY_HEIGHT, 'overflow-hidden bg-background')}
     >
       <LazyPromptComposer
+        // The bubble's 85% cap needs a full-width row, or every message wraps.
+        className="[&_[data-slot=prompt-messages]>li]:self-stretch"
         commands={PROMPT_CONTRACT_COMMANDS}
         contextFooter={PROMPT_CONTRACT_FOOTER}
         contextItems={PROMPT_CONTRACT_CONTEXT}
         initialFiles={files}
-        initialMessages={HOME_PROMPT_MESSAGES}
+        initialMessages={messages}
         initialValue={HOME_PROMPT_DRAFT}
         skills={PROMPT_CONTRACT_SKILLS}
         sources={PROMPT_CONTRACT_SOURCES}
@@ -659,100 +698,225 @@ function ViewTab({
   );
 }
 
+type BasicView = 'form' | 'json' | 'record';
+
+const BASIC_VIEW_LABEL: Readonly<Record<BasicView, string>> = {
+  form: 'Form',
+  json: 'JSON',
+  record: 'Preview',
+};
+
+function BasicViewToggle({
+  className,
+  onChange,
+  value,
+  views,
+}: {
+  onChange: (view: BasicView) => void;
+  value: BasicView;
+  views: readonly BasicView[];
+  className?: string;
+}) {
+  return (
+    <div
+      aria-label="Matter view"
+      className={cn(
+        'absolute end-1.5 top-0 z-10 flex h-10 items-center',
+        className
+      )}
+      role="group"
+    >
+      <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
+        {views.map((view) => (
+          <button
+            key={view}
+            aria-pressed={value === view}
+            className={cn(
+              'h-6 cursor-pointer rounded-md px-2 text-xs font-medium transition-[color,background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none pointer-coarse:h-8 pointer-coarse:px-2.5',
+              value === view
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+            type="button"
+            onClick={() => onChange(view)}
+          >
+            {BASIC_VIEW_LABEL[view]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RecordList({
+  items,
+  label,
+  ordered,
+}: {
+  items: readonly string[];
+  label: string;
+  ordered?: boolean;
+}) {
+  if (items.length === 0) return null;
+
+  const List = ordered ? 'ol' : 'ul';
+
+  return (
+    <div className="border-t pt-3">
+      <p className="flex items-center justify-between text-xs text-muted-foreground">
+        {label}
+        <span className="tabular-nums">{items.length}</span>
+      </p>
+      <List className="mt-1.5 flex flex-col gap-1 text-[13px] leading-5">
+        {items.map((item, index) => (
+          <li key={`${index}-${item}`} className="flex gap-2 text-pretty">
+            <span
+              aria-hidden
+              className="w-3 shrink-0 text-muted-foreground tabular-nums"
+            >
+              {ordered ? `${index + 1}.` : '•'}
+            </span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{item}</span>
+          </li>
+        ))}
+      </List>
+    </div>
+  );
+}
+
+/** The matter an app would file, read from the field's stored blocks. */
+function MatterRecord({ value }: { value: Value }) {
+  const blocks = value.flatMap((block) => {
+    const text = NodeApi.string(block).trim();
+
+    return text ? [{ listType: block.listType, text, type: block.type }] : [];
+  });
+  const title = blocks.find((block) => block.type === 'heading');
+  const summary = blocks.find(
+    (block) => block.type === 'paragraph' && !block.listType
+  );
+  const itemsOf = (listType: string) =>
+    blocks
+      .filter((block) => block.listType === listType)
+      .map((block) => block.text);
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] p-4 pb-6"
+      data-slot="home-basic-record"
+    >
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-xs text-muted-foreground">
+            MSA-2027-0142
+          </span>
+          <span
+            className={cn(
+              'shrink-0 rounded-full px-2 py-px text-xs leading-4 font-medium',
+              REDLINE_STATUS.pending.className
+            )}
+          >
+            In review
+          </span>
+        </div>
+        <p className="mt-2 text-[15px] leading-5 font-semibold tracking-tight text-pretty [overflow-wrap:anywhere]">
+          {title?.text ?? 'Untitled matter'}
+        </p>
+        {summary && (
+          <p className="mt-1 line-clamp-3 text-[13px] leading-5 text-pretty [overflow-wrap:anywhere] text-muted-foreground">
+            {summary.text}
+          </p>
+        )}
+      </div>
+      <RecordList items={itemsOf('bulleted')} label="Key changes" />
+      <RecordList items={itemsOf('numbered')} label="Next steps" ordered />
+    </div>
+  );
+}
+
+const BASIC_CARD =
+  'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background';
+
 export function HomeBasicView() {
   const [value, setValue] = React.useState<Value>(HOME_BASIC_VALUE);
-  const [tab, setTab] = React.useState<'form' | 'json'>('form');
-  const formId = React.useId();
-  const jsonId = React.useId();
+  const [view, setView] = React.useState<BasicView>('form');
 
   return (
     <div
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
+        'overflow-hidden p-3 sm:p-4 lg:p-6',
         CANVAS
       )}
     >
-      <div
-        aria-label="Basic editor view"
-        className="flex gap-1 rounded-lg border border-border/80 bg-muted/90 p-1 lg:hidden"
-        role="tablist"
-      >
-        <ViewTab
-          active={tab === 'form'}
-          controls={formId}
-          onSelect={() => setTab('form')}
-        >
-          Form
-        </ViewTab>
-        <ViewTab
-          active={tab === 'json'}
-          controls={jsonId}
-          onSelect={() => setTab('json')}
-        >
-          JSON
-        </ViewTab>
-      </div>
-
-      <section
-        className={cn(
-          'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background',
-          tab === 'json' && 'hidden lg:flex'
-        )}
-        id={formId}
-      >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
-          <PanelLabel>New matter</PanelLabel>
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_92%,transparent_100%)] p-3.5 pb-6 sm:gap-3 sm:p-4 lg:overflow-hidden lg:[mask-image:none]">
-          <dl className="grid shrink-0 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-2 text-[13px] sm:grid-cols-2 sm:gap-2.5 sm:text-sm xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
-            {INTAKE_FIELDS.map(([label, fieldValue]) => (
-              <div key={label} className="min-w-0">
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="mt-1 truncate rounded-md border bg-muted/30 px-2 py-1.5 sm:px-2.5">
-                  {fieldValue}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <div className="flex shrink-0 flex-col gap-1.5 lg:min-h-0 lg:flex-1 lg:shrink">
-            <span className="text-xs text-muted-foreground">Summary</span>
-            <LazyBasicEditor
-              className="min-h-[260px] flex-1 shadow-none lg:min-h-0 [&_[data-editor=true]]:pb-5 [&_[data-slot=editor-container]]:min-h-[200px] lg:[&_[data-slot=editor-container]]:min-h-0 lg:[&_[data-slot=editor-container]]:[mask-image:linear-gradient(to_bottom,black_94%,transparent_100%)]"
-              initialValue={HOME_BASIC_VALUE}
-              onValueChange={setValue}
-            />
+      <div className="relative grid size-full grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_16rem] lg:gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <section className={cn(BASIC_CARD, view !== 'form' && 'max-lg:hidden')}>
+          <header className="flex h-10 shrink-0 items-center border-b px-3.5 sm:px-4">
+            <PanelLabel>New matter</PanelLabel>
+          </header>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_92%,transparent_100%)] p-3.5 pb-6 sm:p-4 lg:overflow-hidden lg:[mask-image:none]">
+            <dl className="grid shrink-0 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-2 text-[13px] sm:grid-cols-2 sm:gap-2.5 sm:text-sm xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+              {INTAKE_FIELDS.map(([label, fieldValue]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-1 truncate rounded-md border bg-muted/30 px-2 py-1.5 sm:px-2.5">
+                    {fieldValue}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex shrink-0 flex-col gap-1.5 lg:min-h-0 lg:flex-1 lg:shrink">
+              <span className="text-xs text-muted-foreground">Summary</span>
+              <LazyBasicEditor
+                className="min-h-[260px] flex-1 shadow-none lg:min-h-0 [&_[data-editor=true]]:pb-5 [&_[data-slot=editor-container]]:min-h-[200px] lg:[&_[data-slot=editor-container]]:min-h-0 lg:[&_[data-slot=editor-container]]:[mask-image:linear-gradient(to_bottom,black_94%,transparent_100%)]"
+                initialValue={HOME_BASIC_VALUE}
+                onValueChange={setValue}
+              />
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section
-        className={cn(
-          'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background',
-          tab === 'form' && 'hidden lg:flex'
-        )}
-        id={jsonId}
-      >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
-          <PanelLabel>Stored value</PanelLabel>
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {value.length} blocks
-            <span className="hidden lg:inline"> · JSON</span>
-          </span>
-        </header>
-        <div className="relative flex min-h-0 flex-1">
-          <pre
-            className="min-h-0 flex-1 overflow-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] py-3 ps-4 pe-6 font-mono text-xs leading-[1.65] whitespace-pre text-foreground/90"
-            data-slot="home-basic-json"
-          >
-            {JSON.stringify(value, null, 2)}
-          </pre>
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 end-0 w-7 bg-gradient-to-l from-background to-transparent"
-          />
-        </div>
-      </section>
+        {/* Both toggles sit in the visible card's header corner. Below lg one
+            card shows at a time, so the toggle also reaches the form. */}
+        <BasicViewToggle
+          className="lg:hidden"
+          value={view}
+          views={['form', 'record', 'json']}
+          onChange={setView}
+        />
+        <BasicViewToggle
+          className="max-lg:hidden"
+          value={view === 'json' ? 'json' : 'record'}
+          views={['record', 'json']}
+          onChange={setView}
+        />
+
+        <section className={cn(BASIC_CARD, view === 'form' && 'max-lg:hidden')}>
+          <header className="flex h-10 shrink-0 items-center border-b px-3.5 sm:px-4">
+            <PanelLabel>Matter record</PanelLabel>
+          </header>
+          {view === 'json' ? (
+            <pre
+              className="min-h-0 flex-1 overflow-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-4 py-3 font-mono text-xs leading-[1.65] whitespace-pre text-foreground/90"
+              data-slot="home-basic-json"
+            >
+              {JSON.stringify(value, null, 2)}
+            </pre>
+          ) : (
+            <MatterRecord value={value} />
+          )}
+          <footer className="flex shrink-0 items-center gap-1.5 border-t bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+            <span
+              aria-hidden
+              className="size-1.5 rounded-full bg-emerald-500"
+            />
+            Updates as you type
+            <span className="ms-auto shrink-0 tabular-nums">
+              {value.length} blocks
+            </span>
+          </footer>
+        </section>
+      </div>
     </div>
   );
 }

@@ -7,13 +7,11 @@ import {
 } from '@ui-sdk/react/dialog';
 import { SlidersHorizontalIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import Link from 'next/link';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
   PLATE_CREATE_EDITORS,
-  PLATE_CREATE_PRO_TEMPLATES,
   type PlateCreateConfig,
 } from '@/lib/plate-create';
 import {
@@ -38,6 +36,7 @@ import {
   getPickerRows,
   LockButton,
   type PickerRow,
+  ProBridge,
   RowSample,
 } from './customizer-rows';
 import { GetCodeDialog } from './get-code-dialog';
@@ -142,9 +141,7 @@ function StackRows({
                   row.lock && 'pe-8 pointer-coarse:pe-12'
                 )}
               >
-                <span className="text-[11px]/4 text-neutral-400">
-                  {row.label}
-                </span>
+                <span className="text-xs/4 text-neutral-400">{row.label}</span>
                 <span className="truncate text-sm font-medium text-neutral-50">
                   {row.value}
                 </span>
@@ -175,7 +172,7 @@ function StackRows({
       >
         <PickerTrigger className="flex h-9 items-center justify-between gap-2 py-0 text-xs font-medium text-neutral-300 hover:text-white data-open:text-white">
           More
-          <span className="truncate font-normal text-neutral-500">
+          <span className="truncate font-normal text-neutral-400">
             Color, fonts, menu, RTL
           </span>
         </PickerTrigger>
@@ -213,35 +210,6 @@ function StackRows({
   );
 }
 
-function ProBridge() {
-  return (
-    <div className="flex min-w-0 items-center gap-2 text-xs">
-      <span className="rounded-sm bg-white/8 px-1.5 py-0.5 text-[10px]/none font-semibold tracking-wide text-neutral-300 uppercase ring-1 ring-white/12">
-        Pro
-      </span>
-      {PLATE_CREATE_PRO_TEMPLATES.map((item) => (
-        <a
-          key={item.name}
-          className="rounded-sm text-neutral-400 underline-offset-4 outline-none hover:text-white hover:underline focus-visible:ring-2 focus-visible:ring-white/40"
-          href={item.href}
-          rel="noreferrer"
-          target="_blank"
-          title={item.description}
-        >
-          {item.title}
-          <span className="sr-only"> live demo (opens in new tab)</span>
-        </a>
-      ))}
-      <Link
-        className="ms-auto rounded-sm text-neutral-500 underline-offset-4 outline-none hover:text-white hover:underline focus-visible:ring-2 focus-visible:ring-white/40"
-        href={PLATE_CREATE_PRO_TEMPLATES[0].pricingHref}
-      >
-        Pricing
-      </Link>
-    </div>
-  );
-}
-
 function EditorGrid({
   config,
   onPick,
@@ -265,8 +233,8 @@ function EditorGrid({
             className={cn(
               'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/40',
               active
-                ? 'bg-white/14 font-medium text-white shadow-xs ring-1 ring-white/16'
-                : 'text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100'
+                ? 'bg-white/16 font-medium text-white shadow-xs ring-1 ring-white/25'
+                : 'text-neutral-300 hover:bg-white/[0.06] hover:text-white'
             )}
             onClick={() => onPick({ editor: item.name })}
             title={item.description}
@@ -376,7 +344,7 @@ export function Customizer({
     <>
       <aside
         aria-label="Customize editor"
-        className="dark isolate z-10 hidden h-full min-h-0 w-(--customizer-width) shrink-0 flex-col self-stretch overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-neutral-950/95 text-sm text-neutral-100 shadow-sm ring-1 ring-white/12 md:flex dark:bg-card/95 dark:ring-white/14"
+        className="dark isolate z-10 hidden min-h-0 w-(--customizer-width) shrink-0 flex-col self-stretch overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-neutral-950/95 text-sm text-neutral-100 shadow-sm ring-1 ring-white/12 md:flex dark:bg-card/95 dark:ring-white/14"
         data-slot="card"
       >
         <div
@@ -436,7 +404,7 @@ export function Customizer({
         </div>
       </aside>
       <div
-        className="grid shrink-0 grid-cols-2 gap-2 md:hidden"
+        className="grid shrink-0 grid-cols-2 gap-2 pb-[max(0px,calc(env(safe-area-inset-bottom)-var(--gap)))] md:hidden"
         data-slot="mobile-dock"
       >
         <SheetRoot

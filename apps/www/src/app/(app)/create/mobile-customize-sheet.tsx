@@ -16,6 +16,7 @@ import {
   type CreatePatch,
   LockButton,
   type PickerRow,
+  ProBridge,
   RowSample,
 } from './customizer-rows';
 
@@ -239,7 +240,7 @@ export function MobileCustomizeSheet({
                     row.lock && 'pe-12'
                   )}
                 >
-                  <span className="text-[11px] text-neutral-400">
+                  <span className="text-xs/4 text-neutral-400">
                     {row.label}
                   </span>
                   <span className="truncate text-sm font-medium text-neutral-50">
@@ -273,6 +274,7 @@ export function MobileCustomizeSheet({
           </span>
         </button>
       </div>
+      <ProBridge />
       <div className="flex flex-col gap-2">
         <div className="grid grid-cols-2 gap-2">
           <Button

@@ -337,6 +337,8 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
       enableBlockLock
       floatingDiscussion
       frameClassName={cn(
+        // Phones have no room for the font picker's fixed width.
+        'max-sm:[&_[data-slot=fixed-toolbar]_[aria-label^="Font:"]]:w-auto',
         // The tile keeps one reply box, on the comment thread.
         compact &&
           '[&_[data-comment-excerpt]]:hidden [&_[data-slot=fixed-toolbar]]:hidden [&_[data-suggestion-review]_.mb-4]:mb-0 [&_[data-suggestion-review]_[data-slot=comment-composer]]:hidden',

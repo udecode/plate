@@ -100,14 +100,15 @@ function TileHeader({
           'min-w-0 flex-1 truncate text-xs text-muted-foreground',
           children && 'max-sm:hidden',
           pro && 'sm:max-lg:hidden',
-          app.id === 'space' && 'xl:flex-none xl:shrink-0 xl:overflow-visible'
+          app.id === 'space' &&
+            '2xl:flex-none 2xl:shrink-0 2xl:overflow-visible'
         )}
       >
         {app.brief[locale]}
       </p>
       {app.id === 'space' && (
         <span
-          className="flex shrink-0 items-center gap-[3px] text-foreground/65 max-xl:hidden"
+          className="flex shrink-0 items-center gap-[3px] text-foreground/65 max-2xl:hidden"
           title={
             locale === 'cn'
               ? '网页端应用，附带桌面端与移动端早期预览'
@@ -347,16 +348,16 @@ function MarkdownGlimpse() {
           </div>
         ))}
       </div>
-      <div className="min-w-0 overflow-hidden px-2.5 py-2">
+      <div className="min-w-0 overflow-hidden px-3 py-2">
         <p className="text-xs leading-4 font-semibold tracking-tight">
           Positions
         </p>
         <div className="mt-1.5 overflow-hidden rounded-md border text-[10px] leading-none">
-          <div className="grid grid-cols-[1fr_auto] gap-2 border-b bg-muted/50 px-1.5 py-1 font-medium text-muted-foreground">
+          <div className="grid grid-cols-[1fr_auto] gap-3 border-b bg-muted/50 px-2 py-1 font-medium text-muted-foreground">
             <span>Clause</span>
             <span>Cap</span>
           </div>
-          <div className="grid grid-cols-[1fr_auto] gap-2 px-1.5 py-1">
+          <div className="grid grid-cols-[1fr_auto] gap-3 px-2 py-1">
             <span>8.2</span>
             <strong className="font-semibold">12 mo</strong>
           </div>
@@ -462,8 +463,8 @@ const BASIC_TOOLS = [
 ] as const;
 
 const BASIC_BULLETS = [
-  'Liability cap moves to 12 months of fees',
-  'Breach notice shortens to 72 hours',
+  'Cap tied to 12 months of fees',
+  'Breach notice in 72 hours',
 ];
 
 function BasicGlimpse() {
@@ -502,8 +503,8 @@ function BasicGlimpse() {
         </p>
         <p className="mt-0.5 text-[11.5px] leading-[1.5] text-pretty text-muted-foreground">
           <strong className="font-semibold text-foreground">36-month</strong>{' '}
-          renewal with new <em>data protection</em> terms and a{' '}
-          <span className="text-foreground underline underline-offset-2">
+          renewal, new <em>data terms</em>, and a{' '}
+          <span className="whitespace-nowrap text-foreground underline underline-offset-2">
             liability cap
           </span>{' '}
           redline.
@@ -529,8 +530,8 @@ const PRO_CROP: Record<
   TemplateAppId,
   { translateX: number; translateY: number; widthPct: number }
 > = {
-  agent: { translateX: -31.4, translateY: -13.4, widthPct: 146 },
-  paper: { translateX: -21.4, translateY: 0, widthPct: 128 },
+  agent: { translateX: -37.6, translateY: -6.8, widthPct: 160 },
+  paper: { translateX: -25.5, translateY: -22, widthPct: 139 },
   space: { translateX: -20.4, translateY: 0, widthPct: 126 },
 };
 
@@ -571,7 +572,7 @@ export function HomeBento({
         'group/tile flex min-h-0 min-w-0 flex-col overflow-hidden bg-card text-card-foreground',
         expanded
           ? HOME_STAGE_BODY_HEIGHT
-          : 'h-[26rem] rounded-xl border md:col-span-2 lg:col-span-1 lg:h-auto lg:min-h-0'
+          : 'h-[28rem] rounded-xl border md:col-span-2 lg:col-span-1 lg:h-auto lg:min-h-0'
       )}
       data-slot="home-bento-tile"
       data-tile="docs"

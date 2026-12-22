@@ -11,6 +11,8 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
+import { HomeCopyButton } from './home-copy-button';
+
 type Locale = 'cn' | 'en';
 
 type CapabilityId =
@@ -25,6 +27,7 @@ const COPY = {
   cn: {
     bases: {
       browseBlocks: '浏览区块',
+      copy: '复制',
       description:
         '复制即拥有的 shadcn UI，默认基于 ui-sdk，也支持 Base UI 与 Radix。',
       openBuilder: '打开构建器',
@@ -44,6 +47,7 @@ const COPY = {
   en: {
     bases: {
       browseBlocks: 'Browse blocks',
+      copy: 'Copy',
       description:
         'Copy-owned shadcn UI on ui-sdk (default), Base UI, or Radix.',
       openBuilder: 'Open builder',
@@ -207,7 +211,7 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
                 <p className="text-sm text-pretty text-muted-foreground">
                   {item.description[locale]}
                 </p>
-                <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-sm">
+                <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 pt-3 text-sm sm:gap-x-4">
                   {item.docs.map((doc) => (
                     <CardLink
                       key={doc.path}
@@ -216,12 +220,13 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
                     />
                   ))}
                   <Link
-                    className="extend-touch-target ml-auto inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="group/demo extend-touch-target ml-auto inline-flex h-6 items-center gap-1.5 rounded-full border bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-foreground/25 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
                     href={hrefWithLocale(item.demo, locale)}
                     prefetch={false}
                   >
                     <span className="size-1.5 rounded-full bg-emerald-500" />
                     {copy.demo}
+                    <ArrowRightIcon className="size-3 text-muted-foreground transition-[color,transform] duration-150 group-hover/demo:translate-x-0.5 group-hover/demo:text-foreground motion-reduce:transition-none motion-reduce:group-hover/demo:translate-x-0" />
                   </Link>
                 </div>
               </div>
@@ -232,16 +237,27 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
             className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground md:col-span-2 md:grid md:grid-cols-2 lg:col-span-3 lg:flex lg:flex-col"
             data-slot="home-capabilities-bases"
           >
-            <div
-              aria-hidden
-              className="relative h-40 overflow-hidden border-b bg-muted/60 md:h-auto md:border-r md:border-b-0 lg:h-40 lg:border-r-0 lg:border-b dark:bg-muted/30"
-            >
-              <Sheet className="inset-x-5 top-5 bottom-0 flex flex-col justify-center gap-1.5 rounded-b-none border-b-0 font-mono text-[11px] sm:text-xs">
-                <p className="leading-4">
-                  <span className="text-muted-foreground select-none">$ </span>
-                  npx shadcn@latest add{' '}
-                  <span className="whitespace-nowrap">@plate/editor-kit</span>
-                </p>
+            <div className="relative h-40 overflow-hidden border-b bg-muted/60 md:h-auto md:border-r md:border-b-0 lg:h-40 lg:border-r-0 lg:border-b dark:bg-muted/30">
+              <Sheet className="inset-x-5 top-5 bottom-0 flex flex-col justify-center gap-1.5 rounded-b-none border-b-0 font-mono text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="min-w-0 leading-4">
+                    <span
+                      aria-hidden
+                      className="text-muted-foreground select-none"
+                    >
+                      ${' '}
+                    </span>
+                    npx shadcn@latest add{' '}
+                    <span className="whitespace-nowrap">@plate/editor-kit</span>
+                  </p>
+                  <HomeCopyButton
+                    className="font-sans sm:min-w-[5.25rem]"
+                    command="npx shadcn@latest add @plate/editor-kit"
+                    label={copy.bases.copy}
+                    locale={locale}
+                    slot="bases-install"
+                  />
+                </div>
                 {['ui-sdk', 'Base UI', 'Radix'].map((base, index) => (
                   <p
                     key={base}
@@ -250,7 +266,7 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
                     <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
                     {base}
                     {index === 0 && (
-                      <span className="rounded border px-1 font-sans text-[10px]">
+                      <span className="rounded border px-1 font-sans text-xs/4">
                         default
                       </span>
                     )}
@@ -453,9 +469,44 @@ function Specimen({ id }: { id: CapabilityId }) {
               backgroundSize: '10px 10px',
             }}
           >
-            <span className="absolute top-4 left-3 h-8 w-11 rounded-sm border border-amber-500/40 bg-amber-200 shadow-xs dark:bg-amber-400/40" />
-            <span className="absolute top-12 right-3 h-7 w-9 rounded-full border-2 border-foreground/50" />
-            <span className="absolute top-[34px] left-[58px] h-px w-6 rotate-12 bg-foreground/60" />
+            <svg
+              className="absolute inset-0 size-full"
+              fill="none"
+              preserveAspectRatio="xMidYMid meet"
+              viewBox="0 0 160 116"
+            >
+              <rect
+                className="fill-amber-200 stroke-amber-500/40 dark:fill-amber-400/40"
+                height="32"
+                rx="4"
+                strokeWidth="1.25"
+                width="44"
+                x="14"
+                y="18"
+              />
+              <path
+                className="stroke-foreground/60"
+                d="M58 34 C 82 34, 82 68, 105 68"
+                strokeLinecap="round"
+                strokeWidth="1.5"
+              />
+              <path
+                className="stroke-foreground/60"
+                d="M100 64 L106 68 L100 72"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="1.5"
+              />
+              <rect
+                className="stroke-foreground/50"
+                height="28"
+                rx="14"
+                strokeWidth="2"
+                width="38"
+                x="108"
+                y="54"
+              />
+            </svg>
           </div>
         </>
       );

@@ -3,17 +3,13 @@
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
-  CheckIcon,
   ChevronLeftIcon,
-  CircleAlertIcon,
-  CopyIcon,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
 import * as React from 'react';
 
-import { copyToClipboardWithMeta } from '@/components/copy-button';
 import { PlaygroundPreview } from '@/components/playground-preview';
 import { TemplateEmbedFrame } from '@/components/template-embed-modal';
 import { Button } from '@/components/ui/button';
@@ -34,14 +30,12 @@ import {
   isHomeProApp,
 } from './home-apps';
 import { HomeBento } from './home-bento';
+import { HomeCopyButton } from './home-copy-button';
 import { HomeDock } from './home-dock';
 
 const COPY = {
   cn: {
     back: '概览',
-    blocked: '剪贴板被阻止',
-    copied: '已复制',
-    copyCommand: '复制安装命令',
     create: '打开构建器',
     editing: '2 人在线',
     install: '复制安装命令',
@@ -50,9 +44,6 @@ const COPY = {
   },
   en: {
     back: 'Overview',
-    blocked: 'Clipboard blocked',
-    copied: 'Copied',
-    copyCommand: 'Copy install command',
     create: 'Open in Builder',
     editing: '2 editing',
     install: 'Copy install',
@@ -164,6 +155,9 @@ const LazyBasicView = dynamic(
   { loading: ViewSkeleton, ssr: false }
 );
 
+const proPricingHref = (app: TemplateAppId, locale: HomeLocale) =>
+  hrefWithLocale(`/pricing?from=${app}#pro-deliverables`, locale);
+
 const APP_EVENT = 'home-app-change';
 
 const subscribeApp = (onChange: () => void) => {
@@ -202,70 +196,34 @@ const useHomeApp = () => {
   return [app, select] as const;
 };
 
-function InstallCommandButton({
-  className,
-  command,
-  locale,
-}: {
-  className?: string;
-  command: string;
-  locale: HomeLocale;
-}) {
-  const copy = COPY[locale];
-  const [status, setStatus] = React.useState<'blocked' | 'copied' | 'idle'>(
-    'idle'
+const NO_PRO_APPS: readonly TemplateAppId[] = [];
+
+const readServerProApps = () => NO_PRO_APPS;
+
+const createProAppsReader = () => {
+  let opened = NO_PRO_APPS;
+
+  return () => {
+    const app = readApp();
+
+    if (isHomeAppId(app) && isHomeProApp(app) && !opened.includes(app)) {
+      opened = [...opened, app];
+    }
+
+    return opened;
+  };
+};
+
+/** Every Pro app opened since mount, so its frame stays alive when hidden. */
+const useOpenedProApps = () => {
+  const [readProApps] = React.useState(createProAppsReader);
+
+  return React.useSyncExternalStore(
+    subscribeApp,
+    readProApps,
+    readServerProApps
   );
-
-  React.useEffect(() => {
-    if (status === 'idle') return undefined;
-
-    const timeout = window.setTimeout(() => setStatus('idle'), 2000);
-
-    return () => window.clearTimeout(timeout);
-  }, [status]);
-
-  return (
-    <button
-      aria-label={copy.copyCommand}
-      className={cn(
-        'group extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted motion-reduce:transition-none max-sm:size-8 max-sm:justify-center max-sm:px-0 pointer-coarse:h-9 max-sm:pointer-coarse:size-9',
-        className
-      )}
-      data-slot="starter-install"
-      title={command}
-      type="button"
-      onClick={async () => {
-        setStatus(
-          (await copyToClipboardWithMeta(command)) ? 'copied' : 'blocked'
-        );
-      }}
-    >
-      <span
-        aria-live="polite"
-        className={cn(
-          'inline-flex shrink-0 items-center gap-1.5',
-          status === 'blocked' ? 'text-destructive' : 'text-foreground'
-        )}
-        role="status"
-      >
-        {status === 'copied' ? (
-          <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-        ) : status === 'blocked' ? (
-          <CircleAlertIcon className="size-3.5" />
-        ) : (
-          <CopyIcon className="size-3.5 text-muted-foreground group-hover:text-foreground" />
-        )}
-        <span className="max-sm:sr-only">
-          {status === 'copied'
-            ? copy.copied
-            : status === 'blocked'
-              ? copy.blocked
-              : copy.install}
-        </span>
-      </span>
-    </button>
-  );
-}
+};
 
 const BAR_BUTTON =
   'h-7 shrink-0 rounded-md px-2 text-xs shadow-none pointer-coarse:h-9';
@@ -325,25 +283,18 @@ function StageBar({
       <div className="flex shrink-0 items-center gap-1.5">
         {isHomeProApp(app) ? (
           <>
-            <Button asChild className={BAR_BUTTON} size="sm" variant="ghost">
-              <Link
-                href={hrefWithLocale(
-                  `/pricing?from=${app}#pro-deliverables`,
-                  locale
-                )}
-              >
-                {locale === 'cn' ? (
-                  copy.pricing
-                ) : (
-                  <span>
-                    Pro<span className="max-sm:hidden"> pricing</span>
-                  </span>
-                )}
-              </Link>
+            {/* Below md, ProMobilePreview carries both of these actions. */}
+            <Button
+              asChild
+              className={cn(BAR_BUTTON, 'max-md:hidden')}
+              size="sm"
+              variant="ghost"
+            >
+              <Link href={proPricingHref(app, locale)}>{copy.pricing}</Link>
             </Button>
             <Button
               asChild
-              className={cn(BAR_BUTTON, 'max-sm:hidden')}
+              className={cn(BAR_BUTTON, 'max-md:hidden')}
               size="sm"
               variant="outline"
             >
@@ -359,9 +310,12 @@ function StageBar({
           </>
         ) : (
           <>
-            <InstallCommandButton
+            <HomeCopyButton
+              className={locale === 'cn' ? 'sm:min-w-29' : 'sm:min-w-27'}
               command={`npx shadcn@latest add @plate/${registry}`}
+              label={copy.install}
               locale={locale}
+              slot="starter-install"
             />
             <Button
               asChild
@@ -472,7 +426,7 @@ function ProMobilePreview({
             </a>
           </Button>
           <Button asChild size="sm" variant="outline">
-            <Link href={hrefWithLocale('/pricing', locale)}>
+            <Link href={proPricingHref(app, locale)}>
               {COPY[locale].pricing}
             </Link>
           </Button>
@@ -528,19 +482,11 @@ export function HomeStage({
 }) {
   const [app, selectApp] = useHomeApp();
   const isDesktop = useIsDesktop();
-  const [mountedProApps, setMountedProApps] = React.useState<
-    readonly TemplateAppId[]
-  >(() => (isHomeProApp(app) ? [app] : []));
+  const mountedProApps = useOpenedProApps();
   const frameRef = React.useRef<HTMLDivElement>(null);
   const bento = app === 'overview' || app === 'docs';
   const isPro = isHomeProApp(app);
   const bridge = PRO_BRIDGES[app];
-
-  if (isHomeProApp(app) && !mountedProApps.includes(app)) {
-    setMountedProApps([...mountedProApps, app]);
-  }
-
-  const activeProApps = mountedProApps;
 
   const open = (next: HomeAppId) => {
     if (next === app) return;
@@ -620,7 +566,7 @@ export function HomeStage({
                 <ProMobilePreview app={app} locale={locale} />
               </div>
             )}
-            {isDesktop && activeProApps.length > 0 && (
+            {isDesktop && mountedProApps.length > 0 && (
               <div
                 aria-hidden={!isPro || undefined}
                 className={cn(
@@ -630,7 +576,7 @@ export function HomeStage({
                     : 'pointer-events-none invisible absolute inset-0 -z-10'
                 )}
               >
-                {activeProApps.map((proId) => {
+                {mountedProApps.map((proId) => {
                   const template = TEMPLATE_DEMOS[proId];
                   const isActive = app === proId;
 

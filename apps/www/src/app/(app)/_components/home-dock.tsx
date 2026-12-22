@@ -154,7 +154,7 @@ export function HomeDock({
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
           className={cn(
-            'no-scrollbar grid grid-cols-10 gap-0.5 overflow-x-auto p-1 md:flex md:flex-nowrap md:snap-x md:snap-mandatory md:items-center md:gap-0.5 md:p-1 lg:gap-1 lg:p-1.5',
+            'no-scrollbar grid grid-cols-[repeat(7,minmax(0,1fr))_auto_repeat(3,minmax(0,1fr))] items-center gap-0.5 overflow-x-auto p-1 md:flex md:flex-nowrap md:snap-x md:snap-mandatory md:items-center md:gap-0.5 md:p-1 lg:gap-1 lg:p-1.5',
             maskClass
           )}
           role="tablist"
@@ -170,7 +170,7 @@ export function HomeDock({
           ))}
           <span
             aria-hidden
-            className="mx-0.5 hidden h-6 w-px shrink-0 bg-border md:block"
+            className="mx-0.5 h-5 w-px shrink-0 bg-border md:h-6"
           />
           {HOME_PRO_APPS.map((app) => (
             <DockButton
