@@ -16,6 +16,13 @@ import {
 } from './define-plugin';
 import { editOnly } from './edit-only';
 import type { Editor } from './editor-types';
+import {
+  type CompiledExtensions,
+  EMPTY_COMPILED_EXTENSIONS,
+  findExtensionCompiler,
+  isExtension,
+} from './extension-core';
+import type { Extension } from './facet';
 import type { inputContext } from './input-rules';
 import {
   asArr,
@@ -27,7 +34,7 @@ import {
   isObj,
   isString,
 } from './plugin-utils';
-import { richKitCompiler } from './plugins-rich';
+import { createRichKitSession, mergeSiblingHandles } from './plugins-rich';
 import {
   type CapabilitySlot,
   type CodecEntry,
@@ -1291,6 +1298,7 @@ export interface CompiledKit {
   >;
   readonly domLeafSpecs: ReadonlyArray<NonNullable<PluginDOMConfig['leaf']>>;
   readonly explicitSchemaConfig?: SchemaIdentityConfig;
+  readonly extensions: CompiledExtensions;
   readonly hookMask: number;
   readonly injects: readonly KitInjectEntry[];
   readonly inputRules: readonly PluginInputRule[];
@@ -1348,10 +1356,7 @@ function collectPlugins(plugins: readonly AnyPlugin[]) {
           failErr(`Plugin key collision "${key}"`);
         }
         if (isDep) continue;
-        const upgraded = richKitCompiler.mergeSiblingHandles(
-          existing.handle,
-          handle
-        );
+        const upgraded = mergeSiblingHandles(existing.handle, handle);
         const baseOpts =
           upgraded !== existing.handle
             ? mergeDefinedOptions(
@@ -1412,6 +1417,7 @@ function collectPlugins(plugins: readonly AnyPlugin[]) {
 
 /** Optional configuration passed when compiling a plugin kit. */
 export interface CreateKitOptions {
+  readonly extensions?: readonly Extension[];
   readonly schema?: SchemaIdentityConfig;
   readonly surfaces?: readonly Surface[];
 }
@@ -1426,12 +1432,27 @@ const compileStages = (slots: CompiledKit['capabilities']) => {
   });
 };
 
-/** Compiles a plugin list into a flat, reusable CompiledKit. */
+/** Compiles a plugin list (and/or AX `Extension` values) into a flat, reusable CompiledKit. */
 export function createKit(
-  plugins: readonly AnyPlugin[],
+  plugins: ReadonlyArray<AnyPlugin | Extension>,
   options?: CreateKitOptions
 ): CompiledKit {
-  const { compartmentPlugins, seen } = collectPlugins(plugins);
+  const legacyInputs: AnyPlugin[] = [];
+  const extensionInputs: Extension[] = [];
+  for (const item of plugins) {
+    if (isExtension(item)) extensionInputs.push(item);
+    else if (item) legacyInputs.push(item as AnyPlugin);
+  }
+  if (options?.extensions?.length) {
+    extensionInputs.push(...options.extensions);
+  }
+  const compile = extensionInputs.length
+    ? findExtensionCompiler(extensionInputs)
+    : undefined;
+  const compiledExtensions = compile
+    ? compile(extensionInputs)
+    : EMPTY_COMPILED_EXTENSIONS;
+  const { compartmentPlugins, seen } = collectPlugins(legacyInputs);
 
   for (const entry of seen.values()) {
     for (const overrideMap of [
@@ -1514,32 +1535,23 @@ export function createKit(
   const renderStaticByType = new Map<string, KitRenderStaticEntry>();
   const shortcuts = new Map<string, KitShortcutEntry[]>();
   let hookMask = 0;
-  const richSession = richKitCompiler.createSession(
-    seen,
-    mergedSchemaDraft,
-    schemaDefs,
-    nodeTypeOwners,
-    codecs,
-    () => {
-      hasMergedSchemaConfig = true;
-    }
-  );
+  const [processRichEntry, processRichFormats, finalizeRich] =
+    createRichKitSession(
+      seen,
+      mergedSchemaDraft,
+      schemaDefs,
+      nodeTypeOwners,
+      codecs,
+      () => {
+        hasMergedSchemaConfig = true;
+      }
+    );
   const aliases = new Map<string, string>();
 
   for (const entry of pluginsOrdered) {
     const { spec } = entry.handle;
     const { key: pluginKey, options: opts } = entry;
-    const { rawDocSchema, schemaNode } = richSession
-      ? richSession.processEntry(entry)
-      : {
-          rawDocSchema: null,
-          schemaNode: spec.node
-            ? ({
-                ...spec.node,
-                type: spec.node.type ?? pluginKey,
-              } as NodeSchema)
-            : null,
-        };
+    const [rawDocSchema, schemaNode] = processRichEntry(entry);
     const nodeType = schemaNode?.type ?? spec.node?.type ?? spec.key;
     if (schemaNode) {
       aliases.set(pluginKey, nodeType);
@@ -1608,22 +1620,7 @@ export function createKit(
       }
     }
 
-    if (richSession) {
-      richSession.processFormats(
-        entry,
-        schemaNode,
-        rawDocSchema,
-        nodeType,
-        isLeafPlugin
-      );
-    } else if (isObj(opts.formats ?? spec.formats)) {
-      registerFormatCodecs(
-        codecs,
-        (opts.formats ?? spec.formats) as Record<string, unknown>,
-        isLeafPlugin ? pluginKey : nodeType,
-        isLeafPlugin
-      );
-    }
+    processRichFormats(entry, schemaNode, rawDocSchema, nodeType, isLeafPlugin);
 
     const renderStatic =
       (opts.renderStatic as PluginSpec<any, any>['renderStatic'] | undefined) ??
@@ -1722,7 +1719,7 @@ export function createKit(
     Object.freeze(list);
   }
 
-  richSession?.finalize();
+  finalizeRich();
   const mergedSchemaConfig: SchemaIdentityConfig | undefined =
     hasMergedSchemaConfig ? mergedSchemaDraft : undefined;
   const surfaces = linkSurfaces(
@@ -1744,6 +1741,7 @@ export function createKit(
     ...(options?.schema !== undefined
       ? { explicitSchemaConfig: options.schema }
       : {}),
+    extensions: compiledExtensions,
     hookMask,
     injects,
     inputRules: inputRules.sort(

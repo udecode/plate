@@ -1,4 +1,5 @@
 import type { ChunkedList } from './chunk-list';
+import type { Extension } from './facet';
 import type {
   AnyPluginHandle,
   CompiledKit,
@@ -758,9 +759,10 @@ export interface RootTransaction {
   ) => void;
 }
 
-/** Optional editor creation settings including id, userId, and plugin overrides. */
+/** Optional editor creation settings including id, userId, extensions, and plugin overrides. */
 export interface CreateEditorOptions {
   readonly clonePluginOptions?: boolean;
+  readonly extensions?: readonly Extension[];
   readonly id?: string;
   readonly lifecycleErrorSink?: (error: unknown) => void;
   readonly maxLength?: number;

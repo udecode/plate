@@ -78,7 +78,7 @@ const parentOf = (h: AnyPluginHandle): AnyPluginHandle | undefined => {
   return p && unwrapBaseHandle(p);
 };
 
-function mergeSiblingHandles(
+export function mergeSiblingHandles(
   existing: AnyPluginHandle,
   incoming: AnyPluginHandle
 ): AnyPluginHandle {
@@ -149,53 +149,50 @@ function extractSchemaNodeDef(
   for (const [k, v] of Object.entries(extractContentRuleMeta(el?.content))) {
     if (v !== undefined && result[k] == null) result[k] = v;
   }
+  for (const [k, v] of Object.entries(result)) {
+    if (v === undefined) delete result[k];
+  }
   const roots = rawSchema?.contentRoots;
   const groups =
     node?.groups ??
     (Array.isArray(el?.groups) ? el.groups.filter(isString) : undefined);
-  const set = (k: string, v: unknown) => {
-    if (v !== undefined) result[k] = v;
-  };
-  const flag = (k: string, cond: boolean) => {
-    if (cond) result[k] = true;
-  };
-  set(
-    'blockContent',
-    typeof el?.blockContent === 'boolean' ? el.blockContent : node?.blockContent
-  );
-  set(
-    'contentRoots',
-    Array.isArray(roots)
+  const ev = el?.void;
+  const extra: Record<string, unknown> = {
+    blockContent:
+      typeof el?.blockContent === 'boolean'
+        ? el.blockContent
+        : node?.blockContent,
+    contentRoots: Array.isArray(roots)
       ? Object.fromEntries(
           roots.filter((r) => isString(r?.slot)).map((r) => [r.slot, r])
         )
-      : (asObject(el?.contentRoots) ?? node?.contentRoots)
-  );
-  set('group', node?.group ?? asString(el?.group));
-  set('groups', groups?.length ? groups : undefined);
-  set('slice', asObject(el?.slice) ?? node?.slice);
-  set('structure', asObject(el?.structure) ?? node?.structure);
-  set(
-    'selectable',
-    typeof el?.selectable === 'boolean' ? el.selectable : undefined
-  );
-  const ev = el?.void;
-  flag(
-    'inline',
-    node?.inline === true ||
+      : (asObject(el?.contentRoots) ?? node?.contentRoots),
+    group: node?.group ?? asString(el?.group),
+    groups: groups?.length ? groups : undefined,
+    inline:
+      node?.inline === true ||
       el?.inline === true ||
       ev === 'inline' ||
       ev === 'markable-inline' ||
-      el?.kind === 'inline'
-  );
-  flag('isolating', el?.isolating === true);
-  flag('markableVoid', ev === 'markable-inline');
-  flag('object', node?.object === true || el?.object === true);
-  flag('readOnly', el?.readOnly === true);
-  flag(
-    'void',
-    node?.void === true || ev === true || isString(ev) || el?.kind === 'void'
-  );
+      el?.kind === 'inline' ||
+      undefined,
+    isolating: el?.isolating === true || undefined,
+    markableVoid: ev === 'markable-inline' || undefined,
+    object: node?.object === true || el?.object === true || undefined,
+    readOnly: el?.readOnly === true || undefined,
+    selectable: typeof el?.selectable === 'boolean' ? el.selectable : undefined,
+    slice: asObject(el?.slice) ?? node?.slice,
+    structure: asObject(el?.structure) ?? node?.structure,
+    void:
+      node?.void === true ||
+      ev === true ||
+      isString(ev) ||
+      el?.kind === 'void' ||
+      undefined,
+  };
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined) result[k] = v;
+  }
   const elProps = asObject(el?.properties);
   const scProps = asObject(rawSchema?.properties);
   if (elProps || scProps) {
@@ -232,312 +229,295 @@ function normalizeSchemaPropertiesList(
   return list.length ? list : undefined;
 }
 
-export const richKitCompiler = {
-  createSession: (
-    seen: Map<string, CompiledPluginEntry>,
-    mergedSchemaDraft: Record<string, unknown>,
-    schemaDefs: NodeSchema[],
-    nodeTypeOwners: Map<string, string>,
-    codecs: Map<string, Map<string, CodecEntry>>,
-    setHasMergedSchemaConfig: () => void
-  ) => {
-    const overrides = new Map<string, string>();
-    const checkDescriptor = (source: unknown, kind: string) => {
-      if (!isObj(source) || !isString(source.key)) return;
-      const entry = seen.get(source.key);
-      if (!entry) {
-        if (source.key !== 'paragraph') {
-          failErr(`Schema ${kind} missing plugin "${source.key}".`);
-        }
-        return;
+export function createRichKitSession(
+  seen: Map<string, CompiledPluginEntry>,
+  mergedSchemaDraft: Record<string, unknown>,
+  schemaDefs: NodeSchema[],
+  nodeTypeOwners: Map<string, string>,
+  codecs: Map<string, Map<string, CodecEntry>>,
+  setHasMergedSchemaConfig: () => void
+) {
+  const overrides = new Map<string, string>();
+  const checkDescriptor = (source: unknown, kind: string) => {
+    if (!isObj(source) || !isString(source.key)) return;
+    const entry = seen.get(source.key);
+    if (!entry) {
+      if (source.key !== 'paragraph') {
+        failErr(`Schema ${kind} missing plugin "${source.key}".`);
       }
-      const handle = isObj(source.handle) ? source.handle : source;
-      if (
-        'spec' in handle &&
-        getPluginLineage(handle as any) !== getPluginLineage(entry.handle)
-      ) {
-        failErr(`Schema ${kind} family mismatch "${source.key}".`);
-      }
+      return;
+    }
+    const handle = isObj(source.handle) ? source.handle : source;
+    if (
+      'spec' in handle &&
+      getPluginLineage(handle as any) !== getPluginLineage(entry.handle)
+    ) {
+      failErr(`Schema ${kind} family mismatch "${source.key}".`);
+    }
+  };
+  for (const override of asArr(mergedSchemaDraft.overrides)) {
+    const args = asObject(override)?.args;
+    if (!Array.isArray(args)) continue;
+    const [source, patch] = args;
+    checkDescriptor(source, 'override');
+    const elType = asObject(asObject(patch)?.element)?.type;
+    if (isString(elType)) overrides.set(source.key, elType);
+  }
+  const lowerTarget = (target: unknown) =>
+    isObj(target)
+      ? (targetResolvers.get(target)?.((source) => {
+          checkDescriptor(source, 'relationship');
+          return isObj(source) && isString(source.key)
+            ? overrides.get(source.key)
+            : undefined;
+        }) ?? target)
+      : target;
+  if (isObj(mergedSchemaDraft.root)) {
+    mergedSchemaDraft.root = {
+      ...mergedSchemaDraft.root,
+      allowed: lowerTarget(mergedSchemaDraft.root.allowed),
     };
-    for (const override of asArr(mergedSchemaDraft.overrides)) {
-      const args = asObject(override)?.args;
-      if (!Array.isArray(args)) continue;
-      const [source, patch] = args;
-      checkDescriptor(source, 'override');
-      const elType = asObject(asObject(patch)?.element)?.type;
-      if (isString(elType)) overrides.set(source.key, elType);
-    }
-    const lowerTarget = (target: unknown) =>
-      isObj(target)
-        ? (targetResolvers.get(target)?.((source) => {
-            checkDescriptor(source, 'relationship');
-            return isObj(source) && isString(source.key)
-              ? overrides.get(source.key)
-              : undefined;
-          }) ?? target)
-        : target;
-    if (isObj(mergedSchemaDraft.root)) {
-      mergedSchemaDraft.root = {
-        ...mergedSchemaDraft.root,
-        allowed: lowerTarget(mergedSchemaDraft.root.allowed),
-      };
-    }
-    if (mergedSchemaDraft.properties !== undefined) {
-      mergedSchemaDraft.properties = normalizeSchemaPropertiesList(
-        mergedSchemaDraft.properties
-      );
-    }
-    const resolveType = (key: string, fallbackSpec?: any) => {
-      const target = seen.get(key)?.handle.spec ?? fallbackSpec;
+  }
+  if (mergedSchemaDraft.properties !== undefined) {
+    mergedSchemaDraft.properties = normalizeSchemaPropertiesList(
+      mergedSchemaDraft.properties
+    );
+  }
+  const resolveType = (key: string, fallbackSpec?: any) => {
+    const target = seen.get(key)?.handle.spec ?? fallbackSpec;
+    return (
+      overrides.get(key) ??
+      asObject(asObject(target?.schema)?.element)?.type ??
+      target?.node?.type ??
+      key
+    );
+  };
+  const evaluateRawSpecSchema = (
+    spec: PluginSpec<any, any, any, any, any, any>,
+    opts?: Readonly<Record<string, unknown>>
+  ): Record<string, unknown> | null => {
+    if (!isFunction(spec.schema)) return asObject(spec.schema) ?? null;
+    try {
+      const baseInit = isFunction(spec.initialState)
+        ? spec.initialState()
+        : asObject(spec.initialState);
       return (
-        overrides.get(key) ??
-        asObject(asObject(target?.schema)?.element)?.type ??
-        target?.node?.type ??
-        key
+        asObject(
+          (spec.schema as (ctx: Record<string, unknown>) => unknown)({
+            initialState: { ...baseInit, ...asObject(opts?.initialState) },
+            name: spec.key,
+            options: opts ?? {},
+            plugins: {
+              blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+              inlineContent: () => ({ allowed: { kind: 'inline' } }),
+              options: (key: string) => seen.get(key)?.options,
+              targetType: (key: string) =>
+                seen.has(key) ? resolveType(key) : undefined,
+            },
+            targetElementTypes: (Array.isArray(opts?.targetPlugins)
+              ? opts.targetPlugins
+              : (spec.targetPlugins ?? [])
+            ).map((p) => (isString(p) ? p : resolveType(p.key, p.spec))),
+          })
+        ) ?? null
       );
-    };
-    const evaluateRawSpecSchema = (
-      spec: PluginSpec<any, any, any, any, any, any>,
-      opts?: Readonly<Record<string, unknown>>
-    ): Record<string, unknown> | null => {
-      if (!isFunction(spec.schema)) return asObject(spec.schema) ?? null;
-      try {
-        const baseInit = isFunction(spec.initialState)
-          ? spec.initialState()
-          : asObject(spec.initialState);
-        return (
-          asObject(
-            (spec.schema as (ctx: Record<string, unknown>) => unknown)({
-              initialState: { ...baseInit, ...asObject(opts?.initialState) },
-              name: spec.key,
-              options: opts ?? {},
-              plugins: {
-                blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-                inlineContent: () => ({ allowed: { kind: 'inline' } }),
-                options: (key: string) => seen.get(key)?.options,
-                targetType: (key: string) => {
-                  const inst = seen.get(key);
-                  return (
-                    inst &&
-                    (overrides.get(key) ??
-                      inst.handle.spec.node?.type ??
-                      inst.key)
-                  );
-                },
-              },
-              targetElementTypes: (Array.isArray(opts?.targetPlugins)
-                ? opts.targetPlugins
-                : (spec.targetPlugins ?? [])
-              ).map((p) => (isString(p) ? p : resolveType(p.key, p.spec))),
-            })
-          ) ?? null
-        );
-      } catch (error) {
-        if (error instanceof EditorSchemaValidationError) throw error;
-        return null;
-      }
-    };
+    } catch (error) {
+      if (error instanceof EditorSchemaValidationError) throw error;
+      return null;
+    }
+  };
 
-    const owners = new Map<string, string>();
-    const claimOwner = (id: string, pluginKey: string, label: string) => {
-      const prev = owners.get(id);
-      if (prev) {
-        failErr(`Duplicate ${label} from "${prev}" and "${pluginKey}".`);
-      }
-      owners.set(id, pluginKey);
-    };
-    const recordSets: Record<string, unknown> = Object.create(null);
+  const owners = new Map<string, string>();
+  const claimOwner = (id: string, pluginKey: string, label: string) => {
+    const prev = owners.get(id);
+    if (prev) {
+      failErr(`Duplicate ${label} from "${prev}" and "${pluginKey}".`);
+    }
+    owners.set(id, pluginKey);
+  };
+  const recordSets: Record<string, unknown> = Object.create(null);
 
-    return {
-      finalize: () => {
-        if (Array.isArray(mergedSchemaDraft.properties)) {
-          mergedSchemaDraft.properties = mergedSchemaDraft.properties.map(
-            (prop) =>
-              prop?.target
-                ? { ...prop, target: lowerTarget(prop.target) }
-                : prop
+  const finalize = () => {
+    if (Array.isArray(mergedSchemaDraft.properties)) {
+      mergedSchemaDraft.properties = mergedSchemaDraft.properties.map((prop) =>
+        prop?.target ? { ...prop, target: lowerTarget(prop.target) } : prop
+      );
+    }
+    if (Object.keys(recordSets).length) {
+      mergedSchemaDraft.records = {
+        ...recordSets,
+        ...asObject(mergedSchemaDraft.records),
+      };
+      setHasMergedSchemaConfig();
+    }
+  };
+  const processEntry = (entry: CompiledPluginEntry) => {
+    const { spec } = entry.handle;
+    const { key: pluginKey, options: opts } = entry;
+    const rawDocSchema = evaluateRawSpecSchema(spec, opts);
+    if (rawDocSchema) {
+      Object.assign(entry, { schemaDeclaration: rawDocSchema });
+    }
+    let schemaNode = extractSchemaNodeDef(spec, rawDocSchema);
+    const rename = overrides.get(pluginKey);
+    if (schemaNode && rename) schemaNode = { ...schemaNode, type: rename };
+    if (rawDocSchema) {
+      if (isObj(rawDocSchema.records)) {
+        for (const [name, set] of Object.entries(rawDocSchema.records)) {
+          if (Object.hasOwn(recordSets, name)) {
+            failErr(`Duplicate record set "${name}".`);
+          }
+          recordSets[name] = set;
+        }
+      }
+      if (isObj(rawDocSchema.roots)) {
+        for (const name of Object.keys(rawDocSchema.roots)) {
+          if (!name || name === 'main') failErr('Invalid named root.');
+          claimOwner(`root:${name}`, pluginKey, `named root "${name}"`);
+        }
+        mergedSchemaDraft.roots = {
+          ...asObject(mergedSchemaDraft.roots),
+          ...rawDocSchema.roots,
+        };
+        setHasMergedSchemaConfig();
+      }
+      if (isObj(rawDocSchema.elements)) {
+        for (const [elType, rawEl] of Object.entries(rawDocSchema.elements)) {
+          if (!isObj(rawEl) || nodeTypeOwners.has(elType)) continue;
+          const def = extractSchemaNodeDef(
+            { key: elType },
+            { element: { ...rawEl, type: elType } }
           );
-        }
-        if (Object.keys(recordSets).length) {
-          mergedSchemaDraft.records = {
-            ...recordSets,
-            ...asObject(mergedSchemaDraft.records),
-          };
-          setHasMergedSchemaConfig();
-        }
-      },
-      processEntry: (entry: CompiledPluginEntry) => {
-        const { spec } = entry.handle;
-        const { key: pluginKey, options: opts } = entry;
-        const rawDocSchema = evaluateRawSpecSchema(spec, opts);
-        if (rawDocSchema) {
-          Object.assign(entry, { schemaDeclaration: rawDocSchema });
-        }
-        let schemaNode = extractSchemaNodeDef(spec, rawDocSchema);
-        const rename = overrides.get(pluginKey);
-        if (schemaNode && rename) schemaNode = { ...schemaNode, type: rename };
-        if (rawDocSchema) {
-          if (isObj(rawDocSchema.records)) {
-            for (const [name, set] of Object.entries(rawDocSchema.records)) {
-              if (Object.hasOwn(recordSets, name)) {
-                failErr(`Duplicate record set "${name}".`);
-              }
-              recordSets[name] = set;
-            }
-          }
-          if (isObj(rawDocSchema.roots)) {
-            for (const name of Object.keys(rawDocSchema.roots)) {
-              if (!name || name === 'main') failErr('Invalid named root.');
-              claimOwner(`root:${name}`, pluginKey, `named root "${name}"`);
-            }
-            mergedSchemaDraft.roots = {
-              ...asObject(mergedSchemaDraft.roots),
-              ...rawDocSchema.roots,
-            };
-            setHasMergedSchemaConfig();
-          }
-          if (isObj(rawDocSchema.elements)) {
-            for (const [elType, rawEl] of Object.entries(
-              rawDocSchema.elements
-            )) {
-              if (!isObj(rawEl) || nodeTypeOwners.has(elType)) continue;
-              const def = extractSchemaNodeDef(
-                { key: elType },
-                { element: { ...rawEl, type: elType } }
-              );
-              if (def) {
-                nodeTypeOwners.set(elType, pluginKey);
-                schemaDefs.push(def);
-              }
-            }
-          }
-          for (const patch of asArr(rawDocSchema.overrides)) {
-            const p = asObject(patch);
-            if (p?.kind === 'element' && p.type && p.type !== p.source) {
-              failType(`Cannot rename plugin element ${String(p.source)}`);
-            }
-          }
-          if (!schemaNode && isObj(rawDocSchema.mark)) {
-            const rawMark = rawDocSchema.mark;
-            mergedSchemaDraft.properties = [
-              ...asArr(mergedSchemaDraft.properties),
-              {
-                key: asString(rawMark.key) || pluginKey,
-                lifecycle: {
-                  inclusive: rawMark.inclusive !== false,
-                  split: asString(rawMark.split) ?? 'preserve',
-                  typeChange:
-                    asString(rawMark.typeChange) ?? 'preserve-if-allowed',
-                },
-                placement: 'text',
-                value:
-                  asObject(rawMark.property) ??
-                  (rawMark.kind ? rawMark : { kind: 'boolean' }),
-              },
-            ];
-            setHasMergedSchemaConfig();
-          }
-          const nextProps = normalizeSchemaPropertiesList(
-            rawDocSchema.properties,
-            Boolean(schemaNode)
-          );
-          if (nextProps) {
-            for (const prop of nextProps) {
-              if (
-                isObj(prop) &&
-                prop.placement === 'element' &&
-                isString(prop.key)
-              ) {
-                claimOwner(
-                  `prop:${prop.key}:${JSON.stringify(prop.target)}`,
-                  pluginKey,
-                  'element property'
-                );
-              }
-            }
-            mergedSchemaDraft.properties = [
-              ...nextProps,
-              ...asArr(mergedSchemaDraft.properties),
-            ];
-            setHasMergedSchemaConfig();
-          }
-          for (const field of ['id', 'version', 'unknown', 'root'] as const) {
-            const value = rawDocSchema[field];
-            if (
-              mergedSchemaDraft[field] === undefined &&
-              value !== undefined &&
-              (field !== 'id' || isString(value)) &&
-              (field !== 'version' || typeof value === 'number')
-            ) {
-              mergedSchemaDraft[field] = value;
-              setHasMergedSchemaConfig();
-            }
+          if (def) {
+            nodeTypeOwners.set(elType, pluginKey);
+            schemaDefs.push(def);
           }
         }
-        return { rawDocSchema, schemaNode };
-      },
-      processFormats: (
-        entry: CompiledPluginEntry,
-        schemaNode: NodeSchema | null,
-        rawDocSchema: Record<string, unknown> | null,
-        nodeType: string,
-        isLeafPlugin: boolean
-      ) => {
-        const { spec } = entry.handle;
-        const { key: pluginKey, options: opts } = entry;
-        const rawFmt = opts.formats ?? spec.formats;
-        let formats: Record<string, unknown> | null = null;
-        if (isFunction(rawFmt)) {
-          try {
-            formats =
-              asObject(
-                (rawFmt as (c: Record<string, unknown>) => unknown)({
-                  defineFormats: (f: unknown, fmts?: unknown) =>
-                    fmts === undefined ? f : { formats: fmts, target: f },
-                  options: opts,
-                  schema: formatSchema(
-                    schemaNode || spec.node ? nodeType : undefined,
-                    rawDocSchema?.properties ?? schemaNode?.properties,
-                    Boolean(rawDocSchema?.element)
-                  ),
-                })
-              ) ?? null;
-          } catch {
-            formats = null;
-          }
-          if (!formats) {
-            failType(
-              `Plate plugin "${pluginKey}" formats must be a semantic mapping object.`
+      }
+      for (const patch of asArr(rawDocSchema.overrides)) {
+        const p = asObject(patch);
+        if (p?.kind === 'element' && p.type && p.type !== p.source) {
+          failType(`Cannot rename plugin element ${String(p.source)}`);
+        }
+      }
+      if (!schemaNode && isObj(rawDocSchema.mark)) {
+        const rawMark = rawDocSchema.mark;
+        mergedSchemaDraft.properties = [
+          ...asArr(mergedSchemaDraft.properties),
+          {
+            key: asString(rawMark.key) || pluginKey,
+            lifecycle: {
+              inclusive: rawMark.inclusive !== false,
+              split: asString(rawMark.split) ?? 'preserve',
+              typeChange: asString(rawMark.typeChange) ?? 'preserve-if-allowed',
+            },
+            placement: 'text',
+            value:
+              asObject(rawMark.property) ??
+              (rawMark.kind ? rawMark : { kind: 'boolean' }),
+          },
+        ];
+        setHasMergedSchemaConfig();
+      }
+      const nextProps = normalizeSchemaPropertiesList(
+        rawDocSchema.properties,
+        Boolean(schemaNode)
+      );
+      if (nextProps) {
+        for (const prop of nextProps) {
+          if (
+            isObj(prop) &&
+            prop.placement === 'element' &&
+            isString(prop.key)
+          ) {
+            claimOwner(
+              `prop:${prop.key}:${JSON.stringify(prop.target)}`,
+              pluginKey,
+              'element property'
             );
           }
-        } else if (isObj(rawFmt)) {
-          formats = rawFmt;
         }
-        const html = asObject(formats?.html);
-        if (html?.scope === 'document') {
-          failType(
-            'formats must be declared with the context-bound `defineFormats(...)` helper'
-          );
+        mergedSchemaDraft.properties = [
+          ...nextProps,
+          ...asArr(mergedSchemaDraft.properties),
+        ];
+        setHasMergedSchemaConfig();
+      }
+      for (const field of ['id', 'version', 'unknown', 'root'] as const) {
+        const value = rawDocSchema[field];
+        if (
+          mergedSchemaDraft[field] === undefined &&
+          value !== undefined &&
+          (field !== 'id' || isString(value)) &&
+          (field !== 'version' || typeof value === 'number')
+        ) {
+          mergedSchemaDraft[field] = value;
+          setHasMergedSchemaConfig();
         }
-        if (formats) {
-          if (isFunction(rawFmt)) {
-            Object.assign(entry, { formatDeclaration: formats });
-          }
-          if (Array.isArray(html?.match) && !html.match.length) {
-            failType('HTML rule match must be a non-empty array.');
-          }
-          registerFormatCodecs(
-            codecs,
-            formats,
-            isLeafPlugin ? pluginKey : nodeType,
-            isLeafPlugin
-          );
-        }
-      },
-    };
-  },
-  mergeSiblingHandles,
-};
+      }
+    }
+    return [rawDocSchema, schemaNode] as const;
+  };
+  const processFormats = (
+    entry: CompiledPluginEntry,
+    schemaNode: NodeSchema | null,
+    rawDocSchema: Record<string, unknown> | null,
+    nodeType: string,
+    isLeafPlugin: boolean
+  ) => {
+    const { spec } = entry.handle;
+    const { key: pluginKey, options: opts } = entry;
+    const rawFmt = opts.formats ?? spec.formats;
+    let formats: Record<string, unknown> | null = null;
+    if (isFunction(rawFmt)) {
+      try {
+        formats =
+          asObject(
+            (rawFmt as (c: Record<string, unknown>) => unknown)({
+              defineFormats: (f: unknown, fmts?: unknown) =>
+                fmts === undefined ? f : { formats: fmts, target: f },
+              options: opts,
+              schema: formatSchema(
+                schemaNode || spec.node ? nodeType : undefined,
+                rawDocSchema?.properties ?? schemaNode?.properties,
+                Boolean(rawDocSchema?.element)
+              ),
+            })
+          ) ?? null;
+      } catch {
+        formats = null;
+      }
+      if (!formats) {
+        failType(
+          `Plate plugin "${pluginKey}" formats must be a semantic mapping object.`
+        );
+      }
+    } else if (isObj(rawFmt)) {
+      formats = rawFmt;
+    }
+    const html = asObject(formats?.html);
+    if (html?.scope === 'document') {
+      failType(
+        'formats must be declared with the context-bound `defineFormats(...)` helper'
+      );
+    }
+    if (formats) {
+      if (isFunction(rawFmt)) {
+        Object.assign(entry, { formatDeclaration: formats });
+      }
+      if (Array.isArray(html?.match) && !html.match.length) {
+        failType('HTML rule match must be a non-empty array.');
+      }
+      registerFormatCodecs(
+        codecs,
+        formats,
+        isLeafPlugin ? pluginKey : nodeType,
+        isLeafPlugin
+      );
+    }
+  };
+  return [processEntry, processFormats, finalize] as const;
+}
 
 type ScopedPath = [path: Path, root: string | undefined];
 type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
@@ -897,14 +877,14 @@ export function forEachInjectPropRich(
       schema: kit.schema,
     };
     const queryFn = cfgObj?.query;
-    if (typeof queryFn === 'function' && !runSafe(() => queryFn(ctx))) {
+    if (isFunction(queryFn) && !runSafe(() => queryFn(ctx))) {
       continue;
     }
     if (cfgObj?.styleKey && nodeValue != null && !cfgObj.transformProps) {
       onEntry('style', { [cfgObj.styleKey]: nodeValue });
     }
-    const fn = typeof cfg === 'function' ? cfg : cfgObj?.transformProps;
-    const extra = typeof fn === 'function' ? runSafe(() => fn(ctx)) : null;
+    const fn = isFunction(cfg) ? cfg : cfgObj?.transformProps;
+    const extra = isFunction(fn) ? runSafe(() => fn(ctx)) : null;
     if (!isObj(extra) || Array.isArray(extra)) continue;
     for (const [k, v] of Object.entries(extra)) {
       if (
@@ -950,7 +930,7 @@ export function injectPropsRich(
       ...((spec.style || style) && { style: { ...spec.style, ...style } }),
     }),
     (k, v) => {
-      if (leafAttr && typeof v === 'function') {
+      if (leafAttr && isFunction(v)) {
         leafAttr(k, v);
         return;
       }
@@ -1023,10 +1003,9 @@ export function applyKitInjectsToSpecRich(
         | { readonly domSpec?: (ctx: Record<string, unknown>) => unknown }
         | undefined;
       const domSpecFn = comp?.domSpec;
-      const res =
-        typeof domSpecFn === 'function'
-          ? runSafe(() => domSpecFn({ editor, element: el, path }))
-          : null;
+      const res = isFunction(domSpecFn)
+        ? runSafe(() => domSpecFn({ editor, element: el, path }))
+        : null;
       if (Array.isArray(res)) {
         for (const w of res) {
           if (isObj(w) && isString(w.tag)) {

@@ -1,3 +1,9 @@
+import { runCommandWithBase } from './command';
+import {
+  type InsertDataInput,
+  insertPlainPasteText,
+  normalizeInsertData,
+} from './commands';
 import {
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
@@ -6,7 +12,10 @@ import {
   withPluginProperties,
 } from './commit-pipeline';
 import { getEditorHistoryCoordinator } from './editor';
-import { getTransferFormats } from './editor-plugins';
+import {
+  getBuiltinCommandOverride,
+  getTransferFormats,
+} from './editor-plugins';
 import {
   evaluateTransferPlan,
   findElementEntry,
@@ -25,7 +34,7 @@ import {
   runTextInsert,
   SEMANTIC_COMMAND_META,
 } from './editor-update';
-import { inputRulesService } from './input-rules';
+import { dispatchInput, runKitInputRules } from './input-rules';
 import { revealTarget } from './plugin-points';
 import { isFunction, isNumber, isObj, isString } from './plugin-utils';
 import { extractPlainTextRich } from './plugins-rich';
@@ -67,15 +76,12 @@ type PlainTextNodeEncoder = (
   path: readonly number[]
 ) => string | undefined;
 
-const defineFormatsIdentity = <T>(formats: T): T => formats;
-
 const resolvePlainTextNodeEncoder = (
   ed: Editor,
   sliceNodes: readonly Descendant[],
   activeRoot: string
 ): PlainTextNodeEncoder | undefined => {
-  let encoders: Map<string, (ctx: Record<string, unknown>) => unknown> | null =
-    null;
+  const map = new Map<string, (ctx: Record<string, unknown>) => unknown>();
   for (const entry of ed.kit.pluginsOrdered) {
     const spec = entry.handle.spec as {
       readonly formats?: unknown;
@@ -84,34 +90,30 @@ const resolvePlainTextNodeEncoder = (
     const raw =
       (entry.options as { readonly formats?: unknown } | undefined)?.formats ??
       spec.formats;
-    if (!raw) continue;
     const nodeType = entry.elementType ?? spec.node?.type ?? entry.key;
-    let resolved: unknown;
+    if (!raw || !nodeType || map.has(nodeType)) continue;
     try {
-      resolved = isFunction(raw)
+      const resolved = isFunction(raw)
         ? raw({
-            defineFormats: defineFormatsIdentity,
+            defineFormats: <T>(f: T) => f,
             editor: ed,
             name: entry.key,
             schema: { key: entry.key, type: nodeType },
           })
         : raw;
+      const encode = (
+        resolved as
+          | { readonly plainText?: { readonly encode?: unknown } }
+          | undefined
+      )?.plainText?.encode;
+      if (isFunction(encode)) {
+        map.set(nodeType, encode as (ctx: Record<string, unknown>) => unknown);
+      }
     } catch {
-      continue;
-    }
-    const encode = isObj(resolved)
-      ? (resolved as { readonly plainText?: { readonly encode?: unknown } })
-          .plainText?.encode
-      : undefined;
-    if (isFunction(encode) && nodeType && !encoders?.has(nodeType)) {
-      (encoders ??= new Map()).set(
-        nodeType,
-        encode as (ctx: Record<string, unknown>) => unknown
-      );
+      // ignore faulty format factory
     }
   }
-  if (!encoders) return undefined;
-  const map = encoders;
+  if (!map.size) return undefined;
   const copyDoc = { children: sliceNodes };
   return (node, parent, path) => {
     const encode = map.get(node.type);
@@ -131,12 +133,6 @@ const resolvePlainTextNodeEncoder = (
     }
   };
 };
-
-const extractPlainText = (
-  nodes: readonly Descendant[],
-  isInlineLike: (n: Descendant) => boolean,
-  encodeNode?: PlainTextNodeEncoder
-): string => extractPlainTextRich(nodes, isInlineLike, encodeNode);
 
 const NOOP = () => {};
 const HTML_TAG_RE = /<[a-z!/]/i;
@@ -215,14 +211,11 @@ function createHistoryApi(rt: EditorSurfaceRuntime): EditorApi['history'] {
         p?.[`${m}Result`]?.(opts) ?? { status: p?.[m]() ? 'applied' : 'empty' }
       );
     };
+  const skipped = () => ({ status: 'skipped' as const });
   return {
     ...historyQueryMethods(rt),
     clear: guard(NOOP, NOOP, 'clear'),
-    record: guard(
-      () => ({ status: 'skipped' as const }),
-      () => ({ status: 'skipped' as const }),
-      'record'
-    ),
+    record: guard(skipped, skipped, 'record'),
     redo: replay('redo'),
     register: guard(
       () => NOOP,
@@ -465,7 +458,7 @@ export function createEditorApi(
     dt.setData(
       'text/plain',
       formats?.['text/plain'] ??
-        extractPlainText(
+        extractPlainTextRich(
           sliceNodes,
           (n) =>
             isTextNode(n) ||
@@ -573,18 +566,18 @@ export function createEditorApi(
       try {
         if (
           cb &&
-          isFunction(Reflect.get(cb, 'write')) &&
+          typeof cb.write === 'function' &&
           isFunction(win?.ClipboardItem) &&
           isFunction(win?.Blob)
         ) {
-          const blob = (t: string, v: string) => new win.Blob([v], { type: t });
+          const blob = (type: string, v: string) => new win.Blob([v], { type });
           await cb.write([
             new win.ClipboardItem({
               'text/html': blob('text/html', cutHtml),
               'text/plain': blob('text/plain', plain),
             }),
           ]);
-        } else if (cb && isFunction(Reflect.get(cb, 'writeText'))) {
+        } else if (cb && typeof cb.writeText === 'function') {
           await cb.writeText(plain);
         } else return false;
       } catch {
@@ -610,14 +603,29 @@ export function createEditorApi(
     insertData: (incoming?: {
       readonly files?: unknown;
       readonly getData?: (type: string) => string;
+      readonly text?: string;
       readonly types?: readonly string[];
     }) => {
-      if (rt.isWriteBlocked() || !incoming?.getData) return false;
+      if (
+        rt.isWriteBlocked() ||
+        !incoming ||
+        (typeof incoming.getData !== 'function' && !isString(incoming.text))
+      ) {
+        return false;
+      }
+      const initialData =
+        typeof incoming.getData === 'function' && !('text' in incoming)
+          ? incoming
+          : normalizeInsertData<NonNullable<typeof incoming>>(
+              incoming,
+              null as any
+            );
       let activePaste: Transaction | undefined;
       const applySlice = (slice: unknown) =>
         replaceClipboardSlice(slice, activePaste);
-      const paste = (dt: typeof incoming): boolean =>
-        rt.runWithCommandMiddleware('insertData', dt, () => {
+      const pasteCore = (dtIn: typeof initialData): boolean =>
+        rt.runWithCommandMiddleware('insertData', dtIn, (resolved) => {
+          const dt = resolved as typeof initialData;
           const ed = rt.getEditor();
           const plainOnly = isPlainTextPaste(dt);
           if (!plainOnly) {
@@ -639,11 +647,12 @@ export function createEditorApi(
                   ed.kit.inputRules.length > 0
                 )
               : 'plain';
-          const ir =
-            !plainOnly && ed.kit.inputRules.length
-              ? inputRulesService
-              : undefined;
-          if (rawPlain && ir && htmlKind !== 'rich') {
+          if (
+            rawPlain &&
+            !plainOnly &&
+            ed.kit.inputRules.length &&
+            htmlKind !== 'rich'
+          ) {
             const sel = read.selection();
             const pt =
               sel?.kind === 'text'
@@ -653,7 +662,7 @@ export function createEditorApi(
             const before = changes?.().length;
             if (
               (pt &&
-                ir.runKitInputRules(
+                runKitInputRules(
                   ed,
                   read,
                   'paste',
@@ -731,45 +740,40 @@ export function createEditorApi(
             return false;
           }
           const marks = read.marks();
-          const normalized = text.replace(CRLF_RE, '\n');
-          const lines = normalized.split('\n');
-          return (
-            rt.tx((t) => {
-              t.tags.add('paste');
-              if (!sel && lines.length === 1) {
-                const at = read.points.end([], scopedRoot);
-                if (at) {
-                  t.text.insert(normalized, { at, root: scopedRoot });
-                  return;
-                }
-              }
-              if (sel?.kind === 'text') {
-                if (!read.selection.isCollapsed()) t.slice.delete();
-                const cur = t.selection();
-                if (cur?.kind === 'text') {
-                  const targetRoot = cur.root ?? scopedRoot;
-                  lines.forEach((line, i) => {
-                    if (i) t.break.insert(optRoot(targetRoot));
-                    if (marks !== null) t.setStoredMarks(marks);
-                    if (line) t.text.insert(line, { root: targetRoot });
-                  });
-                  return;
-                }
-              }
-              if (!isSetRoot()) {
-                t.insertNodes(
-                  [],
-                  read.blockCount(scopedRoot),
-                  lines.map((line) => ({
-                    children: [{ ...marks, text: line }],
-                    type: 'paragraph',
-                  })),
-                  scopedRoot
-                );
-              }
-            }) !== null
-          );
+          let applied = false;
+          const committed = rt.tx((t) => {
+            applied = insertPlainPasteText(t, text, scopedRoot, marks);
+          });
+          return committed !== null || applied;
         });
+      const paste = (dt: typeof initialData): boolean => {
+        const ax = getBuiltinCommandOverride(rt.getEditor(), 'insertData');
+        if (!ax) return pasteCore(dt);
+        let result = false;
+        const exec = (tx: Transaction) => {
+          const prev = activePaste;
+          activePaste = tx;
+          try {
+            result = runCommandWithBase(
+              tx,
+              ax.cmd,
+              dt as InsertDataInput,
+              ax.overrides,
+              (_t, d) => pasteCore(d as typeof initialData)
+            );
+          } finally {
+            activePaste = prev;
+          }
+        };
+        if (activePaste) {
+          exec(activePaste);
+          return result;
+        }
+        const commit = rt.tx(exec, SEMANTIC_COMMAND_META);
+        return Boolean(
+          result && (commit !== null || rt.getLastRefusal?.() === undefined)
+        );
+      };
       const { inputRules, pluginsByKey } = rt.getEditor().kit;
       if (
         !inputRules.some(
@@ -777,7 +781,7 @@ export function createEditorApi(
         ) &&
         !pluginsByKey.has('upload')
       ) {
-        return paste(incoming);
+        return paste(initialData);
       }
       let handled = false;
       rt.tx(
@@ -787,19 +791,21 @@ export function createEditorApi(
           const steps = inputSteps.get(rt.getSession()) ?? (() => t.steps);
           const n = steps().length;
           handled = true;
-          const ir = inputRulesService;
           const proceed = (rep?: unknown) => {
             handled =
-              paste(isObj(rep) && 'getData' in rep ? rep : incoming) ||
-              steps().length > n;
+              paste(
+                rep === undefined
+                  ? initialData
+                  : normalizeInsertData(rep, initialData)
+              ) || steps().length > n;
           };
-          ir.dispatchInput(
+          dispatchInput(
             rt,
             t,
             'insertData',
-            incoming.getData?.('text/plain') ?? '',
+            initialData.getData?.('text/plain') ?? '',
             proceed,
-            incoming
+            initialData
           );
         },
         { merge: false }

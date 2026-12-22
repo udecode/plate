@@ -36,7 +36,6 @@ import {
   mergeTouchedLeafParents,
   trackLeafParent,
 } from './marks';
-import { nodesBlocks, nodesEntries } from './nodes';
 import {
   resolveLocationPath,
   resolveNodeTarget,
@@ -365,7 +364,7 @@ export const nodesSet = (
     }
   }
   if (effectiveOpts?.type && isRangeLike(effectiveOpts.at)) {
-    for (const [, path] of nodesBlocks(rawTx, {
+    for (const [, path] of rawTx.nodes.blocks({
       at: effectiveOpts.at,
       root: normRoot,
       type: effectiveOpts.type,
@@ -405,7 +404,7 @@ export const nodesSet = (
     }
     if (loc) matchedRoot = loc.root;
     const entries = [
-      ...nodesEntries(rawTx, {
+      ...rawTx.nodes.entries({
         at: loc ? loc.path : effectiveOpts.at,
         match: effectiveOpts.match,
         root: matchedRoot,

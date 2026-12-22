@@ -16,7 +16,6 @@ import {
 } from './plugin-utils';
 import {
   assertValidRootKey,
-  type BaseSchemaContext,
   buildSchemaIdentity,
   buildVocabulary,
   type CompiledRootConstraint,
@@ -26,9 +25,12 @@ import {
   contentPrefix,
   findElement,
   makeCanWrap,
+  type NodeSchema,
   parseValidationDoc,
   resolveTypeName,
+  type SchemaIdentityConfig,
   schemaError,
+  type StorageContractBuilder,
   validateRecordSets,
 } from './schema';
 import type { Descendant, DocumentValue, ElementNode } from './types';
@@ -75,31 +77,27 @@ function extractPropertyDefault(raw: unknown) {
   return undefined;
 }
 
-export function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
+export function compileRichSchema(
+  addGroup: (group: string, type: string) => void,
+  baseSchema: CompiledSchema,
+  buildStorageContract: StorageContractBuilder | undefined,
+  defs: readonly NodeSchema[],
+  groupMembers: Map<string, Set<string>>,
+  groupsByType: Map<string, string[]>,
+  map: Map<string, NodeSchema>,
+  resolveElementLookupKey: (input: unknown) => string | undefined,
+  schemaConfig: SchemaIdentityConfig | undefined,
+  structuralTypes: Set<string>,
+  typeOf: (input: ElementNode | string) => string
+): CompiledSchema {
   const { freeze } = Object;
-  const {
-    addGroup,
-    baseSchema,
-    buildStorageContract,
-    defs,
-    getElementBehavior,
-    getElementContentRoots,
-    groupMembers,
-    groupsByType,
-    isInline,
-    isVoid,
-    map,
-    resolveElementLookupKey,
-    schemaConfig,
-    structuralTypes,
-    typeOf,
-  } = ctx;
+  const { getElementBehavior, getElementContentRoots, isInline, isVoid } =
+    baseSchema;
 
   const contentRules = new Map<string, ParsedContentRule>();
   const propertyMaps = new Map<string, Readonly<Record<string, unknown>>>();
   const textPropsByKey = new Map<string, Array<Record<string, unknown>>>();
   const elPropsByKey = new Map<string, Array<Record<string, unknown>>>();
-  let groupChanged = false;
 
   for (const def of map.values()) {
     const parsedRule = isString(def.content)
@@ -129,12 +127,9 @@ export function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
       !parsedRule.explicitTokens.size
     ) {
       addGroup('textBlock', def.type);
-      groupChanged = true;
     }
   }
-  const vocabulary = groupChanged
-    ? buildVocabulary(map, groupMembers)
-    : baseSchema.getVocabulary();
+  const vocabulary = buildVocabulary(map, groupMembers);
 
   const rawRoot = asObject(schemaConfig?.root);
   const extractRuleExpr = (raw: unknown): ParsedContentRule | null => {
@@ -686,18 +681,16 @@ export function compileRichSchema(ctx: BaseSchemaContext): CompiledSchema {
         ? asString(asArr(allowed.types)[0])
         : undefined);
   const { type: _t, ...defProps } = defObj ?? {};
-  const remainderDefault: CompiledRootConstraint['remainderDefault'] =
-    defType === undefined
-      ? undefined
-      : freeze(
-          Object.keys(defProps).length
-            ? { properties: freeze(defProps), type: defType }
-            : { type: defType }
-        );
   const rootConstraint: CompiledRootConstraint | undefined = prefixSlots.length
     ? freeze({
         prefix: freeze(prefixSlots),
-        ...(remainderDefault && { remainderDefault }),
+        ...(defType !== undefined && {
+          remainderDefault: freeze(
+            Object.keys(defProps).length
+              ? { properties: freeze(defProps), type: defType }
+              : { type: defType }
+          ),
+        }),
         remainderMin: contentLimit(rem?.min) || 0,
       })
     : undefined;

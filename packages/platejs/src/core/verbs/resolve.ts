@@ -1,3 +1,4 @@
+import { findInTxDraft } from '../node-index';
 import { enclosingBlockPath, findAncestor } from '../node-query';
 import { isNumber, isObj, isString } from '../plugin-utils';
 import {
@@ -30,7 +31,7 @@ import {
 } from '../tx-operations';
 import { setCollapsedSelection, setSelection } from '../tx-selection';
 import type { TxDraft, TxPathOpts } from '../tx-types';
-import { optRoot, readRootSafe } from '../tx-utils';
+import { optRoot } from '../tx-utils';
 import {
   type Descendant,
   isElementNode,
@@ -39,56 +40,6 @@ import {
   type Point,
 } from '../types';
 
-const rawFromDraft = (_draft: TxDraft, path: Path, _root?: string): RawPath =>
-  mintRawPath(path);
-
-export const findNodeAcrossRoots = (
-  draft: TxDraft,
-  predicate: (
-    node: Descendant,
-    path: RawPath,
-    root: string | undefined
-  ) => boolean,
-  explicitRoot?: string,
-  mainOnly = false
-): {
-  readonly node: Descendant;
-  readonly path: RawPath;
-  readonly root?: string;
-} | null => {
-  const walk = (
-    nodes: readonly Descendant[],
-    prefix: RawPath,
-    root: string | undefined
-  ): {
-    readonly node: Descendant;
-    readonly path: RawPath;
-    readonly root?: string;
-  } | null => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const n = nodes[i];
-      const p = rawChild(prefix, i);
-      if (predicate(n, p, root)) return { node: n, path: p, ...optRoot(root) };
-      if (isElementNode(n)) {
-        const hit = walk(n.children, p, root);
-        if (hit) return hit;
-      }
-    }
-    return null;
-  };
-  if (explicitRoot !== undefined) {
-    const list = readRootSafe(draft.curValue.roots, explicitRoot);
-    return list ? walk(list, RAW_ROOT_PATH, explicitRoot) : null;
-  }
-  const inMain = walk(draft.curValue.children, RAW_ROOT_PATH, undefined);
-  if (inMain || mainOnly || !draft.curValue.roots) return inMain;
-  for (const [name, list] of Object.entries(draft.curValue.roots)) {
-    const hit = list && walk(list, RAW_ROOT_PATH, name);
-    if (hit) return hit;
-  }
-  return null;
-};
-
 export const resolveLocationPath = (
   draft: TxDraft,
   at: unknown,
@@ -96,39 +47,46 @@ export const resolveLocationPath = (
 ): { readonly path: RawPath; readonly root?: string } | null => {
   if (Array.isArray(at)) {
     return {
-      path: rawFromDraft(draft, at as Path, explicitRoot),
-      ...optRoot(explicitRoot),
+      path: mintRawPath(at as Path),
+      ...optRoot(normalizeRoot(explicitRoot)),
     };
   }
   if (isString(at) || isNumber(at)) {
-    const keyStr = String(at);
-    return findNodeAcrossRoots(
-      draft,
-      (n) =>
-        (draft.params.getNodeKey !== undefined &&
-          String(draft.params.getNodeKey(n)) === keyStr) ||
-        (isElementNode(n) && n.id === keyStr),
-      explicitRoot
-    );
+    const hit = findInTxDraft(draft, at, explicitRoot);
+    return hit
+      ? {
+          path: mintRawPath(hit.entry[1]),
+          ...optRoot(normalizeRoot(hit.root ?? explicitRoot)),
+        }
+      : null;
   }
   if (!isObj(at)) return null;
   if (isString(at.id) && !('children' in at)) {
-    return resolveLocationPath(draft, at.id, explicitRoot);
+    return resolveLocationPath(
+      draft,
+      at.id,
+      explicitRoot ?? explicitRootOf(at)
+    );
   }
   const path = Array.isArray(at.path)
     ? (at.path as Path)
     : isObj(at.anchor) && Array.isArray(at.anchor.path)
       ? (at.anchor.path as Path)
       : null;
-  const resolvedRoot = explicitRoot ?? explicitRootOf(at);
-  return path
+  const resolvedRoot = normalizeRoot(explicitRoot ?? explicitRootOf(at));
+  if (path) {
+    return { path: mintRawPath(path), ...optRoot(resolvedRoot) };
+  }
+  const hit =
+    'children' in at || 'text' in at
+      ? findInTxDraft(draft, at, explicitRoot)
+      : undefined;
+  return hit
     ? {
-        path: rawFromDraft(draft, path, resolvedRoot),
-        ...optRoot(resolvedRoot),
+        path: mintRawPath(hit.entry[1]),
+        ...optRoot(normalizeRoot(hit.root ?? explicitRoot)),
       }
-    : 'children' in at || 'text' in at
-      ? findNodeAcrossRoots(draft, (n) => n === at, explicitRoot)
-      : null;
+    : null;
 };
 
 export const selectBlockStart = (
@@ -161,7 +119,7 @@ export const resolveActiveTextPoint = (
     const pt = isRangeLike(at) ? at.anchor : at;
     return {
       offset: pt.offset,
-      path: rawFromDraft(draft, pt.path, r),
+      path: mintRawPath(pt.path),
       root: r,
     };
   }
@@ -172,13 +130,13 @@ export const resolveActiveTextPoint = (
     const effRoot = hasExplicitRoot ? normRoot : normalizeRoot(sel.root);
     return {
       offset: start.offset,
-      path: rawFromDraft(draft, start.path, effRoot),
+      path: mintRawPath(start.path),
       root: effRoot,
     };
   }
   const lastPt = findEdgeTextPoint(
     draft,
-    Array.isArray(at) ? rawFromDraft(draft, at, normRoot) : RAW_ROOT_PATH,
+    Array.isArray(at) ? mintRawPath(at) : RAW_ROOT_PATH,
     true,
     normRoot
   );
@@ -255,13 +213,13 @@ export const resolveWrapTarget = (
   const targetRoot = resolveTxTarget(draft, opts?.root, opts?.at);
   if (targetRoot === INVALID_ROOT) return null;
   if (opts?.at) {
-    const rawAt = rawFromDraft(draft, opts.at, targetRoot);
+    const rawAt = mintRawPath(opts.at);
     const target = rawAt.length ? getNode(draft, rawAt, targetRoot) : null;
     return target ? [rawAt, target, targetRoot] : null;
   }
   const sel = matchingTextSelection(draft, opts?.root, targetRoot);
   if (!sel?.anchor.path.length) return null;
-  const anchorPath = rawFromDraft(draft, sel.anchor.path, targetRoot);
+  const anchorPath = mintRawPath(sel.anchor.path);
   if (opts?.match) {
     return matchingAncestor(draft, anchorPath, targetRoot, opts.match);
   }

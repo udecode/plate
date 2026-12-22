@@ -1,11 +1,23 @@
 import { getDocMainChunks, getRootChunks } from './chunk-list';
 import { getNodeAt } from './clone';
-import { type EditorSurfaceRuntime, getDocRootNodes } from './commit-pipeline';
+import {
+  type EditorSurfaceRuntime,
+  getDocRootNodes,
+  READ_NODE_LOOKUPS,
+} from './commit-pipeline';
 import type { EditorRead } from './editor-types';
-import { isNumber, isString } from './plugin-utils';
+import { isNumber, isObj, isString } from './plugin-utils';
 import { countWork } from './ports';
 import type { InternalSession } from './session';
-import type { Descendant, DocumentValue, ElementNode, Path } from './types';
+import type { TxDraft } from './tx-types';
+import { optRoot } from './tx-utils';
+import type {
+  Descendant,
+  DocumentValue,
+  ElementNode,
+  Path,
+  Step,
+} from './types';
 import { isElementNode } from './types';
 
 const INDEX_THRESHOLD = 128;
@@ -26,8 +38,9 @@ function indexPositions(
   countWork('snapshot.index');
   countWork('read.nodes', kids.length);
   const byRef = new WeakMap<Descendant, number>();
+  const initialMap = initialMode ? new Map<string, number>() : undefined;
   const nameMaps: Partial<Record<NameMode, Map<string, number>>> = initialMode
-    ? { [initialMode]: new Map() }
+    ? { [initialMode]: initialMap }
     : {};
   let slots = new Int32Array(Math.max(INDEX_THRESHOLD, kids.length * 2) * 2);
   let length = 0;
@@ -45,39 +58,34 @@ function indexPositions(
           : undefined;
     if (isString(key) && key && !map.has(key)) map.set(key, slot);
   };
-  const walk = (list: readonly Descendant[], parent: number) => {
+  const visit = (
+    list: readonly Descendant[],
+    parent: number,
+    mode?: NameMode,
+    map?: Map<string, number>
+  ) => {
     for (let i = 0; i < list.length; i++) {
       const node = list[i];
-      if (length === slots.length) {
-        const grown = new Int32Array(length * 2);
-        grown.set(slots);
-        slots = grown;
+      let slot: number | undefined;
+      if (parent >= -1) {
+        if (length === slots.length) {
+          const grown = new Int32Array(length * 2);
+          grown.set(slots);
+          slots = grown;
+        }
+        slot = length;
+        slots[slot] = parent;
+        slots[slot + 1] = i;
+        length += 2;
+        if (!byRef.has(node)) byRef.set(node, slot);
+      } else slot = byRef.get(node);
+      if (mode && map && slot !== undefined) recordName(node, slot, mode, map);
+      if (isElementNode(node)) {
+        visit(node.children, parent >= -1 ? (slot as number) : -2, mode, map);
       }
-      const slot = length;
-      slots[slot] = parent;
-      slots[slot + 1] = i;
-      length += 2;
-      if (!byRef.has(node)) byRef.set(node, slot);
-      const initialMap = initialMode ? nameMaps[initialMode] : undefined;
-      if (initialMode && initialMap) {
-        recordName(node, slot, initialMode, initialMap);
-      }
-      if (isElementNode(node)) walk(node.children, slot);
     }
   };
-  walk(kids, -1);
-
-  const indexNames = (
-    list: readonly Descendant[],
-    mode: NameMode,
-    map: Map<string, number>
-  ) => {
-    for (const node of list) {
-      const slot = byRef.get(node);
-      if (slot !== undefined) recordName(node, slot, mode, map);
-      if (isElementNode(node)) indexNames(node.children, mode, map);
-    }
-  };
+  visit(kids, -1, initialMode, initialMap);
 
   return {
     find(
@@ -90,8 +98,8 @@ function indexPositions(
         let map = nameMaps[mode];
         if (!map) {
           map = new Map<string, number>();
-          indexNames(list, mode, map);
           nameMaps[mode] = map;
+          visit(list, -2, mode, map);
         }
         slot = map.get(target);
       } else slot = byRef.get(target);
@@ -125,18 +133,21 @@ function scanNodes(
 ): [Descendant, number[]] | number {
   let remaining = budget - list.length;
   if (remaining <= 0) return 0;
+  const byStr = isString(target);
+  const idOnly = byStr && mode === 'id';
   for (let i = 0; i < list.length; i++) {
     const node = list[i];
     if (
-      node === target ||
-      (isString(target) &&
-        (mode === 'key'
-          ? session.hasNodeKey(node) && session.getNodeKey(node) === target
-          : isElementNode(node) && node.id === target))
+      idOnly
+        ? isElementNode(node) && node.id === target
+        : node === target ||
+          (byStr &&
+            session.hasNodeKey(node) &&
+            session.getNodeKey(node) === target)
     ) {
       return [node, [i]];
     }
-    if (isElementNode(node)) {
+    if (isElementNode(node) && node.children.length) {
       const result = scanNodes(node.children, target, mode, session, remaining);
       if (typeof result === 'number') {
         if (result === 0) return 0;
@@ -148,6 +159,230 @@ function scanNodes(
     }
   }
   return remaining;
+}
+
+const isNoopStep = (step: Step) =>
+  step.kind === 'recordOp' ||
+  step.kind === 'setMeta' ||
+  step.kind === 'setSelection';
+
+const isPatchableStep = (
+  step: Step
+): step is Extract<
+  Step,
+  { readonly kind: 'setLeafMarks' | 'setProps' | 'spliceText' }
+> =>
+  step.kind === 'setLeafMarks' ||
+  step.kind === 'spliceText' ||
+  (step.kind === 'setProps' &&
+    !Object.hasOwn(step.prev, 'id') &&
+    !Object.hasOwn(step.next, 'id'));
+
+function walkPatchNodes(
+  beforeDoc: DocumentValue,
+  afterDoc: DocumentValue,
+  path: Path,
+  root: string | undefined,
+  onReplace: (oldNode: Descendant, newNode: Descendant) => void
+): readonly Descendant[] | null {
+  let oldList = getDocRootNodes(beforeDoc, root);
+  const afterRootKids = getDocRootNodes(afterDoc, root);
+  let newList = afterRootKids;
+  for (let d = 0; d < path.length; d += 1) {
+    const oldNode = oldList[path[d]];
+    const newNode = newList[path[d]];
+    if (!oldNode || !newNode) return null;
+    if (oldNode !== newNode) onReplace(oldNode, newNode);
+    if (d + 1 < path.length) {
+      if (!isElementNode(oldNode) || !isElementNode(newNode)) return null;
+      oldList = oldNode.children;
+      newList = newNode.children;
+    }
+  }
+  return afterRootKids;
+}
+
+const NO_KEY_SCOPE = Object.freeze({});
+const SNAPSHOT_INDEX_CACHE =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    WeakMap<readonly Descendant[], ReturnType<typeof indexPositions>>
+  >();
+
+export type TxNodeIndexMap = Map<string, ReturnType<typeof indexPositions>>;
+
+const makeKeySession = (
+  getNodeKey?: (node: object) => string,
+  hasNodeKey?: (node: object) => boolean
+) =>
+  ({
+    getNodeKey: (node: object) => String(getNodeKey?.(node) ?? ''),
+    hasNodeKey: (node: object) =>
+      hasNodeKey ? hasNodeKey(node) : Boolean(getNodeKey?.(node)),
+  }) as unknown as InternalSession;
+
+const wrapHit = (entry: NodeEntry | undefined, root?: string) =>
+  entry ? { entry, ...optRoot(root) } : undefined;
+
+/** Shared multi-root key/ref/id entry search used by editor, Tx, and snapshot queries. */
+export function searchNodeEntries(
+  at: unknown,
+  root: string | undefined,
+  idOnly: boolean,
+  getRootNames: () => readonly string[],
+  scanRoot: (
+    rootName: string | undefined,
+    target: Descendant | string,
+    mode: NameMode
+  ) =>
+    | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
+    | undefined,
+  skipExtraRoots = false
+):
+  | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
+  | undefined {
+  const byKey = isNumber(at) || isString(at);
+  if (!byKey && (!isObj(at) || !('text' in at || 'children' in at))) {
+    return undefined;
+  }
+  const target = byKey ? String(at) : (at as Descendant);
+  let names: readonly string[] | undefined;
+  const search = (mode: NameMode) => {
+    const direct = scanRoot(root, target, mode);
+    if (direct || root !== undefined || skipExtraRoots) return direct;
+    names ??= getRootNames();
+    for (const name of names) {
+      const hit = scanRoot(name, target, mode);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  return (
+    search(idOnly ? 'id' : 'key') ??
+    (byKey && !idOnly ? search('id') : undefined)
+  );
+}
+
+const lookupIndexed = (
+  kids: readonly Descendant[],
+  target: Descendant | string,
+  mode: NameMode,
+  sess: InternalSession,
+  getPos: () => ReturnType<typeof indexPositions> | undefined,
+  setPos: (pos: ReturnType<typeof indexPositions>) => void,
+  unlimitedScan = false
+): NodeEntry | undefined => {
+  let pos = getPos();
+  if (!pos && (unlimitedScan || kids.length < INDEX_THRESHOLD)) {
+    const res = scanNodes(
+      kids,
+      target,
+      mode,
+      sess,
+      unlimitedScan ? Number.POSITIVE_INFINITY : INDEX_THRESHOLD
+    );
+    if (typeof res !== 'number') return res;
+    if (res > 0 || unlimitedScan) return undefined;
+  }
+  if (!pos) {
+    setPos(
+      (pos = indexPositions(kids, sess, isString(target) ? mode : undefined))
+    );
+  }
+  return pos.find(kids, target, mode);
+};
+
+/** Indexed lookup over a standalone root child list (reused by snapshot/Tx queries). */
+export function findInRootList(
+  kids: readonly Descendant[],
+  target: Descendant | string,
+  mode: NameMode,
+  getNodeKey?: (node: object) => string
+): NodeEntry | undefined {
+  const scope = getNodeKey ?? NO_KEY_SCOPE;
+  let byKids = SNAPSHOT_INDEX_CACHE.get(scope);
+  return lookupIndexed(
+    kids,
+    target,
+    mode,
+    makeKeySession(getNodeKey),
+    () => byKids?.get(kids),
+    (pos) => {
+      if (!byKids) SNAPSHOT_INDEX_CACHE.set(scope, (byKids = new WeakMap()));
+      byKids.set(kids, pos);
+    }
+  );
+}
+
+/** Incrementally patches a live transaction node index after a single step is applied. */
+export function patchTxNodeIndex(
+  index: TxNodeIndexMap,
+  beforeDoc: DocumentValue,
+  afterDoc: DocumentValue,
+  step: Step
+): void {
+  if (isNoopStep(step)) return;
+  if (isPatchableStep(step)) {
+    const rootKey = step.root ?? 'main';
+    const pos = index.get(rootKey);
+    if (
+      pos &&
+      !walkPatchNodes(beforeDoc, afterDoc, step.path, step.root, (a, b) =>
+        pos.replace(a, b)
+      )
+    ) {
+      index.delete(rootKey);
+    }
+  } else if (step.kind === 'moveNode') {
+    index.delete(step.fromRoot ?? 'main');
+    index.delete(step.toRoot ?? 'main');
+  } else if ('root' in step) index.delete(step.root ?? 'main');
+  else index.clear();
+}
+
+/** Fast lookup for non-projected transactions that reuses editor index when unedited and maintains an incremental index across edits. */
+export function findInTxDraft(
+  draft: TxDraft,
+  at: unknown,
+  root?: string,
+  idOnly = false
+):
+  | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
+  | undefined {
+  if (
+    !draft.recordedSteps.length &&
+    draft.curValue === draft.params.beforeValue
+  ) {
+    const ed = draft.params.editor as { readonly read?: object } | undefined;
+    const lookup = isObj(ed?.read) ? READ_NODE_LOOKUPS.get(ed.read) : undefined;
+    if (lookup) return lookup(at, root, idOnly);
+  }
+  const useDirect = !draft.txLookupCount;
+  draft.txLookupCount = (draft.txLookupCount ?? 0) + 1;
+  const sess = makeKeySession(draft.params.getNodeKey, draft.params.hasNodeKey);
+  return searchNodeEntries(
+    at,
+    root,
+    idOnly,
+    () => Object.keys(draft.curValue.roots ?? {}),
+    (r, target, mode) => {
+      const normR = r === 'main' ? undefined : r;
+      const rootKey = normR ?? 'main';
+      return wrapHit(
+        lookupIndexed(
+          getDocRootNodes(draft.curValue, normR),
+          target,
+          mode,
+          sess,
+          () => draft.txNodeIndex?.get(rootKey),
+          (pos) => (draft.txNodeIndex ??= new Map()).set(rootKey, pos),
+          useDirect
+        ),
+        r
+      );
+    }
+  );
 }
 
 export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
@@ -177,35 +412,20 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
     const pathSteps: Array<{ readonly path: Path; readonly root?: string }> =
       [];
     for (const step of lastCommit.steps) {
-      if (
-        step.kind === 'recordOp' ||
-        step.kind === 'setMeta' ||
-        step.kind === 'setSelection'
-      ) {
-        continue;
-      }
-      if (
-        step.kind === 'setLeafMarks' ||
-        step.kind === 'spliceText' ||
-        (step.kind === 'setProps' &&
-          !Object.hasOwn(step.prev, 'id') &&
-          !Object.hasOwn(step.next, 'id'))
-      ) {
-        pathSteps.push(step);
-      } else return false;
+      if (isNoopStep(step)) continue;
+      if (isPatchableStep(step)) pathSteps.push(step);
+      else return false;
     }
     const { after: afterDoc, before: beforeDoc } = lastCommit;
     for (const { path, root: stepRoot } of pathSteps) {
       const entry = rootNodeLookupCache.get(stepRoot ?? 'main');
       if (!entry) continue;
-      let oldList = getDocRootNodes(beforeDoc, stepRoot);
-      const afterRootKids = getDocRootNodes(afterDoc, stepRoot);
-      let newList = afterRootKids;
-      for (let d = 0; d < path.length; d += 1) {
-        const oldNode = oldList[path[d]];
-        const newNode = newList[path[d]];
-        if (!oldNode || !newNode) return false;
-        if (oldNode !== newNode) {
+      const afterRootKids = walkPatchNodes(
+        beforeDoc,
+        afterDoc,
+        path,
+        stepRoot,
+        (oldNode, newNode) => {
           entry.positions?.replace(oldNode, newNode);
           if (entry.byProp) {
             for (const [prop, values] of entry.byProp) {
@@ -219,12 +439,8 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
             }
           }
         }
-        if (d + 1 < path.length) {
-          if (!isElementNode(oldNode) || !isElementNode(newNode)) return false;
-          oldList = oldNode.children;
-          newList = newNode.children;
-        }
-      }
+      );
+      if (!afterRootKids) return false;
       entry.kids = afterRootKids;
     }
     cachedIndexValueRef = valueRef;
@@ -301,61 +517,36 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
     root?: string,
     idOnly = false
   ) => {
-    const byKey = isNumber(at) || isString(at);
-    if (
-      !byKey &&
-      (!at || typeof at !== 'object' || !('text' in at || 'children' in at))
-    ) {
-      return undefined;
-    }
     const session = rt.getSession();
-    const target = byKey ? String(at) : (at as Descendant);
-    const scanRoot = (rootName?: string, mode: NameMode = 'key') => {
-      let entry: NodeEntry | undefined;
-      const kids = read.children(rootName);
-      if (
-        kids.length < INDEX_THRESHOLD &&
-        !rootNodeLookupCache?.get(rootName ?? scopedRoot ?? 'main')?.positions
-      ) {
-        const result = scanNodes(kids, target, mode, session);
-        if (typeof result === 'number') {
-          if (result > 0) return undefined;
-        } else entry = result;
-      }
-      if (!entry) {
-        const index = getRootNodeLookupIndex(rootName, session, kids);
-        index.positions ??= indexPositions(
-          index.kids,
-          session,
-          byKey ? mode : undefined
+    return searchNodeEntries(
+      at,
+      root,
+      idOnly,
+      () => Object.keys(rt.getProjectedRead().roots),
+      (rootName, target, mode) => {
+        const kids = read.children(rootName);
+        let idx: RootNodeLookupIndex | undefined;
+        const getIdx = () =>
+          (idx ??= getRootNodeLookupIndex(rootName, session, kids));
+        return wrapHit(
+          lookupIndexed(
+            kids,
+            target,
+            mode,
+            session,
+            () => getIdx().positions,
+            (pos) => {
+              getIdx().positions = pos;
+            }
+          ),
+          rootName
         );
-        entry = index.positions.find(index.kids, target, mode);
       }
-      return entry
-        ? { entry, ...(rootName !== undefined ? { root: rootName } : {}) }
-        : undefined;
-    };
-    let names: string[] | undefined;
-    const search = (mode: NameMode) => {
-      const direct = scanRoot(root, mode);
-      if (direct || root !== undefined) return direct;
-      names ??= Object.keys(rt.getProjectedRead().roots);
-      for (const name of names) {
-        const found = scanRoot(name, mode);
-        if (found) return found;
-      }
-      return undefined;
-    };
-    return (
-      search(idOnly ? 'id' : 'key') ??
-      (byKey && !idOnly ? search('id') : undefined)
     );
   };
 
   return {
     ensurePropMap,
-    findByKeyOrRef: (at: unknown, root?: string) =>
-      findByKeyOrRefWithRoot(at, root)?.entry,
     findByKeyOrRefWithRoot,
     getRootNodeLookupIndex,
   };

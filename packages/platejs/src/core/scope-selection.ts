@@ -63,20 +63,60 @@ export const matchesOriginOrKey = (
     Boolean(session?.hasNodeKey(node)) &&
     session?.getNodeKey(node) === key);
 
+const applyMaskLayers = (
+  offset: number,
+  layers: ReadonlyArray<
+    ReadonlyArray<{
+      readonly projEnd: number;
+      readonly projStart: number;
+      readonly rawEnd: number;
+      readonly rawStart: number;
+    }>
+  >,
+  toRaw: boolean
+): number => {
+  let off = offset;
+  for (
+    let i = toRaw ? 0 : layers.length - 1;
+    toRaw ? i < layers.length : i >= 0;
+    i += toRaw ? 1 : -1
+  ) {
+    const segs = layers[i];
+    if (!segs) continue;
+    let delta = 0;
+    for (const seg of segs) {
+      const s = toRaw ? seg.projStart : seg.rawStart;
+      const e = toRaw ? seg.projEnd : seg.rawEnd;
+      const dst = toRaw ? seg.rawStart : seg.projStart;
+      const dEnd = toRaw ? seg.rawEnd : seg.projEnd;
+      if (off < s) break;
+      if (off < e) {
+        off = dst;
+        delta = 0;
+        break;
+      }
+      delta += dEnd - dst - (e - s);
+    }
+    off += delta;
+  }
+  return off;
+};
+
+const makeNodeMatcher = (target: Descendant, session?: KeySession) => {
+  const origin = unwrapProjectionOrigin(target);
+  const key = session?.hasNodeKey(target)
+    ? session.getNodeKey(target)
+    : undefined;
+  return (cand: Descendant) =>
+    matchesOriginOrKey(cand, target, origin, key, session);
+};
+
 export function findMatchingBlockIndex(
   target: Descendant | undefined,
   list: readonly Descendant[],
   session?: KeySession
 ): number {
-  if (!target) return -1;
-  const origin = unwrapProjectionOrigin(target);
-  const key = session?.hasNodeKey(target)
-    ? session.getNodeKey(target)
-    : undefined;
-  for (let i = 0; i < list.length; i += 1) {
-    if (matchesOriginOrKey(list[i], target, origin, key, session)) return i;
-  }
-  return -1;
+  return target ? list.findIndex(makeNodeMatcher(target, session)) : -1;
 }
 
 /** Projects a canonical raw selection into a lens-projected document view. */
@@ -132,23 +172,12 @@ export function projectSelectionForLens(
       const rawNode = rawList[seg];
       let pIdx = findMatchingBlockIndex(rawNode, projList, session);
       if (pIdx < 0 && isTextNode(rawNode)) {
-        const rawOrig = unwrapProjectionOrigin(rawNode);
-        const rawKey = session?.hasNodeKey(rawNode)
-          ? session.getNodeKey(rawNode)
-          : undefined;
-        for (let j = 0; j < projList.length; j += 1) {
-          const cand = projList[j];
-          if (!isTextNode(cand)) continue;
-          const srcs = getProjectedCoalescedLeaves(cand);
-          if (
-            srcs?.some((s) =>
-              matchesOriginOrKey(s, rawNode, rawOrig, rawKey, session)
-            )
-          ) {
-            pIdx = j;
-            break;
-          }
-        }
+        const matchRaw = makeNodeMatcher(rawNode, session);
+        pIdx = projList.findIndex(
+          (cand) =>
+            isTextNode(cand) &&
+            Boolean(getProjectedCoalescedLeaves(cand)?.some(matchRaw))
+        );
       }
       if (pIdx < 0) {
         if (isTextNode(rawNode) && projList.length > 0) {
@@ -178,52 +207,19 @@ export function projectSelectionForLens(
     const parentLayers = isTextNode(rawLeaf)
       ? getProjectedMaskLayers(rawLeaf)
       : undefined;
-    if (parentLayers?.length) {
-      for (const segs of parentLayers) {
-        let delta = 0;
-        for (const seg of segs) {
-          if (off < seg.projStart) break;
-          if (off < seg.projEnd) {
-            off = seg.rawStart;
-            delta = 0;
-            break;
-          }
-          delta += seg.rawEnd - seg.rawStart - (seg.projEnd - seg.projStart);
-        }
-        off += delta;
-      }
-    }
+    if (parentLayers?.length) off = applyMaskLayers(off, parentLayers, true);
     if (srcs?.length && isTextNode(rawLeaf)) {
-      const rawOrig = unwrapProjectionOrigin(rawLeaf);
-      const rawKey = session?.hasNodeKey(rawLeaf)
-        ? session.getNodeKey(rawLeaf)
-        : undefined;
+      const matchRaw = makeNodeMatcher(rawLeaf, session);
       let cum = 0;
       for (const s of srcs) {
-        if (matchesOriginOrKey(s, rawLeaf, rawOrig, rawKey, session)) {
+        if (matchRaw(s)) {
           off += cum;
           break;
         }
         cum += s.text.length;
       }
     }
-    if (maskLayers?.length) {
-      for (let i = maskLayers.length - 1; i >= 0; i -= 1) {
-        const segs = maskLayers[i];
-        if (!segs) continue;
-        let delta = 0;
-        for (const seg of segs) {
-          if (off < seg.rawStart) break;
-          if (off < seg.rawEnd) {
-            off = seg.projStart;
-            delta = 0;
-            break;
-          }
-          delta += seg.projEnd - seg.projStart - (seg.rawEnd - seg.rawStart);
-        }
-        off += delta;
-      }
-    }
+    if (maskLayers?.length) off = applyMaskLayers(off, maskLayers, false);
     return { ...pt, offset: clampOffset(off, cur.text.length), path };
   };
   const mapRange = <T extends Range>(range: T): T | null => {

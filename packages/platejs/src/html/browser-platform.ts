@@ -5,7 +5,11 @@ import {
   type Path,
   type Transaction,
 } from '../core';
-import { getEditorPluginRuntime } from '../core/editor-plugins';
+import {
+  getEditorPluginRuntime,
+  hasEditorCommandHook,
+  runEditorCommandHook,
+} from '../core/editor-plugins';
 import { inputStages } from '../core/input-stages';
 import { TABLE_CELL_TYPES, TABLE_ROW_TYPES } from '../core/selected-cells';
 import {
@@ -100,7 +104,7 @@ export const mountClipboard: MountTransfer = (m) => {
     getOnPasteResult: () => m.options.onPasteResult,
     getSelectionHintIdx: () => getActiveSelection()?.focus.path[0],
     handledClipboardEvents: new WeakSet<Event>(),
-    hasCmdMw: (name) => runtime?.hasCommandMiddleware(name) ?? false,
+    hasCmdMw: (name) => hasEditorCommandHook(editor, runtime, name),
     insertTextWithStoredMarks(tx, pt, text, marks) {
       const next = insertMarkedText(tx, pt, text, marks, root);
       m.commitCollapsedSelection(tx, next);
@@ -147,9 +151,7 @@ export const mountClipboard: MountTransfer = (m) => {
     resolveNodeSelectionFocusTarget: (target) =>
       nodeFocusTarget(editable, target),
     runCmdMw: (name, input, next) =>
-      runtime
-        ? runtime.runWithCommandMiddleware(name, input, next, editor)
-        : next(input),
+      runEditorCommandHook(editor, runtime, name, input, next),
     runTx,
     stripReviewMarks,
     withRoot: (pt) => (root ? { ...pt, root } : pt),

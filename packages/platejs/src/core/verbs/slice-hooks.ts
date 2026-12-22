@@ -114,7 +114,7 @@ export function applyCopyPropertyPolicies(
     : (list as Descendant[]);
 }
 
-const skipProp = (target: ElementNode, k: string) =>
+export const skipProp = (target: ElementNode, k: string) =>
   k === 'children' || (target.id === undefined && k === 'id');
 
 export const nodesEqual = (

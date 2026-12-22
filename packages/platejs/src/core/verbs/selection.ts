@@ -27,6 +27,14 @@ import { enclosingBlock, resolveLocationPath } from './resolve';
 
 export { getSelectionRoot, settleSetRootSelection } from '../tx-selection';
 
+const commitSel = (
+  draft: import('../tx-types').TxDraft,
+  next: Selection | null
+) => {
+  if (isTxIntercepted(draft)) draft.txHandle.setSelection(next);
+  else setSelection(draft, next);
+};
+
 export const selectionCollapse = (
   tx: Transaction,
   opts?: { readonly edge?: 'anchor' | 'end' | 'focus' | 'start' }
@@ -38,31 +46,20 @@ export const selectionCollapse = (
   if (sel?.kind !== 'text') return;
   const edge = opts?.edge;
   const [startPt, endPt] = orderRangePoints(sel.anchor, sel.focus);
-  const next: Selection = {
-    anchor:
-      edge === 'focus'
-        ? sel.focus
-        : edge === 'start'
-          ? startPt
-          : edge === 'end'
-            ? endPt
-            : sel.anchor,
-    focus:
-      edge === 'focus'
-        ? sel.focus
-        : edge === 'start'
-          ? startPt
-          : edge === 'end'
-            ? endPt
-            : sel.anchor,
+  const pt =
+    edge === 'focus'
+      ? sel.focus
+      : edge === 'start'
+        ? startPt
+        : edge === 'end'
+          ? endPt
+          : sel.anchor;
+  commitSel(draft, {
+    anchor: pt,
+    focus: pt,
     kind: 'text',
     ...optRoot(sel.root),
-  };
-  if (isTxIntercepted(draft)) {
-    draft.txHandle.setSelection(next);
-    return;
-  }
-  setSelection(draft, next);
+  });
 };
 
 export const selectionMove = (
@@ -120,34 +117,16 @@ export const selectionMove = (
       getNode: (p) => getNodeAtDoc(draft.curValue, p, normalizeRoot(selRoot)),
       stepOffset: (_text, off) => off + (reverse ? -1 : 1),
     }) ?? pt;
-  const next: Selection = {
+  commitSel(draft, {
     anchor: opts?.edge === 'focus' ? sel.anchor : movePt(sel.anchor),
     focus: opts?.edge === 'anchor' ? sel.focus : movePt(sel.focus),
     kind: 'text',
     ...optRoot(selRoot),
-  };
-  if (isTxIntercepted(draft)) {
-    draft.txHandle.setSelection(next);
-    return;
-  }
-  setSelection(draft, next);
+  });
 };
 
-export const selectionNodeMode = (tx: Transaction) => {
-  const scope = getTxScope(tx);
-  const sel = scope ? scope.getViewSelection() : getTxDraft(tx).curSel;
-  return sel?.kind === 'node' ? (sel.mode ?? 'block') : null;
-};
-
-export const selectionSet = (tx: Transaction, selection: Selection | null) => {
-  const draft = getTxDraft(tx);
-  const mapped = resolveScopeSelection(tx, selection);
-  if (isTxIntercepted(draft)) {
-    draft.txHandle.setSelection(mapped);
-    return;
-  }
-  setSelection(draft, mapped);
-};
+export const selectionSet = (tx: Transaction, selection: Selection | null) =>
+  commitSel(getTxDraft(tx), resolveScopeSelection(tx, selection));
 
 export const selectionSetNodes = (
   tx: Transaction,
@@ -174,19 +153,17 @@ export const selectionSetNodes = (
     const p = resolveItem(item);
     return p ? [p] : [];
   });
-  const next: Selection | null = paths.length
-    ? {
-        anchorPath: resolveItem(opts?.anchor) ?? paths[0],
-        focusPath: resolveItem(opts?.focus) ?? paths.at(-1),
-        kind: 'node',
-        mode: isString(opts?.mode) ? opts.mode : 'block',
-        paths,
-        ...optRoot(resolvedRoot),
-      }
-    : null;
-  if (isTxIntercepted(draft)) {
-    draft.txHandle.setSelection(next);
-    return;
-  }
-  setSelection(draft, next);
+  commitSel(
+    draft,
+    paths.length
+      ? {
+          anchorPath: resolveItem(opts?.anchor) ?? paths[0],
+          focusPath: resolveItem(opts?.focus) ?? paths.at(-1),
+          kind: 'node',
+          mode: isString(opts?.mode) ? opts.mode : 'block',
+          paths,
+          ...optRoot(resolvedRoot),
+        }
+      : null
+  );
 };

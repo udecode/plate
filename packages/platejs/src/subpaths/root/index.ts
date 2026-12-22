@@ -46,6 +46,7 @@ export * from '../../features/basic/basic-input-rules';
 export * from '../../interchange/link-url';
 export { serializePlainText } from '../../features/basic/plain-text';
 export * from '../../core/editor-state';
+export { defineCommand } from '../../core/editor-state';
 export {
   defineInputRule,
   createTextSubstitutionInputRule,

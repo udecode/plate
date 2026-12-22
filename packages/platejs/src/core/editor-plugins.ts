@@ -1,5 +1,12 @@
 import { cloneValue, sameValue } from './clone';
 import {
+  type Command,
+  type CommandOverrideMap,
+  hasCommandOverrides,
+  normalizeInsertData,
+  runCommandWithBase,
+} from './command';
+import {
   commandBuilder,
   commandCancelled,
   runCommandBuild,
@@ -139,9 +146,6 @@ interface PluginLifecycleRecord extends ActivationBucket, PluginStaticBucket {
   readonly readMeta?: PluginReadMeta;
 }
 
-const EMPTY_MAP =
-  /*#__PURE__*/
-  new Map();
 const EMPTY_ARR: readonly never[] =
   /*#__PURE__*/
   Object.freeze([]);
@@ -457,44 +461,78 @@ export const getEditorRuntimePluginSlots = (
         | undefined);
 };
 
-interface KernelShared {
-  readonly getDerived: () => DerivedPluginHooks;
-  readonly lifecycleByLineage: Map<symbol, PluginLifecycleRecord>;
-  readonly makeLiveStore: (
-    h: AnyPluginHandle,
-    opts: Record<string, unknown> | undefined,
-    isView: boolean,
-    ownerEditor?: Editor
-  ) => StateStore<any>;
-  readonly preparePluginEntry: (
-    key: string,
-    handle: AnyPluginHandle
-  ) => {
-    readonly activeHandle: AnyPluginHandle;
-    readonly entry: CompiledPluginEntry | undefined;
-    readonly resolvedOptions: Record<string, unknown>;
-  };
-  readonly resolvePlugin: PluginRuntime['resolvePlugin'];
-  readonly resolving: Map<
-    AnyPluginHandle,
-    {
-      readonly access: PluginHandleAccess<any, any, any, any>;
-      readonly readMeta?: PluginReadMeta;
+const makeAround =
+  (brand: '__around' | '__readAround', targetKey: 'command' | 'read') =>
+  (target: unknown, handler: MiddlewareFn) => ({
+    [brand]: true as const,
+    handler,
+    [targetKey]: resolveCommandName(target),
+  });
+const registerAroundMiddleware =
+  /*#__PURE__*/
+  makeAround('__around', 'command');
+const registerReadAroundMiddleware =
+  /*#__PURE__*/
+  makeAround('__readAround', 'read');
+const registerHandleMiddleware = (
+  cmd: unknown,
+  fn: (ctx: Record<string, unknown>) => unknown
+) =>
+  registerAroundMiddleware(cmd, (ctx) => {
+    const { state, tx } = ctx;
+    const next = (r: unknown) =>
+      (r === false || r === undefined) && isFn(ctx.next) ? ctx.next() : r;
+    if (!isObj(state) || !tx) return next(fn(ctx));
+    type Author = (tx: Transaction) => void;
+    const specs = new Map<object, readonly Author[]>();
+    const build = (list: readonly Author[]) => {
+      const s = {};
+      specs.set(s, list);
+      return s;
+    };
+    const transaction = Object.assign((a: Author) => build([a]), {
+      extend: (base: object, a: Author) =>
+        build([...(specs.get(base) ?? []), a]),
+    });
+    const res = fn({
+      ...ctx,
+      state: Object.assign(Object.create(state), { transaction }),
+    });
+    const authors = isObj(res) ? specs.get(res) : undefined;
+    if (!authors) return next(res);
+    for (const a of authors) a(tx as Transaction);
+    return true;
+  });
+
+const collectMiddlewares = (
+  rawList: readonly unknown[],
+  brandKey: '__around' | '__readAround',
+  targetKey: 'command' | 'read',
+  out: MwEntry[]
+): void => {
+  for (const item of rawList) {
+    if (isObj(item) && item[brandKey] === true && isFn(item.handler)) {
+      const target = item[targetKey];
+      if (isString(target) && target.length) {
+        out.push({ fn: item.handler as MiddlewareFn, key: target });
+      }
     }
-  >;
-  readonly resolvingPluginKeys: Set<string>;
-}
+  }
+};
 
-type RichPluginExtension = ReturnType<typeof createRichPluginExtension>;
+export const mergeCommitMeta = (
+  base: CommitMeta | undefined,
+  extra: CommitMeta | undefined
+): CommitMeta | undefined => {
+  if (!base || !extra) return base ?? extra;
+  const tags = (t: unknown) =>
+    isString(t) ? [t] : Array.isArray(t) ? t.filter(isString) : [];
+  const merged = [...tags(base.tags), ...tags(extra.tags)];
+  return { ...base, ...extra, ...(merged.length ? { tags: merged } : {}) };
+};
 
-/** Shared kernel plugin lifecycle runtime; extended by StandardSurfacesPlugin when installed. */
-export function createKernelPluginRuntime(
-  host: PluginRuntimeHost,
-  createRich?: (
-    host: PluginRuntimeHost,
-    shared: KernelShared
-  ) => RichPluginExtension
-): PluginRuntime {
+/** Shared plugin lifecycle runtime. */
+export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
   const lifecycleByLineage = new Map<symbol, PluginLifecycleRecord>();
   const resolving = new Map<
     AnyPluginHandle,
@@ -517,7 +555,7 @@ export function createKernelPluginRuntime(
       derived.afterPublish.push(...rec.afterPublish, ...rec.actCommits);
       derived.invariants.push(...rec.invariants);
       derived.corrections.push(...rec.corrections);
-      rich?.decorateDerived(rec, derived);
+      decorateDerived(rec, derived);
     }
     return derived;
   };
@@ -530,14 +568,13 @@ export function createKernelPluginRuntime(
   ): StateStore<any> => {
     const get = () => {
       const session = host.getSession();
-      const map =
-        isView && rich
-          ? rich.getViewStoreMap(session, ownerEditor)
-          : session.pluginStates;
+      const map = isView
+        ? getViewStoreMap(session, ownerEditor)
+        : session.pluginStates;
       return getOrInit(map, getPluginLineage(h), () =>
         createStateStore({
-          ...(isView && rich
-            ? initObj(rich.resolveViewStateSpec(h))
+          ...(isView
+            ? initObj(resolveViewStateSpec(h))
             : isFn(h.spec.stateFields)
               ? h.spec.stateFields()
               : initObj(h.spec.initialState)),
@@ -609,67 +646,17 @@ export function createKernelPluginRuntime(
     const activeHandle = entry?.handle ?? handle;
     const defaultOpts = activeHandle.defaultOptions as Record<string, unknown>;
     const overrideOpts = host.optionOverrides.get(key);
-    const merged: Record<string, unknown> = rich
-      ? rich.resolveOptions(
-          activeHandle,
-          entry?.options,
-          key,
-          defaultOpts,
-          overrideOpts
-        )
-      : { ...defaultOpts, ...entry?.options, ...overrideOpts };
+    const merged = resolveOptions(
+      activeHandle,
+      entry?.options,
+      key,
+      defaultOpts,
+      overrideOpts
+    );
     return {
       activeHandle,
       entry,
       resolvedOptions: host.clonePluginOptions ? cloneValue(merged) : merged,
-    };
-  };
-
-  const evaluateKernel = (
-    activeHandle: AnyPluginHandle,
-    key: string,
-    opts: Record<string, unknown>,
-    state: StateStore<any>
-  ): PluginStaticBucket & {
-    readonly access: PluginHandleAccess<any, any, any, any>;
-  } => {
-    const editor = host.getEditor();
-    const spec = activeHandle.spec as unknown as Record<string, unknown>;
-    const ctx = { editor, options: opts, state, store: state };
-    const api = isFn(spec.api)
-      ? (spec.api(ctx) as Record<string, unknown>)
-      : {};
-    const access: PluginHandleAccess<any, any, any, any> = {
-      api: Object.freeze({ ...api }),
-      do: isFn(spec.commands) ? extractDualBundle(spec.commands(ctx)).map : {},
-      options: opts,
-      state,
-    };
-    const actCtx = { ...ctx, api: access.api };
-    const corrections: PluginCorrectionEntry[] = [];
-    collectCorrections(spec, key, corrections);
-    const onCommit = asObject(spec.on)?.commit;
-    return {
-      access,
-      actSpecs: getPluginActivateSteps(activeHandle).map((fn) => ({
-        ctx: actCtx,
-        fn,
-        key: fn,
-      })),
-      afterPublish: isFn(spec.afterPublish)
-        ? [
-            (commit) =>
-              (spec.afterPublish as AnyFn)({ ...actCtx, commit, editor }),
-          ]
-        : [],
-      cmdMw: [],
-      corrections,
-      invariants: [],
-      readMw: [],
-      staticCommits: isFn(onCommit)
-        ? [(commit) => onCommit({ ...actCtx, commit, editor })]
-        : [],
-      transactionChanges: [],
     };
   };
 
@@ -700,19 +687,17 @@ export function createKernelPluginRuntime(
     );
     const lineage = getPluginLineage(activeHandle);
     const existingRec = lifecycleByLineage.get(lineage);
-    const allowsToggle = rich
-      ? rich.allowsToggle(
-          host.getActiveKit(),
-          entry?.elementType ?? activeHandle.spec.node?.type ?? key
-        )
-      : false;
+    const allowsToggleFlag = allowsToggle(
+      host.getActiveKit(),
+      entry?.elementType ?? activeHandle.spec.node?.type ?? key
+    );
     const optionsUnchanged = Boolean(
       existingRec && sameValue(existingRec.opts, resolvedOptions)
     );
     if (
       existingRec &&
       existingRec.handle === activeHandle &&
-      existingRec.allowsToggle === allowsToggle &&
+      existingRec.allowsToggle === allowsToggleFlag &&
       optionsUnchanged
     ) {
       return existingRec.access;
@@ -729,23 +714,20 @@ export function createKernelPluginRuntime(
     let deactivatedExisting = false;
     try {
       const state = makeLiveStore(activeHandle, resolvedOptions, false);
-      const evaluated = rich
-        ? rich.evaluate(
-            activeHandle,
-            key,
-            resolvedOptions,
-            state,
-            makeLiveStore(activeHandle, resolvedOptions, true),
-            host.getEditor(),
-            Boolean(entry),
-            (partial) => {
-              resolving.set(activeHandle, partial);
-              resolvingPluginKeys.add(key);
-            }
-          )
-        : evaluateKernel(activeHandle, key, resolvedOptions, state);
+      const evaluated = evaluate(
+        activeHandle,
+        key,
+        resolvedOptions,
+        state,
+        makeLiveStore(activeHandle, resolvedOptions, true),
+        host.getEditor(),
+        Boolean(entry),
+        (partial) => {
+          resolving.set(activeHandle, partial);
+          resolvingPluginKeys.add(key);
+        }
+      );
       const reuse = Boolean(
-        rich &&
         existingRec &&
         optionsUnchanged &&
         isDescendantHandle(activeHandle, existingRec.handle)
@@ -776,11 +758,11 @@ export function createKernelPluginRuntime(
               cleanups: [...existingRec.cleanups, ...bucket.cleanups],
             }
           : bucket),
-        allowsToggle,
+        allowsToggle: allowsToggleFlag,
         handle: activeHandle,
         opts: { ...resolvedOptions },
       });
-      rich?.onCacheInvalidate(key);
+      onCacheInvalidate(key);
       derivedDirty = true;
       return evaluated.access;
     } catch (error) {
@@ -795,332 +777,6 @@ export function createKernelPluginRuntime(
     }
   };
 
-  const shared: KernelShared = {
-    getDerived,
-    lifecycleByLineage,
-    makeLiveStore,
-    preparePluginEntry,
-    resolvePlugin,
-    resolving,
-    resolvingPluginKeys,
-  };
-  let rich = (createRich ?? createRichPluginExtension)(host, shared) as
-    | RichPluginExtension
-    | undefined;
-
-  return {
-    activateKitLifecyclePlugins: (kitToScan) => {
-      const scan = () => {
-        const activated: CompiledPluginEntry[] = [];
-        for (const entry of kitToScan.pluginsOrdered) {
-          const spec = entry.handle.spec as unknown as Record<string, unknown>;
-          if (Array.isArray(spec.stateFields)) {
-            const fields = host.getSession().stateFields;
-            for (const f of spec.stateFields) {
-              if (!fields.has(f)) fields.set(f, f.initial());
-            }
-          }
-          const isCandidate = rich
-            ? rich.isLifecycleCandidate(entry, spec)
-            : Boolean(
-                isFn(spec.activate) ||
-                isFn(spec.afterPublish) ||
-                isFn(spec.normalize) ||
-                isObj(spec.on) ||
-                asArr(spec.corrections).length
-              );
-          if (isCandidate) {
-            resolvePlugin(entry.key, entry.handle);
-            activated.push(entry);
-          }
-        }
-        rich?.compileFormats(kitToScan, activated);
-      };
-      try {
-        if (rich?.onActivateBatch) {
-          const prevHooks = batchHooks;
-          try {
-            rich.onActivateBatch((hooks) => {
-              batchHooks = hooks;
-              scan();
-            }, reactivateRecordBestEffort);
-          } finally {
-            batchHooks = prevHooks;
-          }
-        } else scan();
-      } finally {
-        derivedDirty = true;
-      }
-    },
-    bindUpdateSurface: (surface, options, targetEditor) =>
-      rich ? rich.bindUpdateSurface(surface, options, targetEditor) : surface,
-    cleanupAll: () => {
-      for (const rec of lifecycleByLineage.values()) runCleanups(rec.cleanups);
-      lifecycleByLineage.clear();
-      rich?.cleanup();
-      derivedDirty = true;
-      getDerived();
-    },
-    deactivate: (handle) => {
-      const lineage = getPluginLineage(handle);
-      const record = lifecycleByLineage.get(lineage);
-      if (!record) return;
-      runCleanups(record.cleanups);
-      lifecycleByLineage.delete(lineage);
-      rich?.onCacheInvalidate(handle.key);
-      derivedDirty = true;
-    },
-    extensionFormats: (handle) =>
-      lifecycleByLineage.get(getPluginLineage(handle))?.readMeta
-        ?.extensionFormats ?? EMPTY_ARR,
-    getDerived,
-    getPluginInstance: <THandle extends HandleLike>(
-      handle: THandle
-    ): PluginInstanceAccess<THandle> => {
-      if (rich) return rich.getPluginInstance(handle);
-      const { key, unwrapped } = unwrapHandleArg(handle);
-      const entry = host.getActiveKit().pluginsByKey.get(key);
-      if (!entry) return buildEmptyPluginInstance<THandle>(key);
-      const ed = host.getEditor();
-      const access = isFn(unwrapped?.of)
-        ? unwrapped.of(ed)
-        : resolvePlugin(key, entry.handle);
-      const { spec } = entry.handle;
-      const schemaObj = makeSchemaObj(
-        host.getActiveKit().schema.element(entry.elementType ?? key),
-        entry.elementType ?? key,
-        key
-      );
-      const extraRead = isFn(spec.read)
-        ? asObject(
-            spec.read({
-              document: ed.read.value(),
-              editor: ed,
-              options: access.options,
-              selection: ed.read.selection(),
-              state: ed.read,
-              store: access.state,
-              viewStore: access.state,
-            })
-          )
-        : undefined;
-      const specUpdate = spec.update;
-      const update: Record<string, unknown> = isFn(specUpdate)
-        ? new Proxy(access.do as Record<string, unknown>, {
-            get: (t, p) =>
-              p in t || !isString(p)
-                ? Reflect.get(t, p)
-                : (...args: unknown[]) => {
-                    const run = (tx: Transaction) =>
-                      (
-                        asObject(
-                          specUpdate({
-                            editor: ed,
-                            options: access.options,
-                            schema: schemaObj,
-                            store: access.state,
-                            tx,
-                          })
-                        )?.[p] as AnyFn | undefined
-                      )?.(...args);
-                    const activeTx = host.getActiveUpdateTx();
-                    if (activeTx) return run(activeTx);
-                    let res: unknown;
-                    ed.tx((tx) => {
-                      res = run(tx);
-                    });
-                    return res;
-                  },
-          })
-        : access.do;
-      return makePluginInstance<THandle>({
-        access,
-        installed: true,
-        key,
-        read: extraRead ? { ...access.api, ...extraRead } : access.api,
-        schema: schemaObj,
-        spec: spec as unknown as Record<string, unknown>,
-        update,
-        viewStore: access.state,
-      });
-    },
-    getRuntimeSlots: (key, handle) => rich?.getRuntimeSlots(key, handle),
-    hasCommandMiddleware: (n) => rich?.hasCommandMiddleware(n) ?? false,
-    hasReadMiddleware: (n) => rich?.hasReadMiddleware(n) ?? false,
-    lifecycleErrorSink: host.lifecycleErrorSink,
-    onSessionSwapped: (switchToNext, revertToPrev) => {
-      const targets = [...lifecycleByLineage.values()].filter(
-        (rec) => rec.cleanups.length || rec.actSpecs.length
-      );
-      for (const rec of targets) clearRecordActivations(rec);
-      switchToNext();
-      const activated: PluginLifecycleRecord[] = [];
-      try {
-        if (!host.skipPluginActivation) {
-          for (const rec of targets) {
-            activated.push(rec);
-            runActivateBindings(rec.actSpecs, rec);
-          }
-        }
-      } catch (error) {
-        for (let i = activated.length - 1; i >= 0; i--) {
-          clearRecordActivations(activated[i]);
-        }
-        revertToPrev();
-        for (const rec of targets) reactivateRecordBestEffort(rec);
-        throw error;
-      } finally {
-        rich?.onCacheInvalidate();
-        derivedDirty = true;
-      }
-    },
-    resolveInstalledPluginApi: (keys) => {
-      const activeKit = host.getActiveKit();
-      for (const key of keys) {
-        const entry = activeKit.pluginsByKey.get(key);
-        if (entry) {
-          return resolving.has(entry.handle) || resolvingPluginKeys.has(key)
-            ? undefined
-            : (resolvePlugin(key, entry.handle).api as Record<string, unknown>);
-        }
-      }
-      return undefined;
-    },
-    resolvePlugin,
-    resolvePluginForView: (v, k, h, w, p) => {
-      rich ??= createRichPluginExtension(host, shared);
-      return rich.resolvePluginForView(v, k, h, w, p);
-    },
-    resolveTxPlugin: (txEditor, handle, tx) => {
-      const inst = txEditor.plugin(handle);
-      const { key, unwrapped } = unwrapHandleArg(handle);
-      const activeKit = host.getActiveKit();
-      const rawHandle = unwrapped ?? handle;
-      const spec = (activeKit.pluginsByKey.get(key)?.handle.spec ??
-        rawHandle?.spec) as unknown as Record<string, unknown> | undefined;
-      const nodeType = inst.schema?.type ?? rawHandle?.key ?? key;
-      const updateMethods: Record<string, unknown> = isFn(spec?.update)
-        ? (spec.update({
-            editor: txEditor,
-            options: inst.options,
-            schema: { type: nodeType },
-            store: inst.store,
-            tx: host.getActiveUpdateTx() ?? tx,
-          }) ?? {})
-        : {};
-      if (rich) rich.wrapTxUpdates(rawHandle.key, updateMethods, txEditor);
-      const merged: Record<string, unknown> = {
-        ...inst.api,
-        ...inst.commands,
-        ...updateMethods,
-        api: inst.api,
-        commands: inst.commands,
-        do: inst.do,
-        ...(rich && !('update' in updateMethods)
-          ? { update: inst.update }
-          : {}),
-      };
-      if (rich) {
-        rich.addNodeCommands(merged, nodeType, tx, activeKit.schema);
-      }
-      return merged;
-    },
-    runWithCommandMiddleware: (n, i, fn, e, p) =>
-      rich ? rich.runWithCommandMiddleware(n, i, fn, e, p) : fn(i),
-    runWithReadMiddleware: (n, i, fn, e) =>
-      rich ? rich.runWithReadMiddleware(n, i, fn, e) : fn(i),
-    runtimeContentAttributes: rich?.runtimeContentAttributes ?? EMPTY_ARR,
-    runtimeDecorators: rich?.runtimeDecorators ?? EMPTY_ARR,
-    runtimeShortcuts: rich?.runtimeShortcuts ?? EMPTY_MAP,
-    get transferFormats() {
-      return rich ? rich.transferFormats() : [];
-    },
-  };
-}
-
-const makeAround =
-  (brand: '__around' | '__readAround', targetKey: 'command' | 'read') =>
-  (target: unknown, handler: MiddlewareFn) => ({
-    [brand]: true as const,
-    handler,
-    [targetKey]: resolveCommandName(target),
-  });
-const registerAroundMiddleware =
-  /*#__PURE__*/
-  makeAround('__around', 'command');
-const registerReadAroundMiddleware =
-  /*#__PURE__*/
-  makeAround('__readAround', 'read');
-const registerHandleMiddleware = (
-  cmd: unknown,
-  fn: (ctx: Record<string, unknown>) => unknown
-) =>
-  registerAroundMiddleware(cmd, (ctx) => {
-    const { state, tx } = ctx;
-    const next = (r: unknown) =>
-      (r === false || r === undefined) && isFn(ctx.next) ? ctx.next() : r;
-    if (!isObj(state) || !tx) return next(fn(ctx));
-    type Author = (tx: Transaction) => void;
-    const specs = new Map<object, readonly Author[]>();
-    const build = (list: readonly Author[]) => {
-      const s = {};
-      specs.set(s, list);
-      return s;
-    };
-    const transaction = Object.assign((a: Author) => build([a]), {
-      extend: (base: object, a: Author) =>
-        build([...(specs.get(base) ?? []), a]),
-    });
-    const res = fn({
-      ...ctx,
-      state: Object.assign(Object.create(state), { transaction }),
-    });
-    const authors = isObj(res) ? specs.get(res) : undefined;
-    if (!authors) return next(res);
-    for (const a of authors) a(tx as Transaction);
-    return true;
-  });
-
-const collectMiddlewares = (
-  rawList: readonly unknown[],
-  brandKey: '__around' | '__readAround',
-  targetKey: 'command' | 'read',
-  out: MwEntry[]
-): void => {
-  for (const item of rawList) {
-    if (isObj(item) && item[brandKey] === true && isFn(item.handler)) {
-      const target = item[targetKey];
-      if (isString(target) && target.length) {
-        out.push({ fn: item.handler as MiddlewareFn, key: target });
-      }
-    }
-  }
-};
-
-export const mergeCommitMeta = (
-  base: CommitMeta | undefined,
-  extra: CommitMeta | undefined
-): CommitMeta | undefined => {
-  if (!base || !extra) return base ?? extra;
-  const tags = (t: unknown) =>
-    isString(t) ? [t] : Array.isArray(t) ? t.filter(isString) : [];
-  const merged = [...tags(base.tags), ...tags(extra.tags)];
-  return { ...base, ...extra, ...(merged.length ? { tags: merged } : {}) };
-};
-
-function createRichPluginExtension(
-  host: PluginRuntimeHost,
-  shared: KernelShared
-) {
-  const {
-    getDerived,
-    lifecycleByLineage,
-    makeLiveStore,
-    preparePluginEntry,
-    resolvePlugin,
-    resolving,
-    resolvingPluginKeys,
-  } = shared;
   const attachedUpdateFns = new WeakSet<AnyFn>();
   let pendingUpdateMeta: CommitMeta | undefined;
   let transferFormats: ReturnType<typeof compileTransferFormats> = [];
@@ -1232,10 +888,18 @@ function createRichPluginExtension(
             }
           ),
         });
+    const isInsertData = !isRead && name === 'insertData';
     const dispatch = (i: number, input: unknown): unknown => {
       if (i >= list.length) return baseFn(input);
       const next = (...a: unknown[]) =>
-        dispatch(i + 1, a.length ? a[0] : input);
+        dispatch(
+          i + 1,
+          a.length
+            ? isInsertData
+              ? normalizeInsertData(a[0], input)
+              : a[0]
+            : input
+        );
       return list[i](
         isRead
           ? { editor, input, next, state }
@@ -1720,46 +1384,53 @@ function createRichPluginExtension(
         }
         Object.assign(mergedApi, res);
       }
-      if (isFn(layer.commands)) {
-        const b = extractDualBundle(
-          layer.commands({
-            ...fullCtx,
-            around: registerAroundMiddleware,
-            handle: registerHandleMiddleware,
-          })
-        );
+      const applyDual = (
+        raw: unknown,
+        brand: '__around' | '__readAround',
+        target: 'command' | 'read',
+        out: MwEntry[]
+      ) => {
+        const b = extractDualBundle(raw);
         if (collectLifecycle) {
-          collectMiddlewares(
-            b.middlewares,
+          collectMiddlewares(b.middlewares, brand, target, out);
+        }
+        return b.map;
+      };
+      if (isFn(layer.commands)) {
+        Object.assign(
+          mergedCommands,
+          applyDual(
+            layer.commands({
+              ...fullCtx,
+              around: registerAroundMiddleware,
+              handle: registerHandleMiddleware,
+            }),
             '__around',
             'command',
             staged.cmdMw
-          );
-        }
-        Object.assign(mergedCommands, b.map);
+          )
+        );
       }
       if (isFn(layer.reads)) {
-        const b = extractDualBundle(
-          layer.reads({ ...fullCtx, around: registerReadAroundMiddleware })
+        const map = applyDual(
+          layer.reads({ ...fullCtx, around: registerReadAroundMiddleware }),
+          '__readAround',
+          'read',
+          staged.readMw
         );
-        if (collectLifecycle) {
-          collectMiddlewares(
-            b.middlewares,
-            '__readAround',
-            'read',
-            staged.readMw
-          );
-        }
-        if (Object.keys(b.map).length) readFactories.push(() => b.map);
+        if (Object.keys(map).length) readFactories.push(() => map);
       }
       if (isFn(layer.update)) {
         attachUpdateResult(layer.update({ ...fullCtx, tx: txForwarder }));
       }
       if (!collectLifecycle) return;
 
+      const markExtend = () => {
+        if (!isBase) hasExtendLifecycle = true;
+      };
       for (const src of isBase ? [layer, resolvedOptions] : [layer]) {
         if (isFn(src.decorate) || isObj(src.decorate)) {
-          if (!isBase) hasExtendLifecycle = true;
+          markExtend();
           pushUnique(
             runtimeDecorators,
             { decorate: src.decorate, pluginKey: key },
@@ -1798,23 +1469,21 @@ function createRichPluginExtension(
       const wrapCommit = (fn: AnyFn) => (commit: Commit) =>
         fn({ ...fullCtx, commit, editor });
       if (isFn(onObj?.transactionChange)) {
-        if (!isBase) hasExtendLifecycle = true;
+        markExtend();
         const fn = onObj.transactionChange;
         staged.transactionChanges.push((p) => fn({ ...fullCtx, ...p }));
       }
       if (isFn(onObj?.commit)) {
-        if (!isBase) hasExtendLifecycle = true;
+        markExtend();
         staged.staticCommits.push(wrapCommit(onObj.commit));
       }
-      if (!isBase && (isFn(onObj?.nodeChange) || isFn(onObj?.textChange))) {
-        hasExtendLifecycle = true;
-      }
+      if (isFn(onObj?.nodeChange) || isFn(onObj?.textChange)) markExtend();
       if (isFn(layer.afterPublish)) {
-        if (!isBase) hasExtendLifecycle = true;
+        markExtend();
         staged.afterPublish.push(wrapCommit(layer.afterPublish));
       }
       if (isFn(layer.effects)) {
-        if (!isBase) hasExtendLifecycle = true;
+        markExtend();
         const fn = layer.effects;
         staged.staticCommits.push((commit) =>
           fn({
@@ -1875,24 +1544,22 @@ function createRichPluginExtension(
         Object.prototype.propertyIsEnumerable.call(mergedUpdates, command) ||
         isFn(mergedCommands[command]);
       const hasApi = isFn(mergedApi[command]);
+      const { readOnly, target } = binding;
       const err =
-        binding.readOnly === true && hasUpdate && binding.target !== 'api'
+        readOnly === true && hasUpdate && target !== 'api'
           ? `${key}.${command} cannot set \`readOnly: true\` on an update command`
-          : binding.target === 'api' && !hasApi
+          : target === 'api' && !hasApi
             ? `${key} targets missing API command ${command}`
-            : !hasUpdate && (binding.target === 'update' || !hasApi)
+            : !hasUpdate && (target === 'update' || !hasApi)
               ? `${key} targets missing update command ${command}`
-              : !binding.target && hasUpdate && hasApi
+              : !target && hasUpdate && hasApi
                 ? `${command} matches both update and API commands`
                 : null;
       if (err) throw new TypeError(err);
     }
     if (spec.node || activeKit.schema.element(nodeType)) {
       attachUpdateResult(
-        (
-          activeKit.surfaces.editor?.createDefaultNodeUpdates ??
-          createDefaultNodeUpdates
-        )(
+        createDefaultNodeUpdates(
           activeKit.schema,
           nodeType,
           txForwarder,
@@ -2026,68 +1693,174 @@ function createRichPluginExtension(
       ' '
     );
 
+  const decorateDerived = (
+    rec: PluginLifecycleRecord,
+    out: DerivedPluginHooks
+  ) => {
+    for (const k of ['cmdMw', 'readMw'] as const) {
+      for (const m of rec[k]) getOrInit(out[k], m.key, () => []).push(m.fn);
+    }
+    for (const ev of ['nodeChange', 'textChange'] as const) {
+      const phase =
+        ev === 'nodeChange' ? 'node-change-listener' : 'text-change-listener';
+      for (const fn of new Set(
+        [
+          asObject(rec.opts.on)?.[ev],
+          asObject(rec.handle.spec.on)?.[ev],
+          rec.readMeta?.on[ev],
+        ].flat()
+      )) {
+        if (!isFn(fn)) continue;
+        out[ev].push((commit) => {
+          const editor = host.getEditor();
+          try {
+            fn({
+              ...editor.plugin(rec.handle),
+              commit,
+              editor,
+              plugin: rec.handle,
+            });
+          } catch (error) {
+            host
+              .getSession()
+              .getActiveHost()
+              ?.reportError?.({ error, phase, pluginName: rec.handle.key });
+          }
+        });
+      }
+    }
+  };
+  const onCacheInvalidate = (key?: string) => {
+    if (key) pluginInstanceCache.delete(key);
+    else pluginInstanceCache.clear();
+  };
+  const resolveOptions = (
+    activeHandle: AnyPluginHandle,
+    inputOptions: Record<string, unknown> | undefined,
+    key: string,
+    defaultOpts: Record<string, unknown>,
+    overrideOpts: Record<string, unknown> | undefined
+  ) => {
+    let entryOpts = inputOptions;
+    if (isFn(inputOptions?.__configure)) {
+      entryOpts = getOrInit(
+        configurations,
+        inputOptions,
+        () =>
+          (inputOptions.__configure as AnyFn)(host.getEditor()) as Record<
+            string,
+            unknown
+          >
+      );
+      assertCoreEnabled(key, entryOpts);
+    }
+    const merged: Record<string, unknown> = {
+      ...defaultOpts,
+      ...entryOpts,
+      ...overrideOpts,
+    };
+    const shortcuts = pluginShortcutsFor(
+      activeHandle,
+      pluginShortcutsFor(
+        activeHandle,
+        asObject(defaultOpts?.shortcuts),
+        asObject(entryOpts?.shortcuts)
+      ),
+      asObject(overrideOpts?.shortcuts)
+    );
+    if (shortcuts) merged.shortcuts = shortcuts;
+    return merged;
+  };
+
   return {
-    allowsToggle,
+    activateKitLifecyclePlugins: (kitToScan) => {
+      const deactivated: PluginLifecycleRecord[] = [];
+      const newCleanups: Array<() => void> = [];
+      const prevRecs = new Map<symbol, PluginLifecycleRecord | undefined>();
+      const prevHooks = batchHooks;
+      batchHooks = {
+        onDeactivate: (_, rec) => deactivated.push(rec),
+        onNewCleanups: (list) => newCleanups.push(...list),
+        onPrevRec: (lineage, prev) => {
+          if (!prevRecs.has(lineage)) prevRecs.set(lineage, prev);
+        },
+      };
+      try {
+        const activated: CompiledPluginEntry[] = [];
+        for (const entry of kitToScan.pluginsOrdered) {
+          const spec = entry.handle.spec as unknown as Record<string, unknown>;
+          if (Array.isArray(spec.stateFields)) {
+            const fields = host.getSession().stateFields;
+            for (const f of spec.stateFields) {
+              if (!fields.has(f)) fields.set(f, f.initial());
+            }
+          }
+          if (
+            isFn(entry.options.__configure) ||
+            spec.shortcuts ||
+            Array.isArray(spec.dataTransferFormats) ||
+            LIFECYCLE_FN_KEYS.some((k) => isFn(spec[k])) ||
+            [spec, entry.options].some(
+              (s) =>
+                isObj(s.on) ||
+                s.decorate ||
+                asObject(s.render)?.contentAttributes
+            ) ||
+            asArr(spec.corrections).length ||
+            asArr(spec.invariants).length ||
+            getPluginExtendFns(entry.handle).length
+          ) {
+            resolvePlugin(entry.key, entry.handle);
+            activated.push(entry);
+          }
+        }
+        const rows = [];
+        for (const entry of activated) {
+          const formats = lifecycleByLineage.get(getPluginLineage(entry.handle))
+            ?.readMeta?.formats;
+          if (formats?.length) rows.push({ formats, owner: entry });
+        }
+        transferFormats = rows.length ? compileTransferFormats(rows) : [];
+      } catch (error) {
+        runCleanups(newCleanups);
+        for (const [lineage, prevRec] of prevRecs) {
+          if (prevRec) lifecycleByLineage.set(lineage, prevRec);
+          else lifecycleByLineage.delete(lineage);
+        }
+        deactivated.forEach(reactivateRecordBestEffort);
+        throw error;
+      } finally {
+        batchHooks = prevHooks;
+        derivedDirty = true;
+      }
+    },
     bindUpdateSurface,
-    cleanup: () => {
+    cleanupAll: () => {
+      for (const rec of lifecycleByLineage.values()) runCleanups(rec.cleanups);
+      lifecycleByLineage.clear();
       pluginInstanceCache.clear();
       cachedInstanceKit = null;
       runtimeContentAttributes.length = 0;
       runtimeDecorators.length = 0;
       runtimeShortcuts.clear();
+      derivedDirty = true;
+      getDerived();
     },
-    compileFormats: (
-      kitToScan: CompiledKit,
-      activated: CompiledPluginEntry[]
-    ) => {
-      const rows = [];
-      for (const entry of activated) {
-        const formats = lifecycleByLineage.get(getPluginLineage(entry.handle))
-          ?.readMeta?.formats;
-        if (formats?.length) rows.push({ formats, owner: entry });
-      }
-      const compile =
-        kitToScan.surfaces.editor?.compileTransferFormats ??
-        compileTransferFormats;
-      transferFormats = rows.length ? compile(rows) : [];
+    deactivate: (handle) => {
+      const lineage = getPluginLineage(handle);
+      const record = lifecycleByLineage.get(lineage);
+      if (!record) return;
+      runCleanups(record.cleanups);
+      lifecycleByLineage.delete(lineage);
+      onCacheInvalidate(handle.key);
+      derivedDirty = true;
     },
-    decorateDerived: (rec: PluginLifecycleRecord, out: DerivedPluginHooks) => {
-      for (const k of ['cmdMw', 'readMw'] as const) {
-        for (const m of rec[k]) getOrInit(out[k], m.key, () => []).push(m.fn);
-      }
-      for (const ev of ['nodeChange', 'textChange'] as const) {
-        const phase =
-          ev === 'nodeChange' ? 'node-change-listener' : 'text-change-listener';
-        for (const fn of new Set(
-          [
-            asObject(rec.opts.on)?.[ev],
-            asObject(rec.handle.spec.on)?.[ev],
-            rec.readMeta?.on[ev],
-          ].flat()
-        )) {
-          if (!isFn(fn)) continue;
-          out[ev].push((commit) => {
-            const editor = host.getEditor();
-            try {
-              fn({
-                ...editor.plugin(rec.handle),
-                commit,
-                editor,
-                plugin: rec.handle,
-              });
-            } catch (error) {
-              host
-                .getSession()
-                .getActiveHost()
-                ?.reportError?.({ error, phase, pluginName: rec.handle.key });
-            }
-          });
-        }
-      }
-    },
-    evaluate,
+    extensionFormats: (handle) =>
+      lifecycleByLineage.get(getPluginLineage(handle))?.readMeta
+        ?.extensionFormats ?? EMPTY_ARR,
+    getDerived,
     getPluginInstance,
-    getRuntimeSlots: (key: string, handle: AnyPluginHandle) => {
+    getRuntimeSlots: (key, handle) => {
       const rec = lifecycleByLineage.get(getPluginLineage(handle));
       if (rec?.readMeta) return rec.readMeta.slots;
       const overrideSlots = host.optionOverrides.get(key)?.slots;
@@ -2098,111 +1871,49 @@ function createRichPluginExtension(
             | undefined)
         : undefined;
     },
-    getViewStoreMap,
-    hasCommandMiddleware: (n: string) => Boolean(mwFor(false, n)?.length),
-    hasReadMiddleware: (n: string) => Boolean(mwFor(true, n)?.length),
-    isLifecycleCandidate: (
-      entry: CompiledPluginEntry,
-      spec: Record<string, unknown>
-    ) =>
-      Boolean(
-        isFn(entry.options.__configure) ||
-        spec.shortcuts ||
-        Array.isArray(spec.dataTransferFormats) ||
-        LIFECYCLE_FN_KEYS.some((k) => isFn(spec[k])) ||
-        isObj(spec.on) ||
-        isObj(entry.options.on) ||
-        spec.decorate ||
-        entry.options.decorate ||
-        asObject(spec.render)?.contentAttributes ||
-        asObject(entry.options.render)?.contentAttributes ||
-        asArr(spec.corrections).length ||
-        asArr(spec.invariants).length ||
-        getPluginExtendFns(entry.handle).length
-      ),
-    onActivateBatch: (
-      run: (onStep: {
-        readonly onDeactivate: (
-          lineage: symbol,
-          rec: PluginLifecycleRecord
-        ) => void;
-        readonly onNewCleanups: (cleanups: ReadonlyArray<() => void>) => void;
-        readonly onPrevRec: (
-          lineage: symbol,
-          prev: PluginLifecycleRecord | undefined
-        ) => void;
-      }) => void,
-      reactivate: (rec: PluginLifecycleRecord) => void
-    ) => {
-      const deactivated: PluginLifecycleRecord[] = [];
-      const newCleanups: Array<() => void> = [];
-      const prevRecs = new Map<symbol, PluginLifecycleRecord | undefined>();
-      try {
-        run({
-          onDeactivate: (_, rec) => deactivated.push(rec),
-          onNewCleanups: (list) => newCleanups.push(...list),
-          onPrevRec: (lineage, prev) => {
-            if (!prevRecs.has(lineage)) prevRecs.set(lineage, prev);
-          },
-        });
-      } catch (error) {
-        runCleanups(newCleanups);
-        for (const [lineage, prevRec] of prevRecs) {
-          if (prevRec) lifecycleByLineage.set(lineage, prevRec);
-          else lifecycleByLineage.delete(lineage);
-        }
-        deactivated.forEach(reactivate);
-        throw error;
-      }
-    },
-    onCacheInvalidate: (key?: string) => {
-      if (key) pluginInstanceCache.delete(key);
-      else pluginInstanceCache.clear();
-    },
-    resolveOptions: (
-      activeHandle: AnyPluginHandle,
-      inputOptions: Record<string, unknown> | undefined,
-      key: string,
-      defaultOpts: Record<string, unknown>,
-      overrideOpts: Record<string, unknown> | undefined
-    ) => {
-      let entryOpts = inputOptions;
-      if (isFn(inputOptions?.__configure)) {
-        entryOpts = getOrInit(
-          configurations,
-          inputOptions,
-          () =>
-            (inputOptions.__configure as AnyFn)(host.getEditor()) as Record<
-              string,
-              unknown
-            >
-        );
-        assertCoreEnabled(key, entryOpts);
-      }
-      const merged: Record<string, unknown> = {
-        ...defaultOpts,
-        ...entryOpts,
-        ...overrideOpts,
-      };
-      const shortcuts = pluginShortcutsFor(
-        activeHandle,
-        pluginShortcutsFor(
-          activeHandle,
-          asObject(defaultOpts?.shortcuts),
-          asObject(entryOpts?.shortcuts)
-        ),
-        asObject(overrideOpts?.shortcuts)
+    hasCommandMiddleware: (n) => Boolean(mwFor(false, n)?.length),
+    hasReadMiddleware: (n) => Boolean(mwFor(true, n)?.length),
+    lifecycleErrorSink: host.lifecycleErrorSink,
+    onSessionSwapped: (switchToNext, revertToPrev) => {
+      const targets = [...lifecycleByLineage.values()].filter(
+        (rec) => rec.cleanups.length || rec.actSpecs.length
       );
-      if (shortcuts) merged.shortcuts = shortcuts;
-      return merged;
+      for (const rec of targets) clearRecordActivations(rec);
+      switchToNext();
+      const activated: PluginLifecycleRecord[] = [];
+      try {
+        if (!host.skipPluginActivation) {
+          for (const rec of targets) {
+            activated.push(rec);
+            runActivateBindings(rec.actSpecs, rec);
+          }
+        }
+      } catch (error) {
+        for (let i = activated.length - 1; i >= 0; i--) {
+          clearRecordActivations(activated[i]);
+        }
+        revertToPrev();
+        for (const rec of targets) reactivateRecordBestEffort(rec);
+        throw error;
+      } finally {
+        onCacheInvalidate();
+        derivedDirty = true;
+      }
     },
-    resolvePluginForView: (
-      viewEditor: Editor,
-      key: string,
-      handle: AnyPluginHandle,
-      wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>,
-      onPartial?: (partial: PluginViewResolution) => void
-    ): PluginViewResolution => {
+    resolveInstalledPluginApi: (keys) => {
+      const activeKit = host.getActiveKit();
+      for (const key of keys) {
+        const entry = activeKit.pluginsByKey.get(key);
+        if (entry) {
+          return resolving.has(entry.handle) || resolvingPluginKeys.has(key)
+            ? undefined
+            : (resolvePlugin(key, entry.handle).api as Record<string, unknown>);
+        }
+      }
+      return undefined;
+    },
+    resolvePlugin,
+    resolvePluginForView: (viewEditor, key, handle, wrapState, onPartial) => {
       const { activeHandle, resolvedOptions } = preparePluginEntry(key, handle);
       const viewStore = wrapState(
         makeLiveStore(activeHandle, resolvedOptions, true, viewEditor)
@@ -2242,17 +1953,27 @@ function createRichPluginExtension(
       );
       return { access, readMeta, viewStore };
     },
-    resolveViewStateSpec,
-    addNodeCommands,
-    wrapTxUpdates: (
-      pluginKey: string,
-      updateMethods: Record<string, unknown>,
-      txEditor: Editor
-    ) => {
+    resolveTxPlugin: (txEditor, handle, tx) => {
+      const inst = txEditor.plugin(handle);
+      const { key, unwrapped } = unwrapHandleArg(handle);
+      const activeKit = host.getActiveKit();
+      const rawHandle = unwrapped ?? handle;
+      const spec = (activeKit.pluginsByKey.get(key)?.handle.spec ??
+        rawHandle?.spec) as unknown as Record<string, unknown> | undefined;
+      const nodeType = inst.schema?.type ?? rawHandle?.key ?? key;
+      const updateMethods: Record<string, unknown> = isFn(spec?.update)
+        ? (spec.update({
+            editor: txEditor,
+            options: inst.options,
+            schema: { type: nodeType },
+            store: inst.store,
+            tx: host.getActiveUpdateTx() ?? tx,
+          }) ?? {})
+        : {};
       for (const [cmd, fn] of Object.entries(updateMethods)) {
         if (isFn(fn)) {
           updateMethods[cmd] = wrapCmd(
-            pluginKey,
+            rawHandle.key,
             cmd,
             fn,
             txEditor,
@@ -2261,30 +1982,28 @@ function createRichPluginExtension(
           );
         }
       }
+      const merged: Record<string, unknown> = {
+        ...inst.api,
+        ...inst.commands,
+        ...updateMethods,
+        api: inst.api,
+        commands: inst.commands,
+        do: inst.do,
+        ...(!('update' in updateMethods) ? { update: inst.update } : {}),
+      };
+      addNodeCommands(merged, nodeType, tx, activeKit.schema);
+      return merged;
     },
-    runWithCommandMiddleware: <T>(
-      n: string,
-      i: unknown,
-      fn: (resolvedInput: unknown) => T,
-      e?: Editor,
-      p?: (fn: (tx: Transaction) => void) => boolean
-    ) => runMw(false, n, i, fn, e, p),
-    runWithReadMiddleware: <T>(
-      n: string,
-      i: unknown,
-      fn: (resolvedInput: unknown) => T,
-      e?: Editor
-    ) => runMw(true, n, i, fn, e),
+    runWithCommandMiddleware: (n, i, fn, e, p) => runMw(false, n, i, fn, e, p),
+    runWithReadMiddleware: (n, i, fn, e) => runMw(true, n, i, fn, e),
     runtimeContentAttributes,
     runtimeDecorators,
     runtimeShortcuts,
-    transferFormats: (): PluginRuntime['transferFormats'] => transferFormats,
+    get transferFormats() {
+      return transferFormats;
+    },
   };
 }
-
-/** Full plugin runtime wired by StandardSurfacesPlugin. */
-export const createPluginRuntime = (host: PluginRuntimeHost): PluginRuntime =>
-  createKernelPluginRuntime(host, createRichPluginExtension);
 
 export function pluginsSurface(tx: Transaction) {
   const draft = getTxDraft(tx);
@@ -2393,7 +2112,7 @@ function addNodeCommands(
   }
 }
 
-export function createDefaultNodeUpdates(
+function createDefaultNodeUpdates(
   schema: CompiledSchema,
   nodeType: string,
   txForwarder: Transaction,
@@ -2411,12 +2130,6 @@ export function createDefaultNodeUpdates(
       : Array.isArray(at)
         ? { path: at, root: undefined }
         : null;
-  const matchingTarget = (target: unknown) => {
-    const at = resolveTarget(target);
-    return at && txForwarder.nodes.get(at.path, at.root)?.[0]?.type === nodeType
-      ? at
-      : null;
-  };
   if (missing('toggle') && canToggle) {
     defaults.toggle = () => {
       const sel = txForwarder.selection();
@@ -2494,8 +2207,13 @@ export function createDefaultNodeUpdates(
     target: unknown,
     fn: (at: { readonly path: Path; readonly root?: string }) => void
   ) => {
-    const at = matchingTarget(target);
-    if (!at) return false;
+    const at = resolveTarget(target);
+    if (
+      !at ||
+      txForwarder.nodes.get(at.path, at.root)?.[0]?.type !== nodeType
+    ) {
+      return false;
+    }
     fn(at);
     return true;
   };
@@ -2519,6 +2237,86 @@ export function createDefaultNodeUpdates(
   return defaults;
 }
 
+export function getBuiltinCommandOverride(
+  editor: Editor,
+  name: string
+): {
+  readonly cmd: Command<any, any>;
+  readonly overrides: CommandOverrideMap;
+} | null {
+  const ext = EDITOR_INTERNALS.get(editor)?.getExtensions?.();
+  const cmd = ext?.builtinCommands?.get(name);
+  if (!ext || !cmd || !hasCommandOverrides(ext.commandOverrides, cmd)) {
+    return null;
+  }
+  return { cmd, overrides: ext.commandOverrides };
+}
+
+export function hasEditorCommandHook(
+  editor: Editor,
+  runtime:
+    | { readonly hasCommandMiddleware: (name: string) => boolean }
+    | undefined,
+  name: string
+): boolean {
+  return Boolean(
+    runtime?.hasCommandMiddleware(name) ||
+    getBuiltinCommandOverride(editor, name)
+  );
+}
+
+export function runEditorCommandHook<T>(
+  editor: Editor,
+  runtime:
+    | {
+        readonly hasCommandMiddleware: (name: string) => boolean;
+        readonly runWithCommandMiddleware: (
+          name: string,
+          input: unknown,
+          next: (resolved: unknown) => unknown,
+          editor?: any
+        ) => unknown;
+      }
+    | undefined,
+  name: string,
+  input: unknown,
+  baseFn: (resolved: unknown) => T,
+  targetEditor: Editor = editor,
+  txOpts?: CommitMeta
+): T {
+  const ax = getBuiltinCommandOverride(editor, name);
+  const runAx = (val: unknown): T => {
+    if (!ax) return baseFn(val);
+    let result!: T;
+    targetEditor.tx((tx) => {
+      result = runCommandWithBase(tx, ax.cmd, val, ax.overrides, (_t, v) =>
+        baseFn(v)
+      ) as T;
+    }, txOpts);
+    return result;
+  };
+  return (
+    runtime?.hasCommandMiddleware(name)
+      ? runtime.runWithCommandMiddleware(name, input, runAx, targetEditor)
+      : runAx(input)
+  ) as T;
+}
+
+export function canBuiltinCommandOverride(
+  editor: Editor,
+  name: string,
+  input?: unknown
+): boolean | undefined {
+  const ax = getBuiltinCommandOverride(editor, name);
+  return ax
+    ? editor.can((dryTx) =>
+        Boolean(
+          runCommandWithBase(dryTx, ax.cmd, input, ax.overrides, () => true)
+        )
+      )
+    : undefined;
+}
+
 export function canCommand(
   ctx: {
     readonly activeKit: CompiledKit;
@@ -2529,7 +2327,7 @@ export function canCommand(
       readonly runWithCommandMiddleware: (
         name: string,
         input: unknown,
-        next: () => unknown,
+        next: (resolved: unknown) => unknown,
         editor: any
       ) => unknown;
     };
@@ -2553,17 +2351,26 @@ export function canCommand(
   const cmdName = resolveCommandName(name);
   if (
     cmdName === 'insertBreak' &&
-    pluginRuntime.hasCommandMiddleware(cmdName)
+    hasEditorCommandHook(editor, pluginRuntime, cmdName)
   ) {
     return editor.can((dryTx) =>
-      pluginRuntime.runWithCommandMiddleware(
+      runEditorCommandHook(
+        editor,
+        pluginRuntime,
         cmdName,
         input,
-        () => dryTx.break.insert(),
+        () => {
+          dryTx.break.insert();
+          return true;
+        },
         editor
       )
     );
   }
+  const axCan = cmdName
+    ? canBuiltinCommandOverride(editor, cmdName, input)
+    : undefined;
+  if (axCan !== undefined) return axCan;
   if (
     BUILTIN_EDITOR_COMMANDS.has(cmdName) ||
     pluginRuntime.hasCommandMiddleware(cmdName)
@@ -2603,6 +2410,7 @@ export function reconfigurePlugins(
     ) => AnyPlugin;
     readonly editor: Editor;
     readonly explicitSchemaConfig?: SchemaIdentityConfig;
+    readonly extensions?: ReadonlyArray<import('./facet').Extension>;
     readonly pluginInput: (
       entry: CompiledKit['pluginsOrdered'][number]
     ) => AnyPlugin;
@@ -2622,6 +2430,7 @@ export function reconfigurePlugins(
     createCompartment,
     editor,
     explicitSchemaConfig,
+    extensions,
     pluginInput,
     prepareKitChange,
     session,
@@ -2661,7 +2470,9 @@ export function reconfigurePlugins(
   );
   if (!activeKit.pluginsByKey.has(anchorKey)) nextInputs.push(...replacement);
 
+  const nextExtensions = extensions ?? activeKit.extensions.rawExtensions;
   const nextKit = createKit(nextInputs, {
+    ...(nextExtensions.length ? { extensions: nextExtensions } : {}),
     schema: explicitSchemaConfig,
     surfaces: activeKit.surfaces.defaults,
   });

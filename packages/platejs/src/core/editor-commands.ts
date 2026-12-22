@@ -1,10 +1,30 @@
+import type { Command } from './command';
 import { runNormalizedCommandMiddleware } from './command-middleware';
-import { getEditorPluginRuntime } from './editor-plugins';
+import {
+  Delete,
+  DeleteSlice,
+  InitializeSelection,
+  type InitializeSelectionInput,
+  InsertBreak,
+  InsertText,
+  type InsertTextInput,
+  MoveSelection,
+  ReplaceSlice,
+  type ReplaceSliceInput,
+  ToggleMark,
+} from './commands';
+import { getEditorPluginRuntime, resolveCommandName } from './editor-plugins';
 import type { Editor } from './editor-types';
 import { isPlainRecord } from './step-validate';
 import type { Transaction } from './tx-types';
 
 const TX_COMMAND_HANDLER = Symbol.for('platejs.txCommand');
+const SIMPLE_CMDS: Readonly<Record<string, Command<any>>> = {
+  delete: Delete,
+  deleteSlice: DeleteSlice,
+  insertBreak: InsertBreak,
+  moveSelection: MoveSelection,
+};
 
 export function dispatchTransactionCommand(
   editor: Editor,
@@ -12,13 +32,8 @@ export function dispatchTransactionCommand(
   cmd: unknown,
   rawInput?: unknown
 ): boolean {
-  const cmdName =
-    typeof cmd === 'string'
-      ? cmd
-      : isPlainRecord(cmd)
-        ? (cmd.key ?? cmd.name)
-        : undefined;
-  if (typeof cmdName !== 'string' || !cmdName) return false;
+  const cmdName = resolveCommandName(cmd);
+  if (!cmdName) return false;
 
   for (const entry of editor.kit?.pluginsOrdered ?? []) {
     const handler = (
@@ -33,19 +48,25 @@ export function dispatchTransactionCommand(
   }
 
   const runtime = getEditorPluginRuntime(editor);
-  const input = (rawInput ?? {}) as Readonly<Record<string, unknown>>;
-  const runMw = (fn: (resolved: unknown) => boolean, norm = false): boolean =>
+  const input = (
+    typeof rawInput === 'string' ? { text: rawInput } : (rawInput ?? {})
+  ) as Readonly<Record<string, unknown>>;
+  const runMw = (
+    fn: (resolved: unknown) => boolean,
+    norm = false,
+    arg: unknown = input
+  ): boolean =>
     runtime
       ? norm
         ? runNormalizedCommandMiddleware(
             runtime.runWithCommandMiddleware,
             cmdName,
-            input,
+            arg,
             fn,
             editor
           )
-        : Boolean(runtime.runWithCommandMiddleware(cmdName, input, fn, editor))
-      : fn(input);
+        : Boolean(runtime.runWithCommandMiddleware(cmdName, arg, fn, editor))
+      : fn(arg);
 
   switch (cmdName) {
     case 'addMark':
@@ -53,68 +74,68 @@ export function dispatchTransactionCommand(
     case 'removeMark': {
       const { key } = input;
       if (typeof key !== 'string' || !key) return false;
-      if (cmdName === 'removeMark') tx.marks.remove(key);
-      else {
-        tx.marks[cmdName === 'toggleMark' ? 'toggle' : 'add'](
-          key,
-          input.value ?? true
+      if (cmdName === 'toggleMark') {
+        return tx.run(
+          ToggleMark,
+          input.value !== undefined ? { key, value: input.value } : { key }
         );
       }
+      if (cmdName === 'removeMark') tx.marks.remove(key);
+      else tx.marks.add(key, input.value ?? true);
       return true;
     }
     case 'insertBreak':
     case 'deleteSlice':
-    case 'delete': {
-      return runMw((resolved) => {
-        const o = isPlainRecord(resolved) ? resolved : input;
-        if (cmdName === 'insertBreak') tx.break.insert(o);
-        else if (cmdName === 'deleteSlice') tx.slice.delete(o);
-        else {
-          tx.text[
-            o.direction === 'forward' || o.reverse === false
-              ? 'deleteForward'
-              : 'deleteBackward'
-          ](o);
-        }
-        return true;
-      }, true);
+    case 'delete':
+    case 'moveSelection': {
+      return runMw(
+        (resolved) =>
+          tx.run(
+            SIMPLE_CMDS[cmdName],
+            isPlainRecord(resolved) ? resolved : input
+          ),
+        true
+      );
     }
     case 'insertData': {
       tx.tags.add('paste');
       return Boolean(editor.update.command(cmdName, rawInput));
     }
     case 'insertText': {
-      const text = typeof input.text === 'string' ? input.text : '';
-      const opts = isPlainRecord(input.options) ? input.options : undefined;
-      if (editor.kit.inputRules.length) editor.update.text.insert(text, opts);
-      else tx.text.insert(text, opts);
-      return true;
+      return runMw((resolved) => {
+        const r = isPlainRecord(resolved) ? resolved : input;
+        const text =
+          typeof resolved === 'string'
+            ? resolved
+            : typeof r.text === 'string'
+              ? r.text
+              : '';
+        const opts = isPlainRecord(r.options) ? r.options : undefined;
+        return tx.run(InsertText, {
+          ...opts,
+          ...(r.at !== undefined ? { at: r.at } : {}),
+          ...(typeof r.root === 'string' ? { root: r.root } : {}),
+          text,
+        } as InsertTextInput);
+      }, true);
+    }
+    case 'initializeSelection': {
+      return runMw(
+        (v) =>
+          tx.run(InitializeSelection, (v ?? null) as InitializeSelectionInput),
+        false,
+        rawInput ?? null
+      );
     }
     case 'replaceSlice': {
-      return runMw((v) => {
-        if (
-          !v ||
-          typeof v !== 'object' ||
-          !('slice' in v) ||
-          v.slice === undefined
-        ) {
-          return false;
-        }
-        tx.slice.replace(v.slice, v);
-        return true;
-      });
+      return runMw((v) =>
+        isPlainRecord(v) && v.slice !== undefined
+          ? tx.run(ReplaceSlice, v as unknown as ReplaceSliceInput)
+          : false
+      );
     }
     default: {
-      return runtime
-        ? Boolean(
-            runtime.runWithCommandMiddleware(
-              cmdName,
-              input,
-              () => false,
-              editor
-            )
-          )
-        : false;
+      return runMw(() => false);
     }
   }
 }

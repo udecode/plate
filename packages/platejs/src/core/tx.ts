@@ -1,12 +1,21 @@
 import { hasSameLeafMarks } from './clone';
+import { type Command, runCommand } from './command';
 import type { Editor } from './editor-types';
+import { findInTxDraft } from './node-index';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { isNumber, isFunction } from './plugin-utils';
 import { countWork, HistoryReplayPort } from './ports';
-import { mintRawPath, rawChild, rawParent, type RawPath } from './scope-coords';
+import type { ReadState } from './reader';
+import {
+  getTxScope,
+  mintRawPath,
+  rawChild,
+  rawParent,
+  type RawPath,
+} from './scope-coords';
 import { normalizeRoot } from './step-validate';
 import { deleteExpandedTextRange } from './tx-delete';
-import { TX_DRAFT, getTxDraft } from './tx-internal';
+import { TX_DRAFT, TX_SURFACE_EDITOR, getTxDraft } from './tx-internal';
 import {
   assertOpen,
   getNode,
@@ -290,6 +299,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       handle: THandle
     ) =>
       (params.resolvePlugin?.(handle) ?? {}) as ExtractTxPluginAccess<THandle>,
+    run: bindTxRun(txHandle, txHandle),
     schema: draft.activeSchema,
     view: {},
   } satisfies Partial<Transaction>;
@@ -314,6 +324,78 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
   if (!Object.hasOwn(params.kit.surfaces.tx, 'value')) {
     Object.defineProperty(txHandle, 'value', { value: txHandle.getValue });
   }
+  Object.defineProperty(txHandle, '~state', {
+    configurable: true,
+    enumerable: false,
+    get: (): ReadState => buildTxReadState(txHandle, draft),
+  });
 
   return draft;
+}
+
+const txExts = (d: TxDraft) => d.params.extensions ?? d.params.kit.extensions;
+
+const bindTxRun =
+  (rawTx: Transaction, targetTx: Transaction) =>
+  <In, Out>(command: Command<In, Out>, ...input: unknown[]): Out =>
+    runCommand(
+      targetTx,
+      command,
+      input[0] as In,
+      txExts(getTxDraft(rawTx))?.commandOverrides
+    );
+
+/** Wraps a raw transaction to attribute command/input-rule calls to `surfaceEditor` without mutating `rawTx`. */
+export function wrapSurfaceTransaction(
+  rawTx: Transaction,
+  surfaceEditor: Editor
+): Transaction {
+  const viewTx: Transaction = Object.create(rawTx, {
+    [TX_SURFACE_EDITOR]: { value: surfaceEditor },
+  });
+  Object.defineProperty(viewTx, 'run', {
+    configurable: true,
+    value: bindTxRun(rawTx, viewTx),
+  });
+  return viewTx;
+}
+
+/** Handles `'~state'` and `'run'` property traps on a scoped transaction proxy. */
+export function scopedTxExtraProp(
+  rawTx: Transaction,
+  scopedTx: Transaction,
+  prop: PropertyKey
+): unknown {
+  if (prop === '~state') return buildTxReadState(scopedTx);
+  if (prop === 'run') return bindTxRun(rawTx, scopedTx);
+  return undefined;
+}
+
+function buildTxReadState(
+  tx: Transaction,
+  draft: TxDraft = getTxDraft(tx)
+): ReadState {
+  const scope = getTxScope(tx);
+  const { params } = draft;
+  const ver = params.session;
+  return {
+    destroyed: false,
+    doc: scope ? scope.getViewDoc() : draft.curValue,
+    docVersion: ver?.docVersion ?? 0,
+    findNodeEntry: !scope?.isProjected
+      ? (at, root, idOnly) =>
+          findInTxDraft(draft, at, root ?? scope?.defaultRoot, idOnly)
+      : undefined,
+    getFacet: txExts(draft)?.getFacet,
+    getField: tx.getField,
+    getNodeKey: params.getNodeKey,
+    isProjected: Boolean(scope?.isProjected),
+    readOnly: false,
+    root: scope?.defaultRoot,
+    schema: draft.activeSchema,
+    selection: scope ? scope.getViewSelection() : draft.curSel,
+    selectionVersion: ver?.selectionVersion ?? 0,
+    storedMarks: scope ? scope.getViewStoredMarks() : draft.curStoredMarks,
+    version: ver?.version ?? 0,
+  };
 }

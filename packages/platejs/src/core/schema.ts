@@ -322,24 +322,6 @@ export function buildSchemaIdentity(
   return Object.assign(() => identityValue, identityValue);
 }
 
-export interface BaseSchemaContext {
-  readonly addGroup: (group: string, type: string) => void;
-  readonly baseSchema: CompiledSchema;
-  readonly buildStorageContract?: StorageContractBuilder;
-  readonly defs: readonly NodeSchema[];
-  readonly getElementBehavior: CompiledSchema['getElementBehavior'];
-  readonly getElementContentRoots: CompiledSchema['getElementContentRoots'];
-  readonly groupMembers: Map<string, Set<string>>;
-  readonly groupsByType: Map<string, string[]>;
-  readonly isInline: CompiledSchema['isInline'];
-  readonly isVoid: CompiledSchema['isVoid'];
-  readonly map: Map<string, NodeSchema>;
-  readonly resolveElementLookupKey: (input: unknown) => string | undefined;
-  readonly schemaConfig?: SchemaIdentityConfig;
-  readonly structuralTypes: Set<string>;
-  readonly typeOf: (input: ElementNode | string) => string;
-}
-
 const fnv1a64SchemaHex = (input: string) => `fnv1a64:${fnv1a64Hex(input)}`;
 const isNamed = (
   config?: SchemaIdentityConfig
@@ -397,7 +379,7 @@ const STRUCTURAL_BLOCKS =
       'column summary tableCell tableHeader tableRow td th tr'.split(' ')
     ))();
 
-type StorageContractBuilder = (
+export type StorageContractBuilder = (
   nodes: ReadonlyMap<string, NodeSchema>,
   config: SchemaIdentityConfig,
   flatTextBlocks?: boolean
@@ -412,7 +394,6 @@ export function compileSchema(
     | StorageContractBuilder
     | undefined = setRootStorageContract
 ): CompiledSchema {
-  const { freeze } = Object;
   const map = new Map<string, NodeSchema>();
   const groupMembers = new Map<string, Set<string>>();
   const groupsByType = new Map<string, string[]>();
@@ -471,19 +452,6 @@ export function compileSchema(
   const isObject = hasFlag('object');
   const isVoid = hasFlag('void');
   const isBlock = (input: ElementNode | string) => !isInline(input);
-  const allowsElementType = (parentType: string, childType: string): boolean =>
-    parentType === 'root'
-      ? !structuralTypes.has(childType)
-      : map.get(parentType)?.void !== true;
-  const isBlockContent = (input?: ElementNode | string): boolean => {
-    if (input === undefined) return true;
-    const t = typeOf(input);
-    const def = map.get(t);
-    return (
-      !def || (def.blockContent !== false && def.void !== true && !isInline(t))
-    );
-  };
-  const vocabulary = buildVocabulary(map, groupMembers);
 
   function getElementContentRoots(
     input: ElementNode
@@ -558,158 +526,36 @@ export function compileSchema(
     );
   };
 
-  const rawRoot = asObject(schemaConfig?.root);
-  const numLimit = (v: unknown) =>
-    typeof v === 'number' && Number.isFinite(v) && v >= 0
-      ? Math.floor(v)
-      : undefined;
-  const rootMax = numLimit(rawRoot?.max);
-  const rootMin = rawRoot ? (numLimit(rawRoot.min) ?? 0) : undefined;
-  const elementInfoCache = new Map<string, Record<string, unknown>>();
-  const validateBasic = (
-    doc: unknown,
-    options?: Readonly<Record<string, unknown>>,
-    fragment = false
-  ): DocumentValue => {
-    const [allowUnknown, validDoc] = parseValidationDoc(
-      doc,
-      options,
-      schemaConfig,
-      map.size
-    );
-    const walk = (nodes: readonly Descendant[], parentType: string) => {
-      for (const n of nodes) {
-        if (!isElementNode(n)) continue;
-        const def = map.get(n.type);
-        if (!allowUnknown && n.type !== 'paragraph' && !def) {
-          schemaError(`Unknown element type "${n.type}"`);
-        }
-        if (
-          parentType === 'root' &&
-          def &&
-          !allowsElementType('root', n.type)
-        ) {
-          schemaError(`Root cannot contain "${n.type}".`);
-        }
-        if (n.children.length) walk(n.children, n.type);
-      }
-    };
-    walk(validDoc.children, fragment ? 'fragment' : 'root');
-    if (isObj(validDoc.roots)) {
-      for (const [k, rNodes] of Object.entries(validDoc.roots)) {
-        assertValidRootKey(k);
-        if (Array.isArray(rNodes)) walk(rNodes, 'root');
-      }
-    }
-    return validDoc;
-  };
-
-  const baseSchema: CompiledSchema = {
-    allowsElementType,
-    applyNodePropertyDefaults: (n) => n,
-    assertDocument: validateBasic,
-    assertFragment: (nodes) => {
-      validateBasic(nodes, undefined, true);
-    },
-    canInsert: allowsElementType,
-    canPlace: (nodes, options) => {
-      const parentType = resolveTypeName(
-        options?.parentType ?? options?.parent
-      );
-      return (
-        !parentType ||
-        asArr(nodes).every((item) => {
-          if (isTextNode(item)) return true;
-          const type = resolveTypeName(item);
-          return (
-            !(type || isString(item)) ||
-            allowsElementType(parentType, type ?? '')
-          );
-        })
-      );
-    },
-    canWrap: makeCanWrap(allowsElementType, isVoid, isInline),
-    create: (input, props = {}) => {
-      const type = resolveElementLookupKey(input);
-      if (!type || (!map.has(type) && type !== 'paragraph')) {
-        schemaError('Unknown element type');
-      }
-      return { ...props, children: [{ text: '' }], type };
-    },
-    createDefaultChild: (parentType?: string | ElementNode) => {
-      const parent = resolveTypeName(parentType);
-      const def = parent ? map.get(parent) : undefined;
-      const type =
-        !parent || parent === 'root'
-          ? 'paragraph'
-          : def?.defaultChild === 'text'
-            ? ''
-            : def?.defaultChild ||
-              (def?.content?.includes('block') ? 'paragraph' : '');
-      return type ? { children: [{ text: '' }], type } : { text: '' };
-    },
-    element: (typeOrPlugin: unknown) => {
-      const type = resolveElementLookupKey(typeOrPlugin);
-      const def = type ? map.get(type) : undefined;
-      return type && def
-        ? getOrInit(elementInfoCache, type, () =>
-            freeze({
-              ...def,
-              behavior: getElementBehavior(type),
-              content: freeze({
-                allowedElementTypes: freeze(
-                  [...map.keys()].filter((t) => allowsElementType(type, t))
-                ),
-                allowsText: !isBlockContent(type),
-              }),
-              groups: freeze(groupsByType.get(type) ?? []),
-            })
-          )
-        : undefined;
-    },
+  const baseSchema = {
     getElementBehavior,
     getElementContentRoots,
     getElementSlicePolicy,
-    getVocabulary: () => vocabulary,
-    hasPropertyDefaults: false,
-    hasPropertyValidators: false,
-    identity: undefined as unknown as CompiledSchemaIdentity,
     isBlock,
-    isBlockContent,
-    isElementTypeInGroup: (type, group) =>
+    isElementTypeInGroup: (type: string, group: string) =>
       groupMembers.get(group)?.has(type) ?? false,
     isInline,
     isObject,
     isVoid,
     nodes: map,
-    property: () => undefined,
     ...(schemaConfig?.roots ? { hasNamedRoots: true } : {}),
-    ...(rootMax !== undefined ? { rootMax } : {}),
-    ...(rootMin !== undefined ? { rootMin } : {}),
     ...(schemaConfig?.unknown !== undefined
       ? { unknown: schemaConfig.unknown }
       : {}),
-    validateNodeProps: () => true,
-    validateRecord: () => {},
-  };
+  } as unknown as CompiledSchema;
 
-  return compileRichSchema({
+  return compileRichSchema(
     addGroup,
     baseSchema,
     buildStorageContract,
     defs,
-    getElementBehavior,
-    getElementContentRoots,
     groupMembers,
     groupsByType,
-    isInline,
-    isVoid,
     map,
     resolveElementLookupKey,
     schemaConfig,
     structuralTypes,
-    typeOf,
-  });
+    typeOf
+  );
 }
 
 /** Extracted document fragment with open start and end depths for clipboard ops. */

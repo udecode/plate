@@ -1,56 +1,19 @@
-import { getNodeAt, hasSameLeafMarks } from '../clone';
-import {
-  collectNodeText,
-  findEdgeTextPointIn,
-  readTextString,
-  walkNodeEntries,
-} from '../node-query';
-import { getTxScope, resolveScopeRoot } from '../scope-coords';
-import { normalizeRoot } from '../step-validate';
-import { getRawChildren, getTxDraft } from '../tx-internal';
-import type { Transaction, TxDraft } from '../tx-types';
+import { hasSameLeafMarks } from '../clone';
+import { collectNodeText } from '../node-query';
+import { isInline } from '../repair';
+import { mintRawPath } from '../scope-coords';
+import { draftNode, getRawChildren } from '../tx-internal';
+import { findEdgeTextPoint } from '../tx-operations';
+import { setCollapsedSelection } from '../tx-selection';
+import type { TxDraft } from '../tx-types';
 import { optRoot } from '../tx-utils';
 import {
   type Descendant,
   isElementNode,
   isTextNode,
-  type Path,
   type Point,
-  type Selection,
 } from '../types';
 import { coalesceAdjacentLeaves, mergeAdjacentEqualMarkLeaves } from './marks';
-
-const draftNode = (
-  draft: TxDraft,
-  path: Path,
-  root?: string
-): Descendant | null => getNodeAt(getRawChildren(draft, root), path);
-
-const isInlineNode = (draft: TxDraft, node: Descendant | null | undefined) =>
-  isElementNode(node) && draft.activeSchema.isInline(node.type);
-
-const edgeTextPt = (
-  draft: TxDraft,
-  targetPath: Path,
-  isLast: boolean,
-  root?: string
-): Point | null =>
-  findEdgeTextPointIn(
-    (p, r) => draftNode(draft, p, r),
-    (r) => getRawChildren(draft, r),
-    targetPath,
-    isLast,
-    normalizeRoot(root)
-  );
-
-const collapseSel = (draft: TxDraft, pt: Point, root?: string) => {
-  draft.txHandle.setSelection({
-    anchor: pt,
-    focus: pt,
-    kind: 'text',
-    ...optRoot(root),
-  });
-};
 
 export const rootTextLength = (draft: TxDraft, root?: string) =>
   getRawChildren(draft, root).reduce(
@@ -95,7 +58,7 @@ export const insertInlineAtPoint = (
   for (const item of options ? nodes : coalesceAdjacentLeaves(nodes)) {
     if (
       (!options || !toInsert.length) &&
-      isInlineNode(draft, item) &&
+      isInline(draft, item) &&
       !isTextNode(toInsert.at(-1) ?? siblings[insertIdx - 1])
     ) {
       toInsert.push({ text: '' });
@@ -104,86 +67,37 @@ export const insertInlineAtPoint = (
   }
   const last = toInsert.at(-1);
   const lastIndex = insertIdx + toInsert.length - 1;
-  const lastPath = [...parentPath, lastIndex];
-  const endsInline = isInlineNode(draft, last);
+  const lastPath = mintRawPath([...parentPath, lastIndex]);
+  const endsInline = isInline(draft, last);
   if (endsInline && !isTextNode(nextSib)) toInsert.push({ text: '' });
   draft.txHandle.insertNodes(parentPath, insertIdx, toInsert, root);
-  if (options) {
-    const nextAfterPath = [...parentPath, lastIndex + 1];
-    const nextAfter = draftNode(draft, nextAfterPath, root);
-    const endPt =
-      isElementNode(last) && draft.activeSchema.isVoid(last) && !options.select
-        ? isTextNode(nextAfter)
-          ? { offset: 0, path: nextAfterPath, ...optRoot(root) }
-          : null
-        : edgeTextPt(draft, lastPath, true, root);
-    if (
-      isTextNode(last) &&
-      isTextNode(nextSib) &&
-      hasSameLeafMarks(last, nextSib)
-    ) {
-      draft.txHandle.joinNodes([...parentPath, lastIndex + 1], root);
-    }
-    if (endPt) collapseSel(draft, endPt, root);
-    return;
-  }
   const trailingPath = [...parentPath, lastIndex + 1];
-  if (
-    endsInline &&
+  const trailingLeaf = isTextNode(draftNode(draft, trailingPath, root));
+  const useTrailingVoid =
     isElementNode(last) &&
     draft.activeSchema.isVoid(last.type) &&
-    isTextNode(draftNode(draft, trailingPath, root))
+    (options ? !options.select : endsInline);
+  const endPt = useTrailingVoid
+    ? trailingLeaf
+      ? { offset: 0, path: trailingPath, ...optRoot(root) }
+      : null
+    : findEdgeTextPoint(draft, lastPath, true, root);
+  if (
+    options &&
+    isTextNode(last) &&
+    isTextNode(nextSib) &&
+    hasSameLeafMarks(last, nextSib)
   ) {
-    collapseSel(draft, { offset: 0, path: trailingPath }, root);
-  } else {
-    const ptEnd = edgeTextPt(draft, lastPath, true, root);
-    if (ptEnd) collapseSel(draft, ptEnd, root);
+    draft.txHandle.joinNodes(trailingPath, root);
   }
-  mergeAdjacentEqualMarkLeaves(
-    draft,
-    parentPath,
-    root,
-    Math.max(1, insertIdx),
-    insertIdx + toInsert.length
-  );
-};
-
-/** Reads plain text at a location or selection through the active transaction scope. */
-export const textString = (
-  tx: Transaction,
-  at?:
-    | Path
-    | Selection
-    | { readonly anchor: Point; readonly focus: Point; readonly root?: string },
-  root?: string
-): string => {
-  const draft = getTxDraft(tx);
-  const scope = getTxScope(tx);
-  if (scope?.isProjected) {
-    const getChildren = (r?: string) => scope.getViewChildren(r);
-    const getViewNode = (p: Path, r?: string) => getNodeAt(getChildren(r), p);
-    const entriesFn = (opts?: { readonly root?: string }) => {
-      const kids = getChildren(opts?.root);
-      return walkNodeEntries(
-        (p) => getNodeAt(kids, p),
-        kids.length,
-        (i) => kids[i]
-      );
-    };
-    return readTextString(
-      getViewNode,
-      getChildren,
-      entriesFn,
-      at,
-      scope.resolveRoot(root)
+  if (endPt) setCollapsedSelection(draft, endPt, root);
+  if (!options) {
+    mergeAdjacentEqualMarkLeaves(
+      draft,
+      parentPath,
+      root,
+      Math.max(1, insertIdx),
+      insertIdx + toInsert.length
     );
   }
-  const normRoot = resolveScopeRoot(tx, root);
-  return readTextString(
-    (p, r) => draftNode(draft, p, normalizeRoot(r)),
-    (r) => getRawChildren(draft, normalizeRoot(r)),
-    draft.txHandle.nodes.entries,
-    at,
-    normRoot
-  );
 };

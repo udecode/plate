@@ -9,14 +9,15 @@ import {
   setEditorReadOnly,
 } from './editor';
 import { dispatchTransactionCommand } from './editor-commands';
-import { getEditorPluginRuntime } from './editor-plugins';
 import { elementIdServices } from './element-ids';
+import { isExtension } from './extension-core';
+import type { Extension } from './facet';
 import {
   assertEnvelopeSchema,
   isStoredSchemaIdentity,
   validateSharedStateRecords,
 } from './persistence';
-import { isFunction, isObj } from './plugin-utils';
+import { isObj } from './plugin-utils';
 import { type AnyPlugin, createKit as _createCoreKit } from './plugins';
 import { type CompiledSchema, EditorSchemaValidationError } from './schema';
 import { resolveSelectionRoot } from './selection-root';
@@ -291,6 +292,11 @@ export function createEditor<const P extends readonly unknown[]>(options: {
   readonly plugins: P;
   readonly [key: string]: unknown;
 }): EditorWithPlugins<P>;
+/** Creates a headless Plate editor instance configured with AX extensions. */
+export function createEditor(options: {
+  readonly extensions: readonly Extension[];
+  readonly [key: string]: unknown;
+}): Editor;
 /** Creates a headless Plate editor instance configured with plugins and initial content. */
 export function createEditor(
   kitOrOptions?: any,
@@ -306,6 +312,7 @@ export function createEditor(
   const o = (isKit ? opts : kitOrOptions) as
     | (EditorOptions & {
         readonly defaultHistoryPlugin?: AnyPlugin;
+        readonly extensions?: readonly Extension[];
         readonly history?: boolean | Record<string, unknown>;
         readonly initialSelection?: CoreSelection | 'start' | 'end' | null;
         readonly initialValue?:
@@ -316,7 +323,7 @@ export function createEditor(
               readonly schema: CompiledSchema;
             }) => unknown);
         readonly maxLength?: number;
-        readonly plugins?: readonly AnyPlugin[];
+        readonly plugins?: ReadonlyArray<AnyPlugin | Extension>;
         readonly selection?: CoreSelection | null;
         readonly value?: InitialDocument;
       })
@@ -358,8 +365,9 @@ export function createEditor(
   let kit = kitOrOptions;
   if (!isKit) {
     const base = o?.plugins ?? [];
-    const finalPlugins = [...base];
-    const has = (k: string) => base.some((p) => p?.key === k);
+    const finalPlugins: Array<AnyPlugin | Extension> = [...base];
+    const has = (k: string) =>
+      base.some((p) => !isExtension(p) && (p as AnyPlugin)?.key === k);
     const defaultHistoryPlugin =
       o?.defaultHistoryPlugin ??
       (opts as { readonly defaultHistoryPlugin?: AnyPlugin } | undefined)
@@ -375,6 +383,7 @@ export function createEditor(
     }
     if (!has('__elementIdStamp')) finalPlugins.push(_ElementIdStampPlugin);
     kit = _createCoreKit(finalPlugins, {
+      ...(o?.extensions?.length ? { extensions: o.extensions } : {}),
       schema: o?.schema,
       surfaces: StandardSurfacesPlugin.spec.surfaces,
     });
@@ -410,6 +419,16 @@ export function createEditor(
     unknownRecords: o?.unknownRecords || undefined,
     userId: o?.userId || undefined,
   });
+  const controls = EDITOR_INTERNALS.get(editor);
+  if (controls) {
+    controls.dispatchCommand = (tx, command, input) =>
+      dispatchTransactionCommand(
+        getActiveViewCaretActor(editor),
+        tx,
+        command,
+        input
+      );
+  }
   const initTxOpts = { origin: 'editor:init', save: false } as const;
   if (typeof init === 'function') {
     const rawFnDoc = normalizeInitialDocValue(
@@ -438,53 +457,11 @@ export function createEditor(
     }
   } else if (initSel !== undefined) {
     const fitted = fitSelection(editor, initSel);
-    editor.tx((t) => {
-      const runtime = getEditorPluginRuntime(editor);
-      if (runtime?.hasCommandMiddleware('initializeSelection')) {
-        runtime.runWithCommandMiddleware('initializeSelection', fitted, () =>
-          t.setSelection(fitted)
-        );
-      } else t.setSelection(fitted);
-    }, initTxOpts);
+    editor.tx((t) => t.command('initializeSelection', fitted), initTxOpts);
   }
   if (o?.readOnly !== undefined) setEditorReadOnly(editor, o.readOnly);
-  const controls = EDITOR_INTERNALS.get(editor);
-  if (controls) {
-    controls.dispatchCommand = (tx, command, input) =>
-      dispatchTransactionCommand(
-        getActiveViewCaretActor(editor),
-        tx,
-        command,
-        input
-      );
-  }
   return editor;
 }
 
 /** Returns the underlying runtime editor, throwing if called on a lensed view. */
-export const getEditorRuntimeOwner = (editor: Editor): Editor => {
-  let cur: Editor = editor;
-  const seen = new Set<Editor>();
-  while (!seen.has(cur)) {
-    seen.add(cur);
-    const internals = EDITOR_INTERNALS.get(cur);
-    const lensed = internals
-      ?.getViewScopeChain?.()
-      ?.find((s) => Boolean(s.lens));
-    if (lensed?.lens) {
-      const msg =
-        'Cannot access underlying runtime owner of a lensed EditorView';
-      throw (
-        lensed.lens.createLensError?.(msg, 'LENS_OWNER_ESCAPE') ??
-        new Error(msg)
-      );
-    }
-    const parent =
-      internals?.parentEditor ??
-      ((cur as { readonly editor?: unknown }).editor as Editor | undefined);
-    if (isObj(parent) && parent !== cur && isFunction(parent.getPort)) {
-      cur = parent as Editor;
-    } else break;
-  }
-  return cur;
-};
+export { rootEditor as getEditorRuntimeOwner } from './scope-root';

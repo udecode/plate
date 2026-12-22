@@ -8,6 +8,7 @@ import {
   type EditorInternalControls,
   type EditorSurfaceRuntime,
   getBranchSourceMeta,
+  hasActiveReadProjection,
   inputSteps,
   isInternalReadOnlyBypassActive,
   isMeaningfulDocStep,
@@ -24,7 +25,8 @@ import {
   withPluginProperties,
 } from './commit-pipeline';
 import {
-  createKernelPluginRuntime,
+  canBuiltinCommandOverride,
+  createPluginRuntime,
   EDITOR_PLUGIN_RUNTIMES,
   type PluginRuntime,
   resolveCommandName,
@@ -42,7 +44,15 @@ import type {
 } from './editor-types';
 import type { ElementIdDraft, elementIdServices } from './element-ids';
 import { decisionRepairs } from './element-ids';
-import { inputRulesService } from './input-rules';
+import {
+  type CompiledExtensions,
+  EMPTY_COMPILED_EXTENSIONS,
+  findExtensionCompiler,
+  isExtension,
+  isExtensionNode,
+} from './extension-core';
+import type { Extension } from './facet';
+import { afterInputCommit } from './input-rules';
 import { createKernelRead } from './kernel-read';
 import {
   flattenPlugins,
@@ -73,6 +83,11 @@ import {
   type SessionHost,
   SyncPolicyPort,
 } from './ports';
+import {
+  attachSurfaceReaderProps,
+  type EditorState,
+  type Reader,
+} from './reader';
 import {
   repairEmptyElements,
   repairInlineBoundaries,
@@ -309,25 +324,75 @@ export function getEditorHistoryCoordinator(
   return getSelfOrParent(HISTORY_COORDINATORS, editor)?.binding ?? null;
 }
 
+/** Creates an editor from AX-first options (`extensions`, `value`, `selection`, `userId`, `id`, `readOnly`). */
+export function createEditor(options: {
+  readonly extensions: readonly Extension[];
+  readonly id?: string;
+  readonly readOnly?: boolean;
+  readonly selection?: Selection | null;
+  readonly userId?: string;
+  readonly value?: DocumentValue | readonly Descendant[];
+}): Editor;
 /** Creates an editor bound to a compiled kit and document session or value. */
 export function createEditor(
   kit: CompiledKit,
   initial: DocumentSession | DocumentValue | readonly Descendant[],
   options?: CreateEditorOptions
+): Editor;
+export function createEditor(
+  kitOrOptions:
+    | CompiledKit
+    | {
+        readonly extensions: readonly Extension[];
+        readonly id?: string;
+        readonly readOnly?: boolean;
+        readonly selection?: Selection | null;
+        readonly userId?: string;
+        readonly value?: DocumentValue | readonly Descendant[];
+      },
+  initial?: DocumentSession | DocumentValue | readonly Descendant[],
+  options?: CreateEditorOptions
 ): Editor {
+  if (isObj(kitOrOptions) && !('pluginsOrdered' in kitOrOptions)) {
+    const o = kitOrOptions;
+    const ed = createEditor(
+      createKit([], { extensions: o.extensions }),
+      o.value ?? [{ children: [{ text: '' }], type: 'paragraph' }],
+      o
+    );
+    if (o.selection !== undefined) {
+      ed.tx((t) => t.setSelection(o.selection ?? null), {
+        origin: 'editor:init',
+        save: false,
+      });
+    }
+    if (o.readOnly !== undefined) setEditorReadOnly(ed, o.readOnly);
+    return ed;
+  }
+  const kit = kitOrOptions as CompiledKit;
   const explicitSchemaConfig = options?.schema ?? kit.explicitSchemaConfig;
   const resolvedSchemaConfig = options?.schema ?? kit.schemaConfig;
   let activeKit =
     options?.overrides?.length ||
+    options?.extensions?.length ||
     (options?.schema !== undefined && options.schema !== kit.schemaConfig)
       ? createKit(
           [
             ...kit.pluginsOrdered.map(pluginInput),
             ...(options?.overrides ?? []),
           ],
-          { schema: resolvedSchemaConfig, surfaces: kit.surfaces.defaults }
+          {
+            extensions: [
+              ...(kit.extensions?.rawExtensions ?? []),
+              ...(options?.extensions ?? []),
+            ],
+            schema: resolvedSchemaConfig,
+            surfaces: kit.surfaces.defaults,
+          }
         )
       : kit;
+  let activeExtensions: CompiledExtensions =
+    activeKit.extensions ?? EMPTY_COMPILED_EXTENSIONS;
 
   const envelope =
     isObj(initial) &&
@@ -1033,7 +1098,7 @@ export function createEditor(
     lastCommitRef = commit;
     onViewCaretCommit(editor, commit);
     deliverCommit(targetSession, commit);
-    inputRulesService.afterInputCommit(commit);
+    afterInputCommit(commit);
     return commit;
   };
 
@@ -1291,7 +1356,9 @@ export function createEditor(
         : targetSession.storedMarks,
       beforeValue,
       editor: readSource ?? liveEditorRef,
+      extensions: activeExtensions,
       getNodeKey: txKeySession.getNodeKey,
+      hasNodeKey: txKeySession.hasNodeKey,
       ids,
       isSuggesting: () =>
         targetSession.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting',
@@ -1304,6 +1371,7 @@ export function createEditor(
           handle as AnyPluginHandle,
           runner.txHandle
         ),
+      session: targetSession,
       stateFields,
     });
     const userTx = txProjector
@@ -1589,12 +1657,7 @@ export function createEditor(
     },
     skipPluginActivation: options?.skipPluginActivation,
   };
-  const createRuntime = () =>
-    (
-      activeKit.surfaces.editor?.createPluginRuntime ??
-      createKernelPluginRuntime
-    )(pluginHost);
-  let pluginRuntime: PluginRuntime = createRuntime();
+  const pluginRuntime: PluginRuntime = createPluginRuntime(pluginHost);
 
   const getHistoryPort = ():
     | (HistoryReplayPortApi & HistoryReplayExtensions)
@@ -1613,18 +1676,7 @@ export function createEditor(
     hasReadMiddleware: (n) => pluginRuntime.hasReadMiddleware(n),
     isDestroyed,
     isFocused: () => getPort(DOMHostPort)?.isFocused() ?? viewFlags.focused,
-    isProjected: () =>
-      (activeKit.hookMask & HOOK_PROJECT_READ) !== 0 &&
-      activeKit.stages.project.some(
-        (cap) =>
-          (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
-          (cap.id !== AUTHORED_CAPABILITY_ID ||
-            (
-              getPort(AuthoredPolicyPort) as
-                | { readonly getViewMode?: () => string }
-                | undefined
-            )?.getViewMode?.() !== 'raw')
-      ),
+    isProjected: () => hasActiveReadProjection(activeKit, getPort),
     isViewing: () => Boolean(viewFlags.viewing),
     isWriteBlocked,
     resolveInstalledPluginApi: (k) =>
@@ -1664,14 +1716,6 @@ export function createEditor(
       );
       cachedUpdate = null;
       cachedApi = null;
-      if (
-        !previous.surfaces.editor &&
-        activeKit.surfaces.editor?.createPluginRuntime
-      ) {
-        pluginRuntime.cleanupAll();
-        pluginRuntime = createRuntime();
-        EDITOR_PLUGIN_RUNTIMES.set(editor, pluginRuntime);
-      }
     }
     for (const target of [read, cachedUpdate, cachedApi]) {
       refreshPluginProperties(target, activeKit);
@@ -1782,10 +1826,26 @@ export function createEditor(
                   input
                 )
               )
-            : Boolean(cmdName && pluginRuntime.hasCommandMiddleware(cmdName));
+            : ((cmdName
+                ? canBuiltinCommandOverride(editor, cmdName, input)
+                : undefined) ??
+                Boolean(
+                  cmdName && pluginRuntime.hasCommandMiddleware(cmdName)
+                ));
         },
       }
     ));
+
+  const commitExtensions = (next: CompiledExtensions) => {
+    activeExtensions = next;
+    activeKit = Object.freeze({ ...activeKit, extensions: next });
+    clearReadCache();
+    const commit = makeCommit('kit:reconfigure', {
+      kitChanged: { affectedNodeTypes: [] },
+    });
+    lastCommitRef = commit;
+    deliverCommit(session, commit, true);
+  };
 
   const editorKeyId = options?.id ?? `ed_${session.id}`;
   const editorKey: EditorKeyHelper = Object.assign(
@@ -1801,7 +1861,7 @@ export function createEditor(
 
   const subscribe = makeSub(listeners);
 
-  const editor: Editor = {
+  const editorBase: Omit<Editor, 'state' | '~state'> = {
     _resolvePlugin: (k, h) => pluginRuntime.resolvePlugin(k, h),
     get _runtimeContentAttributes() {
       return pluginRuntime.runtimeContentAttributes;
@@ -1842,17 +1902,28 @@ export function createEditor(
     },
     applySteps,
     attach: (lazyPlugins) => {
-      if (!isSessionOwned(session) || !lazyPlugins.length) return;
+      const list: ReadonlyArray<AnyPlugin | Extension> = Array.isArray(
+        lazyPlugins
+      )
+        ? lazyPlugins
+        : isObj(lazyPlugins)
+          ? [lazyPlugins as AnyPlugin | Extension]
+          : [];
+      if (!isSessionOwned(session) || !list.length) return;
       if (inCommitLock) fail('editor.attach() in tx');
       applyKitChange(
         createKit(
-          [...activeKit.pluginsOrdered.map(pluginInput), ...lazyPlugins],
+          [
+            ...activeKit.pluginsOrdered.map(pluginInput),
+            ...activeExtensions.rawExtensions,
+            ...list,
+          ],
           {
             schema: activeKit.schemaConfig,
             surfaces: activeKit.surfaces.defaults,
           }
         ),
-        lazyPlugins
+        list.filter((item): item is AnyPlugin => !isExtension(item))
       );
     },
     get can() {
@@ -1888,18 +1959,51 @@ export function createEditor(
     getSession,
     id: editorKeyId,
     install: (...plugins: any[]) => {
-      const flat = flattenPlugins(plugins, 3);
-      if (flat.length) editor.attach(flat);
-      const installed = flat.map((p) => {
-        const key = isConfiguredPlugin(p) ? p.handle.key : p.key;
-        return [key, activeKit.pluginsByKey.get(key)] as const;
+      const legacyItems: AnyPlugin[] = [];
+      const extItems: Extension[] = [];
+      const collect = (item: unknown, d: number) => {
+        if (isExtensionNode(item)) extItems.push(item);
+        else if (Array.isArray(item)) {
+          if (d > 0) for (const s of item) collect(s, d - 1);
+          else if (isExtension(item)) extItems.push(item);
+        } else legacyItems.push(...flattenPlugins(item, 0));
+      };
+      collect(plugins, 3);
+      if (legacyItems.length || extItems.length) {
+        editor.attach([...legacyItems, ...extItems]);
+      }
+      const installed = legacyItems.map((p) => {
+        const k = isConfiguredPlugin(p) ? p.handle.key : p.key;
+        return [k, activeKit.pluginsByKey.get(k)] as const;
       });
+      let disposed = false;
       return () => {
-        for (const [key, entry] of installed) {
-          if (entry && activeKit.pluginsByKey.get(key) === entry) {
-            reconfigurePlugins(key, []);
+        if (disposed || isDestroyed()) return;
+        if (inCommitLock) fail('install() disposer in tx');
+        disposed = true;
+        const rem = extItems.length
+          ? activeExtensions.rawExtensions.slice()
+          : [];
+        let removedExts = false;
+        for (const ext of extItems) {
+          const idx = rem.lastIndexOf(ext);
+          if (idx !== -1) {
+            rem.splice(idx, 1);
+            removedExts = true;
           }
         }
+        if (removedExts) {
+          activeExtensions =
+            findExtensionCompiler(rem)?.(rem) ?? EMPTY_COMPILED_EXTENSIONS;
+        }
+        let reconfigured = false;
+        for (const [k, entry] of installed) {
+          if (entry && activeKit.pluginsByKey.get(k) === entry) {
+            reconfigurePlugins(k, []);
+            reconfigured = true;
+          }
+        }
+        if (removedExts && !reconfigured) commitExtensions(activeExtensions);
       };
     },
     key: editorKey,
@@ -2000,10 +2104,23 @@ export function createEditor(
     userId: resolvedUserId,
   };
 
-  Object.defineProperties(editor, {
+  Object.defineProperties(editorBase, {
     update: { enumerable: false },
     userId: { configurable: false, writable: false },
   });
+  const editor: Editor = attachSurfaceReaderProps(
+    editorBase,
+    surface,
+    () => read,
+    () => session,
+    () => activeExtensions.getFacet,
+    (next) => {
+      if (isDestroyed()) return;
+      if (inCommitLock) fail('setExtensions() in tx');
+      commitExtensions(next);
+    },
+    true
+  );
 
   const coordinator: CoordinatorState = {
     invalidate: () => {
@@ -2020,6 +2137,7 @@ export function createEditor(
     admissionChecks,
     admitStandaloneChange,
     getActiveTransaction: getActiveTx,
+    getExtensions: () => activeExtensions,
     getRawSession: getSession,
     getStoredMarks: () =>
       activeTxRunner ? activeTxRunner.curStoredMarks : session.storedMarks,
@@ -2091,6 +2209,7 @@ export function createEditor(
     extraAffected?: Iterable<string>
   ) => {
     const prevKit = activeKit;
+    const prevExtensions = activeExtensions;
     const prevOverrides = new Map(optionOverrides);
     const prevCapIds = new Set(session.capabilityInstances.keys());
     const removedEntries = removedKeys
@@ -2128,6 +2247,7 @@ export function createEditor(
       for (const old of removedEntries) pluginRuntime.deactivate(old.handle);
       for (const capId of removedCapIds) session.removeCapability(capId);
       activeKit = nextKit;
+      activeExtensions = nextKit.extensions;
       refreshSurfaces(prevKit);
       clearReadCache();
       session.mountCapabilities(
@@ -2144,6 +2264,7 @@ export function createEditor(
       }
     } catch (error) {
       activeKit = prevKit;
+      activeExtensions = prevExtensions;
       refreshSurfaces(nextKit);
       optionOverrides.clear();
       for (const [k, v] of prevOverrides) optionOverrides.set(k, v);
@@ -2214,6 +2335,7 @@ export function createEditor(
         createCompartment: surfaces.createCompartment,
         editor,
         explicitSchemaConfig,
+        extensions: activeExtensions.rawExtensions,
         pluginInput,
         prepareKitChange: () => applyKitChange,
         session,
@@ -2305,11 +2427,8 @@ export function bindHistoryCoordinator(
 }
 
 /** Unified headless editor instance managing transactions, sessions, plugins, and reads. */
-export interface Editor<
-  _T = any,
-  _U = any,
-  _V = any,
-> extends EditorRuntimeMeta {
+export interface Editor<_T = any, _U = any, _V = any>
+  extends EditorRuntimeMeta, Reader {
   readonly _resolvePlugin: (
     key: string,
     handle: AnyPluginHandle
@@ -2327,7 +2446,9 @@ export interface Editor<
     steps: readonly Step[],
     meta: ReplayMeta
   ) => Commit | null;
-  readonly attach: (lazyPlugins: readonly AnyPlugin[]) => void;
+  readonly attach: (
+    lazyPlugins: ReadonlyArray<AnyPlugin | Extension> | AnyPlugin | Extension
+  ) => void;
   readonly can: ((fn: (tx: Transaction) => void) => boolean) & {
     readonly command: (...args: any[]) => boolean;
   };
@@ -2355,6 +2476,7 @@ export interface Editor<
   ) => PluginInstanceAccess<THandle>;
   readonly read: EditorRead;
   readonly root: (name?: string) => RootScope;
+  readonly state: EditorState;
   readonly subscribe: (listener: (commit: Commit) => void) => () => void;
   readonly subscribeCommit: (
     listener: (commit: Commit) => void,

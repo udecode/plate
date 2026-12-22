@@ -159,6 +159,7 @@ export interface TxScopeResolver {
     root?: string,
     deleteLen?: number
   ) => RawPoint;
+  readonly txEditor?: import('./editor-types').Editor;
 }
 
 const TX_SCOPE_RESOLVERS =

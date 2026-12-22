@@ -1,10 +1,21 @@
 import { cloneValue, getOwn } from './clone';
+import { type Command, runCommandWithBase } from './command';
 import {
   commandBuilder,
   commandCancelled,
   runCommandBuild,
   runNormalizedCommandMiddleware,
 } from './command-middleware';
+import {
+  Delete,
+  type DeleteInput,
+  DeleteSlice,
+  InsertBreak,
+  InsertText,
+  MoveSelection,
+  ReplaceSlice,
+  ToggleMark,
+} from './commands';
 import {
   collectChangedNodeKeys,
   type EditorSurfaceRuntime,
@@ -13,7 +24,7 @@ import {
   withPluginProperties,
 } from './commit-pipeline';
 import { reconfigureEditorPlugins } from './editor';
-import { mergeCommitMeta } from './editor-plugins';
+import { getBuiltinCommandOverride, mergeCommitMeta } from './editor-plugins';
 import type {
   Editor,
   EditorRead,
@@ -21,16 +32,13 @@ import type {
   EditorUpdateResult,
   UpdateContext,
 } from './editor-types';
-import { inputRulesService } from './input-rules';
+import { revertInput } from './input-rules';
 import { isFunction, isObj, isString } from './plugin-utils';
-import type { CompiledKit } from './plugins';
-import {
-  normalizeInitialRecordsRich,
-  validateCommitSchemaStepsRich,
-} from './plugins-rich';
-import { resolveSelectionRoot } from './selection-root';
+import { findNodeEntryWithRoot } from './queries/roots';
+import { explicitRootOf, trySelectionRoot } from './selection-root';
 import type { Transaction } from './tx';
 import { isPointLike, isRangeLike } from './tx-delete';
+import { optRoot } from './tx-utils';
 import type {
   Commit,
   CommitChangedSet,
@@ -41,10 +49,13 @@ import type {
   Selection,
   Step,
 } from './types';
+import { insertText } from './verbs/text';
 
 const BLOCKED_AT =
   /*#__PURE__*/
   Symbol('blocked');
+const rootOfAt = (v: unknown) =>
+  explicitRootOf(v) ?? trySelectionRoot(v as any);
 
 function resolveAtOpts(
   rt: EditorSurfaceRuntime,
@@ -54,13 +65,17 @@ function resolveAtOpts(
 ): unknown {
   if (isObj(opts) && opts.at !== undefined) {
     const { at } = opts;
-    const eff =
-      Array.isArray(at) || isRangeLike(at) || isPointLike(at)
-        ? at
-        : isObj(at)
-          ? read.nodes.path(at as Descendant, targetRoot)
-          : null;
-    return eff ? { ...opts, at: eff } : BLOCKED_AT;
+    if (Array.isArray(at) || isRangeLike(at) || isPointLike(at)) {
+      return opts;
+    }
+    if (isObj(at)) {
+      const r = explicitRootOf(opts) ?? rootOfAt(at) ?? targetRoot;
+      const hit = findNodeEntryWithRoot(rt.getEditor(), at, r);
+      return hit
+        ? { ...opts, at: hit.entry[1], ...optRoot(hit.root ?? r) }
+        : BLOCKED_AT;
+    }
+    return BLOCKED_AT;
   }
   return rt.isProjected() && !read.selection() ? BLOCKED_AT : opts;
 }
@@ -106,9 +121,26 @@ export function runTextDelete(
       const arg = Array.isArray(resolved)
         ? resolved
         : resolveAtOpts(rt, read, resolved, targetRoot);
-      if (arg !== BLOCKED_AT) {
-        t.text.delete(arg, offset, length, targetRoot);
-      }
+      if (arg === BLOCKED_AT) return;
+      const cmdInput = (
+        Array.isArray(arg)
+          ? {
+              at: arg,
+              length: length ?? 0,
+              offset: offset ?? 0,
+              root: targetRoot,
+            }
+          : isObj(arg)
+            ? {
+                ...arg,
+                root:
+                  (arg.root as string | undefined) ??
+                  rootOfAt(arg.at) ??
+                  targetRoot,
+              }
+            : optRoot(targetRoot)
+      ) as DeleteInput | undefined;
+      t.run(Delete, cmdInput);
     },
     true
   );
@@ -143,60 +175,37 @@ export function runTextInsert(
       const resolvedText =
         isObj(resolved) && 'text' in resolved ? resolved.text : resolved;
       if (!isStringForm) {
-        t.text.insert(
-          pathOrText,
-          offsetOrOpts,
-          isString(resolvedText) ? resolvedText : text,
-          targetRoot
+        const r = optRoot(targetRoot);
+        runCommandWithBase(
+          t,
+          InsertText,
+          {
+            at: {
+              offset: (offsetOrOpts as number) ?? 0,
+              path: pathOrText,
+              ...r,
+            },
+            ...r,
+            text: isString(resolvedText) ? resolvedText : (text ?? ''),
+          },
+          getBuiltinCommandOverride(rt.getEditor(), 'insertText')?.overrides,
+          (tx, input) => {
+            insertText(tx, input.text, input, undefined, input.root);
+            return true;
+          }
         );
         return;
       }
       const nextOpts = resolveAtOpts(rt, read, offsetOrOpts, targetRoot);
       if (nextOpts === BLOCKED_AT) return;
-      const input = isString(resolvedText) ? resolvedText : pathOrText;
-      const ed = rt.getEditor();
-      const ir = ed.kit.inputRules.length ? inputRulesService : undefined;
-      if (!ir || ir.isActive(ed)) {
-        t.text.insert(input, nextOpts, text, targetRoot);
-        return;
-      }
-      const at = isObj(nextOpts) ? nextOpts.at : undefined;
-      const first = t.steps.length === 0;
-      ir.dispatchInput(
-        rt,
-        t,
-        'insertText',
-        input,
-        (rep) => {
-          t.text.insert(
-            isString(rep) ? rep : input,
-            rep !== undefined ? undefined : nextOpts,
-            text,
-            targetRoot
-          );
-          const sel = t.selection();
-          if (sel?.kind !== 'text' || at !== undefined || rep !== undefined) {
-            return;
-          }
-          const start = t.steps.length;
-          if (
-            ir.runKitInputRules(
-              ed,
-              read,
-              'insert',
-              sel.focus,
-              sel.root ?? resolveSelectionRoot(sel) ?? targetRoot,
-              undefined,
-              t
-            ) &&
-            first
-          ) {
-            ir.armRevert(rt, t, start);
-          }
-        },
-        undefined,
-        at
-      );
+      const effRoot = isObj(nextOpts)
+        ? (explicitRootOf(nextOpts) ?? rootOfAt(nextOpts.at) ?? targetRoot)
+        : targetRoot;
+      t.run(InsertText, {
+        ...(isObj(nextOpts) ? nextOpts : {}),
+        ...optRoot(effRoot),
+        text: isString(resolvedText) ? resolvedText : pathOrText,
+      });
     },
     true
   );
@@ -284,8 +293,11 @@ export function createEditorUpdate(
           runner((t) => {
             const idx = withOptsRoot?.(m);
             if (idx !== undefined && scopedRoot !== undefined) {
-              const opts = args[idx] as { root?: string } | undefined;
-              args[idx] = { ...opts, root: opts?.root ?? scopedRoot };
+              const opts = args[idx] as
+                | { at?: unknown; root?: string }
+                | undefined;
+              const r = opts?.root ?? rootOfAt(opts?.at) ?? scopedRoot;
+              args[idx] = { ...opts, ...(r !== undefined && { root: r }) };
             }
             return (t as any)[group][m](...args);
           }),
@@ -342,7 +354,9 @@ export function createEditorUpdate(
     const split = opts?.split;
     return {
       ...opts,
-      ...(scopedRoot && !opts?.root && { root: scopedRoot }),
+      ...(scopedRoot &&
+        !opts?.root &&
+        !rootOfAt(opts?.at) && { root: scopedRoot }),
       ...(opts?.type !== undefined && { type: resolveType(opts.type) }),
       ...(isObj(split) &&
         'type' in split && {
@@ -363,6 +377,15 @@ export function createEditorUpdate(
       if (next.nodes) t.nodes.insert(next.nodes, next.options);
       else if (next.props) t.nodes.set(next.props, next.options);
       else t.nodes.remove(next.options);
+    });
+  const runCmd = (
+    name: string,
+    cmd: Command<any, any>,
+    input?: unknown,
+    exec = runSemantic
+  ) =>
+    runMwCommand(rt, exec, name, input, (t, resolved) => {
+      t.run(cmd, resolved);
     });
   const pushHistoryFlag = (flag: { merge?: boolean; save?: boolean }) => () => {
     if (!rt.isWriteBlocked()) rt.historyMetaStack?.push(flag);
@@ -391,11 +414,7 @@ export function createEditorUpdate(
       blocks: forwardGroup(runUpdate, 'blocks', 'duplicate insert reset set'),
       break: {
         insert: (opts?: Record<string, unknown>) =>
-          runMwSemantic('insertBreak', opts, (t, resolved) => {
-            inputRulesService.dispatchInput(rt, t, 'insertBreak', '', () =>
-              t.break.insert(resolved)
-            );
-          }),
+          runCmd('insertBreak', InsertBreak, opts),
       },
       command: executeCommand,
       dom: {
@@ -414,7 +433,7 @@ export function createEditorUpdate(
           runHistoryScope(rt.withoutSaving, { save: false }, fn),
       },
       marks: {
-        ...forwardGroup(runSemantic, 'marks', 'add remove setStored toggle'),
+        ...forwardGroup(runSemantic, 'marks', 'add remove setStored'),
         set: (
           path: Path,
           marks: Readonly<Record<string, unknown>>,
@@ -428,6 +447,10 @@ export function createEditorUpdate(
                 : read.nodes.path(path, targetRoot)
               : null;
             if (resolved) t.setLeafMarks(resolved, marks, targetRoot);
+          }),
+        toggle: (key: string, value?: unknown) =>
+          runSemantic((t) => {
+            t.run(ToggleMark, value !== undefined ? { key, value } : { key });
           }),
       },
       nodes: {
@@ -490,24 +513,22 @@ export function createEditorUpdate(
       selection: {
         ...forwardGroup(runScoped, 'selection', 'collapse setNodes'),
         move: (opts?: Record<string, unknown>) =>
-          runMwCommand(rt, runScoped, 'moveSelection', opts, (t, resolved) =>
-            t.selection.move(resolved)
-          ),
+          runCmd('moveSelection', MoveSelection, opts, runScoped),
         set: (selection: Selection | null) =>
           runScoped((t) => t.setSelection(selection)),
       },
       slice: {
         delete: (opts?: Record<string, unknown>) =>
-          runMwSemantic('deleteSlice', opts, (t) => t.slice.delete(opts)),
+          runCmd('deleteSlice', DeleteSlice, opts),
         replace: (slice: any, opts?: Record<string, unknown>) =>
           runMwSemantic('replaceSlice', { ...opts, slice }, (t, resolved) => {
             const rec = resolved as
               | ({ readonly slice?: any } & Record<string, unknown>)
               | undefined;
-            t.slice.replace(
-              rec && 'slice' in rec ? rec.slice : slice,
-              rec ?? opts
-            );
+            t.run(ReplaceSlice, {
+              ...(rec ?? opts),
+              slice: rec && 'slice' in rec ? rec.slice : slice,
+            });
           }),
       },
       text: {
@@ -516,17 +537,14 @@ export function createEditorUpdate(
           rt.isWriteBlocked()
             ? null
             : runSemantic((t) => {
-                if (inputRulesService.revertInput(rt, t)) return;
-                rt.runWithCommandMiddleware(
-                  'delete',
-                  { ...opts, direction: 'backward' },
-                  () => t.text.deleteBackward(opts)
+                if (revertInput(rt, t)) return;
+                const payload = { ...opts, direction: 'backward' as const };
+                rt.runWithCommandMiddleware('delete', payload, () =>
+                  t.run(Delete, payload as DeleteInput)
                 );
               }),
         deleteForward: (opts?: Record<string, unknown>) =>
-          runMwSemantic('delete', { ...opts, direction: 'forward' }, (t) =>
-            t.text.deleteForward(opts)
-          ),
+          runCmd('delete', Delete, { ...opts, direction: 'forward' }),
         insert: runTextInsert.bind(null, rt, read, runSemantic),
       },
       value: forwardGroup(runScoped, 'value', 'repair replace'),
@@ -740,34 +758,7 @@ export function buildCommitSummary(
   };
 }
 
-export function normalizeInitialRecords(
-  doc: DocumentValue,
-  kit: CompiledKit,
-  explicitSchemaConfig?: unknown,
-  unknownRecords?: 'omit' | 'reject'
-): DocumentValue {
-  return normalizeInitialRecordsRich(
-    doc,
-    kit,
-    explicitSchemaConfig,
-    unknownRecords
-  );
-}
-
-export function validateCommitSchemaSteps(
-  kit: CompiledKit,
-  afterValue: DocumentValue,
-  steps: readonly Step[],
-  origin: string | undefined,
-  isHistoryReplay: boolean,
-  isTrustedRemote = false
-): Error | null {
-  return validateCommitSchemaStepsRich(
-    kit,
-    afterValue,
-    steps,
-    origin,
-    isHistoryReplay,
-    isTrustedRemote
-  );
-}
+export {
+  normalizeInitialRecordsRich as normalizeInitialRecords,
+  validateCommitSchemaStepsRich as validateCommitSchemaSteps,
+} from './plugins-rich';

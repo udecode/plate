@@ -4,11 +4,13 @@ import { createEditorRead } from './editor-read';
 import {
   buildCommitSummary,
   collectDirtyStateKeys,
-  normalizeInitialRecords,
   resolveCommitTags,
-  validateCommitSchemaSteps,
 } from './editor-update';
 import { inputSurfaces } from './input-surfaces';
+import {
+  normalizeInitialRecordsRich,
+  validateCommitSchemaStepsRich,
+} from './plugins-rich';
 
 /** Installs the standard commands, document queries and clipboard API on a headless kit. */
 export const StandardSurfacesPlugin =
@@ -19,8 +21,8 @@ export const StandardSurfacesPlugin =
       surfaces: inputSurfaces(createEditorRead, createEditorApi, {
         buildCommitSummary,
         collectDirtyStateKeys,
-        normalizeInitialRecords,
+        normalizeInitialRecords: normalizeInitialRecordsRich,
         resolveCommitTags,
-        validateCommitSchemaSteps,
+        validateCommitSchemaSteps: validateCommitSchemaStepsRich,
       }),
     }))();

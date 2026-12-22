@@ -11,6 +11,7 @@ import type {
   Editor,
   EditorAdmissionCheck,
 } from './editor-types';
+import type { CompiledExtensions } from './extension';
 import { getOrInit, isObj, nonEmptyString } from './plugin-utils';
 import type { CompiledKit } from './plugins';
 import {
@@ -21,6 +22,8 @@ import {
   type CapabilitySlot,
   type HistoryReplayPortApi,
   HOOK_PROJECT_READ,
+  AuthoredPolicyPort,
+  type PortToken,
 } from './ports';
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
 import { type InternalSession, isDocumentSession } from './session';
@@ -78,6 +81,24 @@ export const AUTHORED_CAPABILITY_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.authored');
 
+export const hasActiveReadProjection = (
+  kit: Pick<CompiledKit, 'capabilities' | 'hookMask'> & {
+    readonly stages?: { readonly project: CompiledKit['capabilities'] };
+  },
+  getPort: <T>(token: PortToken<T>) => T | undefined
+): boolean =>
+  (kit.hookMask & HOOK_PROJECT_READ) !== 0 &&
+  (kit.stages?.project ?? kit.capabilities).some(
+    (cap) =>
+      (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
+      (cap.id !== AUTHORED_CAPABILITY_ID ||
+        (
+          getPort(AuthoredPolicyPort) as
+            | { readonly getViewMode?: () => string }
+            | undefined
+        )?.getViewMode?.() !== 'raw')
+  );
+
 export function unwrapParentEditor(ed: Editor): Editor {
   let c = ed;
   for (let i = 0; i < 16; i += 1) {
@@ -115,6 +136,7 @@ export interface EditorInternalControls {
   ) => boolean;
   readonly getActiveProjectionMode?: () => 'accepted' | 'proposed' | undefined;
   readonly getActiveTransaction?: () => Transaction | null;
+  readonly getExtensions?: () => CompiledExtensions;
   readonly getLastRefusal?: () => unknown;
   readonly getRawSession: () => InternalSession;
   readonly getViewFlags: () => EditorViewStatePatch;
@@ -217,6 +239,23 @@ export const commandTransactions =
 export const EDITOR_INTERNALS =
   /*#__PURE__*/
   new WeakMap<Editor, EditorInternalControls>();
+
+export const SURFACE_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<object, EditorSurfaceRuntime>();
+
+export const READ_NODE_LOOKUPS =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    (
+      at: unknown,
+      root?: string,
+      idOnly?: boolean
+    ) =>
+      | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
+      | undefined
+  >();
 const readOnlyBypass =
   /*#__PURE__*/
   new WeakSet<object>();

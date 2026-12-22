@@ -45,7 +45,6 @@ import {
 } from '../tx-selection';
 import type { Transaction, TxDraft } from '../tx-types';
 import { isElementNode, isTextNode, type Path, type Point } from '../types';
-import { nodesBlock } from './nodes';
 import { nodesRemove } from './remove';
 import { nodesUnwrap } from './wrap';
 
@@ -208,7 +207,7 @@ export const adjacentVoidBlock = (
   backward = true
 ) => {
   if (pt.path.length < 2) return null;
-  const block = nodesBlock(draft.txHandle, { at: pt, root });
+  const block = draft.txHandle.nodes.block({ at: pt, root });
   if (!block) return null;
   const blockPath = mintRawPath(block[1]);
   const [parent, index] = rawParentAndIndex(blockPath);
@@ -308,7 +307,7 @@ const deleteTextCommand = (
       (!isNumber(rawDist) || !Number.isFinite(rawDist) || rawDist < 2);
     if (implicit && singleChar) {
       if (directional) {
-        const block = nodesBlock(draft.txHandle, {
+        const block = draft.txHandle.nodes.block({
           at: range.anchor,
           root: resolved,
         });
@@ -378,7 +377,7 @@ export const textDelete = (
       tx,
       pathOrOpts,
       offset ?? 0,
-      normRoot,
+      root,
       delLen
     );
     deleteRawText(draft, rawPt, delLen, normRoot);

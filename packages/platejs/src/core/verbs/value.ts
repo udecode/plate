@@ -6,14 +6,12 @@ import {
   validateSharedStateRecords,
 } from '../persistence';
 import { isObj, nonEmptyString } from '../plugin-utils';
-import { getTxScope } from '../scope-coords';
 import { getTxDraft, isTxIntercepted } from '../tx-internal';
 import {
   assertOpen,
   createRoot,
   deleteRecord,
   deleteRoot,
-  getValue,
   setMeta,
   setRecord,
 } from '../tx-operations';
@@ -27,10 +25,7 @@ import {
   type Path,
   type Selection,
 } from '../types';
-import { nodesEqual, sliceTransformHooks } from './slice-hooks';
-
-const skipProp = (target: ElementNode, k: string) =>
-  k === 'children' || (target.id === undefined && k === 'id');
+import { nodesEqual, skipProp, sliceTransformHooks } from './slice-hooks';
 
 const collectPatch = (
   prev: Readonly<Record<string, unknown>>,
@@ -207,11 +202,6 @@ export const diffChildList = (
   }
   if (removeCount > 0) tx.removeNodes(parentPath, prefix, removeCount, root);
   if (insertSlice.length) tx.insertNodes(parentPath, prefix, insertSlice, root);
-};
-
-export const valueGet = (tx: Transaction): DocumentValue => {
-  const scope = getTxScope(tx);
-  return scope ? scope.getViewDoc() : getValue(getTxDraft(tx));
 };
 
 export const valueRepair = (tx: Transaction) => {

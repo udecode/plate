@@ -42,7 +42,6 @@ import {
   isTextNode,
   type Path,
 } from '../types';
-import { nodesEntries } from './nodes';
 import {
   enclosingBlock,
   matchingAncestor,
@@ -198,7 +197,7 @@ export const nodesWrap = (
     if (!range) return false;
     const root = targetRoot as string | undefined;
     if (effectiveOpts.replace) {
-      for (const p of [...nodesEntries(rawTx, { at: range.sel, root })]
+      for (const p of [...rawTx.nodes.entries({ at: range.sel, root })]
         .filter(([n]) => isElementNode(n) && n.type === wrapper.type)
         .map(([, entryPath]) => entryPath)
         .sort((a, b) => pathCompare(b, a))) {

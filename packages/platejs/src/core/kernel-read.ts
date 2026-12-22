@@ -23,7 +23,6 @@ import type {
   ElementNode,
   Path,
   ReadView,
-  TextSelection,
 } from './types';
 import { isTextNode } from './types';
 
@@ -42,28 +41,24 @@ export function readMiddleware(rt: EditorSurfaceRuntime) {
       : base(arg);
 }
 
-export function selectionInScope(selectionRoot?: string) {
+function selectionInScope(selectionRoot?: string) {
   return ({ selection }: ReadView) =>
     selectionRoot === undefined ||
     (resolveSelectionRoot(selection) ?? 'main') === selectionRoot;
 }
 
-export function readTextMarks(
+function readTextMarks(
   rt: EditorSurfaceRuntime,
   read: Pick<EditorRead, 'node'>,
-  isSelectionInScope: (view: ReadView) => boolean,
-  resolveCrossLeaf?: (sel: TextSelection) => Descendant | null
+  isSelectionInScope: (view: ReadView) => boolean
 ): Record<string, unknown> | null {
   const view = rt.getProjectedRead();
   if (!isSelectionInScope(view)) return null;
   if (view.storedMarks !== null) return view.storedMarks;
   const sel = view.selection;
   if (sel?.kind !== 'text') return null;
-  const cmp = pathCompare(sel.anchor.path, sel.focus.path);
-  if (cmp !== 0 && resolveCrossLeaf) {
-    return extractLeafMarks(resolveCrossLeaf(sel));
-  }
-  const start = cmp <= 0 ? sel.anchor : sel.focus;
+  const start =
+    pathCompare(sel.anchor.path, sel.focus.path) <= 0 ? sel.anchor : sel.focus;
   return extractLeafMarks(read.node(start.path, sel.root));
 }
 

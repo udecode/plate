@@ -12,6 +12,7 @@ import {
 import { explicitRootOf, trySelectionRoot } from './selection-root';
 import { TX_BAG_FACTORIES } from './surfaces';
 import type { Range } from './tree-api';
+import { scopedTxExtraProp } from './tx';
 import { getTxDraft } from './tx-internal';
 import type { RecordCollectionRef, Transaction } from './tx-types';
 import { optRoot, readRecordSafe, resolveCollectionKey } from './tx-utils';
@@ -50,7 +51,8 @@ const getRootOpt = (v: unknown): string | undefined =>
 
 export function wrapRootScopedTransaction(
   rawTx: Transaction,
-  scopedRoot: string
+  scopedRoot: string,
+  txEditor?: Editor
 ): Transaction {
   const resolveRoot = (root?: string): string | undefined =>
     root === 'main' ? undefined : (root ?? scopedRoot);
@@ -111,6 +113,7 @@ export function wrapRootScopedTransaction(
     toRawSelection: mapSelectionToRaw,
     toRawTextPoint: (path, offset, root) =>
       mintRawPoint({ offset, path, ...optRoot(resolveRoot(root)) }),
+    txEditor,
   };
   const overrides: Record<PropertyKey, unknown> = {
     insertText: (
@@ -135,6 +138,9 @@ export function wrapRootScopedTransaction(
   const bagCache = new Map<PropertyKey, unknown>();
   const scopedTx = new Proxy(rawTx, {
     get: (t, p) => {
+      if (p === '~state' || p === 'run') {
+        return scopedTxExtraProp(rawTx, scopedTx, p);
+      }
       if (Object.hasOwn(overrides, p)) return overrides[p];
       if (SCOPED_BAGS.has(p) && factories) {
         if (bagCache.has(p)) return bagCache.get(p);

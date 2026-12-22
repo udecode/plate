@@ -20,7 +20,11 @@ import {
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
 import { definePlugin } from '../../core/define-plugin';
-import { getEditorPluginRuntime } from '../../core/editor-plugins';
+import {
+  getEditorPluginRuntime,
+  hasEditorCommandHook,
+  runEditorCommandHook,
+} from '../../core/editor-plugins';
 import { extractLeafMarks } from '../../core/kernel-read';
 import type { PluginSpec } from '../../core/plugins';
 import { explicitRootOf } from '../../core/selection-root';
@@ -990,15 +994,25 @@ export function attachInputController(
     name: string,
     input: unknown,
     origin: string,
-    next: (value: unknown) => unknown
+    next: (value: unknown, tx?: Transaction) => unknown
   ) => {
     const runtime = getEditorPluginRuntime(editor);
-    if (!runtime?.hasCommandMiddleware(name)) return next(input);
+    if (!hasEditorCommandHook(editor, runtime, name)) return next(input);
     const committed = editor.tx(
-      () => {
+      (tx) => {
         inCommand = true;
         try {
-          runtime.runWithCommandMiddleware(name, input, next, editor);
+          runEditorCommandHook(
+            editor,
+            runtime,
+            name,
+            input,
+            (val) => {
+              next(val, tx);
+              return true;
+            },
+            editor
+          );
         } finally {
           inCommand = false;
         }
@@ -1080,15 +1094,26 @@ export function attachInputController(
       composing
     );
     if (handled !== null) return handled;
-    return command('insertText', { text }, origin, (value) =>
-      edit(
-        at,
-        typeof value === 'string'
-          ? value
-          : ((value as { text?: string })?.text ?? text),
+    return command('insertText', { text }, origin, (value) => {
+      const rec =
+        value && typeof value === 'object'
+          ? (value as { at?: unknown; text?: string })
+          : undefined;
+      const ra = rec?.at;
+      const targetAt =
+        ra && typeof ra === 'object'
+          ? 'anchor' in ra && 'focus' in ra
+            ? (ra as TextSelection)
+            : 'path' in ra && 'offset' in ra
+              ? range(ra as Point)
+              : at
+          : at;
+      return edit(
+        targetAt,
+        typeof value === 'string' ? value : (rec?.text ?? text),
         origin
-      )
-    );
+      );
+    });
   };
 
   const joinBoundary = (
@@ -1250,21 +1275,61 @@ export function attachInputController(
     edit(range(p, { offset, path: p.path }), '', origin);
   };
 
-  const remove = (sel: TextSelection, type: string) =>
-    command(
-      'delete',
-      {
-        at: isCollapsedSelection(sel) ? undefined : sel,
-        direction: type.endsWith('Forward') ? 'forward' : 'backward',
-        unit: type.includes('Word')
-          ? 'word'
-          : type.includes('Line')
-            ? 'line'
-            : 'character',
-      },
-      `input:${type}`,
-      () => removeDefault(sel, type)
-    );
+  const remove = (sel: TextSelection, type: string) => {
+    const init = {
+      at: isCollapsedSelection(sel) ? undefined : sel,
+      direction: type.endsWith('Forward')
+        ? ('forward' as const)
+        : ('backward' as const),
+      unit: type.includes('Word')
+        ? ('word' as const)
+        : type.includes('Line')
+          ? ('line' as const)
+          : ('character' as const),
+    };
+    return command('delete', init, `input:${type}`, (value, tx) => {
+      const r =
+        typeof value === 'object' && value
+          ? (value as Record<string, any>)
+          : null;
+      if (
+        !r ||
+        !tx ||
+        r === init ||
+        (r.at === init.at &&
+          (r.unit === undefined || r.unit === init.unit) &&
+          (r.distance === undefined || r.distance === 1) &&
+          (r.direction === undefined || r.direction === init.direction) &&
+          (r.reverse === undefined ||
+            r.reverse === (init.direction === 'backward')) &&
+          r.offset === undefined &&
+          r.length === undefined &&
+          (r.root === undefined || r.root === root))
+      ) {
+        removeDefault(sel, type);
+        return;
+      }
+      if (!tx.selection() && r.at === undefined) tx.setSelection(sel);
+      if (r.at === undefined) {
+        tx.text[
+          r.direction === 'forward' || r.reverse === false
+            ? 'deleteForward'
+            : 'deleteBackward'
+        ](r);
+      } else if (
+        Array.isArray(r.at) &&
+        (r.offset !== undefined || r.length !== undefined)
+      ) {
+        tx.text.delete(r.at, r.offset, r.length, r.root);
+      } else {
+        tx.text.delete(
+          r.direction !== undefined && r.reverse === undefined
+            ? { ...r, reverse: r.direction === 'backward' }
+            : r
+        );
+      }
+    });
+  };
 
   const clearKey = () => {
     clearTimeout(timer);
@@ -1422,8 +1487,31 @@ export function attachInputController(
       }
       if (applyRules(sel.focus, 'break', '\n')) return;
     }
-    command(soft ? 'insertSoftBreak' : 'insertBreak', {}, origin, () =>
-      edit(sel, '\n', origin)
+    command(
+      soft ? 'insertSoftBreak' : 'insertBreak',
+      root !== undefined ? { root } : {},
+      origin,
+      (value, tx) => {
+        const rec =
+          !soft && typeof value === 'object' && value
+            ? (value as {
+                readonly at?: unknown;
+                readonly root?: string;
+                readonly splitReset?: unknown;
+              })
+            : undefined;
+        if (
+          tx &&
+          rec &&
+          (rec.at !== undefined ||
+            rec.splitReset !== undefined ||
+            (rec.root !== undefined && rec.root !== root))
+        ) {
+          tx.break.insert(rec);
+          return;
+        }
+        edit(sel, '\n', origin);
+      }
     );
   };
 

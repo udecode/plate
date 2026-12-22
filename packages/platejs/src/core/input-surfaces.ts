@@ -1,4 +1,4 @@
-import { sameValue } from './clone';
+import { comparePoints, sameValue } from './clone';
 import { definePlugin } from './define-plugin';
 import {
   createEditorUpdate,
@@ -11,16 +11,38 @@ import {
   reconfigurePlugins,
 } from './editor-plugins';
 import { createMountedRead } from './editor-read';
+import type { Editor } from './editor-types';
 import { isObj, isString } from './plugin-utils';
+import {
+  nodesBlocks as queryNodesBlocks,
+  nodesById as queryNodesById,
+  nodesEntries as queryNodesEntries,
+  nodesFind,
+  nodesGet as queryNodesGet,
+  nodesSome,
+  nodesToArray,
+  type QueryBlocksOptions,
+  valueGet as queryValueGet,
+} from './queries/nodes';
+import {
+  pointsEnd as queryPointsEnd,
+  pointsStart as queryPointsStart,
+} from './queries/points';
+import { rangesGet as queryRangesGet } from './queries/ranges';
+import { selectionNodeMode as querySelectionNodeMode } from './queries/selection';
+import { sliceExport as querySliceExport } from './queries/slice';
+import { textString as queryTextString } from './queries/text';
+import { readStateOf } from './reader';
 import { getTxScope } from './scope-coords';
+import { explicitRootOf, trySelectionRoot } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import { defineSurface, defineTxExtension } from './surfaces';
+import { isPointLike, isRangeLike } from './tx-delete';
 import { getTxDraft } from './tx-internal';
 import { deleteRecord, getRecordCollection, setRecord } from './tx-operations';
 import type { RecordCollectionRef, Transaction } from './tx-types';
-import { resolveCollectionKey } from './tx-utils';
+import { optRoot, resolveCollectionKey } from './tx-utils';
 import {
-  type Descendant,
   isElementNode,
   type NodeKey,
   type Point,
@@ -31,7 +53,7 @@ import * as brk from './verbs/break';
 import * as delVerbs from './verbs/delete';
 import * as insert from './verbs/insert';
 import * as marks from './verbs/marks';
-import * as nodes from './verbs/nodes';
+import { nodesAbove, pointsAfter, pointsBefore } from './verbs/nodes';
 import * as remove from './verbs/remove';
 import * as roots from './verbs/roots';
 import * as sel from './verbs/selection';
@@ -74,6 +96,34 @@ const bindAll = <T extends Record<string, TxFn>>(
 const ext = <K extends keyof Transaction>(name: K, fns: Record<string, TxFn>) =>
   defineTxExtension(name, (tx) => bindAll(tx, fns) as Transaction[K]);
 
+const txBlocks = (tx: Transaction, opts?: QueryBlocksOptions) => {
+  const curSel = readStateOf(tx).selection;
+  const root =
+    opts?.root ??
+    explicitRootOf(opts?.at) ??
+    trySelectionRoot(opts?.at) ??
+    explicitRootOf(curSel) ??
+    trySelectionRoot(curSel);
+  return queryNodesBlocks(tx, {
+    ...opts,
+    at: opts?.at === undefined ? curSel : opts.at,
+    ...(root !== undefined ? { root } : {}),
+  });
+};
+
+const txEdgePoint =
+  (fn: typeof queryPointsStart) =>
+  (tx: Transaction, target?: any, root?: string) =>
+    isPointLike(target)
+      ? fn(tx, target.path, root ?? target.root)
+      : isRangeLike(target)
+        ? fn(
+            tx,
+            target.anchor.path,
+            root ?? explicitRootOf(target) ?? trySelectionRoot(target)
+          )
+        : fn(tx, target, root);
+
 const makeCommands = () => [
   ext('blocks', {
     duplicate: blocks.blocksDuplicate,
@@ -90,13 +140,25 @@ const makeCommands = () => [
     toggle: marks.toggleMark,
   }),
   ext('nodes', {
-    above: nodes.nodesAbove,
-    block: nodes.nodesBlock,
-    blocks: nodes.nodesBlocks,
-    byId: nodes.nodesById,
-    entries: nodes.nodesEntries,
-    find: nodes.nodesFind,
-    get: nodes.nodesGet,
+    above: nodesAbove,
+    block: (tx: Transaction, opts?: QueryBlocksOptions) =>
+      txBlocks(tx, { mode: opts?.mode ?? 'lowest', ...opts })[0],
+    blocks: txBlocks,
+    byId: (tx: Transaction, id: string, root?: string) => {
+      const targetRoot = normalizeRoot(root ?? readStateOf(tx).root);
+      const hit = queryNodesById(tx, id, targetRoot ?? 'main');
+      return hit
+        ? {
+            key: hit.key || id,
+            node: hit.node,
+            path: hit.path,
+            ...optRoot(targetRoot),
+          }
+        : undefined;
+    },
+    entries: queryNodesEntries,
+    find: nodesFind,
+    get: queryNodesGet,
     insert: insert.nodesInsert,
     merge: remove.nodesMerge,
     move: remove.nodesMove,
@@ -104,21 +166,21 @@ const makeCommands = () => [
     replace: setVerbs.nodesReplace,
     replaceChildren: setVerbs.nodesReplaceChildren,
     set: setVerbs.nodesSet,
-    some: nodes.nodesSome,
+    some: nodesSome,
     split: split.nodesSplit,
-    toArray: nodes.nodesToArray,
+    toArray: nodesToArray,
     unset: setVerbs.nodesUnset,
     unwrap: wrap.nodesUnwrap,
     wrap: wrap.nodesWrap,
   }),
   defineTxExtension('plugins', pluginsSurface),
   ext('points', {
-    after: nodes.pointsAfter,
-    before: nodes.pointsBefore,
-    end: nodes.pointsEnd,
-    start: nodes.pointsStart,
+    after: pointsAfter,
+    before: pointsBefore,
+    end: txEdgePoint(queryPointsEnd),
+    start: txEdgePoint(queryPointsStart),
   }),
-  ext('ranges', { get: nodes.rangesGet }),
+  ext('ranges', { get: queryRangesGet }),
   defineTxExtension('records', (tx) => {
     const draft = getTxDraft(tx);
     const scope = getTxScope(tx);
@@ -202,7 +264,7 @@ const makeCommands = () => [
       bindAll(tx, {
         collapse: sel.selectionCollapse,
         move: sel.selectionMove,
-        nodeMode: sel.selectionNodeMode,
+        nodeMode: querySelectionNodeMode,
         select: sel.selectionSet,
         set: sel.selectionSet,
         setNodes: sel.selectionSetNodes,
@@ -211,7 +273,27 @@ const makeCommands = () => [
   ),
   ext('slice', {
     delete: slice.sliceDelete,
-    get: slice.sliceGet,
+    get: (tx: Transaction) => {
+      const s = readStateOf(tx);
+      const curSel = s.selection;
+      if (
+        !curSel ||
+        (s.isProjected &&
+          (curSel.kind !== 'text' ||
+            comparePoints(curSel.anchor, curSel.focus) === 0))
+      ) {
+        return { content: [], openEnd: 0, openStart: 0 };
+      }
+      if (s.isProjected) return querySliceExport(tx, { at: curSel });
+      const editor = getTxDraft(tx).params.editor as Editor | undefined;
+      return (
+        editor?.read.slice.export({ at: curSel }) ?? {
+          content: [],
+          openEnd: 0,
+          openStart: 0,
+        }
+      );
+    },
     replace: slice.sliceReplace,
   }),
   ext('text', {
@@ -219,7 +301,7 @@ const makeCommands = () => [
     deleteBackward: delVerbs.textDeleteBackward,
     deleteForward: delVerbs.textDeleteForward,
     insert: text.insertText,
-    string: text.textString,
+    string: queryTextString,
   }),
   defineTxExtension('unique', (tx) => ({
     holder: (
@@ -229,32 +311,38 @@ const makeCommands = () => [
     ) => {
       const draft = getTxDraft(tx);
       if (val === undefined) return null;
-      const found = nodes.findNodeAcrossRoots(
-        draft,
-        (n: Descendant) =>
-          isElementNode(n) &&
-          Object.hasOwn(n, property) &&
-          sameValue((n as Readonly<Record<string, unknown>>)[property], val),
-        normalizeRoot(opts?.root),
-        opts?.root === 'main'
-      );
-      if (!found) return null;
-      const key = (
-        draft.params.getNodeKey
-          ? draft.params.getNodeKey(found.node)
-          : isElementNode(found.node) && isString(found.node.id)
-            ? found.node.id
-            : ''
-      ) as NodeKey;
-      return Object.freeze({
-        key,
-        path: found.path,
-        root: found.root ?? 'main',
-      });
+      const rootNames: Array<string | undefined> =
+        opts?.root !== undefined
+          ? [normalizeRoot(opts.root)]
+          : [undefined, ...Object.keys(draft.curValue.roots ?? {})];
+      for (const r of rootNames) {
+        for (const [node, path] of queryNodesEntries(tx, {
+          root: r ?? 'main',
+        })) {
+          if (
+            isElementNode(node) &&
+            Object.hasOwn(node, property) &&
+            sameValue(
+              (node as Readonly<Record<string, unknown>>)[property],
+              val
+            )
+          ) {
+            const key = (
+              draft.params.getNodeKey
+                ? draft.params.getNodeKey(node)
+                : isString(node.id)
+                  ? node.id
+                  : ''
+            ) as NodeKey;
+            return Object.freeze({ key, path, root: r ?? 'main' });
+          }
+        }
+      }
+      return null;
     },
   })),
   defineTxExtension('value', (tx) => {
-    const get = value.valueGet.bind(null, tx);
+    const get = queryValueGet.bind(null, tx);
     return Object.assign(
       get,
       bindAll(tx, {

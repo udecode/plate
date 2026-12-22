@@ -1,4 +1,4 @@
-import type { Descendant, DocumentValue, Editor } from '../../core';
+import type { Descendant, DocumentValue, Editor, Extension } from '../../core';
 import {
   createEditor as createCoreConfiguredEditor,
   type EditorWithPlugins,
@@ -28,6 +28,11 @@ export function createEditor<const P extends readonly unknown[]>(options: {
   readonly plugins: P;
   readonly [key: string]: unknown;
 }): EditorWithPlugins<P>;
+/** Creates a headless Plate editor instance configured with AX extensions. */
+export function createEditor(options: {
+  readonly extensions: readonly Extension[];
+  readonly [key: string]: unknown;
+}): Editor;
 /** Creates a headless Plate editor instance configured with plugins and initial content. */
 export function createEditor(
   kitOrOptions?: any,

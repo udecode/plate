@@ -13,16 +13,13 @@ export interface EditorSurface {
   readonly buildCommitSummary?: typeof import('./editor-update').buildCommitSummary;
   readonly canCommand: typeof import('./editor-plugins').canCommand;
   readonly collectDirtyStateKeys?: typeof import('./editor-update').collectDirtyStateKeys;
-  readonly compileTransferFormats?: typeof import('./transfer-formats').compileTransferFormats;
   readonly createCompartment: (
     key: string,
     input: ReadonlyArray<import('./plugins').AnyPlugin>
   ) => import('./plugins').AnyPlugin;
-  readonly createDefaultNodeUpdates?: typeof import('./editor-plugins').createDefaultNodeUpdates;
   readonly createEditorApi: typeof createEditorApi;
   readonly createEditorRead: typeof createEditorRead;
   readonly createEditorUpdate: typeof createEditorUpdate;
-  readonly createPluginRuntime?: typeof import('./editor-plugins').createPluginRuntime;
   readonly createRootScope: typeof createRootScope;
   readonly insertText: typeof insertTextRaw;
   readonly normalizeInitialRecords?: typeof import('./editor-update').normalizeInitialRecords;

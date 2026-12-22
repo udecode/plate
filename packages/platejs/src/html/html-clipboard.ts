@@ -10,7 +10,10 @@ import {
   type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { getTransferFormats } from '../core/editor-plugins';
+import {
+  getTransferFormats,
+  runEditorCommandHook,
+} from '../core/editor-plugins';
 import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
@@ -904,14 +907,30 @@ export function createInputClipboardController(
       editor.api.dom.clipboard.insertData(data);
       return;
     }
-    if (pluginRuntime && hasCmdMw('insertData')) {
-      // native-override: delegate clipboard paste to plugin insertData command middleware instead of native paste
+    if (hasCmdMw('insertData')) {
+      // native-override: delegate clipboard paste to plugin/extension insertData command hook instead of native paste
       if (!native) event.preventDefault();
-      pluginRuntime.runWithCommandMiddleware(
+      const pasteEd = createPasteTaggedEditor(editor, ORIGIN_PASTE) ?? editor;
+      runEditorCommandHook(
+        editor,
+        pluginRuntime,
         'insertData',
         data,
-        () => runDefaultPaste(event, data, html, text, true),
-        createPasteTaggedEditor(editor, ORIGIN_PASTE) ?? editor
+        (resolved) => {
+          const nextData = resolved as DataTransfer;
+          const nextHtml =
+            nextData === data ? html : (nextData.getData?.('text/html') ?? '');
+          const nextText =
+            nextData === data ? text : (nextData.getData?.('text/plain') ?? '');
+          runDefaultPaste(event, nextData, nextHtml, nextText, true);
+          return true;
+        },
+        pasteEd,
+        {
+          merge: false,
+          origin: ORIGIN_PASTE,
+          tags: ['semantic-command', 'paste'],
+        }
       );
       return;
     }

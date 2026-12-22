@@ -3,9 +3,13 @@ import type { RawPath, RawPoint } from './scope-coords';
 import { normalizeRoot } from './step-validate';
 import type { Transaction, TxDraft } from './tx-types';
 import { readRootSafe } from './tx-utils';
-import type { Descendant } from './types';
+import type { Descendant, Path } from './types';
 
 export const TX_DRAFT = Symbol('draft');
+
+export const TX_SURFACE_EDITOR =
+  /*#__PURE__*/
+  Symbol('platejs.txSurfaceEditor');
 
 /** Returns the internal mutable draft behind a transaction handle. Restricted to core verbs, queries, authored, history, and sync. */
 export function getTxDraft(tx: Transaction): TxDraft {
@@ -33,14 +37,12 @@ export function getRawChildren(
     : (readRootSafe(draft.curValue.roots, norm) ?? []);
 }
 
-/** Compiler-enforced raw node read: accepts ONLY branded `RawPath` minted by `core/scope*.ts`. */
-export function getRawNode(
+/** Reads a raw node from the draft at an unbranded `Path` (used internally by core verbs). */
+export const draftNode = (
   draft: TxDraft,
-  path: RawPath,
+  path: Path,
   root?: string
-): Descendant | null {
-  return getNodeAt(getRawChildren(draft, root), path);
-}
+): Descendant | null => getNodeAt(getRawChildren(draft, root), path);
 
 /** Compiler-enforced raw text splice: accepts ONLY branded `RawPoint` minted by `core/scope*.ts`. */
 export function spliceRawText(

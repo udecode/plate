@@ -8,6 +8,7 @@ import {
   type Path,
   pathEquals,
   type Selection,
+  ToggleMark,
 } from '../../core';
 
 const isTableCellType = (type: string): boolean =>
@@ -210,7 +211,8 @@ function toggleMarkAt(ed: Editor, mark: string): void {
   }
 
   ed.tx((tx) => {
-    tx.marks.toggle(mark, true);
+    if (tx.marks) tx.marks.toggle(mark, true);
+    else tx.run(ToggleMark, { key: mark, value: true });
   });
 }
 

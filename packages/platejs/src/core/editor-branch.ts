@@ -185,8 +185,18 @@ export function createCoreBranch(
       cloneStores(rawSession.pluginViewStores, branchSession.pluginViewStores);
     }
 
+    const rootControls = EDITOR_INTERNALS.get(
+      srcControls?.parentEditor ?? editorOrId
+    );
+    const srcExtensions = (
+      srcControls?.getExtensions?.() ??
+      rootControls?.getExtensions?.() ??
+      editorOrId.kit.extensions
+    ).rawExtensions;
+
     branchEditor = createEditor(
       createKit(branchKitPlugins, {
+        ...(srcExtensions.length ? { extensions: srcExtensions } : {}),
         surfaces: editorOrId.kit.surfaces.defaults,
       }),
       branchSession,
@@ -205,9 +215,6 @@ export function createCoreBranch(
     }
 
     const branchControls = EDITOR_INTERNALS.get(branchEditor);
-    const rootControls = EDITOR_INTERNALS.get(
-      srcControls?.parentEditor ?? editorOrId
-    );
     if (branchControls) {
       const checks: EditorAdmissionCheck[] = [
         ...(rootControls?.admissionChecks ?? []),

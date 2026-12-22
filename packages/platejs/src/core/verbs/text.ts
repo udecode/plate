@@ -1,5 +1,4 @@
-import { getNodeAt, hasSameLeafMarks, pathCompare, sameValue } from '../clone';
-import { findEdgeTextPointIn } from '../node-query';
+import { hasSameLeafMarks, sameValue } from '../clone';
 import { isNumber, isObj, isString } from '../plugin-utils';
 import {
   getTxScope,
@@ -7,14 +6,20 @@ import {
   resolveScopeRoot,
   resolveScopeTextPoint,
 } from '../scope-coords';
-import { explicitRootOf, trySelectionRoot } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
+import { INVALID_ROOT, isRangeExpanded, isRangeLike } from '../tx-delete';
 import {
-  getRawChildren,
+  draftNode,
   getTxDraft,
   isTxIntercepted,
   spliceRawText,
 } from '../tx-internal';
+import {
+  getDefaultBlockType,
+  matchingTextSelection,
+  resolveTxTarget,
+} from '../tx-operations';
+import { setCollapsedSelection } from '../tx-selection';
 import type { Transaction, TxDraft } from '../tx-types';
 import {
   diffRecordMaps,
@@ -23,7 +28,6 @@ import {
   parentAndIndex,
 } from '../tx-utils';
 import {
-  type Descendant,
   isElementNode,
   isTextNode,
   type Path,
@@ -31,34 +35,8 @@ import {
   type Selection,
   type TextNode,
 } from '../types';
+import { resolveActiveTextPoint } from './resolve';
 import { rootTextLength } from './text-helpers';
-
-const INVALID_ROOT = Symbol('invalid-root');
-
-const draftNode = (
-  draft: TxDraft,
-  path: Path,
-  root?: string
-): Descendant | null => getNodeAt(getRawChildren(draft, root), path);
-
-const isPtLike = (v: unknown): v is Point =>
-  isObj(v) && Array.isArray(v.path) && isNumber(v.offset);
-
-const isRngLike = (
-  v: unknown
-): v is {
-  readonly anchor: Point;
-  readonly focus: Point;
-  readonly root?: string;
-} => isObj(v) && isPtLike(v.anchor) && isPtLike(v.focus);
-
-const isExpandedRange = (a: Point, f: Point): boolean =>
-  pathCompare(a.path, f.path) !== 0 || a.offset !== f.offset;
-
-const orderPts = (a: Point, b: Point): readonly [Point, Point] => {
-  const cmp = pathCompare(a.path, b.path);
-  return cmp < 0 || (cmp === 0 && a.offset <= b.offset) ? [a, b] : [b, a];
-};
 
 const hasVoidAnc = (draft: TxDraft, path: Path, root?: string): boolean => {
   for (let len = 1; len <= path.length; len += 1) {
@@ -68,113 +46,6 @@ const hasVoidAnc = (draft: TxDraft, path: Path, root?: string): boolean => {
     }
   }
   return false;
-};
-
-const edgeTextPt = (
-  draft: TxDraft,
-  targetPath: Path,
-  isLast: boolean,
-  root?: string
-): Point | null =>
-  findEdgeTextPointIn(
-    (p, r) => draftNode(draft, p, r),
-    (r) => getRawChildren(draft, r),
-    targetPath,
-    isLast,
-    normalizeRoot(root)
-  );
-
-const collapseSel = (draft: TxDraft, pt: Point, root?: string) => {
-  draft.txHandle.setSelection({
-    anchor: pt,
-    focus: pt,
-    kind: 'text',
-    ...optRoot(root),
-  });
-};
-
-const defaultBlockType = (draft: TxDraft) =>
-  draft.activeSchema.nodes.has('paragraph') ||
-  !draft.activeSchema.nodes.has('p')
-    ? 'paragraph'
-    : 'p';
-
-const resolveTargetRoot = (
-  draft: TxDraft,
-  rawOptRoot?: string,
-  rawAt?: unknown
-): string | undefined | typeof INVALID_ROOT => {
-  if (isRngLike(rawAt)) {
-    const optVal = normalizeRoot(rawOptRoot);
-    const outerVal = normalizeRoot(rawAt.root);
-    let selRoot: string | undefined;
-    try {
-      selRoot = normalizeRoot(trySelectionRoot(rawAt));
-    } catch {
-      return INVALID_ROOT;
-    }
-    const eff = selRoot ?? optVal;
-    return (rawAt.root !== undefined && eff !== outerVal) ||
-      (rawOptRoot !== undefined && eff !== optVal)
-      ? INVALID_ROOT
-      : eff;
-  }
-  const optVal = normalizeRoot(rawOptRoot);
-  const reqRoot = Array.isArray(rawAt) ? undefined : explicitRootOf(rawAt);
-  if (reqRoot !== undefined) {
-    const atRoot = normalizeRoot(reqRoot);
-    return rawOptRoot !== undefined && optVal !== atRoot
-      ? INVALID_ROOT
-      : atRoot;
-  }
-  if (rawOptRoot !== undefined) return optVal;
-  return rawAt === undefined &&
-    (draft.curSel?.kind === 'text' || draft.curSel?.kind === 'node')
-    ? normalizeRoot(draft.curSel.root ?? undefined)
-    : undefined;
-};
-
-const matchTextSel = (
-  draft: TxDraft,
-  rawOptRoot: string | undefined,
-  targetRoot: string | undefined
-) =>
-  draft.curSel?.kind === 'text' &&
-  (rawOptRoot === undefined || targetRoot === normalizeRoot(draft.curSel.root))
-    ? draft.curSel
-    : null;
-
-const resolveTextPt = (
-  draft: TxDraft,
-  at?: Path | Point | Selection | null,
-  root?: string,
-  hasExplicitRoot = false
-): {
-  readonly offset: number;
-  readonly path: Path;
-  readonly root?: string;
-} | null => {
-  const normRoot = normalizeRoot(root);
-  const optR = hasExplicitRoot ? (normRoot ?? 'main') : undefined;
-  if (isRngLike(at) || isPtLike(at)) {
-    const r = resolveTargetRoot(draft, optR, at);
-    if (r === INVALID_ROOT) return null;
-    const pt = isRngLike(at) ? at.anchor : at;
-    return { offset: pt.offset, path: pt.path, root: r };
-  }
-  const sel = !Array.isArray(at) && matchTextSel(draft, optR, normRoot);
-  if (sel) {
-    const [start] = orderPts(sel.anchor, sel.focus);
-    return {
-      offset: start.offset,
-      path: start.path,
-      root: hasExplicitRoot ? normRoot : normalizeRoot(sel.root),
-    };
-  }
-  const lastPt = edgeTextPt(draft, Array.isArray(at) ? at : [], true, normRoot);
-  return lastPt
-    ? { offset: lastPt.offset, path: lastPt.path, root: normRoot }
-    : null;
 };
 
 export const insertTextAtSelection = (
@@ -191,19 +62,19 @@ export const insertTextAtSelection = (
   const activeStoredMarks = draft.curStoredMarks;
   const rawOptRoot = opts?.root;
   const hasOptRoot = rawOptRoot !== undefined;
-  const targetRoot = resolveTargetRoot(draft, rawOptRoot, opts?.at);
+  const targetRoot = resolveTxTarget(draft, rawOptRoot, opts?.at);
   if (targetRoot === INVALID_ROOT) return;
-  const sel = matchTextSel(draft, rawOptRoot, targetRoot);
+  const sel = matchingTextSelection(draft, rawOptRoot, targetRoot);
 
   let collapsedAfterDelete: Point | null = null;
-  const rangeToDelete = isRngLike(opts?.at)
+  const rangeToDelete = isRangeLike(opts?.at)
     ? opts.at
     : !opts?.at && sel
       ? sel
       : null;
   if (
     rangeToDelete &&
-    isExpandedRange(rangeToDelete.anchor, rangeToDelete.focus)
+    isRangeExpanded(rangeToDelete.anchor, rangeToDelete.focus)
   ) {
     if (
       hasVoidAnc(draft, rangeToDelete.anchor.path, targetRoot) ||
@@ -249,7 +120,7 @@ export const insertTextAtSelection = (
     ) {
       return;
     }
-    const type = defaultBlockType(draft);
+    const type = getDefaultBlockType(draft);
     rawTx.slice.replace({
       content: [{ type, children: [{ text, ...activeStoredMarks }] }],
     });
@@ -261,7 +132,7 @@ export const insertTextAtSelection = (
         path: collapsedAfterDelete.path,
         root: targetRoot,
       }
-    : resolveTextPt(
+    : resolveActiveTextPoint(
         draft,
         opts?.at,
         targetRoot,
@@ -281,7 +152,11 @@ export const insertTextAtSelection = (
     const finishInsertion = (path: Path, offset: number) => {
       if (activeStoredMarks !== null) draft.curStoredMarks = null;
       if (!opts?.at && sel) {
-        collapseSel(draft, { offset: offset + text.length, path }, pt.root);
+        setCollapsedSelection(
+          draft,
+          { offset: offset + text.length, path },
+          pt.root
+        );
       }
     };
     const spliceAndFinish = (
@@ -451,7 +326,7 @@ export const insertText = (
       tx,
       textOrPath,
       isNumber(offsetOrOpts) ? offsetOrOpts : 0,
-      normRoot,
+      root,
       0
     );
     spliceRawText(draft, rawPt, text, normRoot);
@@ -478,5 +353,3 @@ export const insertText = (
   }
   insertTextAtSelection(draft, str, rawOpts);
 };
-
-export { textString } from './text-helpers';

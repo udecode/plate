@@ -1,5 +1,7 @@
+import { type Command, defineCommand as defineAxCommand } from './command';
 import type { DocumentValue, Editor, ElementNode } from './index';
 import type { EditorStateField } from './public-types';
+import type { Transaction } from './tx-types';
 
 type ExtraRec = { readonly [key: string]: unknown };
 
@@ -83,7 +85,11 @@ export function defineEffect<TPayload = any>(
   });
 }
 
-/** Defines a reusable editor command function or specification. */
+/** Defines an overridable AX command token or legacy reusable editor command spec. */
+export function defineCommand<In = void, Out = boolean>(
+  name: string,
+  run: (tx: Transaction, input: In) => Out
+): Command<In, Out>;
 export function defineCommand<TFn extends (...args: never[]) => unknown>(
   fn: TFn
 ): TFn;
@@ -109,6 +115,9 @@ export function defineCommand<TInput = any, TEditor = Editor>(
   }
 ): ExtraRec & { readonly name: string; readonly spec: any };
 export function defineCommand(fnOrName: any, spec?: any): any {
+  if (typeof fnOrName === 'string' && typeof spec === 'function') {
+    return defineAxCommand(fnOrName, spec);
+  }
   return typeof fnOrName === 'string'
     ? Object.freeze({ name: fnOrName, spec })
     : fnOrName;

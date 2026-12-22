@@ -1,5 +1,8 @@
+import type { Command } from './command';
 import type { ElementIdDraft } from './element-ids';
+import type { CompiledExtensions } from './extension';
 import type { CompiledKit, PluginHandleAccess } from './plugins';
+import type { Reader } from './reader';
 import type { CompiledSchema, SchemaIdentity } from './schema';
 import type { StepNodeObserver } from './steps';
 import type { ContentSlice } from './tree-api';
@@ -62,7 +65,7 @@ export type NodeLocation =
 
 export type TxPathOpts = { readonly at?: Path; readonly root?: string };
 
-export interface TxNodeQueryOptions<
+interface TxNodeQueryOptions<
   TNode extends Descendant = Descendant,
 > extends ExtraRec {
   readonly at?: NodeLocation;
@@ -189,7 +192,7 @@ interface TxHistoryHelper extends ExtraRec {
 }
 
 /** A writable draft with step operations and the command domains installed by its kit. */
-export interface Transaction {
+export interface Transaction extends Reader {
   readonly anchor: any;
   readonly authored: any;
   readonly blocks: TxBlocksHelper;
@@ -288,6 +291,14 @@ export interface Transaction {
     ) => any;
     readonly replace: (root: string, value: any) => any;
   };
+  readonly run: <In, Out>(
+    command: Command<In, Out>,
+    ...input: [In] extends [void]
+      ? []
+      : undefined extends In
+        ? [input?: In]
+        : [input: In]
+  ) => Out;
   readonly schema: CompiledSchema;
   readonly selection: (() =>
     | (Selection & {
@@ -378,7 +389,9 @@ export type TxOptions = {
   readonly beforeStoredMarks: ReadonlyRec | null;
   readonly beforeValue: DocumentValue;
   readonly editor?: unknown;
+  readonly extensions?: CompiledExtensions;
   readonly getNodeKey?: (node: object) => NodeKey;
+  readonly hasNodeKey?: (node: object) => boolean;
   readonly ids?: ElementIdDraft;
   readonly isSuggesting?: () => boolean;
   readonly kit: CompiledKit;
@@ -388,6 +401,11 @@ export type TxOptions = {
     readonly handle?: { readonly key: string };
     readonly key?: string;
   }) => unknown;
+  readonly session?: {
+    readonly docVersion: number;
+    readonly selectionVersion: number;
+    readonly version: number;
+  };
   readonly stateFields?: Map<object, unknown>;
 };
 
@@ -395,6 +413,10 @@ export interface TxDraft {
   activeBagFns?: Set<unknown>;
   activeSchema: CompiledSchema;
   basePushStep?: Transaction['pushStep'];
+  cmdState?: {
+    readonly cursors: Map<object, number[]>;
+    depth: number;
+  };
   curSel: Selection | null;
   curStoredMarks: TxOptions['beforeStoredMarks'];
   curValue: DocumentValue;
@@ -424,6 +446,8 @@ export interface TxDraft {
   sealed: boolean;
   stagedFields?: Map<object, unknown>;
   readonly txHandle: Transaction;
+  txLookupCount?: number;
+  txNodeIndex?: import('./node-index').TxNodeIndexMap;
   txTags?: Set<string>;
   valueReplaced?: boolean;
 }

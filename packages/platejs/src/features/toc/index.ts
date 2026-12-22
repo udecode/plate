@@ -1211,9 +1211,9 @@ export function readTocHeadings(
   options?: Readonly<{ maxDepth?: number }>
 ): TocHeading[] {
   const { editor, state, introspector } =
-    'state' in input && 'editor' in input
-      ? input
-      : { editor: input, state: input.read, introspector: null };
+    'read' in input
+      ? { editor: input, state: input.read, introspector: null }
+      : input;
   const entry = editor.kit.pluginsByKey.get('heading');
   if (!entry) return [];
   const heading = editor.plugin(entry.handle);

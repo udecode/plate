@@ -9,6 +9,7 @@ import {
 } from './clone';
 import { getDocRootNodes } from './commit-pipeline';
 import type { Editor } from './editor-types';
+import { patchTxNodeIndex } from './node-index';
 import { findEdgeTextPointIn } from './node-query';
 import { getOrInit, isString, asObject } from './plugin-utils';
 import { countWork } from './ports';
@@ -188,7 +189,7 @@ export const getDefaultBlockType = (draft: TxDraft) =>
     ? 'paragraph'
     : 'p';
 
-export const readPointRoot = (draft: TxDraft, pt: Point) => pt.root;
+const readPointRoot = (draft: TxDraft, pt: Point) => pt.root;
 
 const resolveRangeRoot = (
   draft: TxDraft,
@@ -318,12 +319,21 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
       recordViewPlacement(draft.params.editor as Editor, draft.curSel);
     }
   } else {
+    const prevValue = draft.curValue;
     draft.curValue = applyStep(
-      draft.curValue,
+      prevValue,
       effectiveStep,
       draft.params.onReplaceNode
     );
     draft.curSel = mapSelection(draft.curSel, effectiveStep);
+    if (draft.txNodeIndex?.size) {
+      patchTxNodeIndex(
+        draft.txNodeIndex,
+        prevValue,
+        draft.curValue,
+        effectiveStep
+      );
+    }
   }
   draft.recordedSteps.push(effectiveStep);
   countWork('tx.step');

@@ -1,20 +1,7 @@
-import {
-  cloneValue,
-  pathCompare,
-  pathIsAncestor,
-  pathStartsWith,
-} from './clone';
+import { cloneValue, pathCompare, pathStartsWith } from './clone';
 import { asObject, nonEmptyString } from './plugin-utils';
 import type { CompiledSchema } from './schema';
-import { gridPaths, validPaths } from './selected-cells';
-import { explicitRootOf, trySelectionRoot } from './selection-root';
-import {
-  commonPathLength,
-  findInListDir,
-  isPointLike,
-  isRangeLike,
-  orderRangePoints,
-} from './tx-delete';
+import { findInListDir, isRangeLike } from './tx-delete';
 import { optRoot } from './tx-utils';
 import {
   type Descendant,
@@ -23,69 +10,11 @@ import {
   isTextNode,
   type Path,
   type Point,
-  type Selection,
   type TextNode,
 } from './types';
 
 export const collectNodeText = (node: Descendant): string =>
   isElementNode(node) ? node.children.map(collectNodeText).join('') : node.text;
-
-function rangeText(
-  range: { readonly anchor: Point; readonly focus: Point },
-  root: string | undefined,
-  getNode: (path: Path, root?: string) => Descendant | null,
-  entries: (opts: { root?: string }) => Iterable<readonly [Descendant, Path]>
-): string {
-  const [start, end] = orderRangePoints(range.anchor, range.focus);
-  if (pathCompare(start.path, end.path) === 0) {
-    const leaf = getNode(start.path, root);
-    return isTextNode(leaf) ? leaf.text.slice(start.offset, end.offset) : '';
-  }
-  let out = '';
-  for (const [node, path] of entries({ root })) {
-    if (!isTextNode(node)) continue;
-    const from = pathCompare(path, start.path);
-    const to = pathCompare(path, end.path);
-    if (from >= 0 && to <= 0) {
-      out += node.text.slice(
-        from === 0 ? start.offset : 0,
-        to === 0 ? end.offset : node.text.length
-      );
-    }
-  }
-  return out;
-}
-
-export function readTextString(
-  getNode: (path: Path, root?: string) => Descendant | null,
-  getChildren: (root?: string) => readonly Descendant[],
-  entries: (opts: { root?: string }) => Iterable<readonly [Descendant, Path]>,
-  at: unknown,
-  root: string | undefined,
-  filterVoidRoot?: (node: ElementNode) => boolean
-): string {
-  if (Array.isArray(at)) {
-    if (!at.length) {
-      const kids = getChildren(root);
-      return filterVoidRoot
-        ? kids
-            .filter((n) => !isElementNode(n) || !filterVoidRoot(n))
-            .map(collectNodeText)
-            .join('')
-        : kids.map(collectNodeText).join('\n');
-    }
-    const n = getNode(at, root);
-    return n ? collectNodeText(n) : '';
-  }
-  return isRangeLike(at)
-    ? rangeText(
-        at,
-        root ?? explicitRootOf(at) ?? trySelectionRoot(at),
-        getNode,
-        entries
-      )
-    : getChildren(root).map(collectNodeText).join('\n');
-}
 
 export function queryBounds(at: unknown): readonly [Path, Path] | null {
   if (isRangeLike(at)) {
@@ -98,7 +27,7 @@ export function queryBounds(at: unknown): readonly [Path, Path] | null {
     : null;
 }
 
-const intersectsRange = (
+export const intersectsRange = (
   path: Path,
   bounds: readonly [Path, Path] | null
 ): boolean =>
@@ -135,59 +64,6 @@ export function extractFilterNodeTypes(
   return out;
 }
 
-export function withTextSelectionAt<
-  T extends { readonly at?: unknown; readonly root?: string } | undefined,
->(
-  opts: T,
-  sel: Selection | null,
-  normRoot: (r: unknown) => string | undefined,
-  checkRoot = false
-): T {
-  return opts?.at === undefined &&
-    sel?.kind === 'text' &&
-    (!checkRoot ||
-      opts?.root === undefined ||
-      normRoot(opts.root) === normRoot(sel.root))
-    ? { ...opts, at: sel }
-    : opts;
-}
-
-export function resolveAboveStart(
-  rawAt: unknown,
-  hitPath?: Path
-): { readonly path: Path; readonly start: number } | null {
-  const paths: readonly Path[] = Array.isArray(rawAt)
-    ? [rawAt]
-    : hitPath
-      ? [hitPath]
-      : isRangeLike(rawAt) &&
-          Array.isArray(rawAt.anchor.path) &&
-          Array.isArray(rawAt.focus.path)
-        ? [rawAt.anchor.path, rawAt.focus.path]
-        : rawAt &&
-            typeof rawAt === 'object' &&
-            (rawAt as { kind?: unknown }).kind === 'node' &&
-            Array.isArray((rawAt as { paths?: unknown }).paths)
-          ? (rawAt as { paths: readonly Path[] }).paths
-          : isPointLike(rawAt)
-            ? [rawAt.path]
-            : rawAt &&
-                typeof rawAt === 'object' &&
-                Array.isArray((rawAt as { path?: unknown }).path)
-              ? [(rawAt as { path: Path }).path]
-              : [];
-  const first = paths[0];
-  if (!first) return null;
-  let len = first.length;
-  let allEq = true;
-  for (let i = 1; i < paths.length; i += 1) {
-    const shared = commonPathLength(first, paths[i]);
-    if (shared !== first.length || shared !== paths[i].length) allEq = false;
-    len = Math.min(len, shared);
-  }
-  return { path: first, start: allEq ? len - 1 : len };
-}
-
 export function findAncestor(
   getNode: (path: Path, root?: string) => Descendant | null,
   path: Path,
@@ -209,73 +85,6 @@ export function findAncestor(
     }
   }
   return undefined;
-}
-
-export function collectBlocks({
-  at,
-  getNode,
-  getRootChildren,
-  match,
-  mode = 'all',
-  root,
-  schema,
-  types,
-}: {
-  at: Selection | Path | Point | undefined | null;
-  getNode: (path: Path, root?: string) => Descendant | null;
-  getRootChildren: (root?: string) => readonly Descendant[];
-  match?: (node: ElementNode, path: Path) => boolean;
-  mode?: 'all' | 'highest' | 'lowest';
-  root?: string;
-  schema: CompiledSchema;
-  types?: ReadonlySet<string> | null;
-}) {
-  const sel = at && typeof at === 'object' && 'kind' in at ? at : null;
-  const cells = sel?.kind === 'grid' ? gridPaths(sel) : null;
-  const nodePaths = sel?.kind === 'node' ? validPaths(sel.paths) : null;
-  const scope: Path | null = Array.isArray(at) && at.length ? at : null;
-  const scopeNode = scope && getNode(scope, root);
-  const scopeBlock =
-    isElementNode(scopeNode) && !schema.isInline(scopeNode.type);
-  const bounds =
-    !cells && !nodePaths?.length && !scope ? queryBounds(at) : null;
-  const out: Array<readonly [ElementNode, Path]> = [];
-  const walk = (nodes: readonly Descendant[], prefix: Path): boolean => {
-    const start = out.length;
-    for (let i = 0; i < nodes.length; i += 1) {
-      const n = nodes[i];
-      const p = [...prefix, i];
-      if (!isElementNode(n) || schema.isInline(n.type)) continue;
-      if (scope) {
-        if (pathIsAncestor(p, scope) && scopeBlock) {
-          walk(n.children, p);
-          continue;
-        }
-        if (!pathStartsWith(p, scope) && !pathIsAncestor(p, scope)) continue;
-      }
-      if (
-        (nodePaths?.length &&
-          !nodePaths.some(
-            (np) => pathStartsWith(p, np) || pathIsAncestor(p, np)
-          )) ||
-        !intersectsRange(p, bounds)
-      ) {
-        continue;
-      }
-      const ok = (!types || types.has(n.type)) && (!match || match(n, p));
-      if (ok && mode !== 'lowest') out.push([n, p]);
-      if (ok && mode === 'highest') continue;
-      if (!walk(n.children, p) && ok && mode === 'lowest') out.push([n, p]);
-    }
-    return out.length > start;
-  };
-  if (cells !== null) {
-    for (const cellPath of cells) {
-      const cell = getNode(cellPath, root);
-      if (isElementNode(cell)) walk(cell.children, cellPath);
-    }
-  } else walk(getRootChildren(root), []);
-  return out;
 }
 
 export const enclosingBlockPath = (
@@ -311,7 +120,7 @@ export function findEdgeTextPointIn(
   isLast: boolean,
   root?: string,
   skipVoid?: (node: ElementNode) => boolean,
-  pointRoot = root
+  pointRoot: string | null | undefined = root
 ): Point | null {
   const walkList = (list: readonly Descendant[], pre: Path): Point | null =>
     findInListDir(list, isLast, (node, i) => walkNode(node, [...pre, i]));
@@ -320,7 +129,7 @@ export function findEdgeTextPointIn(
       ? {
           offset: isLast ? node.text.length : 0,
           path,
-          ...optRoot(pointRoot),
+          ...optRoot(pointRoot ?? undefined),
         }
       : skipVoid?.(node)
         ? null
@@ -515,4 +324,28 @@ export function fitNodesToParent(
     return out;
   };
   return fit(nodes, parentType);
+}
+
+export function findFirstRangeLeaf(
+  entries: Iterable<readonly [Descendant, Path]>,
+  start: Point,
+  end: Point,
+  accept?: (node: TextNode, path: Path) => boolean
+): TextNode | null {
+  for (const [node, path] of entries) {
+    if (!isTextNode(node)) continue;
+    const cmpS = pathCompare(path, start.path);
+    const cmpE = pathCompare(path, end.path);
+    if (
+      cmpS < 0 ||
+      cmpE > 0 ||
+      (cmpS === 0 && node.text.length && start.offset >= node.text.length) ||
+      (cmpE === 0 && !end.offset) ||
+      (accept && !accept(node, path))
+    ) {
+      continue;
+    }
+    return node;
+  }
+  return null;
 }

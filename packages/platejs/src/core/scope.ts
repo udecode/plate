@@ -8,6 +8,7 @@ import {
   EMPTY_RECORDS,
   EMPTY_ROOTS,
   EMPTY_STEPS,
+  hasActiveReadProjection,
   isMeaningfulDocStep,
   preserveDocProjectedNodeKeys,
   refreshPluginProperties,
@@ -37,6 +38,10 @@ import type {
   EditorKeyHelper,
   PluginInstanceAccess,
 } from './editor-types';
+import {
+  type CompiledExtensions,
+  SET_EXTENSIONS_SYMBOL,
+} from './extension-core';
 import { getOrInit, isFunction, isObj, isString } from './plugin-utils';
 import {
   type AnyPluginHandle,
@@ -52,12 +57,12 @@ import {
   type DOMHostPortApi,
   HistoryReplayPort,
   type HistoryReplayPortApi,
-  HOOK_PROJECT_READ,
   LockPolicyPort,
   type LockPolicyPortApi,
   type PortToken,
 } from './ports';
 import { EDITOR_PRESENTATIONS } from './presentation-bindings';
+import { attachSurfaceReaderProps } from './reader';
 import {
   VIEW_LENS_ERROR_FACTORIES,
   wrapRootScopedTransaction,
@@ -73,6 +78,7 @@ import type {
   RangeAnchorHandle,
 } from './session';
 import { isPlainRecord, normalizeRoot } from './step-validate';
+import { wrapSurfaceTransaction } from './tx';
 import type {
   Commit,
   CommitDraft,
@@ -152,7 +158,7 @@ const EMPTY_COMMIT_BASE = Object.freeze({
   }),
   dirtyStateKeys: EMPTY_STRS,
   docChanged: false,
-  effects: Object.freeze([]),
+  effects: Object.freeze([] as readonly never[]),
   meta: Object.freeze({ origin: 'read:invalidate', save: false }),
   selectionChanged: false,
   steps: EMPTY_STEPS,
@@ -249,29 +255,28 @@ function parseInitialViewAuthored(scope: CoreEditorViewScope) {
     raw?.mode === 'propose-only'
   );
   const mode = scope.projectionMode ?? raw?.preview;
-  return mode === 'accepted' || mode === 'proposed'
-    ? {
-        initial: { preview: mode } as ViewAuthoredState,
-        key: `preview:${mode}`,
-        proposeOnly,
-      }
-    : raw?.intent === 'propose' || raw?.intent === 'suggest' || proposeOnly
-      ? {
-          initial: { intent: 'propose' } as ViewAuthoredState,
-          key: proposeOnly ? 'intent:propose-only' : 'intent:propose',
-          proposeOnly,
-        }
+  if (mode === 'accepted' || mode === 'proposed') {
+    return {
+      initial: { preview: mode } as ViewAuthoredState,
+      key: `preview:${mode}`,
+      proposeOnly,
+    };
+  }
+  const intent =
+    raw?.intent === 'propose' || raw?.intent === 'suggest' || proposeOnly
+      ? ('propose' as const)
       : raw?.intent === 'edit'
-        ? {
-            initial: { intent: 'edit' } as ViewAuthoredState,
-            key: 'intent:edit',
-            proposeOnly,
-          }
-        : {
-            initial: undefined as ViewAuthoredState | undefined,
-            key: 'none',
-            proposeOnly,
-          };
+        ? ('edit' as const)
+        : undefined;
+  return {
+    initial: intent ? ({ intent } as ViewAuthoredState) : undefined,
+    key: intent
+      ? proposeOnly
+        ? 'intent:propose-only'
+        : `intent:${intent}`
+      : 'none',
+    proposeOnly,
+  };
 }
 
 const throwReadOnlyViewWrite = (): never => {
@@ -558,10 +563,12 @@ export function createCoreEditorView(
         : [];
     for (const c of list) lensSkipCapIds.add(c.id);
   }
+  const withSkip = (base: ReadonlySet<symbol>, id: symbol) =>
+    new Set<symbol>([...base, id]);
   const getSkipCapIds = (): ReadonlySet<symbol> =>
     !getActiveProjectionMode() && !isExplicitStoredAuthored()
       ? lensSkipCapIds
-      : new Set<symbol>([...lensSkipCapIds, AUTHORED_CAPABILITY_ID]);
+      : withSkip(lensSkipCapIds, AUTHORED_CAPABILITY_ID);
 
   const parentDead = () =>
     Boolean(
@@ -668,7 +675,7 @@ export function createCoreEditorView(
         session.capabilityInstances.get(AUTHORED_CAPABILITY_ID)?.projectRead
       );
     const baseSkip = deferAuthored
-      ? new Set<symbol>([...combinedSkip, AUTHORED_CAPABILITY_ID])
+      ? withSkip(combinedSkip, AUTHORED_CAPABILITY_ID)
       : combinedSkip;
 
     let curView: ReadView;
@@ -866,8 +873,10 @@ export function createCoreEditorView(
     fn: Parameters<Editor['tx']>[0]
   ): Parameters<Editor['tx']>[0] =>
     scopedRoot !== undefined && !hasTxProjection()
-      ? (rawTx) => fn(wrapRootScopedTransaction(rawTx, scopedRoot))
-      : fn;
+      ? (rawTx) => fn(wrapRootScopedTransaction(rawTx, scopedRoot, view))
+      : !hasTxProjection()
+        ? (rawTx) => fn(wrapSurfaceTransaction(rawTx, view))
+        : fn;
 
   const scopedTx: Editor['tx'] = (fn, meta) => {
     if (isDead()) return null;
@@ -1077,17 +1086,7 @@ export function createCoreEditorView(
     isProjected: () =>
       hasReadProjection() ||
       Boolean(scopedRoot) ||
-      ((parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0 &&
-        parentEditor.kit.capabilities.some(
-          (cap) =>
-            (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
-            (cap.id !== AUTHORED_CAPABILITY_ID ||
-              (
-                parentEditor.getPort(AuthoredPolicyPort) as
-                  | { readonly getViewMode?: () => string }
-                  | undefined
-              )?.getViewMode?.() !== 'raw')
-        )),
+      hasActiveReadProjection(parentEditor.kit, parentEditor.getPort),
     isReadOnly: () => isReadOnly(),
     isViewing: () => localViewing ?? parentEditor.read.view.isViewing(),
     isWriteBlocked: () => isBlocked(),
@@ -1333,7 +1332,7 @@ export function createCoreEditorView(
     { id: parentEditor.key.id }
   );
 
-  const view: Editor & {
+  const viewBase: Omit<Editor, 'state' | '~state'> & {
     readonly destroy: () => void;
     readonly editor: Editor;
     readonly options: OptRec;
@@ -1579,10 +1578,43 @@ export function createCoreEditorView(
     userId: scopedUserId,
   };
 
-  Object.defineProperty(view, 'userId', {
+  Object.defineProperty(viewBase, 'userId', {
     configurable: false,
     writable: false,
   });
+  const getExts = () =>
+    rootControls?.getExtensions?.() ?? parentEditor.kit.extensions;
+  const view: Editor & {
+    readonly destroy: () => void;
+    readonly editor: Editor;
+    readonly options: OptRec;
+  } = attachSurfaceReaderProps(
+    viewBase,
+    surface,
+    () => scopedRead,
+    getRawSession,
+    () => getExts().getFacet,
+    (next) => {
+      if (isDead()) return;
+      if (hasActiveProjection() || isBlocked()) {
+        const msg = 'Cannot setExtensions() on a lensed or read-only view.';
+        throw (
+          ancestorLenses
+            .find((l) => isFunction(l.createLensError))
+            ?.createLensError?.(msg, 'LENS_RECONFIGURE_FORBIDDEN') ??
+          new Error(msg)
+        );
+      }
+      (
+        parentEditor as unknown as Record<
+          symbol,
+          ((ext: CompiledExtensions) => void) | undefined
+        >
+      )[SET_EXTENSIONS_SYMBOL]?.(next);
+    },
+    false,
+    () => scopedRead.selection()
+  );
 
   VIEW_REVIVERS.set(view, () => {
     if (parentEditor !== view) reviveEditorView(parentEditor);
@@ -1597,6 +1629,7 @@ export function createCoreEditorView(
   EDITOR_INTERNALS.set(view, {
     admissionChecks: viewAdmissionChecks,
     getActiveProjectionMode,
+    getExtensions: getExts,
     getRawSession: () =>
       getRawSession() ?? (parentEditor.getSession() as InternalSession),
     getViewFlags: () => ({

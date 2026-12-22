@@ -36,7 +36,6 @@ import {
   type Point,
   type Selection,
 } from '../types';
-import { nodesBlocks, nodesGet } from './nodes';
 import { nodeSelectionAt, resolveLocationPath } from './resolve';
 import { copyWithRoots, sliceTransformHooks } from './slice-helpers';
 
@@ -330,7 +329,7 @@ export const blocksReset = (
     const seen = new Set<string>();
     matched = [];
     for (const path of selection.paths) {
-      for (const entry of nodesBlocks(rawTx, {
+      for (const entry of rawTx.nodes.blocks({
         at: path,
         mode: 'lowest',
         root,
@@ -348,7 +347,7 @@ export const blocksReset = (
       if (!loc) return false;
       ({ path: at, root } = loc);
     }
-    matched = nodesBlocks(rawTx, {
+    matched = rawTx.nodes.blocks({
       at: at as NodeLocation,
       mode: 'lowest',
       root,
@@ -432,7 +431,7 @@ export const blocksSet = (
   const direct = Array.isArray(at)
     ? at
     : isString(at)
-      ? nodesGet(rawTx, at, { root })?.[1]
+      ? rawTx.nodes.get(at, { root })?.[1]
       : undefined;
   if (direct) {
     if (effectiveOpts?.match) {
@@ -450,12 +449,14 @@ export const blocksSet = (
     sel?.kind === 'node'
       ? sel.paths
       : isRangeLike(sel)
-        ? nodesBlocks(rawTx, {
-            at: sel,
-            match: effectiveOpts?.match as any,
-            mode: 'lowest',
-            root,
-          }).map(([, p]) => p)
+        ? rawTx.nodes
+            .blocks({
+              at: sel,
+              match: effectiveOpts?.match as any,
+              mode: 'lowest',
+              root,
+            })
+            .map(([, p]) => p)
         : [];
   if (!targets.length) return false;
   for (const p of targets) rawTx.setNodeProps(p, props, root);

@@ -18,7 +18,6 @@ import {
 } from '../types';
 import { coversWholeRoot, resetWholeRootBlock } from './delete';
 import { collapseExpandedRange } from './insert';
-import { pointsEnd, pointsStart } from './nodes';
 import { nodesReplace, nodesReplaceChildren } from './set';
 import { insertTextAtSelection } from './text';
 import { insertInlineAtPoint, splitForInsertion } from './text-helpers';
@@ -81,7 +80,7 @@ export const replaceTextSelectionSlice = (
   }
   if (wasWholeRoot) {
     resetWholeRootBlock(draft, root);
-    pt = pointsStart(rawTx, [0], root) ?? pt;
+    pt = rawTx.points.start([0], root) ?? pt;
   }
 
   if (nodes.every(isTextNode)) {
@@ -306,8 +305,8 @@ export const replaceTextSelectionSlice = (
   ) {
     const atEdge = (edge: Point | null) =>
       Boolean(edge && !isRangeExpanded(pt, edge));
-    const atStart = atEdge(pointsStart(rawTx, blockPath, root));
-    const atEnd = atEdge(pointsEnd(rawTx, blockPath, root));
+    const atStart = atEdge(rawTx.points.start(blockPath, root));
+    const atEnd = atEdge(rawTx.points.end(blockPath, root));
     const split = !atStart && !atEnd;
     const last = rebased.at(-1);
     const multi = rebased.length > 1;
@@ -327,14 +326,14 @@ export const replaceTextSelectionSlice = (
       if (violatesRoot(middle.length + (split ? 1 : 0))) return false;
       if (split) rawTx.splitNode(pt.path, pt.offset, undefined, root);
       if (mergeFirst) {
-        const end = split ? pointsEnd(rawTx, blockPath, root) : pt;
+        const end = split ? rawTx.points.end(blockPath, root) : pt;
         if (end) insertInlineSliceAtPoint(draft, end, head.children, root);
       }
       const index = blockIdx + (split || mergeFirst ? 1 : 0);
       if (middle.length) rawTx.insertNodes(parentPath, index, middle, root);
       const right = index + middle.length;
       if (mergeLast) {
-        const start = pointsStart(rawTx, rawChild(parentPath, right), root);
+        const start = rawTx.points.start(rawChild(parentPath, right), root);
         if (start) {
           insertInlineSliceAtPoint(draft, start, last.children, root);
         }

@@ -30,7 +30,6 @@ import {
 } from '../tx-utils';
 import { isElementNode, type Path } from '../types';
 import { mergeAdjacentEqualMarkLeaves } from './marks';
-import { nodesBlocks } from './nodes';
 import { nodeSelectionAt, resolveNodeTarget } from './resolve';
 
 export const removeSelectedPaths = (
@@ -228,7 +227,7 @@ export const nodesRemove = (
   }
   if (rawAt === undefined && draft.curSel?.kind === 'text') {
     const targetRoot = normalizeRoot(draft.curSel.root ?? effectiveOpts?.root);
-    const blocks = nodesBlocks(rawTx, {
+    const blocks = rawTx.nodes.blocks({
       at: draft.curSel,
       mode: 'lowest',
       ...optRoot(targetRoot),

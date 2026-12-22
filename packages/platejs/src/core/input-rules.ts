@@ -4,6 +4,7 @@ import { inputSteps } from './commit-pipeline';
 import type { Editor, EditorRead } from './editor-types';
 import { isFunction, isObj, isString } from './plugin-utils';
 import type { PluginInputRule } from './plugins';
+import { normalizeRoot } from './step-validate';
 import { getNodeAtDoc, invertStep } from './steps';
 import type { Range } from './tree-api';
 import { createTransactionHandle, type Transaction } from './tx';
@@ -238,7 +239,8 @@ function dispatchInput(
   text: string,
   proceed: (replacement?: unknown) => void,
   data?: Clipboard,
-  at?: unknown
+  at?: unknown,
+  targetRoot?: string
 ) {
   const editor = rt.getEditor();
   const rules = editor.kit.inputRules;
@@ -248,9 +250,22 @@ function dispatchInput(
   }
   const context = inputContext(editor, tx, text, data);
   const marks = editor.read.marks();
+  const caretRoot = normalizeRoot(
+    context.selection?.root ?? context.point.root
+  );
+  const explicitAtRoot =
+    at !== undefined && isObj(at) && isString((at as { root?: unknown }).root)
+      ? (at as { root: string }).root
+      : undefined;
+  const effTargetRoot = normalizeRoot(explicitAtRoot ?? targetRoot);
+  const rootMismatch =
+    (at !== undefined || targetRoot !== undefined) &&
+    effTargetRoot !== caretRoot;
   if (
+    rootMismatch ||
     (at !== undefined &&
-      (!isObj(at) ||
+      (context.selection?.kind !== 'text' ||
+        !isObj(at) ||
         !Array.isArray(at.path) ||
         pathCompare(at.path, context.point.path) !== 0 ||
         at.offset !== context.point.offset)) ||
@@ -406,11 +421,13 @@ function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
   return true;
 }
 
-export const inputRulesService = {
+export const isInputRuleActive = (editor: Editor) =>
+  ACTIVE_INPUT_RULE_EDITORS.has(editor);
+
+export {
   afterInputCommit,
   armRevert,
   dispatchInput,
-  isActive: (editor: Editor) => ACTIVE_INPUT_RULE_EDITORS.has(editor),
   revertInput,
   runKitInputRules,
 };

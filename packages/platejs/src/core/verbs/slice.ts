@@ -1,11 +1,8 @@
 import { cloneValue, isSafeObjectKey } from '../clone';
-import type { Editor } from '../editor-types';
 import { collectNodeText } from '../node-query';
 import { isNumber, isObj } from '../plugin-utils';
 import { replaceGridSliceRich } from '../plugins-rich';
-import { extractSlice } from '../schema';
 import {
-  getTxScope,
   HIDDEN_VIEW_SEL,
   mintRawPath,
   rawChild,
@@ -51,7 +48,7 @@ import {
   syncProp,
 } from './slice-hooks';
 import { replaceTextSelectionSlice } from './slice-text';
-import { beginSuggestion, rootTextLength, textString } from './text-helpers';
+import { beginSuggestion, rootTextLength } from './text-helpers';
 
 export const sliceDelete = (
   tx: Transaction,
@@ -86,25 +83,6 @@ export const sliceDelete = (
     );
     rawTx.setSelection(null);
   }
-};
-
-export const sliceGet = (tx: Transaction) => {
-  const draft = getTxDraft(tx);
-  const scope = getTxScope(tx);
-  if (scope?.isProjected) {
-    const viewSel = scope.getViewSelection();
-    if (!viewSel || viewSel.kind !== 'text') {
-      return { content: [], openEnd: 0, openStart: 0 };
-    }
-    const viewChildren = scope.getViewChildren(viewSel.root);
-    const s = extractSlice(viewChildren, viewSel.anchor, viewSel.focus);
-    return { content: s.fragment, openEnd: s.openEnd, openStart: s.openStart };
-  }
-  const editor = draft.params.editor as Editor | undefined;
-  const sel = scope ? scope.getViewSelection() : draft.curSel;
-  return editor && sel
-    ? editor.read.slice.export({ at: sel })
-    : { content: [], openEnd: 0, openStart: 0 };
 };
 
 export const sliceReplace = (
@@ -146,11 +124,11 @@ export const sliceReplace = (
     const released =
       targetSel?.kind === 'node'
         ? dedupeNodeSelectionPaths(targetSel.paths).reduce(
-            (s, p) => s + textString(rawTx, p, selRoot).length,
+            (s, p) => s + rawTx.text.string(p, selRoot).length,
             0
           )
         : targetSel?.kind === 'text'
-          ? textString(rawTx, targetSel, selRoot).length
+          ? rawTx.text.string(targetSel, selRoot).length
           : 0;
     let rem = Math.max(
       0,

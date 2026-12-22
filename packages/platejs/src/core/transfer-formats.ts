@@ -7,7 +7,11 @@ import {
   getPluginLineage,
 } from './plugins';
 import { decodeHtmlEntities, words } from './render-values';
-import { ContentSlice } from './tree-api';
+import {
+  type ContentSlice,
+  contentSliceFromJSON,
+  isContentSlice,
+} from './tree-api';
 
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
 export const CLIPBOARD_SLICE_MIME = 'application/x-plate-slice';
@@ -306,10 +310,10 @@ export function decodePluginTransferFormats(
       if (format.accept && !format.accept(ctx)) continue;
       const decoded = format.decode(ctx);
       if (decoded == null) continue;
-      if (!ContentSlice.isContentSlice(decoded)) {
+      if (!isContentSlice(decoded)) {
         throw new TypeError(`Expected a content slice from ${format.mimeType}`);
       }
-      return ContentSlice.fromJSON(decoded);
+      return contentSliceFromJSON(decoded);
     } catch (error) {
       (onError ?? reportTransferError)(error);
     }
