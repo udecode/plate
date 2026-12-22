@@ -1,4 +1,10 @@
-import { useCallback, type RefObject, useState, useEffect } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 
 import {
   type NodeKey,
@@ -20,7 +26,6 @@ import {
   readElementClipRect,
   cutViewportRect,
 } from '../../../dom/geometry';
-import { useOptionalEditor as useCoreOptionalEditor } from '../../../react';
 import { useContextOrControllerEditor } from '../../react/controller';
 import {
   getOrCreateDomRuntime,
@@ -33,6 +38,7 @@ import {
 import {
   measureElementOrRangeGeometry,
   measureLineBoxAnchors,
+  resolveAnchorElement,
   isQuoteAnchorTarget,
   isRangeValidInEditor,
   resolveRangeAnchorTarget,
@@ -44,6 +50,7 @@ import type {
   UseAnchorGeometryOptions,
   LineBoxAnchorTarget,
   LineBoxAnchors,
+  NodeAnchorTarget,
   RangeAnchorTarget,
   RangeAnchorGeometry,
   RangeAnchorStatus,
@@ -53,9 +60,10 @@ import type {
 
 /** Returns a ref callback registering a DOM element as a named anchor on the editor. */
 export function useRegisterAnchor(
-  key: NodeKey | string
+  key: NodeKey | string,
+  explicitEditor?: CoreEditor | null
 ): (el: HTMLElement | null) => void {
-  const editor = useCoreOptionalEditor();
+  const editor = useContextOrControllerEditor(explicitEditor);
   return useCallback(
     (el: HTMLElement | null) => {
       if (!editor) return;
@@ -72,25 +80,18 @@ export function useRegisterAnchor(
   );
 }
 
-function resolveAnchorEl(
-  target: unknown,
-  editor: CoreEditor | null
-): HTMLElement | null {
-  if (!target) {
-    return editor
-      ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ?? null)
-      : null;
+function resolveAnchorTarget(
+  target: NodeAnchorTarget | null | undefined,
+  editor: CoreEditor | null,
+  editable: HTMLElement | null
+): HTMLElement | globalThis.Range | null {
+  if (target === undefined) {
+    return editable;
   }
-  if (isHTMLElementNode(target)) {
-    return target;
+  if (target === null) {
+    return null;
   }
-  if (typeof target === 'string' && editor) {
-    return EDITOR_DOM_RUNTIME.get(editor)?.anchors.get(target) ?? null;
-  }
-  if (typeof target === 'object' && 'current' in target) {
-    return (target as RefObject<HTMLElement | null>).current ?? null;
-  }
-  return null;
+  return resolveAnchorElement(editor, target, editable);
 }
 
 const LISTEN_DOM = 1;
@@ -198,26 +199,201 @@ function useMeasuredGeometry<T>(
   return value;
 }
 
-/** Measures and subscribes to viewport anchor geometry for a target element or range. */
+/**
+ * Measures and subscribes to anchor geometry for a node, element, ref, or named anchor.
+ * When passed an `onGeometry` callback, delivers updates imperatively with zero React
+ * re-renders and returns a `measureNow` function for synchronous reads.
+ */
 export function useAnchorGeometryFrame(
-  target?: unknown,
+  target: NodeAnchorTarget | null | undefined,
+  onGeometry: (geometry: AnchorGeometry | null) => void,
+  options?: UseAnchorGeometryOptions
+): () => AnchorGeometry | null;
+export function useAnchorGeometryFrame(
+  target?: NodeAnchorTarget | null,
+  options?: UseAnchorGeometryOptions
+): AnchorGeometry | null;
+export function useAnchorGeometryFrame(
+  target?: NodeAnchorTarget | null,
   ...rest: unknown[]
-): AnchorGeometry | null {
-  const opts =
-    rest.length > 0 && typeof rest.at(-1) === 'object' && rest.at(-1) !== null
-      ? (rest.at(-1) as UseAnchorGeometryOptions)
+): AnchorGeometry | null | (() => AnchorGeometry | null) {
+  const onGeometry =
+    typeof rest[0] === 'function'
+      ? (rest[0] as (geometry: AnchorGeometry | null) => void)
       : undefined;
+  const opts = (onGeometry ? rest[1] : rest[0]) as
+    | UseAnchorGeometryOptions
+    | undefined;
   const editor = useContextOrControllerEditor(
     opts?.editor as CoreEditor | null | undefined
   );
-  return useMeasuredGeometry<AnchorGeometry | null>(
-    null,
+  const containerRef = opts?.containerRef;
+  const editableRef = opts?.editableRef;
+  const hasCallback = onGeometry !== undefined;
+
+  const callbackRef = useRef(onGeometry);
+  const targetRef = useRef(target);
+  const lastGeometryRef = useRef<AnchorGeometry | null>(null);
+  const measureNowRef = useRef<() => AnchorGeometry | null>(() => null);
+  const [value, setValue] = useState<AnchorGeometry | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    callbackRef.current = onGeometry;
+    targetRef.current = target;
+  }, [onGeometry, target]);
+
+  const targetKind =
+    target && typeof target === 'object' && 'kind' in target
+      ? target.kind
+      : null;
+  const targetId =
+    target && typeof target === 'object' && 'id' in target ? target.id : null;
+  const targetKey =
+    target && typeof target === 'object' && 'key' in target ? target.key : null;
+  const targetPath =
+    target && typeof target === 'object' && 'path' in target
+      ? target.path.join(',')
+      : null;
+  const targetRoot =
+    target && typeof target === 'object' && 'root' in target
+      ? (target.root ?? null)
+      : null;
+  const targetElement =
+    target && typeof target === 'object' && 'element' in target
+      ? target.element
+      : target && typeof target === 'object' && 'current' in target
+        ? target
+        : targetKind
+          ? null
+          : target;
+
+  useIsomorphicLayoutEffect(() => {
+    let disposed = false;
+    let stopObservers: (() => void) | null = null;
+    let observedEditable: HTMLElement | null = null;
+    let observedContainer: HTMLElement | null = null;
+    let observedTarget: HTMLElement | null = null;
+    let scheduledWin: Window | null = null;
+
+    const getEditable = () =>
+      editableRef?.current ??
+      (editor
+        ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
+          editor.api?.dom?.editable?.() ??
+          null)
+        : null);
+
+    const getContainer = () =>
+      containerRef?.current ??
+      (editor ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null) : null);
+
+    const readGeometry = (): AnchorGeometry | null => {
+      const editable = getEditable();
+      const resolved = resolveAnchorTarget(targetRef.current, editor, editable);
+      const container = getContainer();
+      return measureElementOrRangeGeometry(resolved, container);
+    };
+
+    const syncObservers = () => {
+      const nextEditable = getEditable();
+      const nextContainer = getContainer();
+      const resolved = resolveAnchorTarget(
+        targetRef.current,
+        editor,
+        nextEditable
+      );
+      const nextTarget = isHTMLElementNode(resolved) ? resolved : null;
+      if (
+        stopObservers &&
+        nextEditable === observedEditable &&
+        nextContainer === observedContainer &&
+        nextTarget === observedTarget
+      ) {
+        return;
+      }
+      stopObservers?.();
+      stopObservers = null;
+      observedEditable = nextEditable;
+      observedContainer = nextContainer;
+      observedTarget = nextTarget;
+      if (nextEditable || nextContainer || nextTarget) {
+        stopObservers = bindGeometryDOMObservers({
+          container: nextContainer,
+          editable: nextEditable,
+          extraTargets: nextTarget ? [nextTarget] : undefined,
+          includeMutations: true,
+          onChange: scheduleMeasure,
+        });
+      }
+    };
+
+    const measure = (): AnchorGeometry | null => {
+      if (disposed) return lastGeometryRef.current;
+      syncObservers();
+      const next = readGeometry();
+      const changed = !sameValue(lastGeometryRef.current, next);
+      lastGeometryRef.current = next;
+      if (hasCallback) {
+        if (changed) callbackRef.current?.(next);
+      } else if (changed) {
+        setValue(next);
+      }
+      return next;
+    };
+
+    const scheduleMeasure = () => {
+      if (disposed) return;
+      const win = getOwnerWindow(
+        observedEditable ?? observedContainer ?? observedTarget
+      );
+      scheduledWin = win;
+      scheduleOwnerWindowRaf(win, measure);
+    };
+
+    measureNowRef.current = () => {
+      const next = readGeometry();
+      lastGeometryRef.current = next;
+      return next;
+    };
+
+    syncObservers();
+    const initial = readGeometry();
+    lastGeometryRef.current = initial;
+    if (hasCallback) {
+      callbackRef.current?.(initial);
+    } else {
+      setValue((prev) => (sameValue(prev, initial) ? prev : initial));
+    }
+
+    const unsubEditor = subscribeOptionalEditor(editor, scheduleMeasure);
+    const unsubDom = subscribeDomRuntime(editor, () => {
+      syncObservers();
+      scheduleMeasure();
+    });
+
+    return () => {
+      disposed = true;
+      measureNowRef.current = () => null;
+      if (scheduledWin) cancelOwnerWindowRaf(scheduledWin, measure);
+      stopObservers?.();
+      unsubDom();
+      unsubEditor();
+    };
+  }, [
+    containerRef,
+    editableRef,
     editor,
-    (container) =>
-      measureElementOrRangeGeometry(resolveAnchorEl(target, editor), container),
-    [editor, target],
-    LISTEN_DOM | LISTEN_WINDOW
-  );
+    hasCallback,
+    targetElement,
+    targetId,
+    targetKey,
+    targetKind,
+    targetPath,
+    targetRoot,
+  ]);
+
+  const measureNow = useCallback(() => measureNowRef.current(), []);
+  return hasCallback ? measureNow : value;
 }
 
 /** Measures and subscribes to per-line visual box geometry for a block target. */

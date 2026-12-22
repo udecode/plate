@@ -39,6 +39,7 @@ import type { Editor } from '../../react/types';
 import type {
   AnchorGeometry,
   LineBoxAnchorTarget,
+  NodeAnchorTarget,
   RangeAnchorTarget,
   RangeAnchorStatus,
   RangeAnchorGeometry,
@@ -58,7 +59,11 @@ function buildAnchorGeometry(
   container?:
     | ViewportRect
     | { readonly left: number; readonly top: number }
-    | null
+    | null,
+  clip?: Readonly<{
+    clipRect: ViewportRect | null;
+    visibleRect: ViewportRect | null;
+  }>
 ): AnchorGeometry {
   const relativeRect = container
     ? projectViewportRectToContainer(bounding, container)
@@ -68,9 +73,15 @@ function buildAnchorGeometry(
     : rects;
   const focusRect = rects.at(-1) ?? bounding;
   const clipRect =
-    container && 'width' in container && 'height' in container
-      ? container
-      : bounding;
+    clip !== undefined
+      ? clip.clipRect
+      : container && 'width' in container && 'height' in container
+        ? container
+        : bounding;
+  const visibleRect = clip !== undefined ? clip.visibleRect : bounding;
+  const visible = Boolean(
+    visibleRect && (visibleRect.width > 0 || visibleRect.height > 0)
+  );
   return {
     ...bounding,
     boundingRect: bounding,
@@ -83,7 +94,8 @@ function buildAnchorGeometry(
     scaleX: 1,
     scaleY: 1,
     viewportRect: bounding,
-    visible: bounding.width > 0 || bounding.height > 0,
+    visible,
+    visibleRect,
   };
 }
 
@@ -102,11 +114,46 @@ export function measureElementOrRangeGeometry(
   const containerRect = containerEl
     ? domRectToViewportRect(containerEl.getBoundingClientRect())
     : null;
+  let clip:
+    | Readonly<{
+        clipRect: ViewportRect | null;
+        visibleRect: ViewportRect | null;
+      }>
+    | undefined;
+  if (isHTMLElementNode(target)) {
+    const clipResult = readElementClipResult(target);
+    if (clipResult.kind === 'bounded') {
+      const { clipRect } = clipResult;
+      clip = {
+        clipRect,
+        visibleRect: clipRect ? cutViewportRect(bounding, clipRect) : null,
+      };
+    }
+  }
   return buildAnchorGeometry(
     bounding,
     rawRects.length > 0 ? rawRects : [bounding],
-    containerRect
+    containerRect,
+    clip
   );
+}
+
+export function resolveAnchorElement(
+  editor: CoreEditor | null,
+  target: NodeAnchorTarget | null | undefined,
+  editable?: HTMLElement | null
+): HTMLElement | globalThis.Range | null {
+  if (
+    target &&
+    typeof target === 'object' &&
+    'kind' in target &&
+    target.kind === 'named'
+  ) {
+    return editor
+      ? (EDITOR_DOM_RUNTIME.get(editor)?.anchors.get(target.id) ?? null)
+      : null;
+  }
+  return resolveLineBoxElement(editor, target, editable);
 }
 
 function resolveLineBoxDomNode(

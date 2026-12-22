@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-22-polish-timeline-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-22-polish-timeline-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-22",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish timeline-demo spotlight tour, toolbar controls, and full-height canvas",
+  "targets": [
+    {
+      "name": "timeline-demo",
+      "files": [
+        "apps/www/src/registry/examples/timeline-demo.tsx",
+        "apps/www/src/registry/examples/values/timeline-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-timeline-polish-demo-spotlight-tour-608b84ea",
+      "kind": "fix",
+      "summary": "Polish timeline-demo spotlight tour, toolbar controls, and full-height canvas",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["timeline-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-22",
+          "entry": "2026-12-22-polish-timeline-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

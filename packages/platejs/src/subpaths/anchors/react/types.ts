@@ -92,6 +92,11 @@ export type LineBoxAnchorTarget =
   | RefObject<HTMLElement | null>
   | string;
 
+/** Target descriptor accepted by anchor geometry hooks and frame subscribers. */
+export type NodeAnchorTarget =
+  | LineBoxAnchorTarget
+  | { readonly id: string; readonly kind: 'named' };
+
 /** Horizontal and vertical pixel deltas relative to a text anchor. */
 export interface RelativeAnchorOffset {
   readonly dx: number;

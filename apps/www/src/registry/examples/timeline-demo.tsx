@@ -1,12 +1,20 @@
 'use client';
 
-import { BoldIcon, PauseIcon, PlayIcon, RefreshCwIcon } from 'lucide-react';
+import {
+  BoldIcon,
+  ItalicIcon,
+  PauseIcon,
+  PlayIcon,
+  UnderlineIcon,
+} from 'lucide-react';
 import { createTimeline, evaluateEasing } from 'platejs/ink';
 import {
   type AnchorGeometry,
   BoldPlugin,
   EditorRoot,
+  ItalicPlugin,
   resolveAnchorPoint,
+  UnderlinePlugin,
   useAnchorGeometryFrame,
   useCreateEditor,
   useEditor,
@@ -20,6 +28,7 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 
@@ -29,16 +38,22 @@ const BEAT_MS = 1500;
 const GLIDE_MS = 650;
 const RING_PAD = 6;
 const EDGE = 8;
-const GLIDE_EASING = [0.34, 1.35, 0.64, 1] as const;
+const GLIDE_EASING = [0.23, 1, 0.32, 1] as const;
 
 const BEATS = [
-  { label: 'Headline anchor', target: { id: 'tl-headline', kind: 'node-id' } },
   {
-    label: 'Named toolbar anchor',
+    align: 'start',
+    label: '1/3 · Headline node anchor',
+    target: { id: 'tl-headline', kind: 'node-id' },
+  },
+  {
+    align: 'end',
+    label: '2/3 · Toolbar button anchor',
     target: { id: 'toolbar-bold', kind: 'named' },
   },
   {
-    label: 'Block anchor (edit or scroll)',
+    align: 'end',
+    label: '3/3 · Live block anchor',
     target: { id: 'tl-metrics', kind: 'node-id' },
   },
 ] as const;
@@ -50,38 +65,74 @@ type Box = { height: number; left: number; top: number; width: number };
 const visibleBox = (geometry: AnchorGeometry | null | undefined): Box | null =>
   geometry?.visible && geometry.relativeRect ? geometry.relativeRect : null;
 
+function isReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 function placeOverlay(
-  [stage, ring, callout]: readonly [HTMLElement, HTMLElement, HTMLElement],
+  [stage, toolbar, ring, callout]: readonly [
+    HTMLElement,
+    HTMLElement | null,
+    HTMLElement,
+    HTMLElement,
+  ],
   geometries: ReadonlyArray<AnchorGeometry | null>,
   timeMs: number
 ) {
   const index = Math.min(BEATS.length - 1, Math.floor(timeMs / BEAT_MS));
   const to = visibleBox(geometries[index]);
-  ring.style.opacity = to ? '1' : '0';
-  callout.style.opacity = ring.style.opacity;
-  if (!to) return;
+  const headerBottom = toolbar ? toolbar.offsetHeight : 48;
+  const isNodeBeat = BEATS[index].target.kind === 'node-id';
+  const hiddenBehindToolbar =
+    Boolean(to) &&
+    isNodeBeat &&
+    ((to?.top ?? 0) + (to?.height ?? 0) <= headerBottom + 2 ||
+      (to?.top ?? 0) >= stage.clientHeight - 2);
+
+  if (!to || hiddenBehindToolbar) {
+    ring.style.opacity = '0';
+    callout.style.opacity = '0';
+    return;
+  }
+
+  ring.style.opacity = '1';
+  callout.style.opacity = '1';
 
   const from = (index > 0 && visibleBox(geometries[index - 1])) || to;
-  const t = evaluateEasing(GLIDE_EASING, (timeMs - index * BEAT_MS) / GLIDE_MS);
+  const rawProgress = (timeMs - index * BEAT_MS) / GLIDE_MS;
+  const t = isReducedMotion() ? 1 : evaluateEasing(GLIDE_EASING, rawProgress);
   const mix = (key: keyof Box) => from[key] + (to[key] - from[key]) * t;
+
+  const pad = isNodeBeat ? RING_PAD : 3;
+  const top = Math.max(isNodeBeat ? headerBottom + 2 : 2, mix('top') - pad);
+  const rawBottom = mix('top') + Math.max(0, mix('height')) + pad;
+  const height = Math.max(0, rawBottom - top);
   const box = {
-    height: Math.max(0, mix('height')) + RING_PAD * 2,
-    left: mix('left') - RING_PAD,
-    top: mix('top') - RING_PAD,
-    width: Math.max(0, mix('width')) + RING_PAD * 2,
+    height,
+    left: mix('left') - pad,
+    top,
+    width: Math.max(0, mix('width')) + pad * 2,
   };
+
   ring.style.width = `${box.width}px`;
   ring.style.height = `${box.height}px`;
   ring.style.transform = `translate3d(${box.left}px, ${box.top}px, 0)`;
 
   const topPoint = resolveAnchorPoint(box, 0, 0);
   const bottomPoint = resolveAnchorPoint(box, 0, 1);
+  const preferredX =
+    BEATS[index].align === 'end'
+      ? box.left + box.width - callout.offsetWidth
+      : topPoint.x;
   const x = Math.max(
     EDGE,
-    Math.min(topPoint.x, stage.clientWidth - callout.offsetWidth - EDGE)
+    Math.min(preferredX, stage.clientWidth - callout.offsetWidth - EDGE)
   );
   let y = topPoint.y - callout.offsetHeight - EDGE;
-  if (y < 52) {
+  if (y < headerBottom + 4) {
     y = Math.min(
       stage.clientHeight - callout.offsetHeight - EDGE,
       bottomPoint.y + EDGE
@@ -106,6 +157,7 @@ export default function TimelineDemo() {
 function TimelineStage() {
   const editor = useEditor();
   const stageRef = React.useRef<HTMLDivElement>(null);
+  const toolbarRef = React.useRef<HTMLDivElement>(null);
   const ringRef = React.useRef<HTMLDivElement>(null);
   const calloutRef = React.useRef<HTMLDivElement>(null);
   const rangeRef = React.useRef<HTMLInputElement>(null);
@@ -130,11 +182,15 @@ function TimelineStage() {
     []
   );
   const playing = useTimelineSelector(timeline, (s) => s.playing);
-  const loop = useTimelineSelector(timeline, (s) => s.loop);
   const beat = useTimelineTrack(timeline, 'beat');
   const registerBoldAnchor = useRegisterAnchor('toolbar-bold');
-  const bold = useEditorSelector(
-    (current) => current.plugin(BoldPlugin).read.isActive(),
+
+  const marks = useEditorSelector(
+    (current) => ({
+      bold: current.plugin(BoldPlugin).read.isActive(),
+      italic: current.plugin(ItalicPlugin).read.isActive(),
+      underline: current.plugin(UnderlinePlugin).read.isActive(),
+    }),
     { dependsOn: ['document', 'selection', 'marks'] }
   );
 
@@ -144,7 +200,11 @@ function TimelineStage() {
     const callout = calloutRef.current;
     if (!stage || !ring || !callout) return;
     const { timeMs } = timeline.getSnapshot();
-    placeOverlay([stage, ring, callout], geometriesRef.current, timeMs);
+    placeOverlay(
+      [stage, toolbarRef.current, ring, callout],
+      geometriesRef.current,
+      timeMs
+    );
   }, [timeline]);
 
   useTimelineFrame(timeline, (snapshot) => {
@@ -155,39 +215,81 @@ function TimelineStage() {
     paint();
   });
 
-  const anchorOptions = { containerRef: stageRef };
-  const track = (index: number) => (geometry: AnchorGeometry | null) => {
-    geometriesRef.current[index] = geometry;
-    paint();
-  };
-  useAnchorGeometryFrame(BEATS[0].target, track(0), anchorOptions);
-  useAnchorGeometryFrame(BEATS[1].target, track(1), anchorOptions);
-  useAnchorGeometryFrame(BEATS[2].target, track(2), anchorOptions);
+  const anchorOptions = React.useMemo(() => ({ containerRef: stageRef }), []);
+  const track0 = React.useCallback(
+    (geometry: AnchorGeometry | null) => {
+      geometriesRef.current[0] = geometry;
+      paint();
+    },
+    [paint]
+  );
+  const track1 = React.useCallback(
+    (geometry: AnchorGeometry | null) => {
+      geometriesRef.current[1] = geometry;
+      paint();
+    },
+    [paint]
+  );
+  const track2 = React.useCallback(
+    (geometry: AnchorGeometry | null) => {
+      geometriesRef.current[2] = geometry;
+      paint();
+    },
+    [paint]
+  );
+
+  useAnchorGeometryFrame(BEATS[0].target, track0, anchorOptions);
+  useAnchorGeometryFrame(BEATS[1].target, track1, anchorOptions);
+  useAnchorGeometryFrame(BEATS[2].target, track2, anchorOptions);
 
   React.useLayoutEffect(() => {
     paint();
   }, [beat, paint]);
 
+  const handleTogglePlay = () => {
+    if (playing) {
+      timeline.pause();
+      return;
+    }
+    if (timeline.getSnapshot().timeMs >= DURATION_MS) {
+      timeline.seek(0);
+    }
+    timeline.play();
+  };
+
+  const toggleMark = (
+    plugin: typeof BoldPlugin | typeof ItalicPlugin | typeof UnderlinePlugin
+  ) => {
+    editor.plugin(plugin).update.toggle();
+    editor.api.dom.focus();
+  };
+
   return (
     <div
       ref={stageRef}
-      className="relative w-full min-w-0 overflow-hidden rounded-lg border bg-background"
+      className="relative flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden bg-background"
       data-slot="timeline-stage"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div
+        ref={toolbarRef}
+        className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2"
+        role="toolbar"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <Button
-            aria-label={playing ? 'Pause' : 'Play'}
-            onClick={() => (playing ? timeline.pause() : timeline.play())}
-            size="icon-sm"
-            variant="outline"
+            aria-label={playing ? 'Pause tour' : 'Play tour'}
+            className="w-28 shrink-0 justify-center gap-1.5"
+            onClick={handleTogglePlay}
+            size="sm"
+            variant={playing ? 'outline' : 'default'}
           >
             {playing ? <PauseIcon /> : <PlayIcon />}
+            <span>{playing ? 'Pause' : 'Play tour'}</span>
           </Button>
           <input
             ref={rangeRef}
             aria-label="Scrub timeline"
-            className="h-1 w-24 min-w-0 cursor-pointer accent-primary sm:w-40"
+            className="h-1.5 min-w-16 flex-1 cursor-pointer accent-primary sm:max-w-56"
             defaultValue={0}
             max={DURATION_MS}
             min={0}
@@ -200,50 +302,81 @@ function TimelineStage() {
           />
           <span
             ref={frameRef}
-            className="w-16 font-mono text-xs text-muted-foreground tabular-nums"
+            className="hidden w-16 shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:inline-block"
           >
             f000/270
           </span>
+        </div>
+        <div
+          aria-label="Text formatting"
+          className="flex shrink-0 items-center gap-0.5 rounded-md border border-input bg-background p-0.5"
+          role="group"
+        >
           <Button
-            aria-label="Loop"
-            aria-pressed={loop}
-            onClick={() => timeline.setLoop(!loop)}
+            ref={registerBoldAnchor}
+            aria-label="Bold"
+            aria-pressed={marks.bold}
+            className={cn(
+              'size-7',
+              marks.bold && 'bg-foreground/12 text-foreground'
+            )}
+            onClick={() => toggleMark(BoldPlugin)}
+            onMouseDown={(event) => event.preventDefault()}
             size="icon-sm"
-            variant={loop ? 'secondary' : 'ghost'}
+            variant="ghost"
           >
-            <RefreshCwIcon />
+            <BoldIcon />
+          </Button>
+          <Button
+            aria-label="Italic"
+            aria-pressed={marks.italic}
+            className={cn(
+              'size-7',
+              marks.italic && 'bg-foreground/12 text-foreground'
+            )}
+            onClick={() => toggleMark(ItalicPlugin)}
+            onMouseDown={(event) => event.preventDefault()}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <ItalicIcon />
+          </Button>
+          <Button
+            aria-label="Underline"
+            aria-pressed={marks.underline}
+            className={cn(
+              'size-7',
+              marks.underline && 'bg-foreground/12 text-foreground'
+            )}
+            onClick={() => toggleMark(UnderlinePlugin)}
+            onMouseDown={(event) => event.preventDefault()}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <UnderlineIcon />
           </Button>
         </div>
-        <Button
-          ref={registerBoldAnchor}
-          aria-label="Bold"
-          aria-pressed={bold}
-          onClick={() => {
-            editor.plugin(BoldPlugin).update.toggle();
-            editor.api.dom.focus();
-          }}
-          onMouseDown={(event) => event.preventDefault()}
-          size="icon-sm"
-          variant={bold ? 'secondary' : 'ghost'}
-        >
-          <BoldIcon />
-        </Button>
       </div>
-      <EditorContainer className="h-[340px]">
-        <Editor className="pt-12 pb-40" variant="demo" />
+      <EditorContainer className="min-h-0 flex-1">
+        <Editor
+          className="pt-2 pb-28 sm:pt-4 [&_blockquote]:mt-10"
+          variant="demo"
+        />
       </EditorContainer>
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 overflow-hidden"
+        className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
         data-slot="timeline-overlay"
       >
         <div
           ref={ringRef}
-          className="absolute top-0 left-0 rounded-md border-2 border-primary/70 bg-primary/6 opacity-0 transition-opacity duration-150 will-change-transform"
+          className="absolute top-0 left-0 rounded-lg border-2 border-primary bg-transparent opacity-0 shadow-[0_0_0_9999px_oklch(0_0_0/0.09)] ring-4 ring-primary/15 transition-opacity duration-150 will-change-transform dark:shadow-[0_0_0_9999px_oklch(0_0_0/0.45)]"
+          data-slot="timeline-spotlight"
         />
         <div
           ref={calloutRef}
-          className="absolute top-0 left-0 inline-flex items-center gap-1.5 rounded-md border bg-popover px-2.5 py-1 text-xs font-medium whitespace-nowrap text-popover-foreground opacity-0 shadow-sm transition-opacity duration-150 will-change-transform"
+          className="absolute top-0 left-0 inline-flex items-center gap-1.5 rounded-md border bg-popover px-2.5 py-1 text-xs font-medium whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 will-change-transform"
+          data-slot="timeline-callout"
         >
           <span className="size-1.5 shrink-0 rounded-full bg-primary" />
           <span>{beat}</span>

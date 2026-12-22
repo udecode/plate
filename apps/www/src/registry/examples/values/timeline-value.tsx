@@ -33,5 +33,35 @@ export const timelineValue: Value = (
       Open risk: the EU data region needs one more load test. If it fails, EU
       workspaces get 3.0 a week later.
     </hp>
+    <hheading level={2}>Rollout schedule</hheading>
+    <hp>
+      September 4: feature freeze and final migration rehearsal on the staging
+      cluster. All breaking schema updates lock at 17:00 UTC.
+    </hp>
+    <hp>
+      September 11: early access opens to the 40 design-partner workspaces with
+      live telemetry monitoring for offline sync conflicts and cold-start index
+      rebuilds.
+    </hp>
+    <hp>
+      September 18: general availability across US and EU regions, paired with
+      the updated help center guides and in-app changelog banner.
+    </hp>
+    <hheading level={2}>Support readiness</hheading>
+    <hp>
+      Every queue lead gets the offline-sync troubleshooting playbook on
+      September 10. Escalation paths route directly to the storage team for the
+      first 72 hours after launch.
+    </hp>
+    <hp>
+      Billing and enterprise migration FAQs stay pinned in the internal support
+      hub so account teams answer upgrade questions without waiting on
+      engineering.
+    </hp>
+    <hheading level={2}>Post-launch checks</hheading>
+    <hp>
+      Track search p95 latency, offline draft merge error rates, and template
+      adoption daily through September 25 before closing the 3.0 launch retro.
+    </hp>
   </fragment>
 );
