@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.129
+
+### Patch Changes
+
+- [`7cf5e5a`](https://github.com/udecode/plate/commit/7cf5e5a49453f200469c39d73054a1fd70fbaf78) by [@zbeyens](https://github.com/zbeyens) – Update `plate verify` help text to reflect 37 available security checks across 4 packs and 6 suites
+
 ## 54.0.0-beta.128
 
 ## 54.0.0-beta.127
