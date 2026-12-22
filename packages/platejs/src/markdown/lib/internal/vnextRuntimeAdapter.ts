@@ -628,6 +628,144 @@ const createPluginFormatModelView = (
     return null;
   };
 
+  const createDefaultChildForElement = (type: string): Descendant => {
+    const raw = compiledSchema.createDefaultChild?.(type) as
+      | Descendant
+      | undefined;
+    if (raw && ElementApi.isElement(raw)) {
+      if (compiledSchema.element(raw.type)) {
+        try {
+          return compiledSchema.create(raw.type);
+        } catch {
+          // fall through
+        }
+      }
+      if (raw.type === 'column') {
+        return {
+          children: [{ children: [{ text: '' }], type: 'paragraph' }],
+          type: 'column',
+        };
+      }
+      return raw;
+    }
+    if (type === 'columnGroup') {
+      return {
+        children: [{ children: [{ text: '' }], type: 'paragraph' }],
+        type: 'column',
+      };
+    }
+    return { children: [{ text: '' }], type: 'paragraph' };
+  };
+
+  const fitBlockContainerChildren = (
+    parentType: string,
+    children: readonly Descendant[],
+    path: readonly number[],
+    repairs: SchemaRepairItem[]
+  ): Descendant[] => {
+    const isAllowedChild = (child: Descendant): boolean =>
+      ElementApi.isElement(child) &&
+      compiledSchema.allowsElementType(parentType, child.type);
+
+    if (children.every(isAllowedChild)) {
+      return [...children];
+    }
+
+    const defaultChild = createDefaultChildForElement(parentType);
+    const wrapperType = ElementApi.isElement(defaultChild)
+      ? defaultChild.type
+      : 'paragraph';
+    const wrapperDesc = element(wrapperType);
+    const wrapperAllowsText = wrapperDesc?.content?.allowsText !== false;
+
+    const wrapPending = (pending: readonly Descendant[]): Descendant[] => {
+      if (pending.length === 0) return [];
+      if (wrapperAllowsText) {
+        if (pending.every((item) => TextApi.isText(item) || isInline(item))) {
+          return [
+            {
+              children: normalizeInlineBoundaries(pending, isInline),
+              type: wrapperType,
+            },
+          ];
+        }
+        return [...pending];
+      }
+
+      // Wrapper itself expects blocks (e.g. `column` inside `columnGroup`):
+      // group inline/text runs into paragraphs before wrapping into `wrapperType`.
+      const blocks: Descendant[] = [];
+      let inlineRun: Descendant[] = [];
+      const flushInline = () => {
+        if (inlineRun.length === 0) return;
+        blocks.push({
+          children: normalizeInlineBoundaries(inlineRun, isInline),
+          type: 'paragraph',
+        });
+        inlineRun = [];
+      };
+      for (const item of pending) {
+        if (TextApi.isText(item) || isInline(item)) {
+          inlineRun.push(item);
+        } else {
+          flushInline();
+          blocks.push(item);
+        }
+      }
+      flushInline();
+
+      if (
+        blocks.every(
+          (block) =>
+            ElementApi.isElement(block) &&
+            compiledSchema.allowsElementType(wrapperType, block.type)
+        )
+      ) {
+        return [{ children: blocks, type: wrapperType }];
+      }
+      return [...pending];
+    };
+
+    const out: Descendant[] = [];
+    let pending: Descendant[] = [];
+    let wrappedAny = false;
+    const flushPending = () => {
+      if (pending.length === 0) return;
+      const wrapped = wrapPending(pending);
+      if (
+        wrapped.length !== pending.length ||
+        wrapped.some((item, i) => item !== pending[i])
+      ) {
+        wrappedAny = true;
+      }
+      out.push(...wrapped);
+      pending = [];
+    };
+
+    for (const child of children) {
+      if (isAllowedChild(child)) {
+        flushPending();
+        out.push(child);
+      } else {
+        pending.push(child);
+      }
+    }
+    flushPending();
+
+    if (wrappedAny) {
+      repairs.push({
+        code: 'wrap-child',
+        impact: 'lossless',
+        inputs: [{ path, root: 'main' }],
+        message: `Wrapped disallowed children inside ${parentType} into ${wrapperType}.`,
+        outputs: [{ path, root: 'main' }],
+        owner: 'grammar',
+      });
+    }
+
+    return out;
+  };
+
   const normalizeNode = (
     node: Descendant,
     path: readonly number[],
@@ -639,8 +777,14 @@ const createPluginFormatModelView = (
     const children: Descendant[] = node.children.map((child, idx) =>
       normalizeNode(child, [...path, idx], repairs)
     );
+    const expectsBlocks =
+      elDesc !== null &&
+      !elDesc.behavior.void &&
+      !elDesc.behavior.inline &&
+      elDesc.content?.allowsText === false;
     const hadMergeableAdjacentText =
       !elDesc?.behavior.void &&
+      !expectsBlocks &&
       children.some((child, idx) => {
         const prev = children[idx - 1];
         return (
@@ -657,7 +801,9 @@ const createPluginFormatModelView = (
         ? mergeAdjacentTextNodes(
             children.length > 0 ? children : [{ text: '' }]
           )
-        : normalizeInlineBoundaries(children, isInline);
+        : expectsBlocks
+          ? fitBlockContainerChildren(node.type, children, path, repairs)
+          : normalizeInlineBoundaries(children, isInline);
 
     if (hadMergeableAdjacentText) {
       repairs.push({
@@ -670,26 +816,36 @@ const createPluginFormatModelView = (
       });
     }
 
-    if (node.type === 'columnGroup' && normalizedChildren.length < 2) {
-      const padded = [...normalizedChildren];
-      while (padded.length < 2) {
-        padded.push({
-          children: [{ children: [{ text: '' }], type: 'paragraph' }],
-          type: 'column',
+    if (expectsBlocks) {
+      const schemaEl = compiledSchema.element(node.type) as
+        | { readonly content?: { readonly min?: number } }
+        | undefined;
+      const min =
+        typeof schemaEl?.content?.min === 'number'
+          ? schemaEl.content.min
+          : node.type === 'columnGroup'
+            ? 2
+            : elDesc.content?.raw?.endsWith('+')
+              ? 1
+              : 0;
+      if (normalizedChildren.length < min) {
+        const padded = [...normalizedChildren];
+        while (padded.length < min) {
+          padded.push(createDefaultChildForElement(node.type));
+        }
+        repairs.push({
+          code: 'content-min',
+          impact: 'lossless',
+          inputs: [{ path, root: 'main' }],
+          message: `Padded ${node.type} to minimum ${min} children.`,
+          outputs: [{ path, root: 'main' }],
+          owner: 'grammar',
         });
+        return {
+          ...node,
+          children: padded,
+        };
       }
-      repairs.push({
-        code: 'content-min',
-        impact: 'lossless',
-        inputs: [{ path, root: 'main' }],
-        message: 'Padded columnGroup to minimum 2 columns.',
-        outputs: [{ path, root: 'main' }],
-        owner: 'grammar',
-      });
-      return {
-        ...node,
-        children: padded,
-      };
     }
 
     return {
@@ -795,6 +951,17 @@ const createPluginFormatModelView = (
   const fitDocument = (doc: EditorDocumentValue): EditorDocumentValue =>
     fitDocumentWithReport(doc).document;
 
+  const hasAdapterOnlyTypes = (nodes: readonly Descendant[]): boolean => {
+    for (const n of nodes) {
+      if (!ElementApi.isElement(n)) continue;
+      if (n.type !== 'paragraph' && !compiledSchema.nodes.has(n.type)) {
+        return true;
+      }
+      if (hasAdapterOnlyTypes(n.children)) return true;
+    }
+    return false;
+  };
+
   const assertDocument = (doc: EditorDocumentValue): EditorDocumentValue => {
     if (!doc || !Array.isArray(doc.children)) {
       throw new EditorSchemaValidationError(
@@ -818,16 +985,15 @@ const createPluginFormatModelView = (
                 `Invalid node properties on "${n.type}".`
               );
             }
-            if (n.type === 'columnGroup' && n.children.length < 2) {
-              throw new EditorSchemaValidationError(
-                'Element "columnGroup" requires at least 2 "column" children.'
-              );
-            }
             validateList(n.children);
           }
         }
       };
       validateList(doc.children);
+      compiledSchema.assertDocument(
+        doc,
+        hasAdapterOnlyTypes(doc.children) ? { unknown: 'preserve' } : undefined
+      );
     }
     return doc;
   };
@@ -857,6 +1023,9 @@ const createPluginFormatModelView = (
         }
       };
       validateList(nodes);
+      if (!hasAdapterOnlyTypes(nodes)) {
+        compiledSchema.assertFragment(nodes);
+      }
     }
     return nodes;
   };
