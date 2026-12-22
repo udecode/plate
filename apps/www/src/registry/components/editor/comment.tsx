@@ -626,7 +626,7 @@ function CommentMessageRow({
           <Avatar className="size-5 shrink-0">
             <AvatarImage alt={user?.name} src={user?.avatarUrl} />
             <AvatarFallback className="text-xs font-medium">
-              {getUserInitials(user?.name)}
+              {getUserInitials(user?.name).slice(0, 1)}
             </AvatarFallback>
           </Avatar>
         }

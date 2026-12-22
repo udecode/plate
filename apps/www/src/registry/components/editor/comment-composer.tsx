@@ -834,7 +834,9 @@ export function CommentInput({
                   src={currentUser?.avatarUrl}
                 />
                 <AvatarFallback className="text-xs font-medium">
-                  {getUserInitials(currentUser?.name)}
+                  {variant === 'inline'
+                    ? getUserInitials(currentUser?.name).slice(0, 1)
+                    : getUserInitials(currentUser?.name)}
                 </AvatarFallback>
               </Avatar>
               <EditorContainer
@@ -974,7 +976,7 @@ export function CommentInput({
                                 src={user.avatarUrl}
                               />
                               <AvatarFallback className="text-xs font-medium">
-                                {getUserInitials(user.name)}
+                                {getUserInitials(user.name).slice(0, 1)}
                               </AvatarFallback>
                             </Avatar>
                             <span className="truncate">{user.name}</span>
