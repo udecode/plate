@@ -209,78 +209,82 @@ export function DocsCopyPage({
 
   return (
     <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-      <div className="group/buttons relative flex rounded-lg bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
-        <PopoverAnchor />
-        <Button
-          size="sm"
-          variant="secondary"
-          className="extend-touch-target h-8 shadow-none md:h-7 md:text-[0.8rem]"
-          onClick={handleCopyPage}
-        >
-          {isCopied || isUrlCopied ? <Check /> : <Copy />}
-          {isUrlCopied ? (
-            'Copied URL'
-          ) : (
-            <span>
-              Copy<span className="max-sm:sr-only"> Page</span>
-            </span>
-          )}
-        </Button>
-        <Separator
-          orientation="vertical"
-          className="my-auto h-5! bg-foreground/10 md:h-4!"
-        />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild className="hidden sm:flex">
-            <DocsCopyPageTrigger />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="animate-none! rounded-lg shadow-none"
+      <PopoverAnchor asChild>
+        <div className="group/buttons relative flex rounded-lg bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="extend-touch-target h-8 shadow-none md:h-7 md:text-[0.8rem]"
+            onClick={handleCopyPage}
           >
-            <DropdownMenuItem onSelect={handleCopyMarkdownUrl}>
+            {isCopied || isUrlCopied ? <Check /> : <Copy />}
+            {isUrlCopied ? (
+              'Copied URL'
+            ) : (
+              <span>
+                Copy<span className="max-sm:sr-only"> Page</span>
+              </span>
+            )}
+          </Button>
+          <Separator
+            orientation="vertical"
+            className="my-auto h-5! bg-foreground/10 md:h-4!"
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild className="hidden sm:flex">
+              <DocsCopyPageTrigger />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="animate-none! rounded-lg shadow-none"
+            >
+              <DropdownMenuItem onSelect={handleCopyMarkdownUrl}>
+                {isUrlCopied ? <Check /> : <Link2 />}
+                <span>
+                  {isUrlCopied ? 'Copied .md URL' : 'Copy Markdown URL'}
+                </span>
+              </DropdownMenuItem>
+              {visibleMenuItems.map((item) => (
+                <DropdownMenuItem key={item.key} asChild>
+                  <DocsCopyPageItem context={context} item={item} />
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <PopoverTrigger asChild className="flex sm:hidden">
+            <DocsCopyPageTrigger />
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            collisionPadding={16}
+            className="w-56 animate-none! rounded-lg p-1 shadow-none"
+          >
+            <Button
+              size="lg"
+              variant="ghost"
+              className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
+              onClick={handleCopyMarkdownUrl}
+            >
               {isUrlCopied ? <Check /> : <Link2 />}
               <span>
                 {isUrlCopied ? 'Copied .md URL' : 'Copy Markdown URL'}
               </span>
-            </DropdownMenuItem>
-            {visibleMenuItems.map((item) => (
-              <DropdownMenuItem key={item.key} asChild>
-                <DocsCopyPageItem context={context} item={item} />
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <PopoverTrigger asChild className="flex sm:hidden">
-          <DocsCopyPageTrigger />
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          className="w-56 origin-center! rounded-lg bg-background/70 p-1 shadow-none backdrop-blur-sm dark:bg-background/60"
-        >
-          <Button
-            size="lg"
-            variant="ghost"
-            className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
-            onClick={handleCopyMarkdownUrl}
-          >
-            {isUrlCopied ? <Check /> : <Link2 />}
-            <span>{isUrlCopied ? 'Copied .md URL' : 'Copy Markdown URL'}</span>
-          </Button>
-          {visibleMenuItems.map((item) => (
-            <Button
-              key={item.key}
-              asChild
-              size="lg"
-              variant="ghost"
-              className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
-              onClick={() => setPopoverOpen(false)}
-            >
-              <DocsCopyPageItem context={context} item={item} />
             </Button>
-          ))}
-        </PopoverContent>
-      </div>
+            {visibleMenuItems.map((item) => (
+              <Button
+                key={item.key}
+                asChild
+                size="lg"
+                variant="ghost"
+                className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
+                onClick={() => setPopoverOpen(false)}
+              >
+                <DocsCopyPageItem context={context} item={item} />
+              </Button>
+            ))}
+          </PopoverContent>
+        </div>
+      </PopoverAnchor>
     </Popover>
   );
 }
