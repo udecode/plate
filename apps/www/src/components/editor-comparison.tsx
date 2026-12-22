@@ -174,6 +174,7 @@ function ScrollFade({
   className,
   hint,
   reserveHintSpace = false,
+  resetKey,
   scrollClassName,
   ...dataProps
 }: {
@@ -182,6 +183,7 @@ function ScrollFade({
   scrollClassName: string;
   className?: string;
   reserveHintSpace?: boolean;
+  resetKey?: string;
   'data-editor-comparison'?: string;
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -219,6 +221,14 @@ function ScrollFade({
     };
   }, [measure]);
 
+  React.useEffect(() => {
+    if (resetKey === undefined) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    measure();
+  }, [measure, resetKey]);
+
   const showCue = overflow.scrollable && !overflow.atEnd;
   const renderHint = reserveHintSpace || overflow.scrollable;
 
@@ -228,12 +238,12 @@ function ScrollFade({
         <p
           aria-hidden
           className={cn(
-            'mb-1.5 flex items-center justify-end gap-1 text-xs text-muted-foreground transition-opacity',
+            'mb-1.5 flex items-center justify-end gap-1 text-right text-xs text-muted-foreground transition-opacity',
             !showCue && 'invisible opacity-0'
           )}
         >
-          {hint}
-          <ArrowRightIcon className="size-3" />
+          <span className="min-w-0">{hint}</span>
+          <ArrowRightIcon className="size-3 shrink-0" />
         </p>
       )}
       <div className="relative">
@@ -269,6 +279,10 @@ function ComparisonMatrixTable({
     EDITOR_COMPARISON_FILTERS[0];
   const columnCount = filter.editors.length + 2;
   const showGroupHeaders = groups.length > 1;
+  const scrollHint =
+    filter.id === 'all'
+      ? t.scrollHint
+      : filter.editors.map(getEditorName).join(locale === 'cn' ? '、' : ', ');
 
   return (
     <div
@@ -304,8 +318,9 @@ function ComparisonMatrixTable({
       </div>
 
       <ScrollFade
-        hint={t.scrollHint}
+        hint={scrollHint}
         reserveHintSpace
+        resetKey={filter.id}
         scrollClassName="relative overflow-x-auto rounded-xl border bg-card [--cap-w:116px] sm:[--cap-w:184px]"
       >
         <table className="w-full border-separate border-spacing-0 text-left text-sm">
