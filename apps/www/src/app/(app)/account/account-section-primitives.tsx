@@ -72,7 +72,7 @@ export function InlineRevokeConfirm({
   return (
     <div
       className={cn(
-        'ml-auto flex shrink-0 items-center gap-1 sm:w-50 sm:justify-end',
+        'ml-auto flex shrink-0 items-center gap-1 sm:justify-end',
         armed && 'max-sm:order-last max-sm:w-full max-sm:py-1'
       )}
     >

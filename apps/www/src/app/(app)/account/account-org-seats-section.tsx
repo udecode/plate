@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowUpRightIcon } from 'lucide-react';
+import { ArrowUpRightIcon, Link2Icon } from 'lucide-react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -19,15 +19,88 @@ import {
 } from './account-page-copy';
 import { InlineRevokeConfirm } from './account-section-primitives';
 
+const GITHUB_ORG_INVITATION_URL = `https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`;
+
+function SeatRow({
+  acceptHref,
+  acceptLabel,
+  action,
+  handle,
+  slot,
+  status,
+}: {
+  handle: string;
+  status: React.ReactNode;
+  acceptHref?: string;
+  acceptLabel?: string;
+  action?: React.ReactNode;
+  slot?: string;
+}) {
+  const hasTrailingControl = Boolean(action || acceptHref);
+  const stackAcceptOnMobile = Boolean(action && acceptHref);
+
+  return (
+    <li
+      className={cn(
+        'flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:flex-nowrap sm:py-2',
+        hasTrailingControl && 'sm:pr-2 sm:pl-4'
+      )}
+      data-slot={slot}
+    >
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 gap-x-4 gap-y-0.5 sm:flex-row sm:items-center',
+          hasTrailingControl ? 'flex-col' : 'items-center justify-between'
+        )}
+      >
+        <span
+          className="truncate text-sm font-medium sm:flex-1"
+          title={`@${handle}`}
+        >
+          @{handle}
+        </span>
+        <span
+          className={cn(
+            'text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:shrink-0',
+            hasTrailingControl && 'sm:text-right'
+          )}
+        >
+          {status}
+        </span>
+      </div>
+      {acceptHref && acceptLabel && (
+        <div
+          className={cn(
+            'shrink-0',
+            stackAcceptOnMobile &&
+              'order-last basis-full sm:order-none sm:basis-auto'
+          )}
+        >
+          <Button asChild size="xs" variant="outline">
+            <a href={acceptHref} rel="noreferrer" target="_blank">
+              {acceptLabel}
+              <ArrowUpRightIcon aria-hidden className="size-3" />
+            </a>
+          </Button>
+        </div>
+      )}
+      {action && <div className="shrink-0">{action}</div>}
+    </li>
+  );
+}
+
 export function AccountOrgSeatsSection({
   account,
   inviteError,
   inviteUsername,
   isInviting,
+  isLinkingGitHub,
   isPrimaryAction = false,
+  linkError,
   locale,
   onInviteMember,
   onInviteUsernameChange,
+  onLinkGitHub,
   onRevokeLicense,
   revokingLicenseId,
   seatCap,
@@ -37,6 +110,8 @@ export function AccountOrgSeatsSection({
   inviteError: string | null;
   inviteUsername: string;
   isInviting: boolean;
+  isLinkingGitHub: boolean;
+  linkError: string | null;
   locale: AccountLocale;
   revokingLicenseId: string | null;
   seatCap: number;
@@ -44,6 +119,7 @@ export function AccountOrgSeatsSection({
   isPrimaryAction?: boolean;
   onInviteMember: (username: string) => void;
   onInviteUsernameChange: (value: string) => void;
+  onLinkGitHub: () => void;
   onRevokeLicense: (id: string) => void;
 }) {
   const t = COPY[locale];
@@ -92,6 +168,20 @@ export function AccountOrgSeatsSection({
             {githubUsername}
           </Button>
         )}
+        {entitlement.unlimitedOrgDevs && !githubUsername && (
+          <Button
+            className="shrink-0"
+            data-slot="link-github-button"
+            disabled={isLinkingGitHub}
+            onClick={onLinkGitHub}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <Link2Icon />
+            {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
+          </Button>
+        )}
       </div>
 
       {entitlement.unlimitedOrgDevs ? (
@@ -132,34 +222,20 @@ export function AccountOrgSeatsSection({
           {inviteError && (
             <p className="mt-2 text-xs text-destructive">{inviteError}</p>
           )}
+          {linkError && (
+            <p className="mt-2 text-xs text-destructive" role="alert">
+              {linkError}
+            </p>
+          )}
           <ul className="mt-4 divide-y rounded-lg border">
             {showOwnerSeatRow && githubUsername && (
-              <li
-                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 sm:flex-nowrap sm:py-2 sm:pr-2 sm:pl-4"
-                data-slot="account-owner-seat-row"
-              >
-                <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 sm:flex-row sm:items-center">
-                  <span
-                    className="truncate text-sm font-medium sm:flex-1"
-                    title={`@${githubUsername}`}
-                  >
-                    @{githubUsername}
-                  </span>
-                  <span className="text-xs text-muted-foreground sm:w-40 sm:shrink-0">
-                    <Badge variant="secondary">{t.ownerSeat}</Badge>
-                  </span>
-                </div>
-                <Button asChild size="xs" variant="outline">
-                  <a
-                    href={`https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    {t.acceptGitHubInvite}
-                    <ArrowUpRightIcon aria-hidden className="size-3" />
-                  </a>
-                </Button>
-              </li>
+              <SeatRow
+                acceptHref={GITHUB_ORG_INVITATION_URL}
+                acceptLabel={t.acceptGitHubInvite}
+                handle={githubUsername}
+                slot="account-owner-seat-row"
+                status={<Badge variant="secondary">{t.ownerSeat}</Badge>}
+              />
             )}
             {account.licenses.length === 0 && !showOwnerSeatRow ? (
               <li className="px-4 py-3 text-sm text-muted-foreground">
@@ -167,39 +243,38 @@ export function AccountOrgSeatsSection({
               </li>
             ) : (
               account.licenses.map((lic) => (
-                <li
+                <SeatRow
                   key={lic.id}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 sm:flex-nowrap sm:py-2 sm:pr-2 sm:pl-4"
-                >
-                  <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 sm:flex-row sm:items-center">
-                    <span
-                      className="truncate text-sm font-medium sm:flex-1"
-                      title={`@${lic.githubUsername}`}
-                    >
-                      @{lic.githubUsername}
-                    </span>
-                    <span className="text-xs text-muted-foreground tabular-nums sm:w-40 sm:shrink-0">
-                      {lic.invitationSentAt ? (
-                        `${t.invited} ${formatDate(lic.invitationSentAt, locale)}`
-                      ) : (
-                        <Badge variant="secondary">{t.pending}</Badge>
-                      )}
-                    </span>
-                  </div>
-                  <InlineRevokeConfirm
-                    armed={armedLicenseId === lic.id}
-                    cancelLabel={t.cancel}
-                    confirmLabel={t.confirmRevoke}
-                    disabled={revokingLicenseId === lic.id}
-                    onArm={() => setArmedLicenseId(lic.id)}
-                    onCancel={() => setArmedLicenseId(null)}
-                    onConfirm={() => {
-                      setArmedLicenseId(null);
-                      onRevokeLicense(lic.id);
-                    }}
-                    revokeLabel={t.revoke}
-                  />
-                </li>
+                  acceptHref={
+                    selfSeatLicense?.id === lic.id && lic.invitationSentAt
+                      ? GITHUB_ORG_INVITATION_URL
+                      : undefined
+                  }
+                  acceptLabel={t.acceptGitHubInvite}
+                  action={
+                    <InlineRevokeConfirm
+                      armed={armedLicenseId === lic.id}
+                      cancelLabel={t.cancel}
+                      confirmLabel={t.confirmRevoke}
+                      disabled={revokingLicenseId === lic.id}
+                      onArm={() => setArmedLicenseId(lic.id)}
+                      onCancel={() => setArmedLicenseId(null)}
+                      onConfirm={() => {
+                        setArmedLicenseId(null);
+                        onRevokeLicense(lic.id);
+                      }}
+                      revokeLabel={t.revoke}
+                    />
+                  }
+                  handle={lic.githubUsername}
+                  status={
+                    lic.invitationSentAt ? (
+                      `${t.invited} ${formatDate(lic.invitationSentAt, locale)}`
+                    ) : (
+                      <Badge variant="secondary">{t.pending}</Badge>
+                    )
+                  }
+                />
               ))
             )}
           </ul>
@@ -215,9 +290,48 @@ export function AccountOrgSeatsSection({
           </p>
         </>
       ) : (
-        <p className="mt-4 rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
-          {t.soloNote}
-        </p>
+        <>
+          {githubUsername ? (
+            <ul className="mt-4 divide-y rounded-lg border">
+              <SeatRow
+                acceptHref={
+                  hasOwnerGithubInvite ? GITHUB_ORG_INVITATION_URL : undefined
+                }
+                acceptLabel={t.acceptGitHubInvite}
+                handle={githubUsername}
+                slot="account-solo-seat-row"
+                status={<Badge variant="secondary">{t.ownerSeat}</Badge>}
+              />
+            </ul>
+          ) : (
+            <div
+              className="mt-4 flex flex-col items-start justify-between gap-3 rounded-lg border bg-muted/40 p-4 sm:flex-row sm:items-center"
+              data-slot="account-solo-link-callout"
+            >
+              <p className="text-sm text-foreground">
+                {t.linkGitHubToClaimSeat}
+              </p>
+              <Button
+                className="shrink-0"
+                data-slot="link-github-button"
+                disabled={isLinkingGitHub}
+                onClick={onLinkGitHub}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Link2Icon />
+                {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
+              </Button>
+            </div>
+          )}
+          {linkError && (
+            <p className="mt-2 text-xs text-destructive" role="alert">
+              {linkError}
+            </p>
+          )}
+          <p className="mt-3 text-xs text-muted-foreground">{t.soloNote}</p>
+        </>
       )}
     </section>
   );

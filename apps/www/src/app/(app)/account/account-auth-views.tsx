@@ -227,16 +227,19 @@ export function CheckoutBanner({
             })}
           </ol>
         </div>
-        {activeStep && onAction && !(activeStep === 'setup' && isSetupOpen) && (
-          <Button
-            onClick={() => onAction(activeStep)}
-            size="sm"
-            type="button"
-            variant={isPrimaryAction ? 'default' : 'outline'}
-          >
-            {t.stepActions[activeStep]}
-          </Button>
-        )}
+        {activeStep &&
+          activeStep !== 'key' &&
+          onAction &&
+          !(activeStep === 'setup' && isSetupOpen) && (
+            <Button
+              onClick={() => onAction(activeStep)}
+              size="sm"
+              type="button"
+              variant={isPrimaryAction ? 'default' : 'outline'}
+            >
+              {t.stepActions[activeStep]}
+            </Button>
+          )}
       </div>
       <Button
         aria-label={t.dismiss}

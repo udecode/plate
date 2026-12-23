@@ -662,7 +662,9 @@ function AccountPageContent({
       : undefined;
   const isSetupVisible = isSetupOpen || Boolean(visibleCreatedToken);
   const showBannerStepAction = Boolean(
-    activeCheckoutStep && !(activeCheckoutStep === 'setup' && isSetupVisible)
+    activeCheckoutStep &&
+    activeCheckoutStep !== 'key' &&
+    !(activeCheckoutStep === 'setup' && isSetupVisible)
   );
   const showStripeBillingPortal = Boolean(
     account?.hasStripeCustomer && account.stripeEnabled
@@ -681,9 +683,6 @@ function AccountPageContent({
     isWaitingForCheckoutActivation && !isConfirmingCheckout
   );
   const seatState = account ? resolveAccountSeatState(account) : null;
-  const addSelfGithubUsername = seatState?.canAddSelf
-    ? seatState.githubUsername
-    : null;
   const primaryAction = resolveAccountPrimaryAction({
     hasCreatedToken: Boolean(visibleCreatedToken),
     hasExistingKeys: Boolean(account && account.apiKeys.length > 0),
@@ -840,10 +839,13 @@ function AccountPageContent({
                     inviteError={inviteError}
                     inviteUsername={inviteUsername}
                     isInviting={isInviting}
+                    isLinkingGitHub={isLinkingGitHub}
                     isPrimaryAction={primaryAction === 'invite-seat'}
+                    linkError={linkError}
                     locale={locale}
                     onInviteMember={(username) => void inviteMember(username)}
                     onInviteUsernameChange={setInviteUsername}
+                    onLinkGitHub={() => void handleLinkGitHub()}
                     onRevokeLicense={(id) => void handleRevokeLicense(id)}
                     revokingLicenseId={revokingLicenseId}
                     seatCap={seatCap}
@@ -855,17 +857,8 @@ function AccountPageContent({
                   apiKeyCount={account.apiKeys.length}
                   apiUrl={PLATE_API_URL}
                   entitlement={entitlement}
-                  githubUsername={seatState.githubUsername}
-                  isInvitingSeat={isInviting}
-                  isLinkingGitHub={isLinkingGitHub}
                   locale={locale}
-                  onAddSelfSeat={
-                    addSelfGithubUsername
-                      ? () => void inviteMember(addSelfGithubUsername)
-                      : undefined
-                  }
                   onInstallCopied={() => onSetupStep('install')}
-                  onLinkGitHub={() => void handleLinkGitHub()}
                   seatStatus={seatState.templateSeatStatus}
                 />
               </>

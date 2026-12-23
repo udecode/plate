@@ -97,7 +97,7 @@ export function CommandMenu({
         disabled={!isHydrated}
         variant="ghost"
         className={cn(
-          'extend-touch-target relative size-8 justify-center rounded-md border-none px-0 text-foreground shadow-none transition-colors hover:bg-accent md:w-48 md:justify-start md:rounded-lg md:bg-muted md:px-3 md:hover:bg-muted/50 lg:w-40 xl:w-64 dark:md:bg-card'
+          'extend-touch-target relative size-8 justify-center rounded-md border-none px-0 text-foreground shadow-none transition-colors hover:bg-accent md:w-36 md:justify-start md:rounded-lg md:bg-muted md:px-3 md:hover:bg-muted/50 lg:w-40 xl:w-64 dark:md:bg-card'
         )}
         onClick={() => {
           updateOpen(true);

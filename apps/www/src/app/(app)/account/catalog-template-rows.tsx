@@ -25,10 +25,10 @@ export function CatalogTemplateRows({
         return (
           <div
             key={template.name}
-            className="flex flex-col gap-2.5 p-3 md:flex-row md:items-center md:gap-4"
+            className="flex flex-col gap-2.5 p-3 lg:flex-row lg:items-center lg:gap-4"
             data-slot="catalog-template-card"
           >
-            <div className="flex min-w-0 items-center gap-3 md:w-64 md:shrink-0">
+            <div className="flex min-w-0 items-center gap-3 lg:w-60 lg:shrink-0">
               <div className="relative h-10 w-16 shrink-0 overflow-hidden rounded border">
                 <Image
                   alt=""
@@ -62,7 +62,7 @@ export function CatalogTemplateRows({
               </div>
             </div>
             <CommandBar
-              className="md:flex-1"
+              className="lg:flex-1"
               command={template.cloneCommand}
               copiedLabel={t.copied}
               copyLabel={t.copy}

@@ -40,7 +40,6 @@ export type AccountPrimaryAction =
 
 export type TemplateSeatStatus =
   | 'invited-self'
-  | 'invited-team'
   | 'needs-github-link'
   | 'needs-seat'
   | 'pending-invite'
@@ -89,12 +88,6 @@ export function resolveAccountSeatState(
     } else {
       templateSeatStatus = 'needs-seat';
     }
-  } else if (account.licenses.length > 0) {
-    templateSeatStatus = account.licenses.some((lic) =>
-      Boolean(lic.invitationSentAt)
-    )
-      ? 'invited-team'
-      : 'pending-invite';
   } else {
     templateSeatStatus = 'needs-seat';
   }
@@ -214,6 +207,7 @@ export const COPY = {
     keysLead: '用于私有注册表与 plate verify。以哈希存储，仅显示一次。',
     lastUsed: '最后使用',
     linkGitHub: '关联 GitHub',
+    linkGitHubToClaimSeat: '关联 GitHub 以领取你的开发者席位。',
     linkingGitHub: '正在跳转 GitHub...',
     manageBilling: '管理账单',
     mintFirst: '创建第一个密钥 ↓',
@@ -255,12 +249,10 @@ export const COPY = {
     signInManagers: '管理者：使用 Google 即可付款、签发密钥并邀请开发者。',
     signOut: '退出登录',
     signingOut: '正在退出...',
-    soloDev: '1 位开发者',
     soloNote:
-      'Founding Plus Personal 包含 1 个开发者席位（你关联的 GitHub 账号）。升级至 Pro 即可不限组织开发者。',
+      'Founding Plus Personal 包含 1 个开发者席位。升级至 Pro 即可不限组织开发者。',
     stepActions: {
       install: '浏览并安装',
-      key: '创建 API 密钥',
       setup: '打开配置',
     },
     steps: { install: '安装', key: '创建密钥', setup: '复制配置' },
@@ -342,6 +334,7 @@ export const COPY = {
       'Authenticate private registries and plate verify. Keys are hashed at rest and shown once.',
     lastUsed: 'Last used',
     linkGitHub: 'Link GitHub',
+    linkGitHubToClaimSeat: 'Link GitHub to claim your seat.',
     linkingGitHub: 'Redirecting to GitHub...',
     manageBilling: 'Manage billing',
     mintFirst: 'Mint your first key ↓',
@@ -385,12 +378,10 @@ export const COPY = {
       'Managers can use Google alone to pay, mint keys, and invite developers.',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
-    soloDev: '1 developer',
     soloNote:
-      'Founding Plus Personal covers 1 developer seat using your linked GitHub account. Upgrade to a Pro org plan for unlimited developers.',
+      'Founding Plus Personal covers 1 developer seat. Upgrade to a Pro org plan for unlimited developers.',
     stepActions: {
       install: 'Browse & install',
-      key: 'Create API key',
       setup: 'Open setup',
     },
     steps: { install: 'Install', key: 'Create key', setup: 'Copy setup' },

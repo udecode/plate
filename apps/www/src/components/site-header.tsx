@@ -60,7 +60,7 @@ export function SiteHeader() {
               variant="outline"
               className="hidden h-8 rounded-md px-2.5 text-xs shadow-none sm:inline-flex"
             />
-            <div className="flex min-w-0 items-center md:max-w-64 md:flex-initial">
+            <div className="flex shrink-0 items-center">
               <CommandMenu navItems={COMMAND_NAV_ITEMS} />
             </div>
 

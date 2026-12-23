@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  ArrowUpRightIcon,
-  CheckIcon,
-  LockIcon,
-  SearchIcon,
-  XIcon,
-} from 'lucide-react';
+import { CheckIcon, LockIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -26,7 +20,7 @@ import {
   PRO_SKILLS,
   PRO_SLICES,
 } from './account-catalog';
-import { PLATE_GITHUB_ORG, type TemplateSeatStatus } from './account-page-copy';
+import type { TemplateSeatStatus } from './account-page-copy';
 import {
   getBusinessItems,
   getModuleGroups,
@@ -53,26 +47,16 @@ export function UnlockedCatalog({
   apiKeyCount,
   apiUrl,
   entitlement,
-  githubUsername,
-  isInvitingSeat = false,
-  isLinkingGitHub = false,
   locale,
-  onAddSelfSeat,
   onInstallCopied,
-  onLinkGitHub,
   seatStatus,
 }: {
   apiKeyCount: number;
   apiUrl: string;
   entitlement: CatalogEntitlement;
-  githubUsername: string | null;
   locale: AccountLocale;
   seatStatus: TemplateSeatStatus;
-  isInvitingSeat?: boolean;
-  isLinkingGitHub?: boolean;
-  onAddSelfSeat?: () => void;
   onInstallCopied?: () => void;
-  onLinkGitHub?: () => void;
 }) {
   const t = COPY[locale];
   const access = getCatalogAccess(entitlement);
@@ -165,73 +149,24 @@ export function UnlockedCatalog({
         <h3 className="text-xs font-medium text-muted-foreground">
           {t.templatesHeading}
         </h3>
-        <div className="flex flex-wrap items-center gap-2">
-          {seatStatus === 'ready' && (
-            <Badge variant="secondary">
-              <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
-              {t.seatReady}
-            </Badge>
-          )}
-          {seatStatus === 'invited-self' && (
-            <>
-              <Badge variant="secondary">{t.inviteSent}</Badge>
-              <Button asChild size="xs" variant="outline">
-                <a
-                  href={`https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  {t.acceptGitHubInvite}
-                  <ArrowUpRightIcon aria-hidden className="size-3" />
-                </a>
-              </Button>
-            </>
-          )}
-          {seatStatus === 'invited-team' && (
-            <Badge variant="secondary">{t.inviteSent}</Badge>
-          )}
-          {seatStatus === 'pending-invite' && (
-            <Badge variant="secondary">{t.invitePending}</Badge>
-          )}
-          {seatStatus === 'needs-github-link' && (
-            <>
-              <Badge variant="outline">{t.needsSeat}</Badge>
-              {onLinkGitHub && (
-                <Button
-                  disabled={isLinkingGitHub}
-                  onClick={onLinkGitHub}
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                >
-                  {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
-                </Button>
-              )}
-            </>
-          )}
-          {seatStatus === 'needs-seat' && (
-            <>
-              <Badge variant="outline">{t.needsSeat}</Badge>
-              {githubUsername && onAddSelfSeat ? (
-                <Button
-                  disabled={isInvitingSeat}
-                  onClick={onAddSelfSeat}
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                >
-                  {isInvitingSeat
-                    ? t.invitingSeat
-                    : `${t.addSelf}${githubUsername}`}
-                </Button>
-              ) : (
-                <Button asChild size="xs" variant="outline">
-                  <a href="#seats">{t.inviteDeveloper}</a>
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+        {seatStatus === 'ready' && (
+          <Badge variant="secondary">
+            <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
+            {t.seatReady}
+          </Badge>
+        )}
+        {seatStatus === 'invited-self' && (
+          <Badge variant="secondary">{t.inviteSent}</Badge>
+        )}
+        {seatStatus === 'pending-invite' && (
+          <Badge variant="secondary">{t.invitePending}</Badge>
+        )}
+        {(seatStatus === 'needs-github-link' ||
+          seatStatus === 'needs-seat') && (
+          <Badge asChild variant="outline">
+            <a href="#seats">{t.needsSeat}</a>
+          </Badge>
+        )}
       </div>
 
       <div className="px-5">
@@ -265,8 +200,8 @@ export function UnlockedCatalog({
         }}
         value={activeTab}
       >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <TabsList className="w-full sm:w-fit">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <TabsList className="w-full lg:w-fit">
             {CATALOG_TABS.map((tab) => (
               <TabsTrigger
                 key={tab}
@@ -283,7 +218,7 @@ export function UnlockedCatalog({
               </TabsTrigger>
             ))}
           </TabsList>
-          <div className="relative sm:w-72">
+          <div className="relative lg:w-72">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               aria-label={t.filter}

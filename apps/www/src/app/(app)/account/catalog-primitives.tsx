@@ -146,21 +146,21 @@ export function CatalogRow({
       <div className="flex min-h-10 items-center gap-2 py-1.5 pr-2 pl-3">
         <button
           aria-expanded={expanded}
-          className="group/row flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded py-1 text-left sm:items-center"
+          className="group/row flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded py-1 text-left lg:items-center"
           onClick={onToggle}
           type="button"
         >
           <LeadingIcon
             className={cn(
-              'mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover/row:text-foreground sm:mt-0',
+              'mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover/row:text-foreground lg:mt-0',
               expanded && !locked && 'rotate-90'
             )}
           />
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
-            <code className="font-mono text-[13px] leading-snug wrap-anywhere sm:w-68 sm:shrink-0 sm:truncate">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 lg:flex-row lg:items-center lg:gap-4">
+            <code className="font-mono text-[13px] leading-snug wrap-anywhere lg:w-56 lg:shrink-0 lg:truncate">
               {item.label}
             </code>
-            <span className="min-w-0 truncate text-xs text-muted-foreground sm:flex-1 sm:text-sm">
+            <span className="min-w-0 text-xs text-muted-foreground lg:flex-1 lg:truncate lg:text-sm">
               {item.summary}
             </span>
           </span>

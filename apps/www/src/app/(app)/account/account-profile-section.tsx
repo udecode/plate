@@ -5,11 +5,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { AccountResponse } from '@/lib/account-session';
-import {
-  getCheckoutDisclosure,
-  getTierCheckoutHref,
-  PRICING_CHECKOUT_FLAGS,
-} from '@/lib/pricing';
+import { getTierCheckoutHref } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -55,17 +51,17 @@ export function AccountProfileSection({
   const showProUpgrade = Boolean(
     entitlement.isFoundingPlus && !entitlement.unlimitedOrgDevs
   );
-  const showEmailUpgradeNote = Boolean(
-    (showProUpgrade && !PRICING_CHECKOUT_FLAGS.proStripeHandoff) ||
-    (businessLoyaltyHref && !PRICING_CHECKOUT_FLAGS.businessStripeHandoff)
-  );
   const businessActive = Boolean(
     entitlement.hasBusinessModules || entitlement.hasPlateVerifyCi
   );
   const isSoloPlan =
     entitlement.hasProBlueprints && !entitlement.unlimitedOrgDevs;
   const githubUsername = account.user.githubUsername ?? null;
-  const hasActions = showBusinessLoyalty || showProUpgrade || !githubUsername;
+  const showHeaderLinkGitHub = Boolean(
+    !githubUsername && !entitlement.hasProBlueprints
+  );
+  const hasActions =
+    showBusinessLoyalty || showProUpgrade || showHeaderLinkGitHub;
   const displayName = account.user.name || account.user.email;
   const initials = displayName
     .split(/\s+/)
@@ -93,7 +89,7 @@ export function AccountProfileSection({
               </h2>
               <Badge variant="secondary">{PLAN_LABELS[entitlement.tier]}</Badge>
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
               <span>{githubUsername ? `@${githubUsername}` : 'Google'}</span>
               <span className="min-w-0 wrap-anywhere">
                 {account.user.email}
@@ -108,7 +104,7 @@ export function AccountProfileSection({
         </div>
         {hasActions && (
           <div className="order-last flex w-full flex-wrap gap-2 *:max-sm:grow lg:order-none lg:w-auto">
-            {!githubUsername && (
+            {showHeaderLinkGitHub && (
               <Button
                 data-slot="link-github-button"
                 disabled={isLinkingGitHub}
@@ -156,15 +152,9 @@ export function AccountProfileSection({
         </Button>
       </div>
 
-      {showEmailUpgradeNote && (
-        <p className="-mt-2 px-5 pb-4 text-xs text-muted-foreground lg:text-right">
-          {getCheckoutDisclosure('contact', locale, 'full')}
-        </p>
-      )}
-
-      {(linkError || signOutError) && (
+      {((showHeaderLinkGitHub && linkError) || signOutError) && (
         <p className="px-5 pb-4 text-xs text-destructive" role="alert">
-          {linkError ?? signOutError}
+          {(showHeaderLinkGitHub ? linkError : null) ?? signOutError}
         </p>
       )}
 
@@ -226,11 +216,14 @@ export function AccountProfileSection({
         <Tile label={t.seatsTile}>
           <span
             className={cn(
-              !entitlement.unlimitedOrgDevs && 'text-muted-foreground'
+              'tabular-nums',
+              !entitlement.unlimitedOrgDevs &&
+                !(isSoloPlan && githubUsername) &&
+                'text-muted-foreground'
             )}
           >
             {isSoloPlan
-              ? t.soloDev
+              ? `${githubUsername ? 1 : 0} / 1`
               : entitlement.unlimitedOrgDevs
                 ? `${seatActive} / ${seatCap}`
                 : '0'}
