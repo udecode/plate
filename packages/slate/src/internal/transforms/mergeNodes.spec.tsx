@@ -4,10 +4,25 @@ import { jsxt } from '@platejs/test-utils';
 
 import { createEditor } from '../../create-editor';
 import type { Editor, LegacyEditorMethods } from '../../interfaces';
-import { TextApi } from '../../interfaces';
+import { ElementApi, TextApi } from '../../interfaces';
 import { syncLegacyMethods } from '../../utils/assignLegacyTransforms';
 
 jsxt;
+
+const guardIdleMerges = (editor: Editor & LegacyEditorMethods) => {
+  const mergeNodes = editor.tf.mergeNodes;
+  let idleMerges = 0;
+
+  editor.mergeNodes = (options?: Parameters<typeof mergeNodes>[0]) => {
+    const before = editor.children;
+    mergeNodes(options);
+    idleMerges = editor.children === before ? idleMerges + 1 : 0;
+
+    if (idleMerges > 100) {
+      throw new Error('mergeNodes looped without progress');
+    }
+  };
+};
 
 describe('mergeNodes', () => {
   it('returns early without a selection or explicit location', () => {
@@ -94,6 +109,174 @@ describe('mergeNodes', () => {
 
     expect(editor.children).toEqual([
       { type: 'p', children: [{ text: 'onetwo' }] },
+    ]);
+  });
+
+  it('normalizes adjacent matching text without looping when the first block is emptied', () => {
+    const editor = createEditor({
+      children: [
+        {
+          type: 'p',
+          children: [
+            { text: 'See ' },
+            {
+              type: 'a',
+              url: 'https://example.com',
+              children: [{ text: 'this' }],
+            },
+            { text: '.' },
+          ],
+        },
+        {
+          type: 'p',
+          children: [
+            { text: 'Keep ' },
+            { text: 'not ', bold: true },
+            { text: 'this.' },
+          ],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    const { normalizeNode } = editor;
+
+    editor.isInline = (element) => element.type === 'a';
+    guardIdleMerges(editor);
+    editor.normalizeNode = (entry) => {
+      const [node, path] = entry;
+
+      if (
+        ElementApi.isElement(node) &&
+        node.type === 'a' &&
+        (node.children.length === 0 ||
+          (node.children.length === 1 &&
+            TextApi.isText(node.children[0]) &&
+            node.children[0].text === ''))
+      ) {
+        editor.tf.removeNodes({ at: path });
+        return;
+      }
+
+      normalizeNode(entry);
+    };
+    syncLegacyMethods(editor);
+
+    editor.tf.withoutNormalizing(() => {
+      editor.tf.removeNodes({ at: [0, 2] });
+      editor.tf.removeNodes({ at: [0, 1, 0] });
+      editor.tf.removeNodes({ at: [0, 0] });
+      editor.tf.removeNodes({ at: [1, 1] });
+    });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [{ text: '' }] },
+      { type: 'p', children: [{ text: 'Keep this.' }] },
+    ]);
+  });
+
+  it('normalizes adjacent matching text inside a non-selectable block', () => {
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [{ text: 'Start.' }] },
+        {
+          type: 'skip',
+          children: [{ text: 'one' }, { text: 'two' }],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isSelectable = (element) => element.type !== 'skip';
+    guardIdleMerges(editor);
+    syncLegacyMethods(editor);
+
+    editor.tf.normalize({ force: true });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [{ text: 'Start.' }] },
+      { type: 'skip', children: [{ text: 'onetwo' }] },
+    ]);
+  });
+
+  it('merges sibling blocks when a leading or middle block has no text node', () => {
+    const leadingEmpty = createEditor({
+      children: [
+        { type: 'p', children: [] },
+        { type: 'p', children: [{ text: 'Hello ' }] },
+        { type: 'p', children: [{ text: 'world' }] },
+      ] as any,
+    });
+
+    leadingEmpty.tf.withoutNormalizing(() => {
+      leadingEmpty.tf.mergeNodes({ at: [2] });
+    });
+
+    expect(leadingEmpty.children).toEqual([
+      { type: 'p', children: [] },
+      { type: 'p', children: [{ text: 'Hello world' }] },
+    ]);
+
+    const middleChildless = createEditor({
+      children: [
+        { type: 'p', children: [{ text: 'Start.' }] },
+        {
+          type: 'p',
+          children: [{ type: 'a', url: 'https://example.com', children: [] }],
+        },
+        { type: 'p', children: [{ text: 'End.' }] },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    middleChildless.isInline = (element) => element.type === 'a';
+    syncLegacyMethods(middleChildless);
+
+    middleChildless.tf.withoutNormalizing(() => {
+      middleChildless.tf.mergeNodes({ at: [2] });
+    });
+
+    expect(middleChildless.children).toEqual([
+      { type: 'p', children: [{ text: 'Start.' }] },
+      {
+        type: 'p',
+        children: [
+          { text: '' },
+          { type: 'a', url: 'https://example.com', children: [] },
+          { text: 'End.' },
+        ],
+      },
+    ]);
+  });
+
+  it('does not merge a text node reused below the requested path', () => {
+    const shared = { text: 'x' };
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [] },
+        {
+          type: 'p',
+          children: [
+            { text: 'left' },
+            { type: 'a', url: 'u', children: [{ text: 'inner' }, shared] },
+            shared,
+          ],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isInline = (element) => element.type === 'a';
+    syncLegacyMethods(editor);
+
+    editor.tf.mergeNodes({ at: [1, 1] });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [] },
+      {
+        type: 'p',
+        children: [
+          { text: 'left' },
+          { type: 'a', url: 'u', children: [{ text: 'inner' }, { text: 'x' }] },
+          { text: 'x' },
+        ],
+      },
     ]);
   });
 
