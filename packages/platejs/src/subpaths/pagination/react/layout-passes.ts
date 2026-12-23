@@ -109,6 +109,19 @@ export function tryWarmSingleBlockFastPath(
     return false;
   }
 
+  if (
+    el.hasAttribute('data-editor-page-gap') &&
+    !el.style.getPropertyValue('--editor-page-gap')
+  ) {
+    const breakEntry = prev.breaksByKey.get(prev.keys[idx] ?? '');
+    if (breakEntry) {
+      el.style.setProperty(
+        '--editor-page-gap',
+        `${breakEntry.appliedMarginTop}px`
+      );
+    }
+  }
+
   const rect = el.getBoundingClientRect();
   if (Math.abs(rect.height / zoom - (prev.heights[idx] ?? 0)) > 0.5) {
     return false;

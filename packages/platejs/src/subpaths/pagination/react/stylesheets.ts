@@ -12,16 +12,13 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-paged-id] {
     position: relative !important;
     box-sizing: border-box !important;
-    width: var(--editor-page-width) !important;
     max-width: none !important;
     height: auto !important;
-    min-height: var(--editor-paged-height, var(--editor-page-height)) !important;
-    padding-top: var(--editor-page-margin-top) !important;
-    padding-right: var(--editor-page-margin-right) !important;
-    padding-bottom: var(--editor-page-margin-bottom) !important;
-    padding-left: var(--editor-page-margin-left) !important;
     margin-inline: auto !important;
     background-color: transparent !important;
+  }
+  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-gap] {
+    margin-top: var(--editor-page-gap) !important;
   }
   [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-gap-row="true"],
   [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"] {
@@ -163,13 +160,12 @@ function formatRootVars(
 ): string {
   return (
     `[data-editor-paged-id="${pagedId}"] {` +
-    ` --editor-page-width: ${metrics.pageWidth}px;` +
-    ` --editor-page-height: ${metrics.pageHeight}px;` +
-    ` --editor-paged-height: ${totalHeight}px;` +
-    ` --editor-page-margin-top: ${metrics.margins.top}px;` +
-    ` --editor-page-margin-right: ${metrics.margins.right}px;` +
-    ` --editor-page-margin-bottom: ${metrics.margins.bottom}px;` +
-    ` --editor-page-margin-left: ${metrics.margins.left}px;` +
+    ` width: ${metrics.pageWidth}px !important;` +
+    ` min-height: ${totalHeight}px !important;` +
+    ` padding-top: ${metrics.margins.top}px !important;` +
+    ` padding-right: ${metrics.margins.right}px !important;` +
+    ` padding-bottom: ${metrics.margins.bottom}px !important;` +
+    ` padding-left: ${metrics.margins.left}px !important;` +
     ` }`
   );
 }
@@ -198,7 +194,6 @@ export function createInstanceGapSheet(
     {
       el: HTMLElement;
       marginTop: number;
-      rule: CSSStyleRule | null;
       token: string;
     }
   >();
@@ -210,38 +205,29 @@ export function createInstanceGapSheet(
   } | null = null;
   let tokenSeq = 0;
 
-  const rebuildRules = (pagedId: string) => {
-    const lines: string[] = [];
-    if (lastRootSpec) {
-      lines.push(
-        formatRootVars(pagedId, lastRootSpec.metrics, lastRootSpec.totalHeight)
-      );
+  const setGapVar = (el: HTMLElement, marginTop: number) => {
+    const cssVal = `${marginTop}px`;
+    if (el.style.getPropertyValue('--editor-page-gap') !== cssVal) {
+      el.style.setProperty('--editor-page-gap', cssVal);
     }
-    for (const entry of activeTokens.values()) {
-      lines.push(
-        `[data-editor-paged-id="${pagedId}"]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-gap="${entry.token}"] { margin-top: ${entry.marginTop}px !important; }`
-      );
-    }
+  };
 
-    const screenBlock =
-      lines.length > 0 ? `@media screen {\n${lines.join('\n')}\n}` : '';
+  const clearGapEl = (el: HTMLElement) => {
+    el.removeAttribute('data-editor-page-gap');
+    el.style.removeProperty('--editor-page-gap');
+  };
+
+  const rebuildRootRule = (pagedId: string) => {
+    const screenBlock = lastRootSpec
+      ? `@media screen {\n${formatRootVars(pagedId, lastRootSpec.metrics, lastRootSpec.totalHeight)}\n}`
+      : '';
 
     if (sheet) {
       sheet.replaceSync(screenBlock);
       const mediaRule = sheet.cssRules[0] as CSSMediaRule | undefined;
-      let idx = 0;
-      if (lastRootSpec) {
-        rootMetricsRule =
-          (mediaRule?.cssRules[idx] as CSSStyleRule | undefined) ?? null;
-        idx += 1;
-      } else {
-        rootMetricsRule = null;
-      }
-      for (const entry of activeTokens.values()) {
-        entry.rule =
-          (mediaRule?.cssRules[idx] as CSSStyleRule | undefined) ?? null;
-        idx += 1;
-      }
+      rootMetricsRule = lastRootSpec
+        ? ((mediaRule?.cssRules[0] as CSSStyleRule | undefined) ?? null)
+        : null;
     } else if (fallbackStyleEl) {
       fallbackStyleEl.textContent = `${BASE_PAGINATION_CSS}\n${screenBlock}`;
     }
@@ -250,7 +236,7 @@ export function createInstanceGapSheet(
   return {
     detach: () => {
       for (const entry of activeTokens.values()) {
-        entry.el.removeAttribute('data-editor-page-gap');
+        clearGapEl(entry.el);
       }
       activeTokens.clear();
       rootMetricsRule = null;
@@ -276,55 +262,49 @@ export function createInstanceGapSheet(
       lastRootSpec = { metrics, pagedId, totalHeight };
       if (rootMetricsRule) {
         rootMetricsRule.style.setProperty(
-          '--editor-page-width',
-          `${metrics.pageWidth}px`
+          'width',
+          `${metrics.pageWidth}px`,
+          'important'
         );
         rootMetricsRule.style.setProperty(
-          '--editor-page-height',
-          `${metrics.pageHeight}px`
+          'min-height',
+          `${totalHeight}px`,
+          'important'
         );
         rootMetricsRule.style.setProperty(
-          '--editor-paged-height',
-          `${totalHeight}px`
+          'padding-top',
+          `${metrics.margins.top}px`,
+          'important'
         );
         rootMetricsRule.style.setProperty(
-          '--editor-page-margin-top',
-          `${metrics.margins.top}px`
+          'padding-right',
+          `${metrics.margins.right}px`,
+          'important'
         );
         rootMetricsRule.style.setProperty(
-          '--editor-page-margin-right',
-          `${metrics.margins.right}px`
+          'padding-bottom',
+          `${metrics.margins.bottom}px`,
+          'important'
         );
         rootMetricsRule.style.setProperty(
-          '--editor-page-margin-bottom',
-          `${metrics.margins.bottom}px`
-        );
-        rootMetricsRule.style.setProperty(
-          '--editor-page-margin-left',
-          `${metrics.margins.left}px`
+          'padding-left',
+          `${metrics.margins.left}px`,
+          'important'
         );
       } else {
-        rebuildRules(pagedId);
+        rebuildRootRule(pagedId);
       }
     },
-    syncBreaks: (pagedId, breaks, resolveBlockEl, indexByKey) => {
-      let structuralChange = false;
-
+    syncBreaks: (_pagedId, breaks, resolveBlockEl, indexByKey) => {
       for (const [key, entry] of Array.from(activeTokens)) {
         const targetIdx = indexByKey.get(key);
         const targetEl =
           targetIdx !== undefined ? resolveBlockEl(key, targetIdx) : undefined;
         if (!breaks.has(key) || !targetEl || targetEl !== entry.el) {
-          entry.el.removeAttribute('data-editor-page-gap');
+          clearGapEl(entry.el);
           activeTokens.delete(key);
-          structuralChange = true;
         }
       }
-
-      const pendingRuleUpdates: Array<{
-        marginTop: number;
-        rule: CSSStyleRule;
-      }> = [];
 
       for (const [key, marginTop] of breaks) {
         const targetIdx = indexByKey.get(key);
@@ -334,63 +314,28 @@ export function createInstanceGapSheet(
 
         const existing = activeTokens.get(key);
         if (existing) {
+          if (el.getAttribute('data-editor-page-gap') !== existing.token) {
+            el.setAttribute('data-editor-page-gap', existing.token);
+          }
           if (Math.abs(existing.marginTop - marginTop) > 0.25) {
             existing.marginTop = marginTop;
-            if (existing.rule) {
-              pendingRuleUpdates.push({ marginTop, rule: existing.rule });
-            } else {
-              structuralChange = true;
-            }
           }
+          setGapVar(el, existing.marginTop);
         } else {
           tokenSeq += 1;
           const token = `g${tokenSeq}`;
           el.setAttribute('data-editor-page-gap', token);
-          activeTokens.set(key, { el, marginTop, rule: null, token });
-          structuralChange = true;
+          setGapVar(el, marginTop);
+          activeTokens.set(key, { el, marginTop, token });
         }
-      }
-
-      if (structuralChange || pendingRuleUpdates.length > 1) {
-        rebuildRules(pagedId);
-      } else if (pendingRuleUpdates.length === 1) {
-        const single = pendingRuleUpdates[0];
-        single?.rule.style.setProperty(
-          'margin-top',
-          `${single.marginTop}px`,
-          'important'
-        );
       }
     },
-    updateBreakMargins: (pagedId, updates) => {
-      if (updates.length === 0) return;
-      if (updates.length > 1) {
-        let changed = false;
-        for (const { key, marginTopPx } of updates) {
-          const entry = activeTokens.get(key);
-          if (!entry) continue;
-          entry.marginTop = marginTopPx;
-          changed = true;
-        }
-        if (changed) {
-          rebuildRules(pagedId);
-        }
-        return;
-      }
-
-      const first = updates[0];
-      if (!first) return;
-      const entry = activeTokens.get(first.key);
-      if (!entry) return;
-      entry.marginTop = first.marginTopPx;
-      if (entry.rule) {
-        entry.rule.style.setProperty(
-          'margin-top',
-          `${first.marginTopPx}px`,
-          'important'
-        );
-      } else {
-        rebuildRules(pagedId);
+    updateBreakMargins: (_pagedId, updates) => {
+      for (const { key, marginTopPx } of updates) {
+        const entry = activeTokens.get(key);
+        if (!entry) continue;
+        entry.marginTop = marginTopPx;
+        setGapVar(entry.el, marginTopPx);
       }
     },
   };

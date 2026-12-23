@@ -223,21 +223,91 @@ function createObservedBlockWindowTracker(
   };
 }
 
+const RESIDUAL_WINDOW_BREAK_THRESHOLD = 32;
+const RESIDUAL_VIEWPORT_PAGE_OVERSCAN = 6;
+
+function selectUnverifiedWindowBreaks(
+  orderedBreaks: readonly PageBreakEntry[],
+  state: PageSliceState,
+  scrollWindow: ScrollWindowMetrics,
+  metrics: ResolvedPageMetrics,
+  verifiedKeys: ReadonlySet<string>
+): PageBreakEntry[] {
+  const count = orderedBreaks.length;
+  if (count === 0) return [];
+  if (count <= RESIDUAL_WINDOW_BREAK_THRESHOLD) {
+    return orderedBreaks.filter((entry) => !verifiedKeys.has(entry.key));
+  }
+
+  const overscanPx =
+    RESIDUAL_VIEWPORT_PAGE_OVERSCAN * Math.max(1, metrics.pageStride);
+  const startY = Math.max(0, scrollWindow.scrollTop - overscanPx);
+  const endY =
+    Math.max(0, scrollWindow.scrollTop) +
+    Math.max(1, scrollWindow.viewportHeight) +
+    overscanPx;
+
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const entry = orderedBreaks[mid];
+    const top = entry ? (state.blockTops[entry.index] ?? 0) : 0;
+    if (top < startY) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const selected: PageBreakEntry[] = [];
+  for (let i = lo; i < count; i += 1) {
+    const entry = orderedBreaks[i];
+    if (!entry) continue;
+    const top = state.blockTops[entry.index] ?? 0;
+    if (top > endY && selected.length > 0) break;
+    if (!verifiedKeys.has(entry.key)) {
+      selected.push(entry);
+    }
+  }
+  return selected;
+}
+
 function createResidualCorrector(
   editable: HTMLElement,
   win: Window | null,
   metrics: ResolvedPageMetrics,
   gapSheet: InstanceGapSheet,
   pagedId: string,
+  scrollWindowRef: RefObject<ScrollWindowMetrics>,
   isDisposed: () => boolean
 ) {
   let residualRafId: number | null = null;
+  let trackedState: PageSliceState | null = null;
+  let cachedOrderedBreaks: PageBreakEntry[] = [];
+  let cachedResolveEl:
+    | ((key: string, index: number) => HTMLElement | undefined)
+    | null = null;
+  const verifiedKeys = new Set<string>();
 
   const cancel = () => {
     if (residualRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(residualRafId);
       residualRafId = null;
     }
+  };
+
+  const syncTrackedState = (
+    state: PageSliceState,
+    resolveEl: (key: string, index: number) => HTMLElement | undefined
+  ) => {
+    cachedResolveEl = resolveEl;
+    if (trackedState === state) return;
+    trackedState = state;
+    verifiedKeys.clear();
+    cachedOrderedBreaks = Array.from(state.breaksByKey.values()).sort(
+      (a, b) => a.index - b.index
+    );
   };
 
   const runNow = (
@@ -251,9 +321,16 @@ function createResidualCorrector(
     ) {
       return;
     }
-    const orderedBreaks = Array.from(state.breaksByKey.values()).sort(
-      (a, b) => a.index - b.index
+    syncTrackedState(state, resolveEl);
+    const targetBreaks = selectUnverifiedWindowBreaks(
+      cachedOrderedBreaks,
+      state,
+      scrollWindowRef.current,
+      metrics,
+      verifiedKeys
     );
+    if (targetBreaks.length === 0) return;
+
     for (let pass = 0; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
       const hostRect = editable.getBoundingClientRect();
       const zoom = resolveZoomFromRect(editable, hostRect);
@@ -265,7 +342,7 @@ function createResidualCorrector(
         nextExtraPush: number;
       }> = [];
 
-      for (const baseEntry of orderedBreaks) {
+      for (const baseEntry of targetBreaks) {
         const entry = state.breaksByKey.get(baseEntry.key) ?? baseEntry;
         const el = resolveEl(entry.key, entry.index);
         if (!el) continue;
@@ -306,6 +383,10 @@ function createResidualCorrector(
       }
       if (maxResidual <= 0.5) break;
     }
+
+    for (const entry of targetBreaks) {
+      verifiedKeys.add(entry.key);
+    }
   };
 
   const scheduleOrRun = (
@@ -313,7 +394,11 @@ function createResidualCorrector(
     resolveEl: (key: string, index: number) => HTMLElement | undefined,
     deferForTableBreaks: boolean
   ) => {
-    if (deferForTableBreaks || state.breaksByKey.size > 32) {
+    syncTrackedState(state, resolveEl);
+    if (
+      deferForTableBreaks ||
+      state.breaksByKey.size > RESIDUAL_WINDOW_BREAK_THRESHOLD
+    ) {
       if (typeof requestAnimationFrame === 'function') {
         cancel();
         residualRafId = requestAnimationFrame(() => {
@@ -328,7 +413,37 @@ function createResidualCorrector(
     runNow(state, resolveEl);
   };
 
-  return { cancel, scheduleOrRun };
+  const refreshForScroll = (state: PageSliceState | null) => {
+    if (
+      !state ||
+      trackedState !== state ||
+      !cachedResolveEl ||
+      cachedOrderedBreaks.length <= RESIDUAL_WINDOW_BREAK_THRESHOLD ||
+      verifiedKeys.size >= cachedOrderedBreaks.length ||
+      residualRafId !== null
+    ) {
+      return;
+    }
+    const pending = selectUnverifiedWindowBreaks(
+      cachedOrderedBreaks,
+      state,
+      scrollWindowRef.current,
+      metrics,
+      verifiedKeys
+    );
+    if (pending.length === 0) return;
+    const resolveEl = cachedResolveEl;
+    if (typeof requestAnimationFrame === 'function') {
+      residualRafId = requestAnimationFrame(() => {
+        residualRafId = null;
+        runNow(state, resolveEl);
+      });
+    } else {
+      runNow(state, resolveEl);
+    }
+  };
+
+  return { cancel, refreshForScroll, scheduleOrRun };
 }
 
 function createChildBlockResizeObserver(
@@ -479,6 +594,7 @@ export function attachPaginationController(
     metrics,
     gapSheet,
     pagedId,
+    scrollWindowRef,
     () => disposed
   );
 
@@ -639,6 +755,7 @@ export function attachPaginationController(
     if (disposed) return;
     commitScrollWindow(readPaginationScrollMetrics(editable, scroller));
     blockWindowTracker.refreshForScroll(sliceStateRef.current);
+    residualCorrector.refreshForScroll(sliceStateRef.current);
   };
 
   const resizeTarget = scroller ?? editable;

@@ -14,6 +14,7 @@ export const STYLE_CSS = /\.style-[a-z]+ \.cn-/;
 export const MAX_STYLE_CSS_BYTES = 400_000;
 export const MAX_CREATE_INITIAL_JS_BYTES = 3_000_000;
 export const MAX_PREVIEW_INITIAL_JS_BYTES = 1_200_000;
+export const MAX_BOOK_DEMO_INITIAL_JS_BYTES = 3_500_000;
 
 const CLIENT_OUTPUT_PREFIX = '[client-fs]/_next/';
 const PREVIEW_TREES = '/src/__registry__/create-preview/';
@@ -427,6 +428,12 @@ export function evaluatePageLoad(
     distDir,
     'create-preview',
     MAX_PREVIEW_INITIAL_JS_BYTES,
+    budgetErrors
+  );
+  checkStaticRouteBudget(
+    distDir,
+    'view/book-demo',
+    MAX_BOOK_DEMO_INITIAL_JS_BYTES,
     budgetErrors
   );
 

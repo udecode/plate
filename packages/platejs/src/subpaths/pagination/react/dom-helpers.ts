@@ -203,6 +203,7 @@ export function clearEditablePaginationAttrs(editable: HTMLElement): void {
         continue;
       }
       child.removeAttribute('data-editor-page-gap');
+      child.style.removeProperty('--editor-page-gap');
       child.removeAttribute('data-editor-page-col');
     }
   }
