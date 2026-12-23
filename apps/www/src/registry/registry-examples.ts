@@ -946,6 +946,8 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Approve a launch in a void block with form fields and a nested editor, then undo it from the document history.',
       files: [
         {
           path: 'examples/editable-voids-demo.tsx',
@@ -957,6 +959,7 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'editable-voids-demo',
+      title: 'Editable Voids',
       type: 'registry:example',
     },
     {
