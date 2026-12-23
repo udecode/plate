@@ -232,11 +232,11 @@ function findVerticalClipAncestor(
 
 // Body-portaled overlays need the editor container's visible bounds below any
 // fixed toolbar so they stay off sidebars, drawers, and top toolbar controls.
-// An overflow-visible editor container inside a taller scroll host inherits
-// that host's vertical clip bounds so top-placed toolbars use open room above
-// line 1 instead of flipping over line 2.
+// An overflow-visible editor container or a compact composer without an
+// editor-container inherits its enclosing vertical clip host so top-placed
+// overlays use open room above line 1 instead of flipping downward out of view.
 function readCanvasBoundary(canvas: HTMLElement) {
-  const view = canvas.ownerDocument.defaultView;
+  const view = canvas.ownerDocument?.defaultView;
 
   if (!view) return undefined;
 
@@ -248,8 +248,9 @@ function readCanvasBoundary(canvas: HTMLElement) {
   } = canvas.getBoundingClientRect();
   const x = Math.max(0, left);
   const width = Math.max(0, Math.min(view.innerWidth, right) - x);
+  const isEditorContainer = canvas.matches('[data-slot="editor-container"]');
   const verticalClip =
-    view.getComputedStyle(canvas).overflowY === 'visible'
+    !isEditorContainer || view.getComputedStyle(canvas).overflowY === 'visible'
       ? findVerticalClipAncestor(view, canvas)
       : canvas;
   const clipRect =

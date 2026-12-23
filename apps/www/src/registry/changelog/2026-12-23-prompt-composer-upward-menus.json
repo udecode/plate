@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-23-prompt-composer-upward-menus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-23-prompt-composer-upward-menus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-23",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Open PromptComposer inline menus upward and align attached context card headers",
+  "targets": [
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-floating-rect",
+      "files": ["apps/www/src/registry/hooks/use-floating-rect.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-23-editor-prompt-open-promptcomposer-inline-menus-85ed7b51",
+      "kind": "fix",
+      "summary": "Open `PromptComposer` inline menus upward using enclosing vertical clip bounds for compact editors without `EditorContainer`, hide `@` mention descriptions on mobile so all groups fit without clipping, and align attached context card headers to sans.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-prompt", "prompt-editor", "use-floating-rect"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-23",
+          "entry": "2026-12-23-prompt-composer-upward-menus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

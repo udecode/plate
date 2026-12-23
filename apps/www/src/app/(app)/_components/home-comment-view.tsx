@@ -112,9 +112,11 @@ function RedlineMessage({
           <p
             className={cn(
               'border-s-2 px-3 py-2 text-[13px] leading-5',
-              status === 'dismissed'
-                ? 'border-border text-muted-foreground'
-                : 'border-amber-500/60 dark:border-amber-400/50'
+              status === 'accepted'
+                ? 'border-emerald-500/60 dark:border-emerald-400/50'
+                : status === 'dismissed'
+                  ? 'border-border text-muted-foreground'
+                  : 'border-amber-500/60 dark:border-amber-400/50'
             )}
           >
             <span

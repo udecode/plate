@@ -152,7 +152,6 @@ const PROMPT_CONTRACT_CONTEXT: readonly PromptContextItem[] = [
     content: <RedlineDiff />,
     icon: 'file',
     id: 'diff',
-    mono: true,
     title: HOME_PROMPT.attachment,
   },
 ];

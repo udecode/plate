@@ -1657,7 +1657,7 @@ function PromptEditorOptions({
             >
               <span className="max-w-full truncate">{item.label}</span>
               {item.description ? (
-                <span className="max-w-full truncate text-xs text-muted-foreground">
+                <span className="max-w-full truncate text-xs text-muted-foreground max-sm:hidden">
                   {item.description}
                 </span>
               ) : null}

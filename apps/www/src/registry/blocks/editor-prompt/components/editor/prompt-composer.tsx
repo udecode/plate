@@ -533,7 +533,6 @@ function resolveActiveContextItems({
       content: 'Attached to this prompt.',
       icon: 'file',
       id: `file:${file.name}`,
-      mono: true,
       title: file.name,
     });
     coveredTitles.add(file.name);
@@ -941,6 +940,7 @@ export function PromptComposer({
                 className="min-h-20 p-3.5"
                 commands={commands}
                 markdownReveal
+                menuPlacement="top"
                 placeholder={placeholder}
                 skills={skills}
                 sources={sources}

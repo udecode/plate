@@ -278,8 +278,10 @@ export function HomeBasicView() {
             focus when the card under it swaps below lg. */}
         <div className="absolute end-1.5 top-0 z-10 flex h-10 items-center gap-1.5 lg:end-2">
           <button
+            aria-label="Copy JSON"
             className={cn(
-              'extend-touch-target inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none sm:gap-1.5 pointer-coarse:h-8',
+              'extend-touch-target inline-flex h-7 min-w-[4.75rem] cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none sm:min-w-[6rem] sm:gap-1.5 pointer-coarse:h-8',
+              isCopied && 'text-foreground',
               view === 'form' && 'max-lg:hidden'
             )}
             data-slot="home-basic-copy-json"
@@ -291,16 +293,25 @@ export function HomeBasicView() {
               )
             }
           >
-            {isCopied ? (
-              <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <CopyIcon className="size-3.5" />
-            )}
-            <span>
-              <span className="max-sm:sr-only">Copy </span>JSON
-            </span>
-            <span className="sr-only" role="status">
-              {isCopied ? 'Copied' : ''}
+            <span
+              aria-live="polite"
+              className="inline-flex shrink-0 items-center gap-1 sm:gap-1.5"
+              role="status"
+            >
+              {isCopied ? (
+                <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <CopyIcon className="size-3.5" />
+              )}
+              <span>
+                {isCopied ? (
+                  'Copied'
+                ) : (
+                  <>
+                    <span className="max-sm:sr-only">Copy </span>JSON
+                  </>
+                )}
+              </span>
             </span>
           </button>
           <div
