@@ -115,6 +115,7 @@
     "fix-copilot-escape-and-nested-focus-last",
     "fix-copilot-inline-mark-leak",
     "fix-delete-backward-sibling-join",
+    "fix-dom-focus-prevent-scroll-and-container-tabindex",
     "fix-dom-root-block-tracking",
     "fix-editor-scroll-and-blockquote-wrap",
     "fix-explainer-diagram-latex",
