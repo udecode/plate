@@ -5,6 +5,11 @@ const ASCII_END = 0x7e;
 const EXTRA_CODE_POINTS = [
   0x20_18, 0x20_19, 0x20_1c, 0x20_1d, 0x20_14, 0x20_13,
 ];
+const XRAY_ZERO_WIDTH_CODE_POINTS = [0x20_0b, 0xfe_ff];
+const XRAY_HOMOGLYPH_CODE_POINTS = [
+  0x04_10, 0x04_15, 0x04_1e, 0x04_20, 0x04_21, 0x04_25, 0x04_30, 0x04_35,
+  0x04_3e, 0x04_40, 0x04_41, 0x04_45,
+];
 const FOREGROUND_COLOR_INDEX = 0xff_ff;
 
 export type OpenTypeLensPhraseRule = Readonly<{
@@ -18,8 +23,10 @@ export type OpenTypeLensOptions = Readonly<{
   familyName?: string;
   markdown?: boolean;
   phrases?: readonly OpenTypeLensPhraseRule[];
+  redactPhrases?: readonly string[];
   secrets?: boolean;
   theme?: 'dark' | 'light';
+  xray?: boolean;
 }>;
 
 export type OpenTypeLensStats = Readonly<{
@@ -255,9 +262,13 @@ function parseCmap(cmapBytes: Uint8Array): Map<number, number> {
       const start = view.getUint32(gOff, false);
       const end = view.getUint32(gOff + 4, false);
       const startGid = view.getUint32(gOff + 8, false);
-      if (start > 0x25_00) continue;
-      for (let cp = start; cp <= Math.min(end, 0x25_00); cp++) {
-        map.set(cp, startGid + (cp - start));
+      if (start <= 0x25_00) {
+        for (let cp = start; cp <= Math.min(end, 0x25_00); cp++) {
+          map.set(cp, startGid + (cp - start));
+        }
+      }
+      if (start <= 0xfe_ff && end >= 0xfe_ff) {
+        map.set(0xfe_ff, startGid + (0xfe_ff - start));
       }
     }
   } else if (fmt4Off >= 0) {
@@ -273,7 +284,7 @@ function parseCmap(cmapBytes: Uint8Array): Map<number, number> {
       const delta = view.getInt16(deltaOff + i * 2, false);
       const ro = view.getUint16(rangeOff + i * 2, false);
       if (start === 0xff_ff) break;
-      for (let cp = start; cp <= Math.min(end, 0x25_00); cp++) {
+      const pushCp = (cp: number) => {
         let gid: number;
         if (ro === 0) {
           gid = (cp + delta) & 0xff_ff;
@@ -283,7 +294,11 @@ function parseCmap(cmapBytes: Uint8Array): Map<number, number> {
           gid = val === 0 ? 0 : (val + delta) & 0xff_ff;
         }
         if (gid !== 0) map.set(cp, gid);
+      };
+      if (start <= 0x25_00) {
+        for (let cp = start; cp <= Math.min(end, 0x25_00); cp++) pushCp(cp);
       }
+      if (start <= 0xfe_ff && end >= 0xfe_ff) pushCp(0xfe_ff);
     }
   }
 
@@ -877,13 +892,13 @@ function buildGsub(
 const LIGHT_PALETTE: readonly RgbaColor[] = [
   [239, 68, 68, 255],
   [245, 158, 11, 255],
-  [37, 99, 235, 255],
+  [59, 130, 246, 255],
   [156, 163, 175, 255],
   [190, 24, 93, 255],
   [252, 231, 243, 255],
   [100, 116, 139, 255],
   [148, 163, 184, 255],
-  [24, 24, 27, 255],
+  [254, 226, 226, 255],
 ];
 
 const DARK_PALETTE: readonly RgbaColor[] = [
@@ -895,7 +910,7 @@ const DARK_PALETTE: readonly RgbaColor[] = [
   [80, 7, 36, 255],
   [161, 161, 170, 255],
   [113, 113, 122, 255],
-  [244, 244, 245, 255],
+  [127, 29, 29, 255],
 ];
 
 export function extractGuardrailLensPhrases(
@@ -941,9 +956,12 @@ export function compileOpenTypeLensFont(
     familyName = 'Plate Lens Sans',
     markdown = true,
     phrases = [],
+    redactPhrases = [],
     secrets = true,
     theme = 'light',
+    xray = true,
   } = options;
+  const hasRedaction = secrets || redactPhrases.length > 0;
 
   const { sfntVersion, tables } = parseSfnt(baseTtfBytes);
   const headOrig = tables.get('head');
@@ -1209,9 +1227,10 @@ export function compileOpenTypeLensFont(
     ],
   }));
 
-  if (secrets) {
+  if (hasRedaction) {
+    // Foreground color index adapts one .ttf automatically to both light and dark mode apps.
     allocBank(banks.redact, (_cp, _baseGid, w) => ({
-      layers: [{ gid: getRedact(w), paletteIndex: 8 }],
+      layers: [{ gid: getRedact(w), paletteIndex: FOREGROUND_COLOR_INDEX }],
       lsb: 0,
     }));
   }
@@ -1352,7 +1371,6 @@ export function compileOpenTypeLensFont(
   ): Array<readonly [number, number]> =>
     [...bank.entries()].map(([cp, toGid]) => [mustCmap(cp), toGid] as const);
 
-  const gidOf = (ch: string) => cmap.get(ch.charCodeAt(0));
   const mustGidOf = (ch: string) => mustCmap(ch.charCodeAt(0));
   const charsOf = (str: string): string[] => {
     const out: string[] = [];
@@ -1565,51 +1583,346 @@ export function compileOpenTypeLensFont(
     ]);
   }
 
-  if (secrets) {
-    const lkRedact = addSingleLookup(bankPairs(banks.redact));
-    const redactAll = [...banks.redact.values()];
-    const tokenChars = [...wordGids];
-    for (const ch of ['-', '_', '.', '=']) {
-      const g = gidOf(ch);
-      if (g !== undefined) tokenChars.push(g);
+  if (hasRedaction) {
+    const redactPairs = bankPairs(banks.redact);
+    if (markdown) {
+      for (const cp of trackedCps) {
+        const redactG = banks.redact.get(cp);
+        if (redactG === undefined) continue;
+        const bG = banks.bold.get(cp);
+        if (bG !== undefined) redactPairs.push([bG, redactG]);
+        const hG = banks.heading.get(cp);
+        if (hG !== undefined) redactPairs.push([hG, redactG]);
+        const qG = banks.quote.get(cp);
+        if (qG !== undefined) redactPairs.push([qG, redactG]);
+        const cG = banks.code.get(cp);
+        if (cG !== undefined) redactPairs.push([cG, redactG]);
+      }
     }
+    const lkRedact = addSingleLookup(redactPairs);
+    const redactAll = [...banks.redact.values()];
 
-    const prefixes = [
-      'sk_live_',
-      'sk_test_',
-      'pk_live_',
-      'pk_test_',
-      'sk-proj-',
-      'sk-',
-      'ghp_',
-      'gho_',
-      'AKIA',
-      'xoxb-',
-    ];
-    const secretSubs = [
-      encodeChainContext3Subtable({
-        backtrack: [redactAll],
-        input: [tokenChars],
-        substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
-      }),
-    ];
+    const variantsOfCp = (cp: number): number[] => {
+      const out: number[] = [];
+      const base = cmap.get(cp);
+      if (base !== undefined) out.push(base);
+      if (markdown) {
+        const bG = banks.bold.get(cp);
+        if (bG !== undefined) out.push(bG);
+        const hG = banks.heading.get(cp);
+        if (hG !== undefined) out.push(hG);
+        const qG = banks.quote.get(cp);
+        if (qG !== undefined) out.push(qG);
+        const cG = banks.code.get(cp);
+        if (cG !== undefined) out.push(cG);
+      }
+      return out;
+    };
 
-    for (const pfx of prefixes) {
-      const input = charsOf(pfx).map((ch) => [mustGidOf(ch)]);
-      secretSubs.push(
+    const digitGids: number[] = [];
+    for (let cp = 0x30; cp <= 0x39; cp++) digitGids.push(...variantsOfCp(cp));
+
+    const emailBodyGids: number[] = [];
+    for (let cp = 0x30; cp <= 0x39; cp++) {
+      emailBodyGids.push(...variantsOfCp(cp));
+    }
+    for (let cp = 0x41; cp <= 0x5a; cp++) {
+      emailBodyGids.push(...variantsOfCp(cp));
+    }
+    for (let cp = 0x61; cp <= 0x7a; cp++) {
+      emailBodyGids.push(...variantsOfCp(cp));
+    }
+    for (const ch of ['_', '-', '+']) {
+      emailBodyGids.push(...variantsOfCp(ch.charCodeAt(0)));
+    }
+    const dotVariants = variantsOfCp(0x2e);
+    const atVariants = variantsOfCp(0x40);
+
+    if (secrets) {
+      // 1. Emails (user@domain.tld) run first so backward local-part expansion only sees email redacts.
+      addChainLookup([
         encodeChainContext3Subtable({
-          backtrack: [wordGids],
-          input,
-          substs: [],
+          backtrack: [emailBodyGids],
+          input: [atVariants],
+          lookahead: [emailBodyGids],
+          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+        }),
+      ]);
+      addChainLookup([
+        encodeChainContext3Subtable({
+          backtrack: [redactAll],
+          input: [emailBodyGids],
+          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
         }),
         encodeChainContext3Subtable({
-          input,
-          lookahead: [tokenChars, tokenChars, tokenChars, tokenChars],
-          substs: input.map((_, i) => ({ lookupIndex: lkRedact, seqIndex: i })),
-        })
+          backtrack: [redactAll],
+          input: [dotVariants],
+          lookahead: [emailBodyGids],
+          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+        }),
+      ]);
+      const emailLeftChars = [...emailBodyGids, ...dotVariants];
+      for (let pass = 0; pass < 18; pass++) {
+        addChainLookup([
+          encodeChainContext3Subtable({
+            input: [emailLeftChars],
+            lookahead: [redactAll],
+            substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+          }),
+        ]);
+      }
+
+      // 2. IPv4 addresses (a.b.c.d): require 3 numeric dots so semver (54.0.0) stays untouched.
+      const baseDot = mustGidOf('.');
+      const dotW = adv[baseDot];
+      const dotL = lsb[baseDot];
+      const mkDotMarker = () => {
+        const g = addGlyph(new Uint8Array(0), dotW, dotL);
+        colrEntries.push({
+          gid: g,
+          layers: [{ gid: baseDot, paletteIndex: FOREGROUND_COLOR_INDEX }],
+        });
+        return g;
+      };
+      const ipDot1 = mkDotMarker();
+      const ipDot2 = mkDotMarker();
+      const ipDot3 = mkDotMarker();
+      const lkIpDot1 = addSingleLookup(
+        dotVariants.map((g) => [g, ipDot1] as const)
       );
+      const lkIpDot2 = addSingleLookup([[ipDot1, ipDot2]]);
+      const lkIpDot3 = addSingleLookup([[ipDot2, ipDot3]]);
+      const lkIpDotRedact = addSingleLookup([
+        [ipDot1, banks.redact.get(0x2e) ?? ipDot1],
+        [ipDot2, banks.redact.get(0x2e) ?? ipDot2],
+        [ipDot3, banks.redact.get(0x2e) ?? ipDot3],
+      ]);
+
+      addChainLookup([
+        encodeChainContext3Subtable({
+          backtrack: [digitGids],
+          input: [dotVariants],
+          lookahead: [digitGids],
+          substs: [{ lookupIndex: lkIpDot1, seqIndex: 0 }],
+        }),
+      ]);
+      addChainLookup([
+        encodeChainContext3Subtable({
+          input: [[ipDot1]],
+          lookahead: [digitGids, [ipDot1]],
+          substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
+        }),
+        encodeChainContext3Subtable({
+          input: [[ipDot1]],
+          lookahead: [digitGids, digitGids, [ipDot1]],
+          substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
+        }),
+        encodeChainContext3Subtable({
+          input: [[ipDot1]],
+          lookahead: [digitGids, digitGids, digitGids, [ipDot1]],
+          substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
+        }),
+      ]);
+      addChainLookup([
+        encodeChainContext3Subtable({
+          input: [[ipDot2]],
+          lookahead: [digitGids, [ipDot2]],
+          substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
+        }),
+        encodeChainContext3Subtable({
+          input: [[ipDot2]],
+          lookahead: [digitGids, digitGids, [ipDot2]],
+          substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
+        }),
+        encodeChainContext3Subtable({
+          input: [[ipDot2]],
+          lookahead: [digitGids, digitGids, digitGids, [ipDot2]],
+          substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
+        }),
+      ]);
+      addChainLookup([
+        encodeChainContext3Subtable({
+          input: [digitGids, digitGids, digitGids, [ipDot3]],
+          substs: [
+            { lookupIndex: lkRedact, seqIndex: 0 },
+            { lookupIndex: lkRedact, seqIndex: 1 },
+            { lookupIndex: lkRedact, seqIndex: 2 },
+            { lookupIndex: lkIpDotRedact, seqIndex: 3 },
+          ],
+        }),
+        encodeChainContext3Subtable({
+          input: [digitGids, digitGids, [ipDot3]],
+          substs: [
+            { lookupIndex: lkRedact, seqIndex: 0 },
+            { lookupIndex: lkRedact, seqIndex: 1 },
+            { lookupIndex: lkIpDotRedact, seqIndex: 2 },
+          ],
+        }),
+        encodeChainContext3Subtable({
+          input: [digitGids, [ipDot3]],
+          substs: [
+            { lookupIndex: lkRedact, seqIndex: 0 },
+            { lookupIndex: lkIpDotRedact, seqIndex: 1 },
+          ],
+        }),
+      ]);
+      addChainLookup([
+        encodeChainContext3Subtable({
+          backtrack: [redactAll],
+          input: [digitGids],
+          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+        }),
+        encodeChainContext3Subtable({
+          backtrack: [redactAll],
+          input: [[ipDot1, ipDot2, ipDot3]],
+          substs: [{ lookupIndex: lkIpDotRedact, seqIndex: 0 }],
+        }),
+      ]);
+
+      // 3. API keys, tokens, and JWTs (sk_, pk_, sk-ant-, sk-proj-, ghp_, AKIA, xoxb-, eyJ).
+      const tokenChars = [...wordGids];
+      for (const ch of ['-', '_', '=']) {
+        tokenChars.push(...variantsOfCp(ch.charCodeAt(0)));
+      }
+
+      const prefixes = [
+        'sk_live_',
+        'sk_test_',
+        'pk_live_',
+        'pk_test_',
+        'sk-proj-',
+        'sk-ant-',
+        'sk-',
+        'ghp_',
+        'gho_',
+        'AKIA',
+        'xoxb-',
+        'eyJ',
+      ];
+      const secretSubs = [
+        encodeChainContext3Subtable({
+          backtrack: [redactAll],
+          input: [tokenChars],
+          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+        }),
+        encodeChainContext3Subtable({
+          backtrack: [redactAll],
+          input: [dotVariants],
+          lookahead: [tokenChars],
+          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+        }),
+      ];
+
+      for (const pfx of prefixes) {
+        const input = charsOf(pfx).map((ch) => variantsOfCp(ch.charCodeAt(0)));
+        secretSubs.push(
+          encodeChainContext3Subtable({
+            backtrack: [wordGids],
+            input,
+            substs: [],
+          }),
+          encodeChainContext3Subtable({
+            input,
+            lookahead: [tokenChars, tokenChars, tokenChars, tokenChars],
+            substs: input.map((_, i) => ({
+              lookupIndex: lkRedact,
+              seqIndex: i,
+            })),
+          })
+        );
+      }
+      addChainLookup(secretSubs);
     }
-    addChainLookup(secretSubs);
+
+    // 4. Custom Streamer Mode blackout phrases (client names, internal codenames, sidebar items).
+    if (redactPhrases.length > 0) {
+      const sortedRedact = [...redactPhrases]
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length);
+      const customRedactSubs: Uint8Array[] = [];
+
+      const ciAllVariants = (ch: string): number[] => {
+        const cps: number[] = [];
+        const lo = ch.toLowerCase().charCodeAt(0);
+        const hi = ch.toUpperCase().charCodeAt(0);
+        cps.push(lo);
+        if (hi !== lo) cps.push(hi);
+        if (ch === "'" && cmap.has(0x20_19)) cps.push(0x20_19);
+        return cps.flatMap(variantsOfCp);
+      };
+
+      for (const term of sortedRedact) {
+        const input = charsOf(term)
+          .map(ciAllVariants)
+          .filter((a) => a.length > 0);
+        if (input.length !== term.length) continue;
+        customRedactSubs.push(
+          encodeChainContext3Subtable({
+            input,
+            substs: input.map((_, i) => ({
+              lookupIndex: lkRedact,
+              seqIndex: i,
+            })),
+          })
+        );
+      }
+      if (customRedactSubs.length > 0 && !addChainLookup(customRedactSubs)) {
+        truncatedRules += 1;
+      }
+    }
+  }
+
+  // 5. Homoglyph & invisible zero-width X-Ray (reveals Cyrillic spoofs and hidden format chars).
+  if (xray) {
+    const xrayPairs: Array<readonly [number, number]> = [];
+    const pillW = Math.round(520 * scale);
+    const zwDiamond = addGlyph(
+      encodeSimpleGlyph([
+        [60 * scale, 560 * scale],
+        [pillW / 2, 1120 * scale],
+        [pillW - 60 * scale, 560 * scale],
+        [pillW / 2, 0],
+      ]),
+      pillW,
+      0
+    );
+
+    for (const cp of XRAY_ZERO_WIDTH_CODE_POINTS) {
+      const baseGid = cmap.get(cp);
+      if (baseGid === undefined) continue;
+      const g = addGlyph(new Uint8Array(0), pillW, 0);
+      colrEntries.push({
+        gid: g,
+        layers: [
+          { gid: getCodeBg(pillW), paletteIndex: 8 },
+          { gid: zwDiamond, paletteIndex: 0 },
+        ],
+      });
+      xrayPairs.push([baseGid, g]);
+    }
+
+    for (const cp of XRAY_HOMOGLYPH_CODE_POINTS) {
+      const baseGid = cmap.get(cp);
+      if (baseGid === undefined) continue;
+      const w = adv[baseGid];
+      const l = lsb[baseGid];
+      const g = addGlyph(new Uint8Array(0), w, l);
+      colrEntries.push({
+        gid: g,
+        layers: [
+          { gid: getCodeBg(w), paletteIndex: 8 },
+          { gid: baseGid, paletteIndex: 0 },
+          { gid: getWave(w), paletteIndex: 0 },
+        ],
+      });
+      xrayPairs.push([baseGid, g]);
+    }
+
+    if (xrayPairs.length > 0) {
+      const lkXray = addSingleLookup(xrayPairs);
+      featureLookups.push(lkXray);
+    }
   }
 
   if (phrases.length > 0) {

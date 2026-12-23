@@ -5,6 +5,8 @@ import {
   ArrowDownIcon,
   CheckIcon,
   DownloadIcon,
+  ExternalLinkIcon,
+  EyeOffIcon,
   PlusIcon,
   XIcon,
 } from 'lucide-react';
@@ -302,16 +304,41 @@ function WritingLintPanel({ switcher }: { switcher: React.ReactNode }) {
   );
 }
 
+const FONT_SIDEBAR_THREADS = [
+  'Acme Corp auth refactor',
+  'Billing (ziad@acme.dev)',
+  'Prod 192.168.1.42 logs',
+  'Release v54.0.0 plan',
+] as const;
+
 const FONT_TEXTAREA_INITIAL = [
-  '# Plate Lens Font: Zero JavaScript',
+  '# Fix auth middleware for Acme Corp',
   '',
-  '> Markdown, Anti-Slop, and Secrets Blackout compiled into one .ttf.',
+  '> Never leak keys, emails, or client names on a live stream.',
   '',
-  "We're thrilled to announce a **game-changing** `OpenType` compiler with ~~zero JS~~.",
-  'Let that sink in. Compare: Let that sink into the sand.',
-  'We leverage synergy in order to deliver guaranteed returns.',
-  'API keys: sk_test_98a7f6d5c4b3a210 and ghp_SecretToken12345678 stay hidden.',
+  "We're thrilled to announce a **game-changing** patch in `src/auth.ts`.",
+  'Rotate sk_test_98a7f6d5c4b3a210 · JWT: eyJhbGciOiJIUzI1NiJ9.payload',
+  'Owner: ziad@acme.dev · Host: 192.168.1.42 · Version: 54.0.0',
+  'Let that sink in. Compare: Let that sink into the sand. ~~old handler~~',
+  'Homoglyph X-Ray: p\u0430ypal.com',
 ].join('\n');
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x80_00;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
 
 let cachedBaseFontsPromise: Promise<{
   bold: Uint8Array;
@@ -362,9 +389,15 @@ function OpenTypeFontPanel({
   const [enableGuardrails, setEnableGuardrails] = React.useState(true);
   const [enableMarkdown, setEnableMarkdown] = React.useState(true);
   const [enableSecrets, setEnableSecrets] = React.useState(true);
+  const [enableXray, setEnableXray] = React.useState(true);
   const [customTerm, setCustomTerm] = React.useState('');
   const [extraTerms, setExtraTerms] = React.useState<readonly string[]>([]);
+  const [redactTerm, setRedactTerm] = React.useState('');
+  const [redactTerms, setRedactTerms] = React.useState<readonly string[]>([
+    'Acme Corp',
+  ]);
   const [ruleOpen, setRuleOpen] = React.useState(false);
+  const [redactOpen, setRedactOpen] = React.useState(false);
   const [text, setText] = React.useState(FONT_TEXTAREA_INITIAL);
   const [baseFonts, setBaseFonts] = React.useState<{
     bold: Uint8Array;
@@ -417,8 +450,10 @@ function OpenTypeFontPanel({
       familyName: `Plate Lens ${activePreset.id}`,
       markdown: enableMarkdown,
       phrases: phraseRules,
+      redactPhrases: enableSecrets ? redactTerms : [],
       secrets: enableSecrets,
       theme: fontTheme,
+      xray: enableXray,
     });
     const compileMs = performance.now() - t0;
 
@@ -448,8 +483,10 @@ function OpenTypeFontPanel({
     baseFonts,
     enableMarkdown,
     enableSecrets,
+    enableXray,
     fontTheme,
     phraseRules,
+    redactTerms,
   ]);
 
   const addCustomTerm = (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -461,6 +498,44 @@ function OpenTypeFontPanel({
     );
     setCustomTerm('');
     setRuleOpen(false);
+  };
+
+  const addRedactTerm = (event: React.SyntheticEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = redactTerm.trim();
+    if (!trimmed) return;
+    setRedactTerms((prev) =>
+      prev.includes(trimmed) ? prev : [...prev, trimmed]
+    );
+    setRedactTerm('');
+    setRedactOpen(false);
+  };
+
+  const openZeroJsWindow = () => {
+    if (!compiled) return;
+    const b64 = bytesToBase64(compiled.result.bytes);
+    const isDark = fontTheme === 'dark';
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Zero-JS OpenType Proof (0 scripts)</title>
+<style>
+@font-face { font-family: "PlateZeroJS"; src: url("data:font/ttf;base64,${b64}") format("truetype"); }
+body { margin: 0; padding: 32px; background: ${isDark ? '#09090b' : '#ffffff'}; color: ${isDark ? '#f4f4f5' : '#0f172a'}; font-family: system-ui, sans-serif; }
+p { margin: 0 0 12px; font-size: 13px; color: ${isDark ? '#a1a1aa' : '#64748b'}; }
+textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark ? '#27272a' : '#e2e8f0'}; border-radius: 10px; background: transparent; color: inherit; font-family: "PlateZeroJS", sans-serif; font-size: 20px; line-height: 1.7; font-feature-settings: "calt" 1, "liga" 1; outline: none; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<p>View Source: zero &lt;script&gt; tags. Everything below is rendered purely by the compiled .ttf.</p>
+<textarea spellcheck="false">${escapeHtml(text)}</textarea>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
   const downloadTtf = () => {
@@ -498,6 +573,28 @@ function OpenTypeFontPanel({
           ))}
         </NativeSelect>
         <div className="ms-auto flex flex-wrap items-center gap-1.5">
+          <Popover open={redactOpen} onOpenChange={setRedactOpen}>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost">
+                <EyeOffIcon />
+                Hide on stream
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72">
+              <form className="flex gap-1.5" onSubmit={addRedactTerm}>
+                <Input
+                  aria-label="Client or project to black out on stream"
+                  className="h-8"
+                  placeholder="Client or project name"
+                  value={redactTerm}
+                  onChange={(event) => setRedactTerm(event.target.value)}
+                />
+                <Button size="sm" type="submit">
+                  Hide
+                </Button>
+              </form>
+            </PopoverContent>
+          </Popover>
           <Popover open={ruleOpen} onOpenChange={setRuleOpen}>
             <PopoverTrigger asChild>
               <Button size="sm" variant="ghost">
@@ -523,6 +620,15 @@ function OpenTypeFontPanel({
           <Button
             disabled={!compiled}
             size="sm"
+            variant="outline"
+            onClick={openZeroJsWindow}
+          >
+            <ExternalLinkIcon />
+            0-JS window
+          </Button>
+          <Button
+            disabled={!compiled}
+            size="sm"
             variant="default"
             onClick={downloadTtf}
           >
@@ -533,10 +639,10 @@ function OpenTypeFontPanel({
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <div className="flex min-h-[360px] flex-col overflow-hidden rounded-md border bg-background">
+        <div className="flex min-h-[380px] flex-col overflow-hidden rounded-md border bg-background">
           <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
             <span className="truncate font-medium text-foreground">
-              Native &lt;textarea&gt; (zero JS text parsing)
+              Prompt box &amp; thread sidebar (zero JS text parsing)
             </span>
             <span className="shrink-0 tabular-nums" data-slot="font-stats">
               {compiled
@@ -546,20 +652,50 @@ function OpenTypeFontPanel({
                   : 'Compiling .ttf...'}
             </span>
           </div>
-          <textarea
-            aria-label="Zero-JS OpenType font preview"
-            className="min-h-[320px] w-full flex-1 resize-none bg-transparent p-4 text-[17px] leading-[1.7] text-foreground outline-none"
-            data-compiled-family={compiled?.family ?? ''}
-            spellCheck={false}
-            style={{
-              fontFamily: compiled
-                ? `"${compiled.family}", sans-serif`
-                : 'sans-serif',
-              fontFeatureSettings: '"calt" 1, "liga" 1',
-            }}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
+          <div className="grid min-h-0 flex-1 sm:grid-cols-[205px_minmax(0,1fr)]">
+            <div
+              aria-label="Harness thread sidebar preview"
+              className="flex flex-col gap-1 border-b bg-muted/20 p-2.5 sm:border-r sm:border-b-0"
+              data-slot="streamer-sidebar-preview"
+            >
+              <span className="px-1.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                Threads
+              </span>
+              {FONT_SIDEBAR_THREADS.map((title, idx) => (
+                <div
+                  key={title}
+                  className={cn(
+                    'truncate rounded-md px-2 py-1.5 text-sm',
+                    idx === 0
+                      ? 'bg-background font-normal text-foreground shadow-xs'
+                      : 'text-muted-foreground'
+                  )}
+                  style={{
+                    fontFamily: compiled
+                      ? `"${compiled.family}", sans-serif`
+                      : 'sans-serif',
+                    fontFeatureSettings: '"calt" 1, "liga" 1',
+                  }}
+                >
+                  {title}
+                </div>
+              ))}
+            </div>
+            <textarea
+              aria-label="Zero-JS OpenType font preview"
+              className="min-h-[330px] w-full flex-1 resize-none bg-transparent p-4 text-[16px] leading-[1.7] text-foreground outline-none"
+              data-compiled-family={compiled?.family ?? ''}
+              spellCheck={false}
+              style={{
+                fontFamily: compiled
+                  ? `"${compiled.family}", sans-serif`
+                  : 'sans-serif',
+                fontFeatureSettings: '"calt" 1, "liga" 1',
+              }}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </div>
         </div>
 
         <aside
@@ -578,16 +714,16 @@ function OpenTypeFontPanel({
 
           <div className="flex flex-col gap-1.5">
             <Button
-              aria-pressed={enableGuardrails}
+              aria-pressed={enableSecrets}
               className="h-8 justify-between px-2.5 text-xs font-normal"
               size="sm"
               type="button"
-              variant={enableGuardrails ? 'secondary' : 'outline'}
-              onClick={() => setEnableGuardrails((v) => !v)}
+              variant={enableSecrets ? 'secondary' : 'outline'}
+              onClick={() => setEnableSecrets((v) => !v)}
             >
-              <span>Guardrail squiggles</span>
-              <span className="text-muted-foreground tabular-nums">
-                {enableGuardrails ? `${termCount} terms` : 'Off'}
+              <span>Streamer blackout</span>
+              <span className="text-muted-foreground">
+                {enableSecrets ? 'Keys · Email · IP' : 'Off'}
               </span>
             </Button>
             <Button
@@ -604,19 +740,57 @@ function OpenTypeFontPanel({
               </span>
             </Button>
             <Button
-              aria-pressed={enableSecrets}
+              aria-pressed={enableGuardrails}
               className="h-8 justify-between px-2.5 text-xs font-normal"
               size="sm"
               type="button"
-              variant={enableSecrets ? 'secondary' : 'outline'}
-              onClick={() => setEnableSecrets((v) => !v)}
+              variant={enableGuardrails ? 'secondary' : 'outline'}
+              onClick={() => setEnableGuardrails((v) => !v)}
             >
-              <span>Secrets blackout</span>
+              <span>Guardrail squiggles</span>
+              <span className="text-muted-foreground tabular-nums">
+                {enableGuardrails ? `${termCount} terms` : 'Off'}
+              </span>
+            </Button>
+            <Button
+              aria-pressed={enableXray}
+              className="h-8 justify-between px-2.5 text-xs font-normal"
+              size="sm"
+              type="button"
+              variant={enableXray ? 'secondary' : 'outline'}
+              onClick={() => setEnableXray((v) => !v)}
+            >
+              <span>Homoglyph X-Ray</span>
               <span className="text-muted-foreground">
-                {enableSecrets ? 'sk_ / ghp_ / AKIA' : 'Off'}
+                {enableXray ? 'Cyrillic · ZWSP' : 'Off'}
               </span>
             </Button>
           </div>
+
+          {redactTerms.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                Hidden on stream
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {redactTerms.map((term) => (
+                  <button
+                    key={term}
+                    className="inline-flex items-center gap-1 rounded-full border bg-muted/50 px-2 py-0.5 text-xs hover:bg-muted"
+                    type="button"
+                    onClick={() =>
+                      setRedactTerms((prev) =>
+                        prev.filter((item) => item !== term)
+                      )
+                    }
+                  >
+                    <span className="truncate">{term}</span>
+                    <XIcon className="size-3 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {extraTerms.length > 0 && (
             <div className="flex flex-col gap-1.5">
@@ -644,9 +818,8 @@ function OpenTypeFontPanel({
           )}
 
           <p className="mt-auto text-xs leading-relaxed text-muted-foreground">
-            Same <code className="font-mono">GuardrailRulepack</code> compiled
-            in your browser to an OpenType .ttf. Install it in Notes, Slack, VS
-            Code, or any plain &lt;textarea&gt;.
+            One compiled <code className="font-mono">.ttf</code> adapts to light
+            and dark mode in any prompt box, sidebar, VS Code, or Apple Notes.
           </p>
         </aside>
       </div>
