@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.144
+
+### Patch Changes
+
+- [`6576ac5`](https://github.com/udecode/plate/commit/6576ac5dff53e93ab378ceb29829ce82a95d216b) by [@zbeyens](https://github.com/zbeyens) – Export `platejs/virtualized` for viewport-virtualized block and grid rendering (`virtualized`, `toroidal`, `useGridWindow`, `createGridWindowMap`, `useSparseHeightMapViewport`, and `createSparseHeightMapViewport`).
+
+- [`2bf8be9`](https://github.com/udecode/plate/commit/2bf8be9dec4ee54441ad5f144b19bc2783db9d47) by [@zbeyens](https://github.com/zbeyens) – Flush pending `useWorkspaceLocalSave` saves on `pagehide` and `visibilitychange` with an optional `onBeforeUnload` hook, and add `mutateWithStatus` to `createLocalWorkspaceStore` to report persistence outcomes.
+
 ## 54.0.0-beta.143
 
 ### Patch Changes
