@@ -1,6 +1,68 @@
 {
   "schemaVersion": 1,
   "specs": {
+    "ai": {
+      "count": 8,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "AI-10",
+              "text": "Ai-block: the slash menu inserts a block whose prompt takes focus and generates on Mod+Enter"
+            }
+          ],
+          "title": "Ai-block"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-01",
+              "text": "AI review renders text, accepts it, and preserves undo on a narrow view"
+            },
+            {
+              "id": "AI-05",
+              "text": "AI streaming preview parses registered Markdown tags split across chunks"
+            },
+            {
+              "id": "AI-03",
+              "text": "Leaving unaccepted AI output with discards the preview"
+            },
+            {
+              "id": "AI-08",
+              "text": "The AI demo publishes generated comments without changing text"
+            }
+          ],
+          "title": "Ai-session"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-04",
+              "text": "Chat-doc-artifact: streams word-level tracked diffs, reviews hunks with SuggestionReviewBar & DocumentDiff, attaches comment chips, switches tiers, and rewinds turns"
+            }
+          ],
+          "title": "Chat-doc-artifact"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-06",
+              "text": "Streams rich inline ghost text, truncates before newlines, accepts word-by-word across marks/links/equations/CJK, handles type-ahead, preserves undo, and aborts on accept"
+            }
+          ],
+          "title": "Copilot streaming inline rewrite"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Ai rewrites unlocked clauses and table cells preserving locks"
+            }
+          ],
+          "title": "Lock-demo"
+        }
+      ]
+    },
     "autoformat": {
       "count": 5,
       "groups": [
@@ -271,6 +333,113 @@
         }
       ]
     },
+    "collaboration": {
+      "count": 2,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "COL-07",
+              "text": "Syncs offline edits over E2EE blind relay, resolves cold-merge conflict, and rotates key epoch"
+            }
+          ],
+          "title": "Local-sync-demo"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-03",
+              "text": "Attaches beforeunload warning only while unsent edits exist and detaches on reconnect for bfcache"
+            }
+          ],
+          "title": "Sync-demo"
+        }
+      ]
+    },
+    "comment": {
+      "count": 11,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "CMT-10",
+              "text": "AI editor keeps Floating Discussion usable on narrow screens"
+            },
+            {
+              "id": "CMT-09",
+              "text": "Comment paint, independent snapshots, invalid loading, and metadata updates stay bounded"
+            },
+            {
+              "id": "CMT-05",
+              "text": "Inward comment boundaries exclude text inserted on either side"
+            },
+            {
+              "id": "CMT-04",
+              "text": "Local comment creation shares document undo order and keeps composer history local"
+            }
+          ],
+          "title": "Comment"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-07",
+              "text": "Cutting a commented phrase and pasting it carries its thread, and undo and redo move it back and forth ()"
+            }
+          ],
+          "title": "Comment-cut-paste"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-03",
+              "text": "Comment focus retention across new-comment submit, reply submit, and Escape on /blocks/editor-ai"
+            }
+          ],
+          "title": "Comment-focus-retention"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-02",
+              "text": "A Safari tap on the comment opens its discussion"
+            }
+          ],
+          "title": "Comment-popover-first-click"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-01",
+              "text": "Mod+Shift+M on text with a discussion on types into the new comment"
+            },
+            {
+              "id": "CMT-11",
+              "text": "Mod+Shift+M opens the comment composer from a pointer-selected readOnly Viewing editor without mutating the document"
+            }
+          ],
+          "title": "Comment-shortcut-focus"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-12",
+              "text": "Keeps a paragraph comment painted and attached after dragging the paragraph below the next block in Editing mode"
+            }
+          ],
+          "title": "Editing-block-drag-comment"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-06",
+              "text": "Anchors a multi-paragraph comment badge to only the first shown block on /docs/comment, opens from later blocks, and re-anchors on removal"
+            }
+          ],
+          "title": "Multi-block comment right-margin badge"
+        }
+      ]
+    },
     "core": {
       "count": 2,
       "groups": [
@@ -358,6 +527,126 @@
         }
       ]
     },
+    "diff": {
+      "count": 4,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DIF-08",
+              "text": "Branch-review-inbox: edits live MultiBuffer excerpts, undoes cross-doc refactors atomically, hides private files, and merges approved docs"
+            }
+          ],
+          "title": "Branch-review-inbox"
+        },
+        {
+          "items": [
+            {
+              "id": "DIF-07",
+              "text": "Opens on a highlighted revision diff and folds unchanged blocks in unified and split views"
+            },
+            {
+              "id": "DIF-05",
+              "text": "Restores a saved revision as one undoable edit"
+            },
+            {
+              "id": "DIF-03",
+              "text": "Two separated edits in one paragraph leave unchanged middle text unmarked"
+            }
+          ],
+          "title": "Version-history"
+        }
+      ]
+    },
+    "dnd": {
+      "count": 11,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DND-06",
+              "text": "Mod+/ opens the block action menu with flattened Turn into and Color search and restores focus"
+            },
+            {
+              "id": "DND-07",
+              "text": "Typing immediately after Duplicate in BlockContextMenu enters the duplicated block without dropping keys"
+            }
+          ],
+          "title": "Block-menu-focus-and-selection"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-08",
+              "text": "A right-click in the lower part of the view opens the block menu without running an item"
+            }
+          ],
+          "title": "Block-menu-right-click-release"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-02",
+              "text": "Dropped column stays node-selected with selection tint until typing replaces it, and undo brings it back"
+            }
+          ],
+          "title": "Column-drop-selection"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-07",
+              "text": "Returns focus to the editor after Escape closes the block handle menu"
+            }
+          ],
+          "title": "Dnd"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-12",
+              "text": "Drags a column past the last column on a scaled root"
+            },
+            {
+              "id": "DND-01",
+              "text": "Moves a block once when a move with the button down follows dragstart"
+            }
+          ],
+          "title": "Dnd-block-drop"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-10",
+              "text": "Rest-state handles sit on heading first line and table top border without jumping on hover"
+            },
+            {
+              "id": "DND-06",
+              "text": "Unified handle menu disables edge moves and runs duplicate and delete, and top-level + opens slash"
+            }
+          ],
+          "title": "Dnd:handle-ui-redesign"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-04",
+              "text": "Keeps a paragraph comment painted and attached after dragging the paragraph below the next block in Editing mode"
+            }
+          ],
+          "title": "Editing-block-drag-comment"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-11",
+              "text": "Shows one trailing handle for the active block, opens block menu on tap, and drags a bullet nested below its sibling with live ghost"
+            }
+          ],
+          "title": "Mobile trailing block handle and pointer touch drag"
+        }
+      ]
+    },
     "footnote": {
       "count": 4,
       "groups": [
@@ -414,6 +703,53 @@
             }
           ],
           "title": "Verified behavior"
+        }
+      ]
+    },
+    "ink": {
+      "count": 8,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "INK-04",
+              "text": "Brings marks back from local storage after a reload, drawn on their words"
+            },
+            {
+              "id": "INK-08",
+              "text": "Clips a mark in a table cell while the table scrolls past it inside the Editable, and draws the mark on its words again once the table scrolls back"
+            },
+            {
+              "id": "INK-02",
+              "text": "Freezes typing while Draw is on and resumes at the preserved caret after Escape [plate-private#418, plate-private#420]"
+            },
+            {
+              "id": "INK-03",
+              "text": "Keeps ink attached when a window resize rewraps the text and restores the width, with no commit"
+            },
+            {
+              "id": "INK-07",
+              "text": "Leaves a right click on the layer to the page's context menu with Draw on, adding no mark"
+            },
+            {
+              "id": "INK-06",
+              "text": "Saves a stroke in Suggesting as ink and records no suggestion"
+            },
+            {
+              "id": "INK-05",
+              "text": "Turns the tool off when the view switches to Viewing, where Draw cannot turn it on"
+            }
+          ],
+          "title": "Ink on Chromium and WebKit"
+        },
+        {
+          "items": [
+            {
+              "id": "INK-01",
+              "text": "Draws a mouse mark over text and a note in the margin, each saved and painted on its place, while the caret stays put"
+            }
+          ],
+          "title": "Ink on every engine"
         }
       ]
     },
@@ -772,7 +1108,7 @@
       ]
     },
     "table": {
-      "count": 16,
+      "count": 19,
       "groups": [
         {
           "items": [
@@ -820,6 +1156,33 @@
             }
           ],
           "title": "Ranges that cross a table edge"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-11",
+              "text": "Scoped cell coordinates follow spanning cells, column insertion and undo/redo"
+            }
+          ],
+          "title": "Table-element-subscriptions"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-04",
+              "text": "Table row and column handles select target axis, outline cells, highlight handle pill, and preserve actions"
+            }
+          ],
+          "title": "Table-handle-selection-state"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-05",
+              "text": "Table resize previews, commits, and undoes at px"
+            }
+          ],
+          "title": "Table-resize"
         },
         {
           "items": [
