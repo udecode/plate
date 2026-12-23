@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.141
+
+### Patch Changes
+
+- [`eb18e35`](https://github.com/udecode/plate/commit/eb18e35c5d0634c0d6b797137a37fe3e343b4a32) by [@natamox](https://github.com/natamox) – Fix triple-click paragraph selection collapsing to offset 0 when a block has trailing non-editable chrome such as discussion badges
+
 ## 54.0.0-beta.140
 
 ### Patch Changes
