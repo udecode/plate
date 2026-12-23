@@ -210,6 +210,7 @@ export function attachInputController(
   let writingSelection = false;
   let syncedSel: TextSelection | null = null;
   let pinnedEdge: Point | null = null;
+  let tripleClickPt: Point | null = null;
   let inCommand = false;
   let compositionReplaced = false;
   let cancelReplacement: (() => void) | undefined;
@@ -488,6 +489,36 @@ export function attachInputController(
   });
   const isPointerPressed = () =>
     isExtPressed() || Boolean(peers?.isPointerPressed());
+
+  const tripleClickSelection = (pt: Point): TextSelection | null => {
+    const leaf = atNode(pt.path);
+    if (isTextNode(leaf) && leaf.text.includes('\n')) {
+      const off = Math.max(0, Math.min(pt.offset, leaf.text.length));
+      const prevNl = off > 0 ? leaf.text.lastIndexOf('\n', off - 1) : -1;
+      const nextNl = leaf.text.indexOf('\n', off);
+      return range(
+        { offset: prevNl !== -1 ? prevNl + 1 : 0, path: pt.path },
+        { offset: nextNl !== -1 ? nextNl : leaf.text.length, path: pt.path }
+      );
+    }
+    const bp = blockPath(pt.path);
+    const block = atNode(bp);
+    if (!isElementNode(block) || isVoid(block)) return null;
+    const anchor = firstLeaf(block.children, bp);
+    const nextBp = nextSiblingPath(bp);
+    const nextBlock = atNode(nextBp);
+    const nextStart =
+      isElementNode(nextBlock) &&
+      !isVoid(nextBlock) &&
+      !schema().element(nextBlock.type)?.isolating
+        ? firstLeaf(nextBlock.children, nextBp)
+        : null;
+    const focus =
+      nextStart && pathEquals(blockPath(nextStart.path), nextBp)
+        ? nextStart
+        : findLastLeafPoint(block, bp);
+    return range(anchor, focus);
+  };
 
   const commitSelection = (
     next: EditorSelection | null,
@@ -2277,6 +2308,7 @@ export function attachInputController(
       'blur',
       () => {
         pointerFocus = 'none';
+        tripleClickPt = null;
         restoreUnlockedInlineVoids(editable);
         finishRejectedComposition();
       },
@@ -2580,6 +2612,7 @@ export function attachInputController(
       editable,
       'mousedown',
       (ev) => {
+        tripleClickPt = null;
         if (!ev.defaultPrevented && !lease.active) {
           if (!feats().mountPointer) peers?.onMouseDown();
           feats().handleCodeBlockPointerDown?.(
@@ -2594,6 +2627,51 @@ export function attachInputController(
             ev,
             ev as MouseEvent
           );
+          const me = ev as MouseEvent;
+          const target = getComposedEventTarget(ev);
+          const targetEl =
+            target instanceof HTMLElement
+              ? target
+              : target instanceof Node
+                ? target.parentElement
+                : null;
+          if (
+            !ev.defaultPrevented &&
+            me.button === 0 &&
+            me.detail >= 3 &&
+            !me.shiftKey &&
+            !me.ctrlKey &&
+            !me.metaKey &&
+            !me.altKey &&
+            targetEl &&
+            inEditable(targetEl) &&
+            targetEl.isContentEditable
+          ) {
+            tripleClickPt = posAtCoords(
+              editable,
+              getBlock,
+              me.clientX,
+              me.clientY
+            );
+          }
+        }
+      },
+    ],
+    [
+      doc,
+      'mouseup',
+      (ev) => {
+        const pt = tripleClickPt;
+        tripleClickPt = null;
+        if (!pt || ev.defaultPrevented || lease.active) return;
+        const me = ev as MouseEvent;
+        if (me.button !== 0 || me.detail < 3) return;
+        if (!readOnly && getActiveElement(doc) !== editable) return;
+        const dom = domSel();
+        if (dom && !dom.isCollapsed) return;
+        const sel = tripleClickSelection(pt);
+        if (sel && !isCollapsedSelection(sel)) {
+          commitSelection(sel, true);
         }
       },
     ],
