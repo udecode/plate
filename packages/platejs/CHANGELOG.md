@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.145
+
+### Patch Changes
+
+- [`e819982`](https://github.com/udecode/plate/commit/e819982b8c15d0a54391e4e1a355faa5b117d97a) by [@zbeyens](https://github.com/zbeyens) – Order removed lines before added lines in `computeUnifiedDiff` replacement hunks.
+
+- [`89e8e7d`](https://github.com/udecode/plate/commit/89e8e7dd8c124f08eb1fa3d62b2c1781e720f431) by [@zbeyens](https://github.com/zbeyens) – Isolate `defineEffect`, `bindHistoryCoordinator`, `SyncedRootCache`, and local sync storage adapters (`memoryStorageAdapter`, `indexedDbStorageAdapter`, `coordinatedStorageAdapter`) into zero-dependency leaf modules so shell and session imports do not pull core editor modules into startup bundles.
+
+- [`b11b099`](https://github.com/udecode/plate/commit/b11b099b79cf948f49b4e71e57b8409c7b5a27e7) by [@zbeyens](https://github.com/zbeyens) – Reconcile scattered multi-span commits without tearing down untouched viewport blocks or live IME compositions in linear and toroidal views, preserve block DOM elements and React widget state across cross-chunk moves, and keep shifted virtualized block splices free of redundant `data-index` attribute rewrites.
+
 ## 54.0.0-beta.144
 
 ### Patch Changes
