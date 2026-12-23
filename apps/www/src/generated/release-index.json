@@ -1609,7 +1609,7 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Bug Fixes\n\n- Allow `extractDocumentReferences` and `evaluateReferenceDrift` in `platejs/reference` to recognize custom inline element types via `inlineTypes` (plus built-in `field` inline elements), and move `BaseReferencePlugin` HTML decode priority from `11` to `15` so `BaseReferencePlugin` and `BaseInlineEquationPlugin` coexist without HTML priority collision. ([`3566084`](https://github.com/udecode/plate/commit/3566084e482a91b4484d86480d73e0e307911d79))\n\n-   - Forward `schema.roots` in `definePlugin` (`PluginSchemaDeclaration`) so plugins can declare closed-schema named secondary document roots alongside element-owned `contentRoots`. ([`5f5f2ff`](https://github.com/udecode/plate/commit/5f5f2ff72d7aa033f9acf00b86f7b6719e5c66a8))\n  - Add optional `enabled` and `matchRoot` props to `PaginationContentProps` in `platejs/pagination/react` so multi-root documents can paginate matched named roots (such as document tabs) with zero-remount Pageless/Paged toggling while keeping unmatched sub-roots unpaginated.\n\n[`v54.0.0-beta.141...v54.0.0-beta.15`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.141...platejs%4054.0.0-beta.15) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Allow `extractDocumentReferences` and `evaluateReferenceDrift` in `platejs/reference` to recognize custom inline element types via `inlineTypes` (plus built-in `field` inline elements), and move `BaseReferencePlugin` HTML decode priority from `11` to `15` so `BaseReferencePlugin` and `BaseInlineEquationPlugin` coexist without HTML priority collision. ([`3566084`](https://github.com/udecode/plate/commit/3566084e482a91b4484d86480d73e0e307911d79))\n\n-   - Forward `schema.roots` in `definePlugin` (`PluginSchemaDeclaration`) so plugins can declare closed-schema named secondary document roots alongside element-owned `contentRoots`. ([`5f5f2ff`](https://github.com/udecode/plate/commit/5f5f2ff72d7aa033f9acf00b86f7b6719e5c66a8))\n  - Add optional `enabled` and `matchRoot` props to `PaginationContentProps` in `platejs/pagination/react` so multi-root documents can paginate matched named roots (such as document tabs) with zero-remount Pageless/Paged toggling while keeping unmatched sub-roots unpaginated.\n\n[`v54.0.0-beta.142...v54.0.0-beta.15`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.142...platejs%4054.0.0-beta.15) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -1626,7 +1626,24 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix triple-click paragraph selection collapsing to offset 0 when a block has trailing non-editable chrome such as discussion badges ([`eb18e35`](https://github.com/udecode/plate/commit/eb18e35c5d0634c0d6b797137a37fe3e343b4a32))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5556) · [`v54.0.0-beta.140...v54.0.0-beta.141`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.140...platejs%4054.0.0-beta.141) · By [@natamox](https://github.com/natamox)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix suggesting-mode forward and backward deletes on emptied paragraphs before code blocks, headings, and tables so accepting or previewing preserves block types and removes the emptied paragraph instead of demoting code blocks or leaving an empty paragraph before a table. ([`a3182b4`](https://github.com/udecode/plate/commit/a3182b40b26a0814966d5fad94c6323847a394df))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5557) · [`v54.0.0-beta.141...v54.0.0-beta.142`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.141...platejs%4054.0.0-beta.142) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-23",
+    "packageTag": "platejs@54.0.0-beta.142",
+    "tag": "v54.0.0-beta.142",
+    "title": "v54.0.0-beta.142",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5557",
+    "url": "https://github.com/udecode/plate/pull/5557"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix triple-click paragraph selection collapsing to offset 0 when a block has trailing non-editable chrome such as discussion badges ([`eb18e35`](https://github.com/udecode/plate/commit/eb18e35c5d0634c0d6b797137a37fe3e343b4a32))\n\n[`v54.0.0-beta.140...v54.0.0-beta.141`](https://github.com/udecode/plate/compare/v54.0.0-beta.140...v54.0.0-beta.141) · By [@natamox](https://github.com/natamox)",
     "contributors": [
       {
         "url": "https://github.com/natamox",
@@ -1639,7 +1656,7 @@
     "title": "v54.0.0-beta.141",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5556",
-    "url": "https://github.com/udecode/plate/pull/5556"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.141"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
