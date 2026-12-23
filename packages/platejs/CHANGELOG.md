@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.146
+
+### Patch Changes
+
+- [`abfc744`](https://github.com/udecode/plate/commit/abfc74435cd0bc4541db4ae3a16770e852ffcdec) by [@zbeyens](https://github.com/zbeyens) – Replace full-document pagination break stylesheet rebuilds with a single CSS custom property rule and bound residual break verification to the visible page window on long documents
+
 ## 54.0.0-beta.145
 
 ### Patch Changes
