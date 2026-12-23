@@ -28,7 +28,7 @@ import {
 import { extractLeafMarks } from '../../core/kernel-read';
 import type { PluginSpec } from '../../core/plugins';
 import { explicitRootOf } from '../../core/selection-root';
-import { mapPoint } from '../../core/step-mapping';
+import { mapPath, mapPoint } from '../../core/step-mapping';
 import { normalizeRoot } from '../../core/step-validate';
 import { invertSteps } from '../../core/steps';
 import {
@@ -228,6 +228,7 @@ export function attachInputController(
   let pendingDelete: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingComposition: TextSelection | null = null;
+  let compParent: Path | null = null;
   let rejectedComposition: Set<number> | null = null;
   const deferredComp = new Set<number>();
   let terminalText: string | null = null;
@@ -1411,8 +1412,9 @@ export function attachInputController(
     lease.bufferedData = '';
     lease.committedData = '';
     lease.startPoint = point;
-    if (active) lease.blockIndex = point?.path[0] ?? 0;
-    setCompPin(active ? lease.blockIndex : -1);
+    compParent = active ? (point ? parentOf(point.path) : [0]) : null;
+    lease.blockIndex = compParent?.[0] ?? -1;
+    setCompPin(lease.blockIndex);
   };
 
   const reset = () => {
@@ -1457,12 +1459,14 @@ export function attachInputController(
   };
 
   const untrack = editor.subscribe((commit) => {
-    if (!lease.active || !lease.startPoint) return;
+    if (!lease.active || !compParent) return;
     for (const step of commit.steps) {
-      if (!lease.startPoint) break;
-      const mapped = mapPoint(lease.startPoint, step, root);
+      const mapped = lease.startPoint && mapPoint(lease.startPoint, step, root);
       lease.startPoint = mapped;
-      if (mapped) lease.blockIndex = mapped.path[0];
+      compParent = mapped
+        ? parentOf(mapped.path)
+        : compParent && mapPath(compParent, step, root);
+      lease.blockIndex = compParent?.[0] ?? -1;
       if (pendingComposition) {
         const a = mapPoint(pendingComposition.anchor, step, root);
         pendingComposition = a && mapped ? range(a, mapped) : null;
@@ -2754,8 +2758,7 @@ export function attachInputController(
   return {
     afterCommit(commit, track, structureChanged, isLocal, focused) {
       if (lease.active) {
-        const target = lease.startPoint ? lease.blockIndex : -1;
-        lease.blockIndex = target;
+        const target = lease.blockIndex;
         deferredComp.delete(target);
         const stale = [...deferredComp];
         deferredComp.clear();
