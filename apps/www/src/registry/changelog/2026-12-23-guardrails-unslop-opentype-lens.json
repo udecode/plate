@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-23-guardrails-unslop-opentype-lens",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-23-guardrails-unslop-opentype-lens.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-23",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Anti-Slop guardrail preset and live OpenType font compiler demo",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-23-guardrails-anti-slop-guardrail-preset-17de39b3",
+      "kind": "new",
+      "summary": "Add Anti-Slop guardrail preset and live OpenType font compiler demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails", "guardrails-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-23",
+          "entry": "2026-12-23-guardrails-unslop-opentype-lens",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

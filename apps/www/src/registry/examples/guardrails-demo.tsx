@@ -31,6 +31,7 @@ import {
   GUARDRAIL_PRESETS,
   GuardrailsPanel,
   GuardrailsPlugin,
+  UNSLOP_GUARDRAIL_PACK,
 } from '@/registry/components/editor/guardrails';
 import {
   SentenceLensAssist,
@@ -79,19 +80,75 @@ const AI_DRAFT: Value = [
   },
 ];
 
+const UNSLOP_INITIAL_VALUE: Value = [
+  {
+    children: [{ text: 'Q4 Launch Post Draft' }],
+    level: 2,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: "We're thrilled to announce a game-changing editor release. We leverage synergy in order to build a seamless workflow.",
+      },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        text: 'Let that sink in. Compare with a legitimate phrase: Let that sink into the sand.',
+      },
+    ],
+    type: 'paragraph',
+  },
+];
+
+const AI_DRAFT_BY_PRESET: Record<string, Value> = {
+  [UNSLOP_GUARDRAIL_PACK.id]: [
+    {
+      children: [
+        {
+          text: 'Delve into our groundbreaking release in order to utilize cutting-edge synergy. Read that again.',
+        },
+      ],
+      type: 'paragraph',
+    },
+  ],
+};
+
+function resolveInitialPresetIndex(defaultPresetId?: string): number {
+  if (!defaultPresetId) return 0;
+  const normalized = defaultPresetId.trim().toLowerCase();
+  if (normalized === 'unslop') {
+    const idx = GUARDRAIL_PRESETS.findIndex(
+      (preset) => preset.id === UNSLOP_GUARDRAIL_PACK.id
+    );
+    return Math.max(idx, 0);
+  }
+  const idx = GUARDRAIL_PRESETS.findIndex(
+    (preset) => preset.id.toLowerCase() === normalized
+  );
+  return Math.max(idx, 0);
+}
+
 export function ComplianceGuardrailsPanel({
+  defaultPresetId,
   switcher,
 }: {
+  defaultPresetId?: string;
   switcher?: React.ReactNode;
 }) {
-  const [presetIndex, setPresetIndex] = React.useState(0);
+  const initialPresetIndex = resolveInitialPresetIndex(defaultPresetId);
+  const [presetIndex, setPresetIndex] = React.useState(initialPresetIndex);
   const [customTerm, setCustomTerm] = React.useState('');
   const [extraTerms, setExtraTerms] = React.useState<readonly string[]>([]);
   const [ruleOpen, setRuleOpen] = React.useState(false);
 
+  const activePreset = GUARDRAIL_PRESETS[presetIndex] ?? FINTECH_GUARDRAIL_PACK;
+
   const compiledPack = React.useMemo(() => {
-    const base: GuardrailRulepack =
-      GUARDRAIL_PRESETS[presetIndex] ?? FINTECH_GUARDRAIL_PACK;
+    const base: GuardrailRulepack = activePreset;
 
     return compileGuardrailRulepack(
       extraTerms.length === 0
@@ -115,11 +172,14 @@ export function ComplianceGuardrailsPanel({
             ],
           }
     );
-  }, [extraTerms, presetIndex]);
+  }, [activePreset, extraTerms]);
 
   const guardrailsKit = React.useMemo(
-    () => createGuardrailsKit(FINTECH_GUARDRAIL_PACK),
-    []
+    () =>
+      createGuardrailsKit(
+        GUARDRAIL_PRESETS[initialPresetIndex] ?? FINTECH_GUARDRAIL_PACK
+      ),
+    [initialPresetIndex]
   );
 
   const sentenceLensPlugin = React.useMemo(
@@ -131,7 +191,10 @@ export function ComplianceGuardrailsPanel({
   );
 
   const editor = useCreateEditor({
-    initialValue: GUARDRAILS_INITIAL_VALUE,
+    initialValue:
+      GUARDRAIL_PRESETS[initialPresetIndex]?.id === UNSLOP_GUARDRAIL_PACK.id
+        ? UNSLOP_INITIAL_VALUE
+        : GUARDRAILS_INITIAL_VALUE,
     plugins: [...EditorKit, ...guardrailsKit, sentenceLensPlugin],
   });
 
@@ -140,8 +203,9 @@ export function ComplianceGuardrailsPanel({
   }, [compiledPack, editor]);
 
   const insertAiDraft = () => {
+    const nodes = AI_DRAFT_BY_PRESET[activePreset.id] ?? AI_DRAFT;
     editor.update((tx) => {
-      for (const node of AI_DRAFT) {
+      for (const node of nodes) {
         tx.nodes.insert(node, { at: [tx.children().length] });
       }
     });

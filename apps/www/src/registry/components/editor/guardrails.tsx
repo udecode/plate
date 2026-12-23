@@ -280,10 +280,137 @@ export const BRAND_DLP_GUARDRAIL_PACK: GuardrailRulepack = {
   version: '1.0.0',
 };
 
+export const UNSLOP_GUARDRAIL_PACK: GuardrailRulepack = {
+  id: 'writing-unslop',
+  name: 'Anti-Slop · Unslop',
+  rules: [
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Cut hype', text: 'We shipped' }],
+      id: 'unslop/hype-openers',
+      kind: 'term',
+      message: 'State what shipped directly instead of a press-release opener.',
+      scope: 'prose',
+      severity: 'error',
+      terms: [
+        "we're thrilled to announce",
+        'excited to announce',
+        'delighted to announce',
+        'thrilled to share',
+      ],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Be specific', text: 'faster' }],
+      id: 'unslop/hype-adjectives',
+      kind: 'term',
+      message: 'Replace vague hype with a concrete fact or measurement.',
+      scope: 'prose',
+      severity: 'error',
+      terms: [
+        'game-changing',
+        'game changing',
+        'groundbreaking',
+        'paradigm shift',
+        'revolutionary',
+        'cutting-edge',
+      ],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      exceptions: ['let that sink into'],
+      fixes: [{ label: 'Remove cliché', text: '' }],
+      id: 'unslop/linkedin-cliches',
+      kind: 'term',
+      message: 'Cut social-post filler phrases.',
+      scope: 'prose',
+      severity: 'error',
+      terms: [
+        'let that sink in.',
+        'let that sink in',
+        'read that again',
+        'full stop',
+      ],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Plain verb', text: 'inspect' }],
+      id: 'unslop/delve',
+      kind: 'term',
+      message: 'Use a plain verb like "inspect" or "check" instead of "delve".',
+      scope: 'prose',
+      severity: 'warning',
+      terms: ['delve into', 'delve'],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Plain verb', text: 'use' }],
+      id: 'unslop/utilize',
+      kind: 'term',
+      message: 'Use "use" instead of "leverage" or "utilize".',
+      scope: 'prose',
+      severity: 'warning',
+      terms: ['leverage', 'utilize'],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Tighten', text: 'to' }],
+      id: 'unslop/in-order-to',
+      kind: 'term',
+      message: 'Use "to" instead of "in order to".',
+      scope: 'prose',
+      severity: 'warning',
+      terms: ['in order to'],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Plain phrase', text: 'shared tooling' }],
+      id: 'unslop/synergy',
+      kind: 'term',
+      message: 'Name the actual shared mechanism instead of "synergy".',
+      scope: 'prose',
+      severity: 'warning',
+      terms: ['synergy'],
+    },
+    {
+      category: 'style',
+      enforcement: 'advisory',
+      fixes: [{ label: 'Plain word', text: 'direct' }],
+      id: 'unslop/buzzwords',
+      kind: 'term',
+      message: 'Replace AI buzzwords with plain language.',
+      scope: 'prose',
+      severity: 'warning',
+      terms: ['tapestry', 'seamless', 'holistic', 'robust'],
+    },
+    {
+      category: 'dlp',
+      detector: 'api-token',
+      dismissable: false,
+      enforcement: 'block-commit',
+      id: 'unslop/api-token',
+      kind: 'dlp',
+      message: 'Remove secret API tokens before publishing.',
+      redactionText: '[REDACTED TOKEN]',
+      scope: 'all',
+      severity: 'error',
+    },
+  ],
+  version: '1.0.0',
+};
+
 export const GUARDRAIL_PRESETS: readonly GuardrailRulepack[] = [
   FINTECH_GUARDRAIL_PACK,
   HEALTHCARE_GUARDRAIL_PACK,
   BRAND_DLP_GUARDRAIL_PACK,
+  UNSLOP_GUARDRAIL_PACK,
 ];
 
 function ensureCompiled(
@@ -1892,6 +2019,7 @@ const ruleTitle = (rule: CompiledGuardrailRule | undefined) => {
   if (!rule) return 'Custom rule';
   if (rule.kind === 'dlp') return DETECTOR_TITLE[rule.detector];
   if (rule.kind === 'banned-claim') return 'Risky claim';
+  if (rule.category === 'style') return 'Writing style';
   return 'Word choice';
 };
 

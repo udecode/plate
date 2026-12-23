@@ -1,0 +1,1757 @@
+import type { GuardrailRulepack } from 'platejs/guardrails';
+
+const ASCII_START = 0x20;
+const ASCII_END = 0x7e;
+const EXTRA_CODE_POINTS = [
+  0x20_18, 0x20_19, 0x20_1c, 0x20_1d, 0x20_14, 0x20_13,
+];
+const FOREGROUND_COLOR_INDEX = 0xff_ff;
+
+export type OpenTypeLensPhraseRule = Readonly<{
+  exceptions?: readonly string[];
+  severity?: 'error' | 'warning';
+  terms: readonly string[];
+}>;
+
+export type OpenTypeLensOptions = Readonly<{
+  boldTtfBytes?: Uint8Array | null;
+  familyName?: string;
+  markdown?: boolean;
+  phrases?: readonly OpenTypeLensPhraseRule[];
+  secrets?: boolean;
+  theme?: 'dark' | 'light';
+}>;
+
+export type OpenTypeLensStats = Readonly<{
+  addedGlyphs: number;
+  baseBytes: number;
+  colrGlyphs: number;
+  compiledBytes: number;
+  lookups: number;
+  truncatedRules: number;
+}>;
+
+export type CompiledOpenTypeLensFont = Readonly<{
+  bytes: Uint8Array;
+  stats: OpenTypeLensStats;
+}>;
+
+type RgbaColor = readonly [number, number, number, number];
+
+type ColrEntry = {
+  gid: number;
+  layers: Array<{ gid: number; paletteIndex: number }>;
+};
+
+type GsubLookup = {
+  subtables: Uint8Array[];
+  type: number;
+};
+
+class BinaryWriter {
+  private buf: Uint8Array;
+  private view: DataView;
+  len = 0;
+
+  constructor(initial = 4096) {
+    this.buf = new Uint8Array(initial);
+    this.view = new DataView(this.buf.buffer);
+  }
+
+  private ensure(extra: number) {
+    if (this.len + extra <= this.buf.length) return;
+    let next = this.buf.length * 2;
+    while (next < this.len + extra) next *= 2;
+    const grown = new Uint8Array(next);
+    grown.set(this.buf.subarray(0, this.len));
+    this.buf = grown;
+    this.view = new DataView(this.buf.buffer);
+  }
+
+  u8(v: number) {
+    this.ensure(1);
+    this.view.setUint8(this.len, v & 0xff);
+    this.len += 1;
+  }
+
+  u16(v: number) {
+    this.ensure(2);
+    this.view.setUint16(this.len, v & 0xff_ff, false);
+    this.len += 2;
+  }
+
+  i16(v: number) {
+    this.ensure(2);
+    this.view.setInt16(this.len, v, false);
+    this.len += 2;
+  }
+
+  u32(v: number) {
+    this.ensure(4);
+    this.view.setUint32(this.len, v >>> 0, false);
+    this.len += 4;
+  }
+
+  bytes(arr: Uint8Array) {
+    this.ensure(arr.length);
+    this.buf.set(arr, this.len);
+    this.len += arr.length;
+  }
+
+  tag(str: string) {
+    for (let i = 0; i < 4; i++) this.u8(str.charCodeAt(i));
+  }
+
+  pad4() {
+    while (this.len % 4 !== 0) this.u8(0);
+  }
+
+  toUint8Array(): Uint8Array {
+    return this.buf.slice(0, this.len);
+  }
+}
+
+function calcTableChecksum(bytes: Uint8Array): number {
+  let sum = 0;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const full = Math.floor(bytes.byteLength / 4) * 4;
+  for (let i = 0; i < full; i += 4) {
+    sum = (sum + view.getUint32(i, false)) >>> 0;
+  }
+  if (full < bytes.byteLength) {
+    let tail = 0;
+    for (let i = full; i < bytes.byteLength; i++) {
+      tail |= bytes[i] << ((3 - (i - full)) * 8);
+    }
+    sum = (sum + (tail >>> 0)) >>> 0;
+  }
+  return sum >>> 0;
+}
+
+function parseSfnt(bytes: Uint8Array) {
+  // Always copy via pure Uint8Array view so Node Buffers with non-zero byteOffset stay aligned.
+  const raw = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const sfntVersion = view.getUint32(0, false);
+  const numTables = view.getUint16(4, false);
+  const tables = new Map<string, Uint8Array>();
+
+  for (let i = 0; i < numTables; i++) {
+    const off = 12 + i * 16;
+    const tag = String.fromCharCode(
+      raw[off],
+      raw[off + 1],
+      raw[off + 2],
+      raw[off + 3]
+    );
+    const offset = view.getUint32(off + 8, false);
+    const length = view.getUint32(off + 12, false);
+    tables.set(tag, raw.slice(offset, offset + length));
+  }
+
+  return { sfntVersion, tables };
+}
+
+function buildSfnt(
+  sfntVersion: number,
+  tablesMap: Map<string, Uint8Array>
+): Uint8Array {
+  const tags = [...tablesMap.keys()].sort();
+  const numTables = tags.length;
+  let entrySelector = 0;
+  let searchRange = 16;
+  while (searchRange * 2 <= numTables * 16) {
+    searchRange *= 2;
+    entrySelector += 1;
+  }
+  const rangeShift = numTables * 16 - searchRange;
+
+  const headOrig = tablesMap.get('head');
+  if (!headOrig) throw new Error('Base font is missing head table');
+  const head = new Uint8Array(headOrig);
+  new DataView(head.buffer).setUint32(8, 0, false);
+
+  const finalTables = new Map(tablesMap);
+  finalTables.set('head', head);
+
+  let offset = 12 + numTables * 16;
+  const records: Array<{
+    checksum: number;
+    data: Uint8Array;
+    length: number;
+    offset: number;
+    tag: string;
+  }> = [];
+
+  for (const tag of tags) {
+    const data = finalTables.get(tag);
+    if (!data) continue;
+    records.push({
+      checksum: calcTableChecksum(data),
+      data,
+      length: data.byteLength,
+      offset,
+      tag,
+    });
+    offset += Math.ceil(data.byteLength / 4) * 4;
+  }
+
+  const out = new BinaryWriter(offset);
+  out.u32(sfntVersion);
+  out.u16(numTables);
+  out.u16(searchRange);
+  out.u16(entrySelector);
+  out.u16(rangeShift);
+
+  for (const rec of records) {
+    out.tag(rec.tag);
+    out.u32(rec.checksum);
+    out.u32(rec.offset);
+    out.u32(rec.length);
+  }
+
+  let headFileOffset = 0;
+  for (const rec of records) {
+    if (rec.tag === 'head') headFileOffset = out.len;
+    out.bytes(rec.data);
+    out.pad4();
+  }
+
+  const result = out.toUint8Array();
+  const adj = (0xb1_b0_af_ba - calcTableChecksum(result)) >>> 0;
+  new DataView(result.buffer).setUint32(headFileOffset + 8, adj, false);
+  return result;
+}
+
+function parseCmap(cmapBytes: Uint8Array): Map<number, number> {
+  const view = new DataView(
+    cmapBytes.buffer,
+    cmapBytes.byteOffset,
+    cmapBytes.byteLength
+  );
+  const numTables = view.getUint16(2, false);
+  let fmt12Off = -1;
+  let fmt4Off = -1;
+
+  for (let i = 0; i < numTables; i++) {
+    const off = 4 + i * 8;
+    const pid = view.getUint16(off, false);
+    const eid = view.getUint16(off + 2, false);
+    const subOff = view.getUint32(off + 4, false);
+    const fmt = view.getUint16(subOff, false);
+    if ((pid === 3 && eid === 10) || (pid === 0 && fmt === 12)) {
+      fmt12Off = subOff;
+    }
+    if (((pid === 3 && eid === 1) || (pid === 0 && fmt === 4)) && fmt4Off < 0) {
+      fmt4Off = subOff;
+    }
+  }
+
+  const map = new Map<number, number>();
+  if (fmt12Off >= 0) {
+    const nGroups = view.getUint32(fmt12Off + 12, false);
+    for (let i = 0; i < nGroups; i++) {
+      const gOff = fmt12Off + 16 + i * 12;
+      const start = view.getUint32(gOff, false);
+      const end = view.getUint32(gOff + 4, false);
+      const startGid = view.getUint32(gOff + 8, false);
+      if (start > 0x25_00) continue;
+      for (let cp = start; cp <= Math.min(end, 0x25_00); cp++) {
+        map.set(cp, startGid + (cp - start));
+      }
+    }
+  } else if (fmt4Off >= 0) {
+    const segCount = view.getUint16(fmt4Off + 6, false) / 2;
+    const endOff = fmt4Off + 14;
+    const startOff = endOff + segCount * 2 + 2;
+    const deltaOff = startOff + segCount * 2;
+    const rangeOff = deltaOff + segCount * 2;
+
+    for (let i = 0; i < segCount; i++) {
+      const end = view.getUint16(endOff + i * 2, false);
+      const start = view.getUint16(startOff + i * 2, false);
+      const delta = view.getInt16(deltaOff + i * 2, false);
+      const ro = view.getUint16(rangeOff + i * 2, false);
+      if (start === 0xff_ff) break;
+      for (let cp = start; cp <= Math.min(end, 0x25_00); cp++) {
+        let gid: number;
+        if (ro === 0) {
+          gid = (cp + delta) & 0xff_ff;
+        } else {
+          const idxOff = rangeOff + i * 2 + ro + (cp - start) * 2;
+          const val = view.getUint16(idxOff, false);
+          gid = val === 0 ? 0 : (val + delta) & 0xff_ff;
+        }
+        if (gid !== 0) map.set(cp, gid);
+      }
+    }
+  }
+
+  return map;
+}
+
+function parseHmtx(
+  hmtxBytes: Uint8Array,
+  numGlyphs: number,
+  numberOfHMetrics: number
+) {
+  const view = new DataView(
+    hmtxBytes.buffer,
+    hmtxBytes.byteOffset,
+    hmtxBytes.byteLength
+  );
+  const adv = new Array<number>(numGlyphs);
+  const lsb = new Array<number>(numGlyphs);
+  let lastAdv = 0;
+
+  for (let i = 0; i < numGlyphs; i++) {
+    if (i < numberOfHMetrics) {
+      lastAdv = view.getUint16(i * 4, false);
+      adv[i] = lastAdv;
+      lsb[i] = view.getInt16(i * 4 + 2, false);
+    } else {
+      adv[i] = lastAdv;
+      lsb[i] = view.getInt16(
+        numberOfHMetrics * 4 + (i - numberOfHMetrics) * 2,
+        false
+      );
+    }
+  }
+
+  return { adv, lsb };
+}
+
+function parseLoca(
+  locaBytes: Uint8Array,
+  numGlyphs: number,
+  indexToLocFormat: number
+): number[] {
+  const view = new DataView(
+    locaBytes.buffer,
+    locaBytes.byteOffset,
+    locaBytes.byteLength
+  );
+  const offsets = new Array<number>(numGlyphs + 1);
+  for (let i = 0; i <= numGlyphs; i++) {
+    offsets[i] =
+      indexToLocFormat === 0
+        ? view.getUint16(i * 2, false) * 2
+        : view.getUint32(i * 4, false);
+  }
+  return offsets;
+}
+
+function encodeSimpleGlyph(points: ReadonlyArray<readonly [number, number]>) {
+  if (points.length === 0) return new Uint8Array(0);
+  let xMin = Number.POSITIVE_INFINITY;
+  let yMin = Number.POSITIVE_INFINITY;
+  let xMax = Number.NEGATIVE_INFINITY;
+  let yMax = Number.NEGATIVE_INFINITY;
+
+  for (const [x, y] of points) {
+    if (x < xMin) xMin = x;
+    if (y < yMin) yMin = y;
+    if (x > xMax) xMax = x;
+    if (y > yMax) yMax = y;
+  }
+
+  const w = new BinaryWriter(128);
+  w.i16(1);
+  w.i16(Math.round(xMin));
+  w.i16(Math.round(yMin));
+  w.i16(Math.round(xMax));
+  w.i16(Math.round(yMax));
+  w.u16(points.length - 1);
+  w.u16(0);
+
+  for (const _pt of points) w.u8(0x01);
+
+  let px = 0;
+  for (const [x] of points) {
+    const rx = Math.round(x);
+    w.i16(rx - px);
+    px = rx;
+  }
+
+  let py = 0;
+  for (const [, y] of points) {
+    const ry = Math.round(y);
+    w.i16(ry - py);
+    py = ry;
+  }
+
+  w.pad4();
+  return w.toUint8Array();
+}
+
+function makeRectGlyph(x0: number, y0: number, x1: number, y1: number) {
+  return encodeSimpleGlyph([
+    [x0, y0],
+    [x0, y1],
+    [x1, y1],
+    [x1, y0],
+  ]);
+}
+
+function makeWaveGlyph(
+  width: number,
+  yBase: number,
+  amp: number,
+  thickness: number,
+  fullCycles: number
+) {
+  // Full integer sine cycles start and end at yBase with identical slope for smooth joins across glyphs.
+  const steps = Math.max(8, fullCycles * 8);
+  const top: Array<readonly [number, number]> = [];
+  const bot: Array<readonly [number, number]> = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = t * width;
+    const y = yBase + Math.sin(t * 2 * Math.PI * fullCycles) * amp;
+    top.push([x, y + thickness / 2]);
+    bot.push([x, y - thickness / 2]);
+  }
+  bot.reverse();
+  return encodeSimpleGlyph([...top, ...bot]);
+}
+
+function buildNameTable(familyName: string): Uint8Array {
+  const entries: ReadonlyArray<readonly [number, string]> = [
+    [1, familyName],
+    [2, 'Regular'],
+    [3, `PlateLens-${familyName.replace(/\s+/g, '')}`],
+    [4, familyName],
+    [5, 'Version 1.0'],
+    [6, familyName.replace(/[^A-Za-z0-9-]/g, '')],
+    [16, familyName],
+    [17, 'Regular'],
+  ];
+
+  const records: Array<{
+    eid: number;
+    len: number;
+    lid: number;
+    nameID: number;
+    off: number;
+    pid: number;
+  }> = [];
+  const stringBytes: Uint8Array[] = [];
+  let strOff = 0;
+
+  for (const [nameID, text] of entries) {
+    const mac = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) mac[i] = text.charCodeAt(i) & 0x7f;
+    records.push({
+      eid: 0,
+      len: mac.length,
+      lid: 0,
+      nameID,
+      off: strOff,
+      pid: 1,
+    });
+    stringBytes.push(mac);
+    strOff += mac.length;
+  }
+
+  for (const [nameID, text] of entries) {
+    const utf16 = new Uint8Array(text.length * 2);
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      utf16[i * 2] = (c >> 8) & 0xff;
+      utf16[i * 2 + 1] = c & 0xff;
+    }
+    records.push({
+      eid: 1,
+      len: utf16.length,
+      lid: 0x04_09,
+      nameID,
+      off: strOff,
+      pid: 3,
+    });
+    stringBytes.push(utf16);
+    strOff += utf16.length;
+  }
+
+  records.sort(
+    (a, b) =>
+      a.pid - b.pid || a.eid - b.eid || a.lid - b.lid || a.nameID - b.nameID
+  );
+
+  const w = new BinaryWriter(512);
+  w.u16(0);
+  w.u16(records.length);
+  w.u16(6 + records.length * 12);
+  for (const rec of records) {
+    w.u16(rec.pid);
+    w.u16(rec.eid);
+    w.u16(rec.lid);
+    w.u16(rec.nameID);
+    w.u16(rec.len);
+    w.u16(rec.off);
+  }
+  for (const bytes of stringBytes) w.bytes(bytes);
+  return w.toUint8Array();
+}
+
+function buildPostV3(postOrig: Uint8Array | undefined): Uint8Array {
+  // Post v3.0 omits per-glyph name strings so OTS accepts newly appended glyph IDs.
+  const out = new Uint8Array(32);
+  if (postOrig && postOrig.length >= 32) out.set(postOrig.subarray(0, 32));
+  new DataView(out.buffer).setUint32(0, 0x00_03_00_00, false);
+  return out;
+}
+
+function buildGdef(numGlyphs: number): Uint8Array {
+  const w = new BinaryWriter(32);
+  w.u32(0x00_01_00_00);
+  w.u16(12);
+  w.u16(0);
+  w.u16(0);
+  w.u16(0);
+  w.u16(2);
+  w.u16(1);
+  w.u16(0);
+  w.u16(numGlyphs - 1);
+  w.u16(1);
+  return w.toUint8Array();
+}
+
+function buildCpal(colors: readonly RgbaColor[]): Uint8Array {
+  const w = new BinaryWriter(64);
+  w.u16(0);
+  w.u16(colors.length);
+  w.u16(1);
+  w.u16(colors.length);
+  w.u32(14);
+  w.u16(0);
+  for (const [r, g, b, a] of colors) {
+    // OpenType CPAL ColorRecord stores channels in BGRA order.
+    w.u8(b);
+    w.u8(g);
+    w.u8(r);
+    w.u8(a);
+  }
+  return w.toUint8Array();
+}
+
+function buildColr(colrEntries: readonly ColrEntry[]): Uint8Array {
+  const sorted = [...colrEntries].sort((a, b) => a.gid - b.gid);
+  const layers: Array<{ gid: number; paletteIndex: number }> = [];
+  const bases: Array<{
+    firstLayerIndex: number;
+    gid: number;
+    numLayers: number;
+  }> = [];
+
+  for (const entry of sorted) {
+    bases.push({
+      firstLayerIndex: layers.length,
+      gid: entry.gid,
+      numLayers: entry.layers.length,
+    });
+    for (const layer of entry.layers) layers.push(layer);
+  }
+
+  const baseOffset = 14;
+  const layerOffset = baseOffset + bases.length * 6;
+  const w = new BinaryWriter(layerOffset + layers.length * 4);
+  w.u16(0);
+  w.u16(bases.length);
+  w.u32(baseOffset);
+  w.u32(layerOffset);
+  w.u16(layers.length);
+
+  for (const base of bases) {
+    w.u16(base.gid);
+    w.u16(base.firstLayerIndex);
+    w.u16(base.numLayers);
+  }
+  for (const layer of layers) {
+    w.u16(layer.gid);
+    w.u16(layer.paletteIndex);
+  }
+  return w.toUint8Array();
+}
+
+function encodeCoverage(gids: readonly number[]): Uint8Array {
+  const unique = [...new Set(gids)].sort((a, b) => a - b);
+  const ranges: Array<{
+    end: number;
+    start: number;
+    startCoverageIndex: number;
+  }> = [];
+
+  for (let i = 0; i < unique.length; i++) {
+    const g = unique[i];
+    const last = ranges.at(-1);
+    if (last && g === last.end + 1) {
+      last.end = g;
+    } else {
+      ranges.push({ end: g, start: g, startCoverageIndex: i });
+    }
+  }
+
+  const fmt1Len = 4 + unique.length * 2;
+  const fmt2Len = 4 + ranges.length * 6;
+
+  if (fmt2Len < fmt1Len) {
+    const w = new BinaryWriter(fmt2Len);
+    w.u16(2);
+    w.u16(ranges.length);
+    for (const r of ranges) {
+      w.u16(r.start);
+      w.u16(r.end);
+      w.u16(r.startCoverageIndex);
+    }
+    return w.toUint8Array();
+  }
+
+  const w = new BinaryWriter(fmt1Len);
+  w.u16(1);
+  w.u16(unique.length);
+  for (const g of unique) w.u16(g);
+  return w.toUint8Array();
+}
+
+function encodeSingleSubstSubtable(
+  pairs: ReadonlyArray<readonly [number, number]>
+): Uint8Array {
+  const deduped = new Map<number, number>();
+  for (const [from, to] of pairs) deduped.set(from, to);
+  const sorted = [...deduped.entries()].sort((a, b) => a[0] - b[0]);
+  const cov = encodeCoverage(sorted.map(([from]) => from));
+  const headerLen = 6 + sorted.length * 2;
+  const w = new BinaryWriter(headerLen + cov.length);
+  w.u16(2);
+  w.u16(headerLen);
+  w.u16(sorted.length);
+  for (const [, toGid] of sorted) w.u16(toGid);
+  w.bytes(cov);
+  return w.toUint8Array();
+}
+
+function encodeChainContext3Subtable({
+  backtrack = [],
+  input,
+  lookahead = [],
+  substs = [],
+}: {
+  backtrack?: ReadonlyArray<readonly number[]>;
+  input: ReadonlyArray<readonly number[]>;
+  lookahead?: ReadonlyArray<readonly number[]>;
+  substs?: ReadonlyArray<{ lookupIndex: number; seqIndex: number }>;
+}): Uint8Array {
+  // OpenType ChainingContext Format 3 orders backtrack coverages right-to-left.
+  const btCovs = [...backtrack].reverse().map(encodeCoverage);
+  const inCovs = input.map(encodeCoverage);
+  const laCovs = lookahead.map(encodeCoverage);
+
+  const headerLen =
+    2 +
+    2 +
+    btCovs.length * 2 +
+    2 +
+    inCovs.length * 2 +
+    2 +
+    laCovs.length * 2 +
+    2 +
+    substs.length * 4;
+
+  let covCursor = headerLen;
+  const btOffs = btCovs.map((c) => {
+    const o = covCursor;
+    covCursor += c.length;
+    return o;
+  });
+  const inOffs = inCovs.map((c) => {
+    const o = covCursor;
+    covCursor += c.length;
+    return o;
+  });
+  const laOffs = laCovs.map((c) => {
+    const o = covCursor;
+    covCursor += c.length;
+    return o;
+  });
+
+  const w = new BinaryWriter(covCursor);
+  w.u16(3);
+  w.u16(btCovs.length);
+  for (const o of btOffs) w.u16(o);
+  w.u16(inCovs.length);
+  for (const o of inOffs) w.u16(o);
+  w.u16(laCovs.length);
+  for (const o of laOffs) w.u16(o);
+  w.u16(substs.length);
+  for (const s of substs) {
+    w.u16(s.seqIndex);
+    w.u16(s.lookupIndex);
+  }
+  for (const c of btCovs) w.bytes(c);
+  for (const c of inCovs) w.bytes(c);
+  for (const c of laCovs) w.bytes(c);
+  return w.toUint8Array();
+}
+
+function encodeDirectLookup(
+  lookupType: number,
+  subtables: readonly Uint8Array[]
+): Uint8Array {
+  const headerLen = 6 + subtables.length * 2;
+  let cursor = headerLen;
+  const offs = subtables.map((st) => {
+    const o = cursor;
+    cursor += st.length;
+    return o;
+  });
+  const w = new BinaryWriter(cursor);
+  w.u16(lookupType);
+  w.u16(0);
+  w.u16(subtables.length);
+  for (const o of offs) w.u16(o);
+  for (const st of subtables) w.bytes(st);
+  return w.toUint8Array();
+}
+
+function buildLookupList(lookups: readonly GsubLookup[]): Uint8Array {
+  const directTotal =
+    2 +
+    lookups.length * 2 +
+    lookups.reduce(
+      (sum, lk) =>
+        sum +
+        6 +
+        lk.subtables.length * 2 +
+        lk.subtables.reduce((s, st) => s + st.length, 0),
+      0
+    );
+
+  const canUseDirect =
+    directTotal <= 65_000 &&
+    lookups.every(
+      (lk) =>
+        6 +
+          lk.subtables.length * 2 +
+          lk.subtables.reduce((s, st) => s + st.length, 0) <=
+        65_000
+    );
+
+  if (canUseDirect) {
+    const encoded = lookups.map((lk) =>
+      encodeDirectLookup(lk.type, lk.subtables)
+    );
+    const headerLen = 2 + encoded.length * 2;
+    let cursor = headerLen;
+    const offs = encoded.map((b) => {
+      const o = cursor;
+      cursor += b.length;
+      return o;
+    });
+    const w = new BinaryWriter(cursor);
+    w.u16(encoded.length);
+    for (const o of offs) w.u16(o);
+    for (const b of encoded) w.bytes(b);
+    return w.toUint8Array();
+  }
+
+  // Pack compact ExtensionSubst (LookupType 7) headers first so 16-bit LookupList
+  // offsets stay tiny while 32-bit extensionOffset jumps to subtable payloads after them.
+  const llHeader = 2 + lookups.length * 2;
+  let headerCursor = llHeader;
+  const lookupOffsets: number[] = [];
+  const extTableOffsets: number[][] = [];
+
+  for (const lk of lookups) {
+    lookupOffsets.push(headerCursor);
+    const lkHeaderLen = 6 + lk.subtables.length * 2;
+    const subOffsets: number[] = [];
+    for (let i = 0; i < lk.subtables.length; i++) {
+      subOffsets.push(headerCursor + lkHeaderLen + i * 8);
+    }
+    extTableOffsets.push(subOffsets);
+    headerCursor += lkHeaderLen + lk.subtables.length * 8;
+  }
+
+  if (headerCursor > 65_530) {
+    throw new Error(
+      `GSUB extension header block exceeded 64KB (${headerCursor})`
+    );
+  }
+
+  let payloadCursor = headerCursor;
+  const payloadOffsets: number[][] = [];
+  for (const lk of lookups) {
+    const offs: number[] = [];
+    for (const st of lk.subtables) {
+      offs.push(payloadCursor);
+      payloadCursor += st.length;
+    }
+    payloadOffsets.push(offs);
+  }
+
+  const w = new BinaryWriter(payloadCursor);
+  w.u16(lookups.length);
+  for (const o of lookupOffsets) w.u16(o);
+
+  for (let i = 0; i < lookups.length; i++) {
+    const lk = lookups[i];
+    const lkHeaderLen = 6 + lk.subtables.length * 2;
+    w.u16(7);
+    w.u16(0);
+    w.u16(lk.subtables.length);
+    for (let j = 0; j < lk.subtables.length; j++) {
+      w.u16(lkHeaderLen + j * 8);
+    }
+    for (let j = 0; j < lk.subtables.length; j++) {
+      w.u16(1);
+      w.u16(lk.type);
+      w.u32(payloadOffsets[i][j] - extTableOffsets[i][j]);
+    }
+  }
+
+  for (const lk of lookups) {
+    for (const st of lk.subtables) {
+      w.bytes(st);
+    }
+  }
+
+  return w.toUint8Array();
+}
+
+function buildGsub(
+  lookups: readonly GsubLookup[],
+  featureLookupIndices: readonly number[]
+): Uint8Array {
+  const langSys = new BinaryWriter(12);
+  langSys.u16(0);
+  langSys.u16(0xff_ff);
+  langSys.u16(1);
+  langSys.u16(0);
+  const langSysBytes = langSys.toUint8Array();
+
+  const scriptTable = new BinaryWriter(4 + langSysBytes.length);
+  scriptTable.u16(4);
+  scriptTable.u16(0);
+  scriptTable.bytes(langSysBytes);
+  const scriptTableBytes = scriptTable.toUint8Array();
+
+  const scriptList = new BinaryWriter(14 + scriptTableBytes.length);
+  scriptList.u16(2);
+  scriptList.tag('DFLT');
+  scriptList.u16(14);
+  scriptList.tag('latn');
+  scriptList.u16(14);
+  scriptList.bytes(scriptTableBytes);
+  const scriptListBytes = scriptList.toUint8Array();
+
+  const featureTable = new BinaryWriter(4 + featureLookupIndices.length * 2);
+  featureTable.u16(0);
+  featureTable.u16(featureLookupIndices.length);
+  for (const idx of featureLookupIndices) featureTable.u16(idx);
+  const featureTableBytes = featureTable.toUint8Array();
+
+  const featureList = new BinaryWriter(8 + featureTableBytes.length);
+  featureList.u16(1);
+  featureList.tag('calt');
+  featureList.u16(8);
+  featureList.bytes(featureTableBytes);
+  const featureListBytes = featureList.toUint8Array();
+
+  const lookupListBytes = buildLookupList(lookups);
+
+  const slOff = 10;
+  const flOff = slOff + scriptListBytes.length;
+  const llOff = flOff + featureListBytes.length;
+  const gsub = new BinaryWriter(llOff + lookupListBytes.length);
+  gsub.u32(0x00_01_00_00);
+  gsub.u16(slOff);
+  gsub.u16(flOff);
+  gsub.u16(llOff);
+  gsub.bytes(scriptListBytes);
+  gsub.bytes(featureListBytes);
+  gsub.bytes(lookupListBytes);
+  return gsub.toUint8Array();
+}
+
+const LIGHT_PALETTE: readonly RgbaColor[] = [
+  [239, 68, 68, 255],
+  [245, 158, 11, 255],
+  [37, 99, 235, 255],
+  [156, 163, 175, 255],
+  [190, 24, 93, 255],
+  [252, 231, 243, 255],
+  [100, 116, 139, 255],
+  [148, 163, 184, 255],
+  [24, 24, 27, 255],
+];
+
+const DARK_PALETTE: readonly RgbaColor[] = [
+  [248, 113, 113, 255],
+  [251, 191, 36, 255],
+  [96, 165, 250, 255],
+  [113, 113, 122, 255],
+  [244, 114, 182, 255],
+  [80, 7, 36, 255],
+  [161, 161, 170, 255],
+  [113, 113, 122, 255],
+  [244, 244, 245, 255],
+];
+
+export function extractGuardrailLensPhrases(
+  pack: GuardrailRulepack
+): OpenTypeLensPhraseRule[] {
+  const result: OpenTypeLensPhraseRule[] = [];
+
+  for (const rule of pack.rules) {
+    if (rule.kind === 'term') {
+      if (rule.terms.length === 0) continue;
+      result.push({
+        exceptions: rule.exceptions,
+        severity: rule.severity === 'error' ? 'error' : 'warning',
+        terms: rule.terms,
+      });
+    } else if (rule.kind === 'banned-claim') {
+      if (rule.phrases.length === 0) continue;
+      result.push({
+        exceptions: rule.exceptions,
+        severity: rule.severity === 'error' ? 'error' : 'warning',
+        terms: rule.phrases,
+      });
+    }
+  }
+
+  return result;
+}
+
+export function hasGuardrailSecretRules(pack: GuardrailRulepack): boolean {
+  return pack.rules.some(
+    (rule) =>
+      rule.kind === 'dlp' &&
+      (rule.detector === 'api-token' || rule.detector === 'aws-key')
+  );
+}
+
+export function compileOpenTypeLensFont(
+  baseTtfBytes: Uint8Array,
+  options: OpenTypeLensOptions = {}
+): CompiledOpenTypeLensFont {
+  const {
+    boldTtfBytes = null,
+    familyName = 'Plate Lens Sans',
+    markdown = true,
+    phrases = [],
+    secrets = true,
+    theme = 'light',
+  } = options;
+
+  const { sfntVersion, tables } = parseSfnt(baseTtfBytes);
+  const headOrig = tables.get('head');
+  const hheaOrig = tables.get('hhea');
+  const maxpOrig = tables.get('maxp');
+  const cmapOrig = tables.get('cmap');
+  const hmtxOrig = tables.get('hmtx');
+  const locaOrig = tables.get('loca');
+  const origGlyf = tables.get('glyf');
+
+  if (
+    !headOrig ||
+    !hheaOrig ||
+    !maxpOrig ||
+    !cmapOrig ||
+    !hmtxOrig ||
+    !locaOrig ||
+    !origGlyf
+  ) {
+    throw new Error('Base font is missing required TrueType tables');
+  }
+
+  const headBytes = new Uint8Array(headOrig);
+  const hheaBytes = new Uint8Array(hheaOrig);
+  const maxpBytes = new Uint8Array(maxpOrig);
+  const headView = new DataView(headBytes.buffer);
+  const hheaView = new DataView(hheaBytes.buffer);
+  const maxpView = new DataView(maxpBytes.buffer);
+
+  const upm = headView.getUint16(18, false);
+  const indexToLocFormat = headView.getInt16(50, false);
+  const origNumGlyphs = maxpView.getUint16(4, false);
+  const origNumHMetrics = hheaView.getUint16(34, false);
+
+  const cmap = parseCmap(cmapOrig);
+  const { adv, lsb } = parseHmtx(hmtxOrig, origNumGlyphs, origNumHMetrics);
+  const origLoca = parseLoca(locaOrig, origNumGlyphs, indexToLocFormat);
+
+  let boldOutlineForCp:
+    | ((cp: number) => { adv: number; lsb: number; raw: Uint8Array } | null)
+    | null = null;
+
+  if (boldTtfBytes) {
+    const b = parseSfnt(boldTtfBytes);
+    const bHeadBuf = b.tables.get('head');
+    const bHheaBuf = b.tables.get('hhea');
+    const bMaxpBuf = b.tables.get('maxp');
+    const bCmapBuf = b.tables.get('cmap');
+    const bHmtxBuf = b.tables.get('hmtx');
+    const bLocaBuf = b.tables.get('loca');
+    const bGlyf = b.tables.get('glyf');
+
+    if (
+      bHeadBuf &&
+      bHheaBuf &&
+      bMaxpBuf &&
+      bCmapBuf &&
+      bHmtxBuf &&
+      bLocaBuf &&
+      bGlyf
+    ) {
+      const bHead = new DataView(
+        bHeadBuf.buffer,
+        bHeadBuf.byteOffset,
+        bHeadBuf.byteLength
+      );
+      const bHhea = new DataView(
+        bHheaBuf.buffer,
+        bHheaBuf.byteOffset,
+        bHheaBuf.byteLength
+      );
+      const bMaxp = new DataView(
+        bMaxpBuf.buffer,
+        bMaxpBuf.byteOffset,
+        bMaxpBuf.byteLength
+      );
+      const bLocaFmt = bHead.getInt16(50, false);
+      const bNumG = bMaxp.getUint16(4, false);
+      const bNumHMetrics = bHhea.getUint16(34, false);
+      const bCmap = parseCmap(bCmapBuf);
+      const bHmtx = parseHmtx(bHmtxBuf, bNumG, bNumHMetrics);
+      const bLoca = parseLoca(bLocaBuf, bNumG, bLocaFmt);
+
+      boldOutlineForCp = (cp) => {
+        const bgid = bCmap.get(cp);
+        if (bgid === undefined) return null;
+        const raw = bGlyf.slice(bLoca[bgid], bLoca[bgid + 1]);
+        if (raw.length >= 2) {
+          const contours = new DataView(
+            raw.buffer,
+            raw.byteOffset,
+            raw.byteLength
+          ).getInt16(0, false);
+          // Skip composite glyphs because their component GIDs belong to the bold font.
+          if (contours < 0) return null;
+        }
+        return { adv: bHmtx.adv[bgid], lsb: bHmtx.lsb[bgid], raw };
+      };
+    }
+  }
+
+  const trackedCps: number[] = [];
+  for (let cp = ASCII_START; cp <= ASCII_END; cp++) {
+    if (cmap.has(cp)) trackedCps.push(cp);
+  }
+  for (const cp of EXTRA_CODE_POINTS) {
+    if (cmap.has(cp)) trackedCps.push(cp);
+  }
+
+  const newGlyfChunks: Uint8Array[] = [];
+  const newAdv = [...adv];
+  const newLsb = [...lsb];
+  let nextGid = origNumGlyphs;
+
+  function addGlyph(
+    glyfBytes: Uint8Array,
+    advanceWidth: number,
+    leftSideBearing = 0
+  ): number {
+    const gid = nextGid;
+    nextGid += 1;
+    const padLen = Math.ceil(glyfBytes.length / 4) * 4;
+    const chunk = new Uint8Array(padLen);
+    chunk.set(glyfBytes);
+    newGlyfChunks.push(chunk);
+    newAdv.push(advanceWidth);
+    newLsb.push(leftSideBearing);
+    return gid;
+  }
+
+  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const scale = upm / 2048;
+  const ceilBucket = (w: number, step = 80) =>
+    Math.max(step, Math.ceil(w / step) * step);
+
+  const waveByW = new Map<number, number>();
+  const strikeByW = new Map<number, number>();
+  const codeBgByW = new Map<number, number>();
+  const redactByW = new Map<number, number>();
+
+  function getOverlay(
+    map: Map<number, number>,
+    rawW: number,
+    factory: (bw: number) => Uint8Array
+  ): number {
+    const bw = ceilBucket(rawW, 80);
+    const cached = map.get(bw);
+    if (cached !== undefined) return cached;
+    const gid = addGlyph(factory(bw), bw, 0);
+    map.set(bw, gid);
+    return gid;
+  }
+
+  const getWave = (w: number) =>
+    getOverlay(waveByW, w, (bw) =>
+      makeWaveGlyph(
+        bw,
+        -220 * scale,
+        55 * scale,
+        85 * scale,
+        Math.max(1, Math.round(bw / (780 * scale)))
+      )
+    );
+  const getStrike = (w: number) =>
+    getOverlay(strikeByW, w, (bw) =>
+      makeRectGlyph(-20 * scale, 560 * scale, bw + 20 * scale, 670 * scale)
+    );
+  const getCodeBg = (w: number) =>
+    getOverlay(codeBgByW, w, (bw) =>
+      makeRectGlyph(-30 * scale, -320 * scale, bw + 30 * scale, 1680 * scale)
+    );
+  const getRedact = (w: number) =>
+    getOverlay(redactByW, w, (bw) =>
+      makeRectGlyph(-40 * scale, -240 * scale, bw + 50 * scale, 1620 * scale)
+    );
+
+  const colrEntries: ColrEntry[] = [];
+  const banks = {
+    bold: new Map<number, number>(),
+    boldErr: new Map<number, number>(),
+    boldWarn: new Map<number, number>(),
+    code: new Map<number, number>(),
+    dim: new Map<number, number>(),
+    err: new Map<number, number>(),
+    heading: new Map<number, number>(),
+    headingErr: new Map<number, number>(),
+    headingWarn: new Map<number, number>(),
+    quote: new Map<number, number>(),
+    redact: new Map<number, number>(),
+    strike: new Map<number, number>(),
+    warn: new Map<number, number>(),
+  };
+
+  const mustCmap = (cp: number): number => {
+    const g = cmap.get(cp);
+    if (g === undefined) {
+      throw new Error(`Missing cmap glyph for U+${cp.toString(16)}`);
+    }
+    return g;
+  };
+  const boldBaseByCp = new Map<
+    number,
+    { adv: number; gid: number; lsb: number }
+  >();
+  const mustBold = (cp: number) => {
+    const b = boldBaseByCp.get(cp);
+    if (!b) throw new Error(`Missing bold glyph for U+${cp.toString(16)}`);
+    return b;
+  };
+
+  // Allocate each variant bank contiguously so OpenType Coverage Format 2 compresses each bank into 1 range.
+  if (markdown) {
+    for (const cp of trackedCps) {
+      const baseGid = mustCmap(cp);
+      const w = adv[baseGid];
+      const l = lsb[baseGid];
+      const boldInfo = boldOutlineForCp?.(cp);
+      const bw = boldInfo ? boldInfo.adv : w;
+      const bl = boldInfo ? boldInfo.lsb : l;
+      const boldBaseGid =
+        boldInfo && boldInfo.raw.length > 0
+          ? addGlyph(boldInfo.raw, bw, bl)
+          : baseGid;
+      boldBaseByCp.set(cp, { adv: bw, gid: boldBaseGid, lsb: bl });
+    }
+  }
+
+  const allocBank = (
+    target: Map<number, number>,
+    build: (
+      cp: number,
+      baseGid: number,
+      w: number,
+      l: number
+    ) => {
+      adv?: number;
+      layers: Array<{ gid: number; paletteIndex: number }>;
+      lsb?: number;
+    }
+  ) => {
+    for (const cp of trackedCps) {
+      const baseGid = mustCmap(cp);
+      const w = adv[baseGid];
+      const l = lsb[baseGid];
+      const spec = build(cp, baseGid, w, l);
+      const gid = addGlyph(new Uint8Array(0), spec.adv ?? w, spec.lsb ?? l);
+      target.set(cp, gid);
+      colrEntries.push({ gid, layers: spec.layers });
+    }
+  };
+
+  allocBank(banks.err, (_cp, baseGid, w) => ({
+    layers: [
+      { gid: baseGid, paletteIndex: FOREGROUND_COLOR_INDEX },
+      { gid: getWave(w), paletteIndex: 0 },
+    ],
+  }));
+
+  allocBank(banks.warn, (_cp, baseGid, w) => ({
+    layers: [
+      { gid: baseGid, paletteIndex: FOREGROUND_COLOR_INDEX },
+      { gid: getWave(w), paletteIndex: 1 },
+    ],
+  }));
+
+  if (secrets) {
+    allocBank(banks.redact, (_cp, _baseGid, w) => ({
+      layers: [{ gid: getRedact(w), paletteIndex: 8 }],
+      lsb: 0,
+    }));
+  }
+
+  if (markdown) {
+    allocBank(banks.dim, (_cp, baseGid) => ({
+      layers: [{ gid: baseGid, paletteIndex: 3 }],
+    }));
+    allocBank(banks.heading, (cp) => {
+      const b = mustBold(cp);
+      return {
+        adv: b.adv,
+        layers: [{ gid: b.gid, paletteIndex: 2 }],
+        lsb: b.lsb,
+      };
+    });
+    allocBank(banks.quote, (_cp, baseGid) => ({
+      layers: [{ gid: baseGid, paletteIndex: 6 }],
+    }));
+    allocBank(banks.code, (_cp, baseGid, w) => ({
+      layers: [
+        { gid: getCodeBg(w), paletteIndex: 5 },
+        { gid: baseGid, paletteIndex: 4 },
+      ],
+    }));
+    allocBank(banks.bold, (cp) => {
+      const b = mustBold(cp);
+      return {
+        adv: b.adv,
+        layers: [{ gid: b.gid, paletteIndex: FOREGROUND_COLOR_INDEX }],
+        lsb: b.lsb,
+      };
+    });
+    allocBank(banks.boldErr, (cp) => {
+      const b = mustBold(cp);
+      return {
+        adv: b.adv,
+        layers: [
+          { gid: b.gid, paletteIndex: FOREGROUND_COLOR_INDEX },
+          { gid: getWave(b.adv), paletteIndex: 0 },
+        ],
+        lsb: b.lsb,
+      };
+    });
+    allocBank(banks.boldWarn, (cp) => {
+      const b = mustBold(cp);
+      return {
+        adv: b.adv,
+        layers: [
+          { gid: b.gid, paletteIndex: FOREGROUND_COLOR_INDEX },
+          { gid: getWave(b.adv), paletteIndex: 1 },
+        ],
+        lsb: b.lsb,
+      };
+    });
+    allocBank(banks.headingErr, (cp) => {
+      const b = mustBold(cp);
+      return {
+        adv: b.adv,
+        layers: [
+          { gid: b.gid, paletteIndex: 2 },
+          { gid: getWave(b.adv), paletteIndex: 0 },
+        ],
+        lsb: b.lsb,
+      };
+    });
+    allocBank(banks.headingWarn, (cp) => {
+      const b = mustBold(cp);
+      return {
+        adv: b.adv,
+        layers: [
+          { gid: b.gid, paletteIndex: 2 },
+          { gid: getWave(b.adv), paletteIndex: 1 },
+        ],
+        lsb: b.lsb,
+      };
+    });
+    allocBank(banks.strike, (_cp, baseGid, w) => ({
+      layers: [
+        { gid: baseGid, paletteIndex: 7 },
+        { gid: getStrike(w), paletteIndex: 7 },
+      ],
+    }));
+  }
+
+  let btOpenGid = 0;
+  let btCloseGid = 0;
+  let starOpenGid = 0;
+  let starCloseGid = 0;
+  let tildeOpenGid = 0;
+  let tildeCloseGid = 0;
+
+  if (markdown) {
+    const mkDelim = (cp: number) => {
+      const base = mustCmap(cp);
+      const g = addGlyph(new Uint8Array(0), adv[base], lsb[base]);
+      colrEntries.push({
+        gid: g,
+        layers: [{ gid: base, paletteIndex: 3 }],
+      });
+      return g;
+    };
+    btOpenGid = mkDelim(0x60);
+    btCloseGid = mkDelim(0x60);
+    starOpenGid = mkDelim(0x2a);
+    starCloseGid = mkDelim(0x2a);
+    tildeOpenGid = mkDelim(0x7e);
+    tildeCloseGid = mkDelim(0x7e);
+  }
+
+  const lookups: GsubLookup[] = [];
+  const featureLookups: number[] = [];
+  let extHeaderBytes = 2;
+  let truncatedRules = 0;
+
+  const addSingleLookup = (pairs: ReadonlyArray<readonly [number, number]>) => {
+    const st = encodeSingleSubstSubtable(pairs);
+    const idx = lookups.length;
+    lookups.push({ subtables: [st], type: 1 });
+    extHeaderBytes += 2 + 6 + 10;
+    return idx;
+  };
+
+  const addChainLookup = (subtables: Uint8Array[]): boolean => {
+    const delta = 2 + 6 + subtables.length * 10;
+    if (extHeaderBytes + delta > 60_000) {
+      return false;
+    }
+    const idx = lookups.length;
+    lookups.push({ subtables, type: 6 });
+    featureLookups.push(idx);
+    extHeaderBytes += delta;
+    return true;
+  };
+
+  const bankPairs = (
+    bank: Map<number, number>
+  ): Array<readonly [number, number]> =>
+    [...bank.entries()].map(([cp, toGid]) => [mustCmap(cp), toGid] as const);
+
+  const gidOf = (ch: string) => cmap.get(ch.charCodeAt(0));
+  const mustGidOf = (ch: string) => mustCmap(ch.charCodeAt(0));
+  const charsOf = (str: string): string[] => {
+    const out: string[] = [];
+    for (const ch of str) out.push(ch);
+    return out;
+  };
+
+  const ciGids = (ch: string): number[] => {
+    const cps: number[] = [];
+    const lo = ch.toLowerCase().charCodeAt(0);
+    const hi = ch.toUpperCase().charCodeAt(0);
+    cps.push(lo);
+    if (hi !== lo) cps.push(hi);
+    if (ch === "'" && cmap.has(0x20_19)) cps.push(0x20_19);
+
+    const out: number[] = [];
+    for (const cp of cps) {
+      const base = cmap.get(cp);
+      if (base !== undefined) out.push(base);
+      if (markdown) {
+        const bG = banks.bold.get(cp);
+        if (bG !== undefined) out.push(bG);
+        const hG = banks.heading.get(cp);
+        if (hG !== undefined) out.push(hG);
+      }
+    }
+    return out;
+  };
+
+  const wordGids: number[] = [];
+  const pushWordCp = (cp: number) => {
+    const base = cmap.get(cp);
+    if (base !== undefined) wordGids.push(base);
+    if (markdown) {
+      const bG = banks.bold.get(cp);
+      if (bG !== undefined) wordGids.push(bG);
+      const hG = banks.heading.get(cp);
+      if (hG !== undefined) wordGids.push(hG);
+    }
+  };
+  for (let cp = 0x30; cp <= 0x39; cp++) pushWordCp(cp);
+  for (let cp = 0x41; cp <= 0x5a; cp++) pushWordCp(cp);
+  for (let cp = 0x61; cp <= 0x7a; cp++) pushWordCp(cp);
+  pushWordCp(0x5f);
+
+  const allBaseGids = trackedCps.map((cp) => mustCmap(cp));
+
+  if (markdown) {
+    const lkDim = addSingleLookup(bankPairs(banks.dim));
+    const lkHeading = addSingleLookup(bankPairs(banks.heading));
+    const lkQuote = addSingleLookup(bankPairs(banks.quote));
+    const lkCode = addSingleLookup(bankPairs(banks.code));
+    const lkBold = addSingleLookup(bankPairs(banks.bold));
+    const lkStrike = addSingleLookup(bankPairs(banks.strike));
+    const lkBtOpen = addSingleLookup([[mustGidOf('`'), btOpenGid]]);
+    const lkBtClose = addSingleLookup([[mustGidOf('`'), btCloseGid]]);
+    const lkStarOpen = addSingleLookup([[mustGidOf('*'), starOpenGid]]);
+    const lkStarClose = addSingleLookup([[mustGidOf('*'), starCloseGid]]);
+    const lkTildeOpen = addSingleLookup([[mustGidOf('~'), tildeOpenGid]]);
+    const lkTildeClose = addSingleLookup([[mustGidOf('~'), tildeCloseGid]]);
+
+    const hashG = mustGidOf('#');
+    const spaceG = mustGidOf(' ');
+    const gtG = mustGidOf('>');
+    const btG = mustGidOf('`');
+    const starG = mustGidOf('*');
+    const tildeG = mustGidOf('~');
+    const headingAll = [...banks.heading.values()];
+    const quoteAll = [...banks.quote.values()];
+    const codeAll = [...banks.code.values()];
+    const boldAll = [...banks.bold.values()];
+    const strikeAll = [...banks.strike.values()];
+    const nonBtBase = allBaseGids.filter((g) => g !== btG);
+    const nonStarBase = allBaseGids.filter((g) => g !== starG);
+    const nonTildeBase = allBaseGids.filter((g) => g !== tildeG);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [allBaseGids],
+        input: [[hashG]],
+        substs: [],
+      }),
+      encodeChainContext3Subtable({
+        input: [[hashG], [hashG], [hashG], [spaceG]],
+        substs: [
+          { lookupIndex: lkDim, seqIndex: 0 },
+          { lookupIndex: lkDim, seqIndex: 1 },
+          { lookupIndex: lkDim, seqIndex: 2 },
+          { lookupIndex: lkHeading, seqIndex: 3 },
+        ],
+      }),
+      encodeChainContext3Subtable({
+        input: [[hashG], [hashG], [spaceG]],
+        substs: [
+          { lookupIndex: lkDim, seqIndex: 0 },
+          { lookupIndex: lkDim, seqIndex: 1 },
+          { lookupIndex: lkHeading, seqIndex: 2 },
+        ],
+      }),
+      encodeChainContext3Subtable({
+        input: [[hashG], [spaceG]],
+        substs: [
+          { lookupIndex: lkDim, seqIndex: 0 },
+          { lookupIndex: lkHeading, seqIndex: 1 },
+        ],
+      }),
+    ]);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [headingAll],
+        input: [allBaseGids],
+        substs: [{ lookupIndex: lkHeading, seqIndex: 0 }],
+      }),
+    ]);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [allBaseGids],
+        input: [[gtG]],
+        substs: [],
+      }),
+      encodeChainContext3Subtable({
+        input: [[gtG], [spaceG]],
+        substs: [
+          { lookupIndex: lkDim, seqIndex: 0 },
+          { lookupIndex: lkQuote, seqIndex: 1 },
+        ],
+      }),
+    ]);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [quoteAll],
+        input: [allBaseGids],
+        substs: [{ lookupIndex: lkQuote, seqIndex: 0 }],
+      }),
+    ]);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [codeAll],
+        input: [[btG]],
+        substs: [{ lookupIndex: lkBtClose, seqIndex: 0 }],
+      }),
+      encodeChainContext3Subtable({
+        backtrack: [[btOpenGid, ...codeAll]],
+        input: [nonBtBase],
+        substs: [{ lookupIndex: lkCode, seqIndex: 0 }],
+      }),
+      encodeChainContext3Subtable({
+        input: [[btG]],
+        lookahead: [nonBtBase],
+        substs: [{ lookupIndex: lkBtOpen, seqIndex: 0 }],
+      }),
+    ]);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [boldAll],
+        input: [[starG], [starG]],
+        substs: [
+          { lookupIndex: lkStarClose, seqIndex: 0 },
+          { lookupIndex: lkStarClose, seqIndex: 1 },
+        ],
+      }),
+      encodeChainContext3Subtable({
+        backtrack: [[starOpenGid, ...boldAll]],
+        input: [nonStarBase],
+        substs: [{ lookupIndex: lkBold, seqIndex: 0 }],
+      }),
+      encodeChainContext3Subtable({
+        backtrack: [boldAll],
+        input: [[starG]],
+        lookahead: [nonStarBase],
+        substs: [{ lookupIndex: lkBold, seqIndex: 0 }],
+      }),
+      encodeChainContext3Subtable({
+        input: [[starG], [starG]],
+        lookahead: [nonStarBase],
+        substs: [
+          { lookupIndex: lkStarOpen, seqIndex: 0 },
+          { lookupIndex: lkStarOpen, seqIndex: 1 },
+        ],
+      }),
+    ]);
+
+    addChainLookup([
+      encodeChainContext3Subtable({
+        backtrack: [strikeAll],
+        input: [[tildeG], [tildeG]],
+        substs: [
+          { lookupIndex: lkTildeClose, seqIndex: 0 },
+          { lookupIndex: lkTildeClose, seqIndex: 1 },
+        ],
+      }),
+      encodeChainContext3Subtable({
+        backtrack: [[tildeOpenGid, ...strikeAll]],
+        input: [nonTildeBase],
+        substs: [{ lookupIndex: lkStrike, seqIndex: 0 }],
+      }),
+      encodeChainContext3Subtable({
+        input: [[tildeG], [tildeG]],
+        lookahead: [nonTildeBase],
+        substs: [
+          { lookupIndex: lkTildeOpen, seqIndex: 0 },
+          { lookupIndex: lkTildeOpen, seqIndex: 1 },
+        ],
+      }),
+    ]);
+  }
+
+  if (secrets) {
+    const lkRedact = addSingleLookup(bankPairs(banks.redact));
+    const redactAll = [...banks.redact.values()];
+    const tokenChars = [...wordGids];
+    for (const ch of ['-', '_', '.', '=']) {
+      const g = gidOf(ch);
+      if (g !== undefined) tokenChars.push(g);
+    }
+
+    const prefixes = [
+      'sk_live_',
+      'sk_test_',
+      'pk_live_',
+      'pk_test_',
+      'sk-proj-',
+      'sk-',
+      'ghp_',
+      'gho_',
+      'AKIA',
+      'xoxb-',
+    ];
+    const secretSubs = [
+      encodeChainContext3Subtable({
+        backtrack: [redactAll],
+        input: [tokenChars],
+        substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+      }),
+    ];
+
+    for (const pfx of prefixes) {
+      const input = charsOf(pfx).map((ch) => [mustGidOf(ch)]);
+      secretSubs.push(
+        encodeChainContext3Subtable({
+          backtrack: [wordGids],
+          input,
+          substs: [],
+        }),
+        encodeChainContext3Subtable({
+          input,
+          lookahead: [tokenChars, tokenChars, tokenChars, tokenChars],
+          substs: input.map((_, i) => ({ lookupIndex: lkRedact, seqIndex: i })),
+        })
+      );
+    }
+    addChainLookup(secretSubs);
+  }
+
+  if (phrases.length > 0) {
+    const errPairs = bankPairs(banks.err);
+    const warnPairs = bankPairs(banks.warn);
+
+    if (markdown) {
+      for (const cp of trackedCps) {
+        const bG = banks.bold.get(cp);
+        const beG = banks.boldErr.get(cp);
+        const bwG = banks.boldWarn.get(cp);
+        if (bG !== undefined && beG !== undefined && bwG !== undefined) {
+          errPairs.push([bG, beG]);
+          warnPairs.push([bG, bwG]);
+        }
+        const hG = banks.heading.get(cp);
+        const heG = banks.headingErr.get(cp);
+        const hwG = banks.headingWarn.get(cp);
+        if (hG !== undefined && heG !== undefined && hwG !== undefined) {
+          errPairs.push([hG, heG]);
+          warnPairs.push([hG, hwG]);
+        }
+      }
+    }
+
+    const lkErr = addSingleLookup(errPairs);
+    const lkWarn = addSingleLookup(warnPairs);
+
+    for (const rule of phrases) {
+      const targetLk = rule.severity === 'warning' ? lkWarn : lkErr;
+      const subtables: Uint8Array[] = [];
+
+      for (const exc of rule.exceptions ?? []) {
+        const clean = exc.trim();
+        if (!clean) continue;
+        const input = charsOf(clean)
+          .map(ciGids)
+          .filter((a) => a.length > 0);
+        if (input.length !== clean.length) continue;
+        subtables.push(encodeChainContext3Subtable({ input, substs: [] }));
+      }
+
+      const sortedTerms = [...rule.terms]
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length);
+
+      for (const term of sortedTerms) {
+        const input = charsOf(term)
+          .map(ciGids)
+          .filter((a) => a.length > 0);
+        if (input.length !== term.length) continue;
+        const startsWord = /[A-Za-z0-9_]/.test(term[0] ?? '');
+        const endsWord = /[A-Za-z0-9_]/.test(term.at(-1) ?? '');
+        if (startsWord) {
+          subtables.push(
+            encodeChainContext3Subtable({
+              backtrack: [wordGids],
+              input,
+              substs: [],
+            })
+          );
+        }
+        if (endsWord) {
+          subtables.push(
+            encodeChainContext3Subtable({
+              input,
+              lookahead: [wordGids],
+              substs: [],
+            })
+          );
+        }
+        subtables.push(
+          encodeChainContext3Subtable({
+            input,
+            substs: input.map((_, i) => ({
+              lookupIndex: targetLk,
+              seqIndex: i,
+            })),
+          })
+        );
+      }
+
+      if (subtables.length > 0 && !addChainLookup(subtables)) {
+        truncatedRules += 1;
+      }
+    }
+  }
+
+  const newNumGlyphs = nextGid;
+  const totalNewGlyf = newGlyfChunks.reduce((acc, c) => acc + c.length, 0);
+  const startCursor = origLoca[origNumGlyphs];
+  const finalGlyf = new Uint8Array(startCursor + totalNewGlyf);
+  finalGlyf.set(origGlyf.subarray(0, startCursor));
+
+  const finalLoca = new BinaryWriter((newNumGlyphs + 1) * 4);
+  for (let i = 0; i <= origNumGlyphs; i++) finalLoca.u32(origLoca[i]);
+  let gCursor = startCursor;
+  for (const chunk of newGlyfChunks) {
+    gCursor += chunk.length;
+    finalLoca.u32(gCursor);
+    finalGlyf.set(chunk, gCursor - chunk.length);
+  }
+
+  const hmtxOut = new BinaryWriter(newNumGlyphs * 4);
+  for (let i = 0; i < newNumGlyphs; i++) {
+    hmtxOut.u16(newAdv[i]);
+    hmtxOut.i16(newLsb[i]);
+  }
+
+  headView.setInt16(50, 1, false);
+  hheaView.setUint16(34, newNumGlyphs, false);
+  maxpView.setUint16(4, newNumGlyphs, false);
+
+  const outTables = new Map(tables);
+  outTables.set('head', headBytes);
+  outTables.set('hhea', hheaBytes);
+  outTables.set('maxp', maxpBytes);
+  outTables.set('hmtx', hmtxOut.toUint8Array());
+  outTables.set('loca', finalLoca.toUint8Array());
+  outTables.set('glyf', finalGlyf);
+  outTables.set('name', buildNameTable(familyName));
+  outTables.set('post', buildPostV3(tables.get('post')));
+  outTables.set('GDEF', buildGdef(newNumGlyphs));
+  outTables.set('CPAL', buildCpal(palette));
+  outTables.set('COLR', buildColr(colrEntries));
+  outTables.set('GSUB', buildGsub(lookups, featureLookups));
+  // Drop AAT morx/mort if present so Apple CoreText shapes via GSUB calt.
+  outTables.delete('morx');
+  outTables.delete('mort');
+
+  const compiled = buildSfnt(sfntVersion, outTables);
+
+  return {
+    bytes: compiled,
+    stats: {
+      addedGlyphs: newNumGlyphs - origNumGlyphs,
+      baseBytes: baseTtfBytes.length,
+      colrGlyphs: colrEntries.length,
+      compiledBytes: compiled.length,
+      lookups: lookups.length,
+      truncatedRules,
+    },
+  };
+}
