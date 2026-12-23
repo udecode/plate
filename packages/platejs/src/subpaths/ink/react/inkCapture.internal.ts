@@ -80,7 +80,7 @@ type Epoch = {
   readonly editablePos?: Readonly<{ left: number; top: number }>;
   note: EnteredTextBlock | undefined;
   readonly samples: InkSample[];
-  snapped: 'hold' | 'shift' | false;
+  snapped: 'hold-line' | 'hold-shape' | 'shift' | false;
   readonly start: number;
   readonly voidBlock?: EnteredVoidBlock;
 };
@@ -155,10 +155,11 @@ export const createInkCaptureController = ({
   };
 
   const scheduleDwell = (point: InkPoint2D) => {
+    const radius = contact?.pointerType === 'mouse' ? 2 : HOLD_SNAP_RADIUS;
+
     if (
       dwellPoint &&
-      Math.hypot(point[0] - dwellPoint[0], point[1] - dwellPoint[1]) <=
-        HOLD_SNAP_RADIUS
+      Math.hypot(point[0] - dwellPoint[0], point[1] - dwellPoint[1]) <= radius
     ) {
       return;
     }
@@ -170,8 +171,8 @@ export const createInkCaptureController = ({
       const snapped = snapHeldStroke(epoch.samples);
 
       if (!snapped) return;
-      epoch.samples.splice(0, epoch.samples.length, ...snapped);
-      epoch.snapped = 'hold';
+      epoch.samples.splice(0, epoch.samples.length, ...snapped.samples);
+      epoch.snapped = snapped.kind === 'line' ? 'hold-line' : 'hold-shape';
       draw();
     }, HOLD_SNAP_MS);
   };
@@ -534,12 +535,16 @@ export const createInkCaptureController = ({
     );
     const nextT = Math.max(last?.[3] ?? 0, event.timeStamp - open.start);
 
+    if (open.snapped === 'hold-shape') return;
+
     if (
       open.samples.length > 0 &&
-      (event.shiftKey || open.snapped === 'hold')
+      (event.shiftKey || open.snapped === 'hold-line')
     ) {
       clearDwell();
-      if (event.shiftKey && open.snapped !== 'hold') open.snapped = 'shift';
+      if (event.shiftKey && open.snapped !== 'hold-line') {
+        open.snapped = 'shift';
+      }
       const first = open.samples[0];
 
       open.samples.splice(

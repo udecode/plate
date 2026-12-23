@@ -67,7 +67,7 @@ const canStraightenStroke = (samples: readonly InkSample[]): boolean => {
     return false;
   }
 
-  return maxDeviation <= Math.max(12, chord * 0.14);
+  return maxDeviation <= Math.min(12, Math.max(3, chord * 0.12));
 };
 
 export const buildStraightSamples = (
@@ -334,7 +334,7 @@ const trySnapArrow = (samples: readonly InkSample[]): InkSample[] | null => {
 
 export const snapHeldStroke = (
   samples: readonly InkSample[]
-): InkSample[] | null => {
+): Readonly<{ kind: 'line' | 'shape'; samples: InkSample[] }> | null => {
   if (samples.length < 3) return null;
 
   const first = samples[0];
@@ -348,10 +348,15 @@ export const snapHeldStroke = (
       [last[0], last[1]]
     );
 
-    return buildStraightSamples(first, snappedEnd, last[2], last[3]);
+    return {
+      kind: 'line',
+      samples: buildStraightSamples(first, snappedEnd, last[2], last[3]),
+    };
   }
 
-  return trySnapClosedShape(samples) ?? trySnapArrow(samples);
+  const shape = trySnapClosedShape(samples) ?? trySnapArrow(samples);
+
+  return shape ? { kind: 'shape', samples: shape } : null;
 };
 
 /**
