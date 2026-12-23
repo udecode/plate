@@ -35,6 +35,7 @@ import {
   formatAuthCallbackError,
   PLAN_LABELS,
   resolveAccountPrimaryAction,
+  resolveAccountSeatState,
   SETUP_STEPS,
   type SetupProgress,
   type SetupStep,
@@ -679,41 +680,10 @@ function AccountPageContent({
   const isPendingCheckoutBanner = Boolean(
     isWaitingForCheckoutActivation && !isConfirmingCheckout
   );
-  const githubUsername = account?.user.githubUsername ?? null;
-  const normalizedGithubUsername = githubUsername?.trim().toLowerCase() ?? null;
-  const selfSeatLicense = normalizedGithubUsername
-    ? (account?.licenses.find(
-        (lic) =>
-          lic.githubUsername.trim().toLowerCase() === normalizedGithubUsername
-      ) ?? null)
+  const seatState = account ? resolveAccountSeatState(account) : null;
+  const addSelfGithubUsername = seatState?.canAddSelf
+    ? seatState.githubUsername
     : null;
-  const hasOwnerGithubInvite = Boolean(
-    normalizedGithubUsername && account?.user.githubInvitationSent
-  );
-  const hasSelfSeat = Boolean(selfSeatLicense || hasOwnerGithubInvite);
-  const templateSeatStatus = (() => {
-    if (!entitlement) return 'needs-seat' as const;
-    if (!entitlement.unlimitedOrgDevs) {
-      return normalizedGithubUsername
-        ? ('ready' as const)
-        : ('needs-seat' as const);
-    }
-    if (normalizedGithubUsername) {
-      if (selfSeatLicense) {
-        return selfSeatLicense.invitationSentAt
-          ? ('invited-self' as const)
-          : ('pending-invite' as const);
-      }
-      if (hasOwnerGithubInvite) return 'invited-self' as const;
-      return 'needs-seat' as const;
-    }
-    if (account && account.licenses.length > 0) {
-      return account.licenses.some((lic) => Boolean(lic.invitationSentAt))
-        ? ('invited-team' as const)
-        : ('pending-invite' as const);
-    }
-    return 'needs-seat' as const;
-  })();
   const primaryAction = resolveAccountPrimaryAction({
     hasCreatedToken: Boolean(visibleCreatedToken),
     hasExistingKeys: Boolean(account && account.apiKeys.length > 0),
@@ -798,7 +768,7 @@ function AccountPageContent({
           />
         )}
 
-        {account && entitlement && (
+        {account && entitlement && seatState && (
           <>
             {effectiveCheckoutProgress && (
               <CheckoutBanner
@@ -877,6 +847,7 @@ function AccountPageContent({
                     onRevokeLicense={(id) => void handleRevokeLicense(id)}
                     revokingLicenseId={revokingLicenseId}
                     seatCap={seatCap}
+                    seatState={seatState}
                   />
                 </div>
 
@@ -884,18 +855,18 @@ function AccountPageContent({
                   apiKeyCount={account.apiKeys.length}
                   apiUrl={PLATE_API_URL}
                   entitlement={entitlement}
-                  githubUsername={githubUsername}
+                  githubUsername={seatState.githubUsername}
                   isInvitingSeat={isInviting}
+                  isLinkingGitHub={isLinkingGitHub}
                   locale={locale}
                   onAddSelfSeat={
-                    entitlement.unlimitedOrgDevs &&
-                    githubUsername &&
-                    !hasSelfSeat
-                      ? () => void inviteMember(githubUsername)
+                    addSelfGithubUsername
+                      ? () => void inviteMember(addSelfGithubUsername)
                       : undefined
                   }
                   onInstallCopied={() => onSetupStep('install')}
-                  seatStatus={templateSeatStatus}
+                  onLinkGitHub={() => void handleLinkGitHub()}
+                  seatStatus={seatState.templateSeatStatus}
                 />
               </>
             ) : isConfirmingCheckout ? (

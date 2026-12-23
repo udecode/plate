@@ -38,6 +38,77 @@ export type AccountPrimaryAction =
   | 'setup-copy-env'
   | 'upgrade-pro';
 
+export type TemplateSeatStatus =
+  | 'invited-self'
+  | 'invited-team'
+  | 'needs-github-link'
+  | 'needs-seat'
+  | 'pending-invite'
+  | 'ready';
+
+export type AccountSeatState = Readonly<{
+  canAddSelf: boolean;
+  githubUsername: string | null;
+  hasOwnerGithubInvite: boolean;
+  hasSelfSeat: boolean;
+  selfSeatLicense: AccountResponse['licenses'][number] | null;
+  templateSeatStatus: TemplateSeatStatus;
+}>;
+
+export function resolveAccountSeatState(
+  account: AccountResponse
+): AccountSeatState {
+  const githubUsername = account.user.githubUsername?.trim() || null;
+  const normalizedGithubUsername = githubUsername?.toLowerCase() ?? null;
+  const selfSeatLicense = normalizedGithubUsername
+    ? (account.licenses.find(
+        (lic) =>
+          lic.githubUsername.trim().toLowerCase() === normalizedGithubUsername
+      ) ?? null)
+    : null;
+  const hasOwnerGithubInvite = Boolean(
+    normalizedGithubUsername && account.user.githubInvitationSent
+  );
+  const hasSelfSeat = Boolean(selfSeatLicense || hasOwnerGithubInvite);
+  const canAddSelf = Boolean(
+    account.entitlement.unlimitedOrgDevs && githubUsername && !hasSelfSeat
+  );
+
+  let templateSeatStatus: TemplateSeatStatus;
+  if (!account.entitlement.unlimitedOrgDevs) {
+    templateSeatStatus = normalizedGithubUsername
+      ? 'ready'
+      : 'needs-github-link';
+  } else if (normalizedGithubUsername) {
+    if (selfSeatLicense) {
+      templateSeatStatus = selfSeatLicense.invitationSentAt
+        ? 'invited-self'
+        : 'pending-invite';
+    } else if (hasOwnerGithubInvite) {
+      templateSeatStatus = 'invited-self';
+    } else {
+      templateSeatStatus = 'needs-seat';
+    }
+  } else if (account.licenses.length > 0) {
+    templateSeatStatus = account.licenses.some((lic) =>
+      Boolean(lic.invitationSentAt)
+    )
+      ? 'invited-team'
+      : 'pending-invite';
+  } else {
+    templateSeatStatus = 'needs-seat';
+  }
+
+  return {
+    canAddSelf,
+    githubUsername,
+    hasOwnerGithubInvite,
+    hasSelfSeat,
+    selfSeatLicense,
+    templateSeatStatus,
+  };
+}
+
 export function resolveAccountPrimaryAction(input: {
   hasCreatedToken: boolean;
   hasExistingKeys: boolean;
@@ -75,6 +146,7 @@ export const PLAN_LABELS: Record<PlanTier, string> = {
 
 export const COPY = {
   cn: {
+    acceptGitHubInvite: '接受 GitHub 邀请',
     activatingDetail:
       '付款确认完成后，你的 API 密钥、组织 GitHub 席位与快速安装目录将自动在此解锁。',
     activatingHeading: '正在激活你的方案',
@@ -150,6 +222,7 @@ export const COPY = {
     noKeys: '暂无密钥。在上方命名并创建。',
     noSeats: '暂未邀请开发者。',
     notActive: '未启用',
+    ownerSeat: '所有者席位',
     pending: '待发送',
     preview: '预览',
     proModulesTile: 'Pro 模块',
@@ -198,6 +271,7 @@ export const COPY = {
     viewPricing: '查看定价',
   },
   en: {
+    acceptGitHubInvite: 'Accept GitHub invite',
     activatingDetail:
       'Your API keys, org GitHub seats, and quick-install catalog will unlock here automatically as soon as payment finishes confirming.',
     activatingHeading: 'Activating your plan',
@@ -276,6 +350,7 @@ export const COPY = {
     noKeys: 'No keys yet. Name one above and create it.',
     noSeats: 'No developers invited yet.',
     notActive: 'Not active',
+    ownerSeat: 'Owner seat',
     pending: 'Pending',
     preview: 'Preview',
     proModulesTile: 'Pro modules',

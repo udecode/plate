@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 
+import { resolveSiteUrl } from '../config/site';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
 
-export const SITE_URL =
-  process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org';
+export const SITE_URL = resolveSiteUrl();
 export const PLATE_REGISTRY_URL = `${SITE_URL}/r/${PLATE_DEFAULT_REGISTRY_STYLE}`;
 
 export type PlateLLMPage = {
@@ -15,7 +15,7 @@ export type PlateLLMPage = {
   };
 };
 
-export const getAbsoluteUrl = (url: string) => `${SITE_URL}${url}`;
+export const getAbsoluteUrl = (url: string) => `${resolveSiteUrl()}${url}`;
 
 const TRAILING_SLASH_OR_MD_REGEX = /(?:\.md)?\/?$/;
 
@@ -81,9 +81,10 @@ function hasControlChar(value: string): boolean {
 }
 
 function formatSafeNotFoundDocUrl(docUrl: string): string | null {
+  const siteUrl = resolveSiteUrl();
   if (
     !docUrl ||
-    docUrl.length > SITE_URL.length + MAX_NOT_FOUND_PATH_LENGTH ||
+    docUrl.length > siteUrl.length + MAX_NOT_FOUND_PATH_LENGTH ||
     UNSAFE_RAW_URL_REGEX.test(docUrl) ||
     hasControlChar(docUrl) ||
     docUrl.includes('..')
@@ -93,7 +94,7 @@ function formatSafeNotFoundDocUrl(docUrl: string): string | null {
 
   try {
     const parsed = new URL(docUrl);
-    const expectedOrigin = new URL(SITE_URL).origin;
+    const expectedOrigin = new URL(siteUrl).origin;
 
     if (
       parsed.origin !== expectedOrigin ||

@@ -10,6 +10,7 @@ import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DocsCopyPage } from '@/components/docs-copy-page';
+import { resolveSiteUrl } from '@/config/site';
 import { DocsTableOfContents } from '@/components/docs-toc';
 import { ExperimentalBadge } from '@/components/experimental-badge';
 import { OpenInPlus } from '@/components/open-in-plus';
@@ -180,10 +181,7 @@ export function DocContent({
         page={doc.copyPage.markdown}
         product={doc.copyPage.product}
         sourcePath={doc.sourcePath}
-        url={
-          doc.copyPage.url ??
-          `${process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org'}${doc.slug}`
-        }
+        url={doc.copyPage.url ?? `${resolveSiteUrl()}${doc.slug}`}
       />
     ) : null;
 

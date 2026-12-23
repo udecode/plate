@@ -1,5 +1,6 @@
 'use client';
 
+import { ArrowUpRightIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -10,7 +11,12 @@ import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import type { AccountLocale } from './account-catalog';
-import { COPY, formatDate, PLATE_GITHUB_ORG } from './account-page-copy';
+import {
+  type AccountSeatState,
+  COPY,
+  formatDate,
+  PLATE_GITHUB_ORG,
+} from './account-page-copy';
 import { InlineRevokeConfirm } from './account-section-primitives';
 
 export function AccountOrgSeatsSection({
@@ -25,6 +31,7 @@ export function AccountOrgSeatsSection({
   onRevokeLicense,
   revokingLicenseId,
   seatCap,
+  seatState,
 }: {
   account: AccountResponse;
   inviteError: string | null;
@@ -33,6 +40,7 @@ export function AccountOrgSeatsSection({
   locale: AccountLocale;
   revokingLicenseId: string | null;
   seatCap: number;
+  seatState: AccountSeatState;
   isPrimaryAction?: boolean;
   onInviteMember: (username: string) => void;
   onInviteUsernameChange: (value: string) => void;
@@ -41,15 +49,10 @@ export function AccountOrgSeatsSection({
   const t = COPY[locale];
   const { entitlement } = account;
   const [capBefore, capAfter] = t.seatsCap(seatCap);
-  const githubUsername = account.user.githubUsername ?? null;
-  const hasSelfSeat = Boolean(
-    githubUsername &&
-    (account.user.githubInvitationSent ||
-      account.licenses.some(
-        (lic) =>
-          lic.githubUsername.trim().toLowerCase() ===
-          githubUsername.trim().toLowerCase()
-      ))
+  const { canAddSelf, githubUsername, hasOwnerGithubInvite, selfSeatLicense } =
+    seatState;
+  const showOwnerSeatRow = Boolean(
+    hasOwnerGithubInvite && !selfSeatLicense && githubUsername
   );
   const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
     null
@@ -76,7 +79,7 @@ export function AccountOrgSeatsSection({
             {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[1]}
           </p>
         </div>
-        {entitlement.unlimitedOrgDevs && githubUsername && !hasSelfSeat && (
+        {canAddSelf && githubUsername && (
           <Button
             className="shrink-0"
             disabled={isInviting}
@@ -130,7 +133,35 @@ export function AccountOrgSeatsSection({
             <p className="mt-2 text-xs text-destructive">{inviteError}</p>
           )}
           <ul className="mt-4 divide-y rounded-lg border">
-            {account.licenses.length === 0 ? (
+            {showOwnerSeatRow && githubUsername && (
+              <li
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 sm:flex-nowrap sm:py-2 sm:pr-2 sm:pl-4"
+                data-slot="account-owner-seat-row"
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 sm:flex-row sm:items-center">
+                  <span
+                    className="truncate text-sm font-medium sm:flex-1"
+                    title={`@${githubUsername}`}
+                  >
+                    @{githubUsername}
+                  </span>
+                  <span className="text-xs text-muted-foreground sm:w-40 sm:shrink-0">
+                    <Badge variant="secondary">{t.ownerSeat}</Badge>
+                  </span>
+                </div>
+                <Button asChild size="xs" variant="outline">
+                  <a
+                    href={`https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    {t.acceptGitHubInvite}
+                    <ArrowUpRightIcon aria-hidden className="size-3" />
+                  </a>
+                </Button>
+              </li>
+            )}
+            {account.licenses.length === 0 && !showOwnerSeatRow ? (
               <li className="px-4 py-3 text-sm text-muted-foreground">
                 {t.noSeats}
               </li>

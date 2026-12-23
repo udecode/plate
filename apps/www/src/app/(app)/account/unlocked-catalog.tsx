@@ -26,7 +26,7 @@ import {
   PRO_SKILLS,
   PRO_SLICES,
 } from './account-catalog';
-import { PLATE_GITHUB_ORG } from './account-page-copy';
+import { PLATE_GITHUB_ORG, type TemplateSeatStatus } from './account-page-copy';
 import {
   getBusinessItems,
   getModuleGroups,
@@ -47,12 +47,7 @@ type CatalogTab = keyof typeof TAB_TOTALS;
 
 const CATALOG_TABS: readonly CatalogTab[] = ['modules', 'skills', 'business'];
 
-export type TemplateSeatStatus =
-  | 'invited-self'
-  | 'invited-team'
-  | 'needs-seat'
-  | 'pending-invite'
-  | 'ready';
+export type { TemplateSeatStatus };
 
 export function UnlockedCatalog({
   apiKeyCount,
@@ -60,9 +55,11 @@ export function UnlockedCatalog({
   entitlement,
   githubUsername,
   isInvitingSeat = false,
+  isLinkingGitHub = false,
   locale,
   onAddSelfSeat,
   onInstallCopied,
+  onLinkGitHub,
   seatStatus,
 }: {
   apiKeyCount: number;
@@ -72,8 +69,10 @@ export function UnlockedCatalog({
   locale: AccountLocale;
   seatStatus: TemplateSeatStatus;
   isInvitingSeat?: boolean;
+  isLinkingGitHub?: boolean;
   onAddSelfSeat?: () => void;
   onInstallCopied?: () => void;
+  onLinkGitHub?: () => void;
 }) {
   const t = COPY[locale];
   const access = getCatalogAccess(entitlement);
@@ -193,6 +192,22 @@ export function UnlockedCatalog({
           )}
           {seatStatus === 'pending-invite' && (
             <Badge variant="secondary">{t.invitePending}</Badge>
+          )}
+          {seatStatus === 'needs-github-link' && (
+            <>
+              <Badge variant="outline">{t.needsSeat}</Badge>
+              {onLinkGitHub && (
+                <Button
+                  disabled={isLinkingGitHub}
+                  onClick={onLinkGitHub}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
+                </Button>
+              )}
+            </>
           )}
           {seatStatus === 'needs-seat' && (
             <>

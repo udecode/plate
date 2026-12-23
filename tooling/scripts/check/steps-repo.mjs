@@ -285,6 +285,8 @@ export const steps = [
       'apps/www/src/app/(app)/account/account-catalog-pro.ts',
       'apps/www/src/app/(app)/account/account-catalog-business.ts',
       'apps/www/src/app/(app)/account/account-catalog-cn.ts',
+      'apps/www/src/app/(app)/pricing/business-invoice-po-section.tsx',
+      'apps/www/src/app/(app)/pricing/business-invoice-po-validation.ts',
       'apps/www/src/lib/pricing.ts',
       'content/docs/',
       'skills/plate/references/',
