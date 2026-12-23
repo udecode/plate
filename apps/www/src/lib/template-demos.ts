@@ -4,6 +4,7 @@ export type TemplateDemoInfo = Readonly<{
   darkImage: string;
   demoHref: string;
   embedOrigin: string;
+  embedSettleDelayMs: number;
   embedUrl: string;
   id: TemplateAppId;
   lightImage: string;
@@ -24,6 +25,7 @@ export const TEMPLATE_DEMOS: Record<TemplateAppId, TemplateDemoInfo> = {
     darkImage: '/images/templates/agent-dark.png',
     demoHref: 'https://agent.platejs.org',
     embedOrigin: 'https://agent.platejs.org',
+    embedSettleDelayMs: 5000,
     embedUrl: 'https://agent.platejs.org/?embed=1',
     id: 'agent',
     lightImage: '/images/templates/agent-light.png',
@@ -35,6 +37,7 @@ export const TEMPLATE_DEMOS: Record<TemplateAppId, TemplateDemoInfo> = {
     darkImage: '/images/templates/paper-dark.png',
     demoHref: 'https://paper.platejs.org',
     embedOrigin: 'https://paper.platejs.org',
+    embedSettleDelayMs: 3000,
     embedUrl: 'https://paper.platejs.org/?embed=1',
     id: 'paper',
     lightImage: '/images/templates/paper-light.png',
@@ -46,6 +49,7 @@ export const TEMPLATE_DEMOS: Record<TemplateAppId, TemplateDemoInfo> = {
     darkImage: '/images/templates/space-dark.png',
     demoHref: 'https://space.platejs.org',
     embedOrigin: 'https://space.platejs.org',
+    embedSettleDelayMs: 4000,
     embedUrl: 'https://space.platejs.org/?embed=1',
     id: 'space',
     lightImage: '/images/templates/space-light.png',

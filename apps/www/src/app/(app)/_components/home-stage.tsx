@@ -473,7 +473,7 @@ export function HomeStage({
                           dark: template.darkImage,
                           light: template.lightImage,
                         }}
-                        settleDelayMs={proId === 'agent' ? 1600 : 500}
+                        settleDelayMs={template.embedSettleDelayMs}
                         title={template.name}
                       />
                     </div>

@@ -94,6 +94,60 @@ const BASE_REMARK_PLUGINS = [
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
 const EMOJI_SHORTCODE_PATTERN = /^[\p{L}\p{N}_+-]+$/u;
 
+const CALLOUT_FALLBACK_VARIANT_CLASS: Record<string, string> = {
+  caution:
+    'border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950/50',
+  error:
+    'border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950/50',
+  important:
+    'border border-violet-200 bg-violet-50 dark:border-violet-800 dark:bg-violet-950/50',
+  info: 'border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/50',
+  note: 'border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/50',
+  success:
+    'border border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/50',
+  tip: 'border border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/50',
+  warning:
+    'border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/50',
+};
+
+const CALLOUT_FALLBACK_EMOJI_FONT =
+  '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols';
+
+function CalloutFallback(props: EditorElementProps<typeof CalloutPlugin>) {
+  const { element } = props;
+  const variantClass =
+    typeof element.variant === 'string'
+      ? CALLOUT_FALLBACK_VARIANT_CLASS[element.variant]
+      : undefined;
+
+  return (
+    <EditorElement
+      {...props}
+      className={`my-2 rounded-md p-4 ps-3 ${variantClass ?? 'bg-muted'}`}
+      style={{ backgroundColor: element.backgroundColor }}
+    >
+      <div className="flex w-full items-start gap-[0.625em]">
+        <div
+          className="mt-1 flex h-[1lh] w-[1.5em] shrink-0 items-center justify-center select-none"
+          contentEditable={false}
+        >
+          <span
+            className="inline-flex items-center justify-center text-[1.125em] leading-none"
+            style={{ fontFamily: CALLOUT_FALLBACK_EMOJI_FONT }}
+          >
+            {element.icon || (variantClass ? null : '💡')}
+          </span>
+        </div>
+        <div className="not-prose min-w-0 flex-1 pe-6">
+          <div className="[&_h1:first-child]:mt-0! [&_h2:first-child]:mt-0! [&_h3:first-child]:mt-0! [&_h4:first-child]:mt-0! [&_h5:first-child]:mt-0! [&_h6:first-child]:mt-0! [&>*:first-child]:mt-0! [&>[data-widget-content]>*:first-child]:mt-0!">
+            {props.children}
+          </div>
+        </div>
+      </div>
+    </EditorElement>
+  );
+}
+
 type EmojiDataModule = typeof import('@/registry/lib/emoji-data');
 type AiBlockRefreshConfig = Omit<
   ComponentProps<typeof RegistryAiBlockRefreshProvider>,
@@ -239,7 +293,7 @@ export function createLazyStandardKits<
           import('@/registry/components/editor/callout').then((m) => ({
             default: m.CalloutElement,
           })),
-        boxFallback('my-1 rounded-sm bg-muted/50 p-4')
+        CalloutFallback
       ),
     }),
   ];

@@ -404,7 +404,7 @@ export function TemplateEmbedModal({
                   : `Starting ${resolvedTitle}`
               }
               poster={{ dark: meta.darkImage, light: meta.lightImage }}
-              settleDelayMs={app === 'agent' ? 1600 : 500}
+              settleDelayMs={meta.embedSettleDelayMs}
               title={resolvedTitle}
             />
           )}
