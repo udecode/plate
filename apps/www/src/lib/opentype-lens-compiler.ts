@@ -1791,6 +1791,21 @@ function emitRedactionLookups(
         ],
         st
       );
+      if (styledBanks.length > 0) {
+        const restoreRules: Array<Uint8Array | null> = [];
+        for (const bank of styledBanks) {
+          const styledDot = bank.get(0x2e);
+          if (styledDot === undefined) continue;
+          const lkRestore = gsub.addSingle([
+            [ipDot1, styledDot],
+            [ipDot2, styledDot],
+          ]);
+          restoreRules.push(
+            chain([[ipDot1, ipDot2]], subst0(lkRestore), [[...bank.values()]])
+          );
+        }
+        gsub.addChain(restoreRules, st);
+      }
     }
 
     const tokenChars = [

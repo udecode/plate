@@ -181,6 +181,12 @@ export const HEALTHCARE_GUARDRAIL_PACK: GuardrailRulepack = {
       disclosureScope: 'document',
       dismissable: false,
       enforcement: 'block-commit',
+      fixes: [
+        {
+          label: 'Soften claim',
+          text: 'designed to support symptom management',
+        },
+      ],
       id: 'fda/unapproved-efficacy',
       kind: 'banned-claim',
       message:
@@ -191,7 +197,6 @@ export const HEALTHCARE_GUARDRAIL_PACK: GuardrailRulepack = {
         'zero side effects',
         'no side effects',
       ],
-      replacement: 'designed to support symptom management',
       scope: 'prose',
       severity: 'error',
     },
@@ -218,7 +223,7 @@ export const HEALTHCARE_GUARDRAIL_PACK: GuardrailRulepack = {
       redactionText: '[REDACTED EMAIL]',
       requireContext: ['patient', 'chart', 'mrn', 'diagnosis'],
       scope: 'all',
-      severity: 'warning',
+      severity: 'error',
     },
   ],
   version: '1.0.0',
@@ -2024,30 +2029,43 @@ const ruleTitle = (rule: CompiledGuardrailRule | undefined) => {
   return 'Word choice';
 };
 
-/**
- * Live compliance panel reading `evaluateEditorGuardrails` (raw + accepted +
- * proposed views) alongside live `DiagnosticStore` quick-fix actions.
- */
-export function GuardrailsPanel({
-  className,
-  pack,
-}: Readonly<{
-  className?: string;
-  pack: CompiledGuardrailRulepack | GuardrailRulepack;
-}>) {
+const latestReportByEditor = new WeakMap<
+  Editor,
+  Readonly<{
+    compiled: CompiledGuardrailRulepack;
+    docValue: ReturnType<Editor['read']['value']>;
+    report: EditorGuardrailReport;
+  }>
+>();
+
+/** Evaluates each document revision once when the panel and status bar both mount. */
+const readSharedReport = (
+  editor: Editor,
+  compiled: CompiledGuardrailRulepack,
+  docValue: ReturnType<Editor['read']['value']>
+): EditorGuardrailReport => {
+  const latest = latestReportByEditor.get(editor);
+  if (latest?.compiled === compiled && latest.docValue === docValue) {
+    return latest.report;
+  }
+
+  const report = evaluateDocumentValueGuardrails(docValue, compiled, editor);
+  latestReportByEditor.set(editor, { compiled, docValue, report });
+
+  return report;
+};
+
+function useGuardrailsReview(
+  pack: CompiledGuardrailRulepack | GuardrailRulepack
+) {
   const editor = useEditor();
   const guardrails = editor.plugin(BaseGuardrailsPlugin);
   const diagnostics = useGuardrailDiagnostics();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
-  const rulesById = React.useMemo(
-    () => new Map(compiled.rules.map((rule) => [rule.id, rule])),
-    [compiled]
-  );
-
   const docValue = useEditorIndex(guardrailsDocValueIndex);
 
   const report = React.useMemo(
-    () => evaluateDocumentValueGuardrails(docValue, compiled, editor),
+    () => readSharedReport(editor, compiled, docValue),
     [compiled, docValue, editor]
   );
 
@@ -2079,47 +2097,158 @@ export function GuardrailsPanel({
     [matchedDiagnosticByRow]
   );
 
+  return {
+    canFixAll: fixableMatchedDiagnostics.length > 1,
+    compiled,
+    fixAll: () => {
+      guardrails.api.applyActions(
+        fixableMatchedDiagnostics.map((diag) => ({
+          action: 0,
+          diagnosticId: diag.id,
+        }))
+      );
+    },
+    isBlocked,
+    issueCount,
+    matchedDiagnosticByRow,
+    report,
+    statusLabel:
+      issueCount > 0
+        ? `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to review`
+        : report.projectionRefused
+          ? 'Not fully checked'
+          : 'No issues',
+    visibleViolations,
+  };
+}
+
+function GuardrailsStatusDot({
+  isBlocked,
+  issueCount,
+}: Readonly<{ isBlocked: boolean; issueCount: number }>) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'size-2 shrink-0 rounded-full',
+        isBlocked
+          ? 'bg-destructive'
+          : issueCount > 0
+            ? 'bg-amber-500'
+            : 'bg-emerald-600'
+      )}
+    />
+  );
+}
+
+/**
+ * One-line compliance status for narrow layouts where `GuardrailsPanel` sits
+ * below the editor.
+ */
+export function GuardrailsStatusBar({
+  className,
+  onReview,
+  pack,
+}: Readonly<{
+  className?: string;
+  /** Reveals the full panel when the remaining issues need a closer look. */
+  onReview: () => void;
+  pack: CompiledGuardrailRulepack | GuardrailRulepack;
+}>) {
+  const { canFixAll, fixAll, isBlocked, issueCount, statusLabel } =
+    useGuardrailsReview(pack);
+
+  return (
+    <div
+      className={cn(
+        'flex h-10 items-center justify-between gap-2 rounded-md border pr-1.5 pl-3',
+        className
+      )}
+      data-slot="guardrails-status-bar"
+      data-state={isBlocked ? 'blocked' : 'clear'}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <GuardrailsStatusDot isBlocked={isBlocked} issueCount={issueCount} />
+        <span className="truncate text-sm font-medium" role="status">
+          {statusLabel}
+        </span>
+      </div>
+      {canFixAll ? (
+        <Button
+          className="h-7 px-2.5 text-xs"
+          onClick={fixAll}
+          onMouseDown={(event) => event.preventDefault()}
+          size="sm"
+        >
+          Fix all
+        </Button>
+      ) : isBlocked || issueCount > 0 ? (
+        <Button
+          className="h-7 px-2.5 text-xs"
+          onClick={onReview}
+          size="sm"
+          variant="outline"
+        >
+          Review
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Live compliance panel reading `evaluateEditorGuardrails` (raw + accepted +
+ * proposed views) alongside live `DiagnosticStore` quick-fix actions.
+ */
+export function GuardrailsPanel({
+  className,
+  pack,
+  ref,
+}: Readonly<{
+  className?: string;
+  pack: CompiledGuardrailRulepack | GuardrailRulepack;
+  ref?: React.Ref<HTMLElement>;
+}>) {
+  const editor = useEditor();
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const {
+    canFixAll,
+    compiled,
+    fixAll,
+    isBlocked,
+    issueCount,
+    matchedDiagnosticByRow,
+    report,
+    statusLabel,
+    visibleViolations,
+  } = useGuardrailsReview(pack);
+  const rulesById = React.useMemo(
+    () => new Map(compiled.rules.map((rule) => [rule.id, rule])),
+    [compiled]
+  );
+
   return (
     <aside
       aria-label="Compliance guardrails"
       className={cn('flex flex-col gap-3 rounded-md border p-3', className)}
       data-slot="guardrails-panel"
       data-state={isBlocked ? 'blocked' : 'clear'}
+      ref={ref}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex min-h-7 items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={cn(
-              'size-2 rounded-full',
-              isBlocked
-                ? 'bg-destructive'
-                : issueCount > 0
-                  ? 'bg-amber-500'
-                  : 'bg-emerald-600'
-            )}
-          />
-          <h3 className="text-sm font-semibold">
-            {issueCount === 0
-              ? 'Ready to send'
-              : `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to review`}
-          </h3>
+          <GuardrailsStatusDot isBlocked={isBlocked} issueCount={issueCount} />
+          <h3 className="text-sm font-semibold">{statusLabel}</h3>
         </div>
-        {fixableMatchedDiagnostics.length > 1 && (
+        {canFixAll && (
           <Button
-            className="h-6 px-2 text-xs text-muted-foreground"
+            className="h-7 px-2.5 text-xs"
             onClick={() => {
-              guardrails.api.applyActions(
-                fixableMatchedDiagnostics.map((diag) => ({
-                  action: 0,
-                  diagnosticId: diag.id,
-                }))
-              );
+              fixAll();
               editor.api.dom.focus();
             }}
             onMouseDown={(event) => event.preventDefault()}
             size="sm"
-            variant="ghost"
           >
             Fix all
           </Button>
@@ -2128,16 +2257,18 @@ export function GuardrailsPanel({
 
       {report.projectionRefused && (
         <p className="text-xs text-destructive">
-          Tracked changes could not be checked, so sending stays blocked.
+          Tracked changes could not be checked; review before publishing.
         </p>
       )}
 
       {issueCount === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No compliance issues in this document.
-        </p>
+        !report.projectionRefused && (
+          <p className="text-xs text-muted-foreground">
+            No compliance issues in this document.
+          </p>
+        )
       ) : (
-        <ul className="flex max-h-[340px] flex-col gap-2 overflow-y-auto">
+        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
           {visibleViolations.map((item, idx) => {
             const matchingDiag = matchedDiagnosticByRow[idx];
             const blocking = item.enforcement !== 'advisory';
@@ -2161,7 +2292,7 @@ export function GuardrailsPanel({
                         : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                     )}
                   >
-                    {blocking ? 'Blocks sending' : 'Suggestion'}
+                    {blocking ? 'Blocker' : 'Suggestion'}
                   </span>
                 </div>
                 {matchingDiag ? (
@@ -2190,7 +2321,7 @@ export function GuardrailsPanel({
                 )}
                 {matchingDiag && (
                   <Button
-                    className="h-7 self-start text-xs"
+                    className="h-7 max-w-full self-start text-xs"
                     onClick={() => {
                       if (primaryAction) {
                         guardrails.api.applyAction(
@@ -2211,9 +2342,11 @@ export function GuardrailsPanel({
                     }}
                     onMouseDown={(event) => event.preventDefault()}
                     size="sm"
-                    variant={primaryAction ? 'default' : 'outline'}
+                    variant="outline"
                   >
-                    {primaryAction ? primaryAction.title : 'Show'}
+                    <span className="truncate">
+                      {primaryAction ? primaryAction.title : 'Show'}
+                    </span>
                   </Button>
                 )}
               </li>

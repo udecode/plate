@@ -19,14 +19,17 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useLocale } from '@/hooks/useLocale';
 import { getI18nValues } from '@/i18n/getI18nValues';
 import {
@@ -61,9 +64,9 @@ import { ComplianceGuardrailsPanel } from '@/registry/examples/guardrails-demo';
 type GuardrailsTab = 'font' | 'guardrails' | 'lint';
 
 const TABS: ReadonlyArray<{ id: GuardrailsTab; label: string }> = [
-  { id: 'guardrails', label: 'Compliance Guardrails' },
-  { id: 'lint', label: 'Writing & Style Lint' },
-  { id: 'font', label: 'OpenType Font (.ttf)' },
+  { id: 'guardrails', label: 'Compliance' },
+  { id: 'lint', label: 'Style lint' },
+  { id: 'font', label: 'Font (.ttf)' },
 ];
 
 const TERMS = [
@@ -149,7 +152,7 @@ function LintBar() {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
-            className="h-7 gap-2 px-2 font-normal"
+            className="h-7 gap-2 px-2 text-xs font-medium"
             disabled={findings.length === 0}
             size="sm"
             variant="ghost"
@@ -228,25 +231,9 @@ function LintBar() {
         ) : null}
       </Popover>
       <div className="flex items-center gap-1">
-        <SentenceLensAssist />
-        {fixableCount > 1 && (
-          <Button
-            className="h-7 px-2 text-muted-foreground"
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setOpen(false);
-              fixAllLintFindings(editor);
-              editor.api.dom.focus();
-            }}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            Fix all
-          </Button>
-        )}
         <Button
           aria-label="Next issue"
-          className="h-7 gap-1.5 px-2 text-muted-foreground"
+          className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
           disabled={findings.length === 0}
           size="sm"
           variant="ghost"
@@ -262,6 +249,21 @@ function LintBar() {
             F8
           </kbd>
         </Button>
+        {fixableCount > 1 && (
+          <Button
+            className="h-7 px-2.5 text-xs"
+            size="sm"
+            variant="default"
+            onClick={() => {
+              setOpen(false);
+              fixAllLintFindings(editor);
+              editor.api.dom.focus();
+            }}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            Fix all
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -291,8 +293,11 @@ function WritingLintPanel({ switcher }: { switcher: React.ReactNode }) {
   return (
     <EditorRoot editor={editor}>
       <div className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-center gap-2">{switcher}</div>
-        <div className="mx-auto flex h-[540px] max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl border bg-background shadow-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          {switcher}
+          <SentenceLensAssist className="ms-auto h-8 px-2.5 text-xs font-medium" />
+        </div>
+        <div className="flex min-h-[360px] w-full flex-col overflow-hidden rounded-md border bg-background lg:h-[560px] lg:max-h-full">
           <LintBar />
           <EditorFrame className="min-h-0 flex-1">
             <EditorContainer aria-label="Linted document" role="region">
@@ -314,9 +319,9 @@ const FONT_SIDEBAR_THREADS = [
 
 const FONT_TEXTAREA_INITIAL = [
   '# Ship OAuth fix for Northstar',
-  '## Real 1.3x H1 & 1.15x H2 headings inside plain text',
+  '## Real 1.3x H1 & 1.15x H2',
   '',
-  '> Never leak keys, emails, or client names on a live stream.',
+  '> Never leak keys or client names.',
   '',
   'This **groundbreaking** patch will utilize `src/oauth.ts` in order to cache tokens.',
   'Export sk_test_98a7f6d5c4b3a210 · JWT: eyJhbGciOiJIUzI1NiJ9.payload',
@@ -617,23 +622,34 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
     <div className="flex flex-col gap-3 p-4" data-slot="opentype-font-panel">
       <div className="flex flex-wrap items-center gap-2">
         {switcher}
-        <NativeSelect
-          aria-label="Font rulepack preset"
-          size="sm"
-          value={presetIndex}
-          onChange={(event) => setPresetIndex(Number(event.target.value))}
+        <Select
+          value={String(presetIndex)}
+          onValueChange={(value) => setPresetIndex(Number(value))}
         >
-          {GUARDRAIL_PRESETS.map((preset, index) => (
-            <NativeSelectOption key={preset.id} value={index}>
-              {preset.name ?? preset.id}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <div className="ms-auto flex flex-wrap items-center gap-1.5">
+          <SelectTrigger
+            aria-label="Font rulepack preset"
+            className="h-8 min-w-0 text-xs"
+            size="sm"
+          >
+            <SelectValue>{activePreset.name ?? activePreset.id}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {GUARDRAIL_PRESETS.map((preset, index) => (
+              <SelectItem
+                key={preset.id}
+                className="text-xs"
+                value={String(index)}
+              >
+                {preset.name ?? preset.id}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <div className="contents sm:ms-auto sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
           <Popover open={redactOpen} onOpenChange={setRedactOpen}>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="ghost">
-                <EyeOffIcon />
+              <Button className="h-8 px-2.5 text-xs" size="sm" variant="ghost">
+                <EyeOffIcon className="size-3.5" />
                 Hide on stream
               </Button>
             </PopoverTrigger>
@@ -655,8 +671,8 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
           </Popover>
           <Popover open={ruleOpen} onOpenChange={setRuleOpen}>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="ghost">
-                <PlusIcon />
+              <Button className="h-8 px-2.5 text-xs" size="sm" variant="ghost">
+                <PlusIcon className="size-3.5" />
                 Add rule
               </Button>
             </PopoverTrigger>
@@ -677,28 +693,30 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
             </PopoverContent>
           </Popover>
           <Button
+            className="h-8 px-2.5 text-xs"
             disabled={!compiled}
             size="sm"
             variant="outline"
             onClick={openZeroJsWindow}
           >
-            <ExternalLinkIcon />
+            <ExternalLinkIcon className="size-3.5" />
             0-JS window
           </Button>
           <Button
+            className="h-8 px-2.5 text-xs"
             disabled={!compiled}
             size="sm"
             variant="default"
             onClick={downloadTtf}
           >
-            <DownloadIcon />
+            <DownloadIcon className="size-3.5" />
             Download .ttf
           </Button>
         </div>
       </div>
 
       <div
-        className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]"
+        className="grid gap-3 lg:h-[560px] lg:grid-cols-[minmax(0,1fr)_280px]"
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('Files')) {
             event.preventDefault();
@@ -711,7 +729,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
           void handleFontFile(file);
         }}
       >
-        <div className="flex min-h-[380px] flex-col overflow-hidden rounded-md border bg-background">
+        <div className="flex min-h-[380px] flex-col overflow-hidden rounded-md border bg-background lg:h-full">
           <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
             <span className="truncate font-medium text-foreground">
               Prompt box &amp; thread sidebar (zero JS text parsing)
@@ -724,7 +742,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
                   : 'Compiling .ttf...'}
             </span>
           </div>
-          <div className="grid min-h-0 flex-1 sm:grid-cols-[205px_minmax(0,1fr)]">
+          <div className="flex flex-col sm:grid sm:min-h-0 sm:flex-1 sm:grid-cols-[205px_minmax(0,1fr)]">
             <div
               aria-label="Harness thread sidebar preview"
               className="flex flex-col gap-1 border-b bg-muted/20 p-2.5 sm:border-r sm:border-b-0"
@@ -755,8 +773,9 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
             </div>
             <textarea
               aria-label="Zero-JS OpenType font preview"
-              className="min-h-[330px] w-full flex-1 resize-none bg-transparent p-4 text-[16px] leading-[1.7] text-foreground outline-none"
+              className="min-h-[380px] w-full resize-none bg-transparent p-4 text-[16px] leading-[1.7] text-foreground outline-none sm:flex-1 lg:min-h-0"
               data-compiled-family={compiled?.family ?? ''}
+              rows={15}
               spellCheck={false}
               style={{
                 fontFamily: compiled
@@ -772,7 +791,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
 
         <aside
           aria-label="OpenType compiler layers"
-          className="flex flex-col gap-3 rounded-md border p-3"
+          className="flex flex-col gap-3 rounded-md border p-3 lg:h-full"
           data-slot="font-compiler-sidebar"
         >
           <div className="flex items-center justify-between gap-2">
@@ -970,14 +989,14 @@ export default function GuardrailsHost({
   const switcher = (
     <div
       aria-label="Compliance and lint views"
-      className="flex flex-wrap items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+      className="inline-flex h-8 max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border bg-muted/40 px-0.5 py-px"
       role="tablist"
     >
       {TABS.map((tab) => (
         <Button
           key={tab.id}
           aria-selected={activeTab === tab.id}
-          className="h-6 rounded-full px-2.5 text-xs"
+          className="h-7 px-2.5"
           role="tab"
           size="xs"
           type="button"

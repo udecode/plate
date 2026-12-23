@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { HighlighterIcon } from 'lucide-react';
 import {
   BaseCodeBlockPlugin,
   BaseHeadingPlugin,
@@ -47,7 +48,6 @@ import {
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
@@ -962,9 +962,9 @@ const BUCKET_META: Readonly<
   '12+': {
     dotClass: 'bg-rose-500/80 dark:bg-rose-400/80',
     highlightClass: 'rounded-[3px] bg-rose-200/65 dark:bg-rose-500/25',
-    label: '12+ words',
+    label: '13+ words',
     pillClass: 'bg-rose-400/85 dark:bg-rose-400/70',
-    shortLabel: '12+',
+    shortLabel: '13+',
   },
 };
 
@@ -1260,8 +1260,8 @@ const allocateIntegerShares = (
 
   if (sum === 0) return counts.map(() => 0);
 
-  const exact = counts.map((count) => (count / sum) * totalSlots);
-  const floors = exact.map((value) => Math.floor(value));
+  const floors = counts.map((count) => Math.floor((count * totalSlots) / sum));
+  const remainders = counts.map((count) => (count * totalSlots) % sum);
 
   if (ensurePositive) {
     const activeCount = counts.filter((count) => count > 0).length;
@@ -1281,7 +1281,7 @@ const allocateIntegerShares = (
     const order = counts
       .map((count, index) => ({
         count,
-        fraction: exact[index] - Math.floor(exact[index]),
+        fraction: remainders[index],
         index,
       }))
       .sort((a, b) => b.fraction - a.fraction || b.count - a.count);
@@ -1296,7 +1296,7 @@ const allocateIntegerShares = (
     const order = counts
       .map((count, index) => ({
         count,
-        fraction: exact[index] - Math.floor(exact[index]),
+        fraction: remainders[index],
         index,
       }))
       .sort((a, b) => a.fraction - b.fraction || b.count - a.count);
@@ -1334,7 +1334,9 @@ export function computeSentenceLengthReport(
   }
 
   const total = sentences.length;
-  const percentages = allocateIntegerShares(counts, 100, false);
+  const percentages = counts.map((count) =>
+    total > 0 ? Math.round((count / total) * 100) : 0
+  );
   const segments = allocateIntegerShares(
     counts,
     SENTENCE_HISTOGRAM_SEGMENTS,
@@ -1380,7 +1382,7 @@ export function computeSentenceLengthReport(
       suggestions.push({
         bucket: stat.bucket,
         kind: 'remove',
-        message: `Remove some ${stat.bucket} word sentences`,
+        message: `Remove some ${BUCKET_META[stat.bucket].shortLabel} word sentences`,
       });
     }
 
@@ -1393,7 +1395,7 @@ export function computeSentenceLengthReport(
       suggestions.push({
         bucket: stat.bucket,
         kind: 'add',
-        message: `Add some ${stat.bucket} word sentences`,
+        message: `Add some ${BUCKET_META[stat.bucket].shortLabel} word sentences`,
       });
     }
   }
@@ -2902,7 +2904,7 @@ export function SentenceLensAssist({
           type="button"
           variant={mode === 'off' ? 'ghost' : 'secondary'}
         >
-          <PlateAiIcon className="size-3.5" />
+          <HighlighterIcon className="size-3.5" />
           <span>Assist</span>
           {mode !== 'off' && (
             <span className="hidden rounded bg-background/80 px-1 py-0.5 text-xs font-medium text-foreground sm:inline">

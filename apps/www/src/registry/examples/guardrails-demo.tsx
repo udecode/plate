@@ -12,32 +12,37 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Editor,
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import {
+  BRAND_DLP_GUARDRAIL_PACK,
   createGuardrailsKit,
   FINTECH_GUARDRAIL_PACK,
   GUARDRAIL_PRESETS,
   GuardrailsPanel,
   GuardrailsPlugin,
+  GuardrailsStatusBar,
+  HEALTHCARE_GUARDRAIL_PACK,
   UNSLOP_GUARDRAIL_PACK,
 } from '@/registry/components/editor/guardrails';
 import {
   SentenceLensAssist,
   SentenceLensPlugin,
 } from '@/registry/components/editor/lint';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
 const GUARDRAILS_INITIAL_VALUE: Value = [
@@ -67,9 +72,6 @@ const GUARDRAILS_INITIAL_VALUE: Value = [
     ],
     type: 'paragraph',
   },
-];
-
-const AI_DRAFT: Value = [
   {
     children: [
       {
@@ -104,17 +106,59 @@ const UNSLOP_INITIAL_VALUE: Value = [
   },
 ];
 
-const AI_DRAFT_BY_PRESET: Record<string, Value> = {
-  [UNSLOP_GUARDRAIL_PACK.id]: [
-    {
-      children: [
-        {
-          text: 'Delve into our groundbreaking release in order to utilize cutting-edge synergy. Read that again.',
-        },
-      ],
-      type: 'paragraph',
-    },
-  ],
+const HEALTHCARE_INITIAL_VALUE: Value = [
+  {
+    children: [{ text: 'Patient Education Summary' }],
+    level: 2,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'Daily low-dose therapy helps manage recurring migraine episodes when paired with regular sleep and hydration. Clinical notes claim zero side effects for most participants.',
+      },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        text: 'For patient chart follow-up, send lab updates to maria.chen@northstar-health.org before Thursday.',
+      },
+    ],
+    type: 'paragraph',
+  },
+];
+
+const BRAND_DLP_INITIAL_VALUE: Value = [
+  {
+    children: [{ text: 'Workspace Webhook Setup' }],
+    level: 2,
+    type: 'heading',
+  },
+  {
+    children: [
+      {
+        text: 'Connect AcmeDocs to your billing webhook so invoice approvals post directly into the workspace.',
+      },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [
+      {
+        text: 'Rotate the staging token sk_test_98a7f6d5c4b3a210 before sharing this runbook externally.',
+      },
+    ],
+    type: 'paragraph',
+  },
+];
+
+const INITIAL_VALUE_BY_PRESET: Record<string, Value> = {
+  [BRAND_DLP_GUARDRAIL_PACK.id]: BRAND_DLP_INITIAL_VALUE,
+  [FINTECH_GUARDRAIL_PACK.id]: GUARDRAILS_INITIAL_VALUE,
+  [HEALTHCARE_GUARDRAIL_PACK.id]: HEALTHCARE_INITIAL_VALUE,
+  [UNSLOP_GUARDRAIL_PACK.id]: UNSLOP_INITIAL_VALUE,
 };
 
 function resolveInitialPresetIndex(defaultPresetId?: string): number {
@@ -144,6 +188,7 @@ export function ComplianceGuardrailsPanel({
   const [customTerm, setCustomTerm] = React.useState('');
   const [extraTerms, setExtraTerms] = React.useState<readonly string[]>([]);
   const [ruleOpen, setRuleOpen] = React.useState(false);
+  const panelRef = React.useRef<HTMLElement>(null);
 
   const activePreset = GUARDRAIL_PRESETS[presetIndex] ?? FINTECH_GUARDRAIL_PACK;
 
@@ -192,9 +237,9 @@ export function ComplianceGuardrailsPanel({
 
   const editor = useCreateEditor({
     initialValue:
-      GUARDRAIL_PRESETS[initialPresetIndex]?.id === UNSLOP_GUARDRAIL_PACK.id
-        ? UNSLOP_INITIAL_VALUE
-        : GUARDRAILS_INITIAL_VALUE,
+      INITIAL_VALUE_BY_PRESET[
+        GUARDRAIL_PRESETS[initialPresetIndex]?.id ?? ''
+      ] ?? GUARDRAILS_INITIAL_VALUE,
     plugins: [...EditorKit, ...guardrailsKit, sentenceLensPlugin],
   });
 
@@ -202,12 +247,14 @@ export function ComplianceGuardrailsPanel({
     editor.plugin(GuardrailsPlugin).api.setRulepack(compiledPack);
   }, [compiledPack, editor]);
 
-  const insertAiDraft = () => {
-    const nodes = AI_DRAFT_BY_PRESET[activePreset.id] ?? AI_DRAFT;
-    editor.update((tx) => {
-      for (const node of nodes) {
-        tx.nodes.insert(node, { at: [tx.children().length] });
-      }
+  const handlePresetChange = (value: string) => {
+    const nextIndex = Number(value);
+    const nextPreset = GUARDRAIL_PRESETS[nextIndex] ?? FINTECH_GUARDRAIL_PACK;
+    const nextValue =
+      INITIAL_VALUE_BY_PRESET[nextPreset.id] ?? GUARDRAILS_INITIAL_VALUE;
+    setPresetIndex(nextIndex);
+    editor.update({ history: 'skip' }, (tx) => {
+      tx.nodes.replaceChildren(nextValue, { at: [] });
     });
   };
 
@@ -225,56 +272,81 @@ export function ComplianceGuardrailsPanel({
       <div className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           {switcher}
-          <NativeSelect
-            aria-label="Guardrail preset"
-            size="sm"
-            value={presetIndex}
-            onChange={(event) => setPresetIndex(Number(event.target.value))}
-          >
-            {GUARDRAIL_PRESETS.map((preset, index) => (
-              <NativeSelectOption key={preset.id} value={index}>
-                {preset.name ?? preset.id}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <div className="ms-auto flex flex-wrap items-center gap-1.5">
-            <SentenceLensAssist />
-            <Popover open={ruleOpen} onOpenChange={setRuleOpen}>
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="ghost">
-                  <PlusIcon />
-                  Add rule
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-72">
-                <form className="flex gap-1.5" onSubmit={addRule}>
-                  <Input
-                    aria-label="Phrase to block"
-                    className="h-8"
-                    placeholder="Phrase to block"
-                    value={customTerm}
-                    onChange={(event) => setCustomTerm(event.target.value)}
-                  />
-                  <Button size="sm" type="submit">
-                    Add
+          <div className="flex w-full min-w-0 items-center gap-1.5 lg:w-auto lg:flex-1">
+            <Select
+              value={String(presetIndex)}
+              onValueChange={handlePresetChange}
+            >
+              <SelectTrigger
+                aria-label="Guardrail preset"
+                className="h-8 min-w-0 text-xs"
+                size="sm"
+              >
+                <SelectValue>
+                  {activePreset.name ?? activePreset.id}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {GUARDRAIL_PRESETS.map((preset, index) => (
+                  <SelectItem
+                    key={preset.id}
+                    className="text-xs"
+                    value={String(index)}
+                  >
+                    {preset.name ?? preset.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <div className="ms-auto flex shrink-0 items-center gap-1.5">
+              <SentenceLensAssist className="h-8 px-2.5 text-xs font-medium" />
+              <Popover open={ruleOpen} onOpenChange={setRuleOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    className="h-8 px-2.5 text-xs"
+                    size="sm"
+                    variant="ghost"
+                  >
+                    <PlusIcon className="size-3.5" />
+                    Add rule
                   </Button>
-                </form>
-              </PopoverContent>
-            </Popover>
-            <Button size="sm" variant="outline" onClick={insertAiDraft}>
-              <PlateAiIcon />
-              Insert AI draft
-            </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-72">
+                  <form className="flex gap-1.5" onSubmit={addRule}>
+                    <Input
+                      aria-label="Phrase to block"
+                      className="h-8"
+                      placeholder="Phrase to block"
+                      value={customTerm}
+                      onChange={(event) => setCustomTerm(event.target.value)}
+                    />
+                    <Button size="sm" type="submit">
+                      Add
+                    </Button>
+                  </form>
+                </PopoverContent>
+              </Popover>
+            </div>
           </div>
         </div>
 
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <EditorFrame className="min-h-[360px] rounded-md border">
+        <GuardrailsStatusBar
+          className="lg:hidden"
+          pack={compiledPack}
+          onReview={() => panelRef.current?.scrollIntoView({ block: 'center' })}
+        />
+
+        <div className="grid gap-3 lg:h-[560px] lg:grid-cols-[minmax(0,1fr)_280px]">
+          <EditorFrame className="min-h-[360px] overflow-hidden rounded-md border lg:h-full">
             <EditorContainer>
               <Editor placeholder="Write your memo..." variant="demo" />
             </EditorContainer>
           </EditorFrame>
-          <GuardrailsPanel pack={compiledPack} />
+          <GuardrailsPanel
+            className="lg:h-full"
+            ref={panelRef}
+            pack={compiledPack}
+          />
         </div>
       </div>
     </EditorRoot>
