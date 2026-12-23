@@ -119,6 +119,7 @@
     "fix-dom-root-block-tracking",
     "fix-editor-scroll-and-blockquote-wrap",
     "fix-explainer-diagram-latex",
+    "fix-firefox-webkit-editing",
     "fix-first-line-indent-inline-elements",
     "fix-footnote-projected-focus-cleanup",
     "fix-indexeddb-missing-object-store",

@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.140
+
+### Patch Changes
+
+- [`7dc9c3e`](https://github.com/udecode/plate/commit/7dc9c3e38fda5a63f4852a9a6e850b252ea9e959) by [@zbeyens](https://github.com/zbeyens) – Fix Firefox and WebKit editing, selection, drag, table, and clipboard compatibility across nested editables, inline voids, decorated code blocks, multi-cell table deletion, virtualized drags, and read-only keys
+
 ## 54.0.0-beta.139
 
 ### Patch Changes
