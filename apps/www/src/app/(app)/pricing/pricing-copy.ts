@@ -23,7 +23,8 @@ export type TierCopy = Pick<
 export const CN_TIERS: Record<PricingTierId, TierCopy> = {
   business: {
     badge: getTierBadge('business', 'cn'),
-    cardDescription: '服务端安全包、合规 PDF 与越权探针 CI。',
+    cardDescription:
+      '服务端安全包、合规\u00A0PDF 与越\u2060权\u2060探\u2060针\u00A0CI。',
     cardHighlights: [
       `${BUSINESS_MODULE_COUNT} 个 @plate-business/* 安全包`,
       '持续 plate verify CI 与 SARIF',
@@ -82,7 +83,6 @@ export const COPY = {
   cn: {
     askAi: '问问你的 AI：买还是自研',
     askAiCopied: '已复制提示词',
-    betaPrefix: '构建于 ',
     copyManagerBrief: '复制审批摘要',
     copyManagerBriefCopied: '已复制摘要',
     capability: '能力',
@@ -98,7 +98,6 @@ export const COPY = {
         '订阅已生效。请前往账户页生成组织 API 密钥并邀请团队 GitHub 成员。',
       ],
     },
-    choosePlan: '选择方案',
     closing: {
       subtitle:
         '核心永久免费。当模板或信任边界能帮你省下数月工作时，再加 Pro 或 Business。',
@@ -112,7 +111,7 @@ export const COPY = {
     copyIntake: '复制 AI 采购评估提示词',
     copyIntakeCopied: '已复制提示词',
     custom: '定制',
-    deliverables: { business: '安全证明', pro: '包含内容' },
+    deliverables: '包含内容',
     docs: { business: 'Business 文档', pro: 'Pro 文档' },
     earlyPreview: '早期预览',
     enterpriseNote: '异步书面报价 · 可选 15 分钟尽调沟通',
@@ -157,33 +156,53 @@ export const COPY = {
     ],
     foundingAction: '在账户页管理终身访问',
     freeNote: 'MIT 开源',
+    guarantee: {
+      description: '适用于 Pro 与 Business。按年计费，不含税。',
+      items: [
+        {
+          body: '如果模板、模块或技能在文档支持的技术栈上无法按文档安装或运行，请在购买后 14 天内反馈。若我们在 5 个比利时工作日内仍未解决，将全额退款。除此之外，仅 7 天技术未交付可退款。',
+          title: '14 天支持技术栈保障',
+        },
+        {
+          body: '如出现可整改的许可违约，我们会先发出书面通知，你有 30 天时间整改，期满未整改才会终止付费权利。',
+          title: '30 天书面通知与整改期',
+        },
+        {
+          body: '正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载与 plate verify CI。',
+          title: '永久保留已安装代码',
+        },
+      ],
+      label: '保障与条款',
+      links: [
+        { href: '/terms', label: '服务条款' },
+        { href: '/docs/license', label: '商业许可' },
+        { href: '/security', label: '安全' },
+      ],
+    },
     hero: {
       subtitle:
-        'Plate 核心与复制式 shadcn UI 永久 MIT 开源。只为你本需数月自研的部分付费。',
+        'Plate 核心与复制式 shadcn UI 永久 MIT 开源。\n只为你本需数月自研的部分付费。',
       title: '完全拥有你的编辑器。',
     },
+    invoice: '发票与 PO',
     legend: { no: '不包含', yes: '已包含' },
     monthly: (monthly: number) => `折合约 $${monthly}/月`,
     openBuilder: '打开构建器',
-    soloSensor: {
-      cta: '告诉我们你的使用场景',
-      prompt: '独立开发者？',
+    share: {
+      description: '复制一份审批摘要，或让你的编程智能体来评估。',
+      label: '分享 / 问 AI',
+      markdown: '打开完整 Markdown 条款',
     },
     switcher: '选择方案',
-    terms: [
-      '按年计费（不含税）',
-      '1 组织，不限开发者与应用',
-      '保留已安装代码 · 30 天整改期',
-      '14 天支持技术栈保障',
-    ],
-    termsPrefix: 'Pro 与 Business：',
     tiersLabel: '定价方案',
+    trustLine: '1 组织，不限开发者与应用 · 保留已安装代码 · 零托管',
+    trustLineMobile: '1 组织，不限开发者 · 保留代码 · 零托管',
+    trustLinePrefix: 'Pro 与 Business：',
     yearUnit: '/年',
   },
   en: {
     askAi: 'Ask your AI: Buy vs. Build',
     askAiCopied: 'Copied prompt',
-    betaPrefix: 'Built on ',
     copyManagerBrief: 'Copy manager brief',
     copyManagerBriefCopied: 'Copied brief',
     capability: 'Capability',
@@ -199,7 +218,6 @@ export const COPY = {
         'Your subscription is active. Open your account to mint org API keys and invite teammates.',
       ],
     },
-    choosePlan: 'Choose a plan',
     closing: {
       subtitle:
         'The core is free forever. Add Pro or Business when a template or a trust boundary saves you months.',
@@ -213,7 +231,7 @@ export const COPY = {
     copyIntake: 'Copy AI intake prompt',
     copyIntakeCopied: 'Copied intake prompt',
     custom: 'Custom',
-    deliverables: { business: 'Security proof', pro: "What's included" },
+    deliverables: "What's included",
     docs: { business: 'Business docs', pro: 'Pro docs' },
     earlyPreview: 'Early preview',
     enterpriseNote: 'Async default · optional 15-min call',
@@ -228,27 +246,50 @@ export const COPY = {
     ],
     foundingAction: 'Manage lifetime access in your account',
     freeNote: 'MIT open source',
+    guarantee: {
+      description: 'For Pro and Business. Billed annually, excl. VAT.',
+      items: [
+        {
+          body: "If a template, pack, or skill doesn't install or run as documented on a supported stack, tell us within 14 days of purchase. If we can't fix it in 5 Belgian business days, you get a full refund. The only other refund covers 7-day non-delivery.",
+          title: '14-day supported-stack guarantee',
+        },
+        {
+          body: 'If a curable license breach comes up, we send written notice first. You have 30 days to fix it before any paid rights end.',
+          title: '30-day notice and cure',
+        },
+        {
+          body: 'After an ordinary cancel, the code already in your repos stays licensed for production, for good. Only updates, new downloads, and plate verify CI stop.',
+          title: 'Keep installed code',
+        },
+      ],
+      label: 'Guarantee & terms',
+      links: [
+        { href: '/terms', label: 'Terms' },
+        { href: '/docs/license', label: 'License' },
+        { href: '/security', label: 'Security' },
+      ],
+    },
     hero: {
       subtitle:
-        "The entire Plate core and copied shadcn UI stay MIT forever. Pay only for what you'd otherwise spend months building.",
+        "The entire Plate core and copied shadcn UI stay MIT forever.\nPay only for what you'd otherwise spend months building.",
       title: 'Own your editor.',
     },
+    invoice: 'Invoice & PO',
     legend: { no: 'Not included', yes: 'Included' },
     monthly: (monthly: number) => `~$${monthly}/mo equiv`,
     openBuilder: 'Open builder',
-    soloSensor: {
-      cta: 'Tell us what you are building',
-      prompt: 'Solo developer?',
+    share: {
+      description:
+        'Copy a one-page brief for your manager, or let your coding agent evaluate it.',
+      label: 'Share / Ask AI',
+      markdown: 'Open full terms as Markdown',
     },
     switcher: 'Choose a plan',
-    terms: [
-      'Billed annually, excl. VAT',
-      '1 org, unlimited devs & apps',
-      'Keep installed code · 30-day cure',
-      '14-day supported-stack guarantee',
-    ],
-    termsPrefix: 'Pro & Business:',
     tiersLabel: 'Pricing tiers',
+    trustLine:
+      '1 org, unlimited devs & apps · Keep installed code · Zero hosting',
+    trustLineMobile: '1 org, unlimited devs · Keep code · Zero hosting',
+    trustLinePrefix: 'Pro & Business: ',
     yearUnit: '/yr',
   },
 } as const;

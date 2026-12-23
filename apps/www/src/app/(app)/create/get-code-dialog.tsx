@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useRestoreFocus } from '@/hooks/use-restore-focus';
 import {
   getPlateAddCommand,
   getPlateCreateCommand,
@@ -33,7 +34,6 @@ import {
 } from '@/lib/plate-create-theme-shared';
 import { cn } from '@/lib/utils';
 
-import { useRestoreFocus } from './create-actions';
 import { baseLabel, toLabel } from './create-samples';
 
 type CopyState = 'copied' | 'failed' | 'idle';

@@ -57,11 +57,13 @@ function MatrixCell({
 export function ComparePlans({
   from,
   locale,
+  onInvoiceOpen,
   onTierChange,
   tierId,
 }: {
   locale: PricingLocale;
   tierId: PricingTierId;
+  onInvoiceOpen: () => void;
   onTierChange: (value: PricingTierId) => void;
   from?: PricingAttributionSource;
 }) {
@@ -147,10 +149,13 @@ export function ComparePlans({
             </tr>
           </thead>
           {PRICING_MATRIX_GROUPS.map((group) => (
-            <tbody key={group.id}>
+            <tbody
+              key={group.id}
+              className="md:last-of-type:[&>tr:last-child]:border-b-0"
+            >
               <tr className="border-b">
                 <th
-                  className="px-4 pt-6 pb-2.5 text-xs font-semibold md:px-5"
+                  className="px-4 pt-5 pb-2 text-xs font-semibold md:px-5"
                   scope="rowgroup"
                 >
                   {group.label[locale]}
@@ -169,7 +174,7 @@ export function ComparePlans({
                   className="border-b border-border/60 last:border-border"
                 >
                   <th
-                    className="px-4 py-3 text-[13px] leading-snug font-normal md:px-5"
+                    className="px-4 py-2.5 text-[13px] leading-snug font-normal md:px-5"
                     scope="row"
                   >
                     {row.label[locale]}
@@ -179,13 +184,24 @@ export function ComparePlans({
                       key={tier.id}
                       className={cn(
                         cellClass(tier.id),
-                        'py-3',
+                        'py-2.5',
                         tier.id === 'pro'
                           ? 'font-medium'
                           : 'md:text-muted-foreground'
                       )}
                     >
-                      <MatrixCell cell={row.cells[tier.id]} locale={locale} />
+                      {row.id === 'invoice-po' && tier.id === 'business' ? (
+                        <button
+                          className="cursor-pointer rounded-sm text-xs font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors outline-none hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8 md:whitespace-nowrap"
+                          data-invoice-po-trigger="compare"
+                          type="button"
+                          onClick={onInvoiceOpen}
+                        >
+                          {row.cells.business.label?.[locale]}
+                        </button>
+                      ) : (
+                        <MatrixCell cell={row.cells[tier.id]} locale={locale} />
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -193,26 +209,6 @@ export function ComparePlans({
             </tbody>
           ))}
           <tfoot>
-            <tr className="hidden md:table-row">
-              <th
-                className="px-4 py-4 text-xs font-medium text-muted-foreground md:px-5"
-                scope="row"
-              >
-                {t.choosePlan}
-              </th>
-              {PRICING_TIERS.map((tier) => (
-                <td key={tier.id} className={cn(cellClass(tier.id), 'py-4')}>
-                  <TierCta
-                    className="h-7 px-2.5 text-xs"
-                    from={from}
-                    locale={locale}
-                    size="sm"
-                    tierId={tier.id}
-                    variant={tier.id === 'pro' ? 'default' : 'outline'}
-                  />
-                </td>
-              ))}
-            </tr>
             <tr className="md:hidden">
               <td className="p-4" colSpan={2}>
                 <TierCta

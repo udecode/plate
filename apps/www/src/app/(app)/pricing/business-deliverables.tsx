@@ -1,17 +1,17 @@
 'use client';
 
-import { ArrowRightIcon, CheckIcon, XIcon } from 'lucide-react';
+import { ArrowRightIcon, ReceiptTextIcon } from 'lucide-react';
 import Link from 'next/link';
 import type * as React from 'react';
 
 import { BUSINESS_MODULES } from '@/app/(app)/account/account-catalog';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
-import { BusinessInvoicePoSection } from './business-invoice-po-section';
 import type { PricingLocale } from './pricing-cta';
 import { COPY } from './pricing-deliverables-copy';
-import { PackChips, QUIET_LINK, SectionHeader } from './pricing-delivery-steps';
+import { PackChips, QUIET_LINK, SectionHeader } from './pricing-primitives';
 import {
   AgentGateFlow,
   VerifyCheckRun,
@@ -33,7 +33,7 @@ function VisualTile({
     <figure className={cn('flex min-w-0 flex-col gap-3', className)}>
       <figcaption>
         <p className="text-sm font-semibold">{title}</p>
-        <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
+        <p className="mt-0.5 max-w-3xl text-[13px] leading-relaxed text-pretty text-muted-foreground">
           {description}
         </p>
       </figcaption>
@@ -42,7 +42,13 @@ function VisualTile({
   );
 }
 
-export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
+export function BusinessDeliverables({
+  locale,
+  onInvoiceOpen,
+}: {
+  locale: PricingLocale;
+  onInvoiceOpen: () => void;
+}) {
   const t = COPY[locale].business;
 
   return (
@@ -59,39 +65,7 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
         title={t.title}
       />
 
-      <ol className="mt-6 grid gap-4 md:grid-cols-3">
-        {t.risks.map((risk, index) => (
-          <li
-            key={risk.title}
-            className="row-span-3 grid min-w-0 grid-rows-subgrid gap-0 rounded-xl border bg-card p-4 md:p-5"
-          >
-            <h3 className="flex items-baseline gap-2 text-sm font-semibold">
-              <span className="font-mono text-xs font-normal text-muted-foreground tabular-nums">
-                {String(index + 1).padStart(2, '0')}
-              </span>
-              {risk.title}
-            </h3>
-            <p className="mt-2.5 flex gap-2 text-[13px] leading-relaxed text-muted-foreground">
-              <XIcon
-                aria-hidden
-                className="mt-1 size-3.5 shrink-0 text-destructive"
-                strokeWidth={2.5}
-              />
-              {risk.problem}
-            </p>
-            <p className="mt-3 flex gap-2 border-t pt-3 text-[13px] leading-relaxed">
-              <CheckIcon
-                aria-hidden
-                className="mt-1 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                strokeWidth={2.5}
-              />
-              {risk.fix}
-            </p>
-          </li>
-        ))}
-      </ol>
-
-      <div className="mt-10 grid gap-6 lg:grid-cols-2 lg:gap-x-4 lg:gap-y-3">
+      <div className="mt-6 grid gap-8 lg:grid-cols-2 lg:gap-x-4 lg:gap-y-3">
         <VisualTile
           className="lg:row-span-2 lg:grid lg:grid-rows-subgrid"
           {...t.tiles.redaction}
@@ -106,7 +80,7 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
         </VisualTile>
       </div>
 
-      <div className="mt-10">
+      <div className="mt-8">
         <VisualTile {...t.gate}>
           <AgentGateFlow locale={locale} />
         </VisualTile>
@@ -117,25 +91,34 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
           <span className="font-medium tabular-nums">{t.moduleStrip}</span>
           <PackChips items={BUSINESS_MODULES} locale={locale} />
         </div>
-        <div className="flex flex-col gap-x-6 gap-y-1 border-t bg-muted/30 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
-          <Link
-            className={cn(QUIET_LINK, 'min-h-9 text-xs sm:min-h-0')}
-            href="/security"
+        <div className="flex flex-col gap-x-5 gap-y-1 border-t bg-muted/30 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
+          <Button
+            className="text-xs shadow-none max-sm:mb-1 max-sm:w-full"
+            data-invoice-po-trigger="business-deliverables"
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={onInvoiceOpen}
           >
+            <ReceiptTextIcon aria-hidden className="size-3.5" />
+            {t.invoiceCta}
+          </Button>
+          <Link className={cn(QUIET_LINK, 'min-h-8 text-xs')} href="/security">
             {t.securityLink}
             <ArrowRightIcon aria-hidden className="size-3" />
           </Link>
           <Link
-            className={cn(QUIET_LINK, 'min-h-9 text-xs sm:ml-auto sm:min-h-0')}
+            className="inline-block rounded-sm py-1.5 text-xs font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:ml-auto sm:py-0"
             href={hrefWithLocale('/docs/business', locale)}
           >
             {t.moduleLink}
-            <ArrowRightIcon aria-hidden className="size-3" />
+            <ArrowRightIcon
+              aria-hidden
+              className="ml-1 inline size-3 align-[-0.125em]"
+            />
           </Link>
         </div>
       </div>
-
-      <BusinessInvoicePoSection locale={locale} />
     </section>
   );
 }

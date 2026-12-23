@@ -11,6 +11,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
@@ -23,23 +24,34 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 import { COPY } from './business-invoice-po-copy';
 import {
+  type BusinessInvoicePoFormInput,
   INVOICE_PO_LIMITS,
   validateBusinessInvoicePoForm,
 } from './business-invoice-po-validation';
 import { formatAnnualPrice, type PricingLocale } from './pricing-cta';
 
+export const EMPTY_INVOICE_PO_FORM: BusinessInvoicePoFormInput = {
+  acceptTerms: false,
+  billingEmail: '',
+  companyLegalName: '',
+  poNumber: '',
+  vatId: '',
+};
+
 export function BusinessInvoicePoSection({
+  form,
   locale,
+  onFormChange,
 }: {
+  form: BusinessInvoicePoFormInput;
   locale: PricingLocale;
+  onFormChange: React.Dispatch<
+    React.SetStateAction<BusinessInvoicePoFormInput>
+  >;
 }) {
   const t = COPY[locale];
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const [companyLegalName, setCompanyLegalName] = React.useState('');
-  const [billingEmail, setBillingEmail] = React.useState('');
-  const [poNumber, setPoNumber] = React.useState('');
-  const [vatId, setVatId] = React.useState('');
-  const [acceptTerms, setAcceptTerms] = React.useState(false);
+  const { acceptTerms, billingEmail, companyLegalName, poNumber, vatId } = form;
   const [error, setError] = React.useState<string | null>(null);
   const [mailtoSentPo, setMailtoSentPo] = React.useState<string | null>(null);
   const [referenceCode, setReferenceCode] = React.useState<string | null>(null);
@@ -50,20 +62,15 @@ export function BusinessInvoicePoSection({
   const vatInputRef = React.useRef<HTMLInputElement>(null);
   const termsCheckboxRef = React.useRef<HTMLButtonElement>(null);
 
-  const clearFeedback = () => {
-    if (error) setError(null);
-    if (mailtoSentPo) setMailtoSentPo(null);
-    if (referenceCode) setReferenceCode(null);
+  const updateForm = (patch: Partial<BusinessInvoicePoFormInput>) => {
+    setError(null);
+    setMailtoSentPo(null);
+    setReferenceCode(null);
+    onFormChange((current) => ({ ...current, ...patch }));
   };
 
   const stripeLive = PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
-  const validation = validateBusinessInvoicePoForm({
-    acceptTerms,
-    billingEmail,
-    companyLegalName,
-    poNumber,
-    vatId,
-  });
+  const validation = validateBusinessInvoicePoForm(form);
   const { firstInvalidField, invalidFields, showPeppolNote } = validation;
 
   const formattedBody = React.useMemo(
@@ -156,31 +163,38 @@ export function BusinessInvoicePoSection({
 
   return (
     <div
-      className="mt-10 grid scroll-mt-24 overflow-hidden rounded-xl border bg-card lg:grid-cols-[minmax(0,5fr)_minmax(0,8fr)]"
+      className="grid md:grid-cols-[18.5rem_minmax(0,1fr)]"
       data-business-invoice-po
       id="business-invoice"
     >
-      <div className="border-b bg-muted/30 p-5 md:p-6 lg:border-r lg:border-b-0">
-        <h3 className="text-base font-semibold tracking-tight text-balance">
+      <div className="flex flex-col border-b bg-muted/30 p-5 md:border-r md:border-b-0 md:p-6">
+        <DialogTitle className="pr-8 text-base leading-snug tracking-tight text-balance md:pr-0">
           {t.heading}
-        </h3>
-        <p className="mt-1 text-sm text-pretty text-muted-foreground">
+        </DialogTitle>
+        <DialogDescription className="mt-1.5 text-[13px] leading-relaxed text-pretty">
           {t.description}
-        </p>
-        <p className="mt-5 text-3xl font-semibold tracking-tight tabular-nums">
+        </DialogDescription>
+        <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
           {formatAnnualPrice('business', locale)}
         </p>
-        <dl className="mt-4 divide-y border-t text-xs *:last:pb-0">
+        <dl className="mt-3 divide-y border-t text-xs">
           {t.facts.map((fact) => (
             <div
               key={fact.label}
-              className="flex items-baseline justify-between gap-4 py-2.5"
+              className="flex items-baseline justify-between gap-4 py-2"
             >
               <dt className="text-muted-foreground">{fact.label}</dt>
               <dd className="text-right font-medium">{fact.value}</dd>
             </div>
           ))}
         </dl>
+        <Link
+          className="mt-2 inline-flex items-center gap-1 self-start rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8 md:mt-auto md:pt-2"
+          href={hrefWithLocale('/docs/license', locale)}
+        >
+          {t.termsLink}
+          <ArrowRightIcon aria-hidden className="size-3" />
+        </Link>
       </div>
 
       <form className="flex flex-col" noValidate onSubmit={handleSubmit}>
@@ -193,16 +207,12 @@ export function BusinessInvoicePoSection({
               ref={companyInputRef}
               aria-describedby={error ? 'po-form-error' : undefined}
               aria-invalid={Boolean(error && invalidFields.companyLegalName)}
-              className="scroll-mt-24"
               id="po-company-name"
               maxLength={INVOICE_PO_LIMITS.companyLegalNameMax}
               placeholder={t.companyLegalNamePlaceholder}
               required
               value={companyLegalName}
-              onChange={(e) => {
-                clearFeedback();
-                setCompanyLegalName(e.target.value);
-              }}
+              onChange={(e) => updateForm({ companyLegalName: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -213,17 +223,13 @@ export function BusinessInvoicePoSection({
               ref={emailInputRef}
               aria-describedby={error ? 'po-form-error' : undefined}
               aria-invalid={Boolean(error && invalidFields.billingEmail)}
-              className="scroll-mt-24"
               id="po-billing-email"
               maxLength={INVOICE_PO_LIMITS.billingEmailMax}
               placeholder={t.billingEmailPlaceholder}
               required
               type="email"
               value={billingEmail}
-              onChange={(e) => {
-                clearFeedback();
-                setBillingEmail(e.target.value);
-              }}
+              onChange={(e) => updateForm({ billingEmail: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -234,16 +240,12 @@ export function BusinessInvoicePoSection({
               ref={poInputRef}
               aria-describedby={error ? 'po-form-error' : undefined}
               aria-invalid={Boolean(error && invalidFields.poNumber)}
-              className="scroll-mt-24"
               id="po-number"
               maxLength={INVOICE_PO_LIMITS.poNumberMax}
               placeholder={t.poNumberPlaceholder}
               required
               value={poNumber}
-              onChange={(e) => {
-                clearFeedback();
-                setPoNumber(e.target.value);
-              }}
+              onChange={(e) => updateForm({ poNumber: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -254,15 +256,11 @@ export function BusinessInvoicePoSection({
               ref={vatInputRef}
               aria-describedby={error ? 'po-form-error' : undefined}
               aria-invalid={Boolean(error && invalidFields.vatId)}
-              className="scroll-mt-24"
               id="po-vat-id"
               maxLength={INVOICE_PO_LIMITS.vatIdMax}
               placeholder={t.vatIdPlaceholder}
               value={vatId}
-              onChange={(e) => {
-                clearFeedback();
-                setVatId(e.target.value);
-              }}
+              onChange={(e) => updateForm({ vatId: e.target.value })}
             />
           </div>
 
@@ -278,12 +276,11 @@ export function BusinessInvoicePoSection({
               aria-describedby={error ? 'po-form-error' : undefined}
               aria-invalid={Boolean(error && invalidFields.acceptTerms)}
               checked={acceptTerms}
-              className="mt-0.5 scroll-mt-24"
+              className="mt-0.5"
               id="po-accept-terms"
-              onCheckedChange={(checked) => {
-                clearFeedback();
-                setAcceptTerms(checked === true);
-              }}
+              onCheckedChange={(checked) =>
+                updateForm({ acceptTerms: checked === true })
+              }
             />
             <Label
               className="text-xs leading-relaxed font-normal text-muted-foreground"
@@ -350,13 +347,6 @@ export function BusinessInvoicePoSection({
             )}
             {isCopied ? t.copied : t.copyButton}
           </Button>
-          <Link
-            className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 max-sm:py-2 sm:ml-auto"
-            href={hrefWithLocale('/docs/license', locale)}
-          >
-            {t.termsLink}
-            <ArrowRightIcon aria-hidden className="size-3" />
-          </Link>
         </div>
       </form>
     </div>

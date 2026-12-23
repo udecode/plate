@@ -18,42 +18,27 @@ export const COPY = {
       eyebrow: formatAnnualPrice('business', 'cn'),
       gate: {
         description:
-          'SecurityKernel 把智能体对锁定章节的写入转为可追踪建议，再为人工决定签名。',
+          '系统提示词挡不住被注入的智能体改写锁定章节，并发编辑也可能在审批后改动条款。SecurityKernel 只允许智能体提出建议，把每次审批锁定到具体修订版，并返回签名回执。',
         title: '智能体提议，人来批准',
       },
-      moduleLink: `在 Business 文档中查看全部 ${BUSINESS_MODULE_COUNT} 个安全包与 ${BUSINESS_CANARY_COUNT} 项可选检查`,
+      invoiceCta: '发票 / PO 付款',
+      moduleLink: `全部 ${BUSINESS_MODULE_COUNT} 个安全包与 ${BUSINESS_CANARY_COUNT} 项检查（Business 文档）`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} 个独立安全包 + plate verify CI`,
       securityLink: '安全与采购说明',
-      risks: [
-        {
-          fix: 'Business 在服务端过滤同步帧，受限内容不会到达浏览器或模型。',
-          problem: '仅在 UI 中隐藏条款，同步负载仍会把它发给每个客户端。',
-          title: '通过同步泄露内容',
-        },
-        {
-          fix: '智能体只获得仅建议权限与修改额度，在提交前由服务端强制执行。',
-          problem: '系统提示词挡不住读到恶意文本的智能体改写锁定章节。',
-          title: '提示词注入的智能体写入',
-        },
-        {
-          fix: '每次审批都锁定具体修订版，并返回签名回执。',
-          problem: '并发编辑可能在审批通过后改动条款。',
-          title: '基于过期文本的审批',
-        },
-      ],
       subtitle: `Business 在你自己的同步服务器上安装 ${BUSINESS_MODULE_COUNT} 个安全模块与 plate verify CI。Plate 永远看不到任何文档。`,
       tiles: {
         redaction: {
-          description: '受限区块完全移出同步帧，编号自动重排，不留存在痕迹。',
+          description:
+            '仅在 UI 中隐藏条款，同步负载仍会把它发给每个客户端。Business 在服务端过滤同步帧，受\u2060限\u2060内\u2060容不会到达浏览器或模型。',
           title: '在线上脱敏，而不是用 CSS 隐藏',
         },
         verify: {
           description:
-            '模拟一次信任边界失守，预览失败的 PR 检查与 SARIF 告警。',
+            '一次合并就可能让泄露重现。plate verify 在 CI 中探测你的信任边界，失守时让 PR 检查失败并上报 SARIF 告警。',
           title: '每个 PR 都运行 plate verify',
         },
       },
-      title: '生产环境承受不起的三类文档泄露',
+      title: '在文档进入生产前阻止数据泄露',
     },
     delivery: {
       heading: '如何开通与交付',
@@ -132,11 +117,20 @@ export const COPY = {
         ],
         subtitle: '在此在线体验界面；Pro 解锁完整自托管后端源码包与部署技能。',
       },
+      details: {
+        description: `查看 ${PRO_SLICE_COUNT} 个源码包、${PRO_SKILL_COUNT} 个技能、可在线体验的界面与自托管要求。`,
+        tabs: {
+          demos: '在线演示',
+          packs: '模块与技能',
+          stack: '技术栈与部署',
+        },
+        title: 'Pro 模块、演示与技术栈',
+        trigger: `查看全部 ${PRO_SLICE_COUNT} 个模块、演示与技术栈`,
+      },
       docs: '文档',
       earlyPreview: '早期预览',
       eyebrow: formatAnnualPrice('pro', 'cn'),
       packs: (count: number) => `${count} 个模块包`,
-      showPacks: '展开模块名',
       prerequisites: {
         heading: '技术栈前提与买方所有权',
         items: [
@@ -159,7 +153,7 @@ export const COPY = {
           },
         ],
       },
-      skills: `${PRO_SKILL_COUNT} 个技能`,
+      skills: `${PRO_SKILL_COUNT} 个部署与升级技能`,
       subtitle: `三款可直接克隆的生产级 Web 应用，另含 ${PRO_SLICE_COUNT} 个源码包与 ${PRO_SKILL_COUNT} 个部署技能，按需添加。`,
       templates: [
         {
@@ -205,46 +199,27 @@ export const COPY = {
       eyebrow: formatAnnualPrice('business', 'en'),
       gate: {
         description:
-          'Security Kernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
+          'A system prompt cannot stop an injected agent from rewriting a locked section, and a late edit can change a clause after sign-off. Security Kernel limits agents to proposals, pins each approval to an exact revision, and signs the receipt.',
         title: 'Agents propose. People approve.',
       },
-      moduleLink: `All ${BUSINESS_MODULE_COUNT} packs & ${BUSINESS_CANARY_COUNT} available checks in Business docs`,
+      invoiceCta: 'Pay by invoice / PO',
+      moduleLink: `All ${BUSINESS_MODULE_COUNT} packs & ${BUSINESS_CANARY_COUNT} checks in Business docs`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} standalone security packs + plate verify CI`,
       securityLink: 'Security & Procurement sheet',
-      risks: [
-        {
-          fix: 'Business filters sync frames on the server, so restricted text never reaches the browser or the model.',
-          problem:
-            'Hiding a clause in the UI still ships it to every client in the sync payload.',
-          title: 'Read leaks through sync',
-        },
-        {
-          fix: 'Agents get propose-only grants and edit budgets, enforced on the server before commit.',
-          problem:
-            'A system prompt cannot stop an agent that reads hostile text from rewriting locked sections.',
-          title: 'Prompt-injected agent writes',
-        },
-        {
-          fix: 'Every approval pins the exact revision and returns a signed receipt.',
-          problem:
-            'A concurrent edit can change a clause after someone already approved it.',
-          title: 'Approvals on stale text',
-        },
-      ],
       subtitle: `Business installs ${BUSINESS_MODULE_COUNT} security modules + plate verify CI on your own sync server. Plate never sees a document.`,
       tiles: {
         redaction: {
           description:
-            'Restricted blocks leave the sync frame entirely, and numbering reflows so nothing hints they existed.',
+            'Hiding a clause in the UI still ships it to every client. Business filters sync frames on the server, so restricted text never reaches a browser or model.',
           title: 'Redaction on the wire, not in CSS',
         },
         verify: {
           description:
-            'Simulate a broken trust boundary to preview the failing PR check and SARIF alert.',
+            'One merge can reopen a leak. plate verify probes your trust boundaries in CI, then fails the pull request with a SARIF alert when one breaks.',
           title: 'plate verify on every pull request',
         },
       },
-      title: "Three document leaks you can't afford in production",
+      title: 'Stop document leaks before they reach production',
     },
     delivery: {
       heading: 'How provisioning works',
@@ -330,11 +305,21 @@ export const COPY = {
         subtitle:
           'Try the UI live here; Pro unlocks the full self-hosted backend pack and deploy skill.',
       },
+      details: {
+        description:
+          'Every source pack and skill in Pro, the pack UIs you can try now, and what you need to self-host.',
+        tabs: {
+          demos: 'Live UI demos',
+          packs: 'Packs & skills',
+          stack: 'Stack & setup',
+        },
+        title: 'Pro packs, demos & stack',
+        trigger: `Inspect all ${PRO_SLICE_COUNT} packs, demos & stack`,
+      },
       docs: 'Docs',
       earlyPreview: 'Early preview',
       eyebrow: formatAnnualPrice('pro', 'en'),
       packs: (count: number) => `${count} packs`,
-      showPacks: 'Show pack names',
       prerequisites: {
         heading: 'Stack prerequisites & ownership',
         items: [
@@ -357,7 +342,7 @@ export const COPY = {
           },
         ],
       },
-      skills: `${PRO_SKILL_COUNT} skills`,
+      skills: `${PRO_SKILL_COUNT} deploy & upgrade skills`,
       subtitle: `Three production web apps to clone, plus ${PRO_SLICE_COUNT} source packs and ${PRO_SKILL_COUNT} deploy and upgrade skills you add as needed.`,
       templates: [
         {

@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { useRestoreFocus } from '@/hooks/use-restore-focus';
 import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
   getPlateCreateOptions,
@@ -117,25 +118,6 @@ function useIsMac() {
     () => APPLE_PLATFORM_REGEX.test(navigator.platform || navigator.userAgent),
     () => false
   );
-}
-
-// These dialogs open from buttons, shortcuts and the site header rather than a
-// Radix trigger, so Radix has no trigger to return focus to on close.
-export function useRestoreFocus() {
-  const opener = React.useRef<HTMLElement | null>(null);
-
-  return {
-    onCloseAutoFocus: (event: Event) => {
-      event.preventDefault();
-      opener.current?.focus();
-    },
-    onOpenAutoFocus: () => {
-      opener.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-    },
-  };
 }
 
 export function useCreateActions({

@@ -5,7 +5,6 @@ import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { PricingLocale } from './pricing-cta';
-import { COPY } from './pricing-deliverables-copy';
 
 export const QUIET_LINK =
   'inline-flex items-center gap-1 rounded-sm text-sm font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
@@ -75,46 +74,5 @@ export function SectionHeader({
         {subtitle}
       </p>
     </div>
-  );
-}
-
-export function DeliverySteps({ locale }: { locale: PricingLocale }) {
-  const t = COPY[locale].delivery;
-
-  return (
-    <section
-      aria-labelledby="delivery-steps-heading"
-      className="mt-14 md:mt-16"
-    >
-      <h2
-        className="text-base font-semibold tracking-tight"
-        id="delivery-steps-heading"
-      >
-        {t.heading}
-      </h2>
-      <ol className="mt-3 grid overflow-hidden rounded-xl border bg-card md:grid-cols-3">
-        {t.steps.map((step, index) => (
-          <li
-            key={step.title}
-            className="flex min-w-0 gap-3 border-b p-4 last:border-b-0 md:border-r md:border-b-0 md:p-5 md:last:border-r-0"
-          >
-            <span className="font-mono text-xs leading-5 font-medium text-muted-foreground tabular-nums">
-              {String(index + 1).padStart(2, '0')}
-            </span>
-            <div className="flex min-w-0 flex-col">
-              <p className="text-sm font-medium">{step.title}</p>
-              <p className="mt-1 text-xs leading-relaxed text-pretty text-muted-foreground">
-                {step.body}
-              </p>
-              <div className="mt-auto hidden pt-3 md:block">
-                <code className="block w-fit max-w-full truncate rounded-md border bg-muted/40 px-2 font-mono text-[11px] leading-5.5 text-foreground">
-                  {step.chip}
-                </code>
-              </div>
-            </div>
-          </li>
-        ))}
-      </ol>
-    </section>
   );
 }

@@ -39,7 +39,7 @@ const VISUAL_COPY = {
         body: '发票须在收到后 30\u00A0→\u00A045\u00A0天内付清。',
         title: '可追踪的修改建议',
       },
-      { body: 'Dana Kim（法务），锁定\u00A0r1842', title: '人工签核' },
+      { body: 'Dana Kim（法务），锁\u2060定\u00A0r1842', title: '人工签核' },
       { body: 'pcr1.7f3a9c0e…b84de21b', title: '签名回执' },
     ],
     redaction: {

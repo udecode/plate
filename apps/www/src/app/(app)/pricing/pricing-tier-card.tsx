@@ -5,6 +5,7 @@ import {
   ArrowRightIcon,
   CheckIcon,
   CopyIcon,
+  ReceiptTextIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -28,10 +29,12 @@ const FOOTER_LINK =
 
 function TierCardFooter({
   locale,
+  onInvoiceOpen,
   tier,
 }: {
   locale: PricingLocale;
   tier: PricingTier;
+  onInvoiceOpen: () => void;
 }) {
   const t = COPY[locale];
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -47,14 +50,26 @@ function TierCardFooter({
           {t.docs[tier.id]}
           <ArrowRightIcon aria-hidden className="size-3" />
         </Link>
-        <a
-          className={FOOTER_LINK}
-          data-deliverables-link={tier.id}
-          href={`#${tier.id}-deliverables`}
-        >
-          {t.deliverables[tier.id]}
-          <ArrowDownIcon aria-hidden className="size-3" />
-        </a>
+        {tier.id === 'business' ? (
+          <button
+            className={FOOTER_LINK}
+            data-invoice-po-trigger="tier-card"
+            type="button"
+            onClick={onInvoiceOpen}
+          >
+            <ReceiptTextIcon aria-hidden className="size-3" />
+            {t.invoice}
+          </button>
+        ) : (
+          <a
+            className={FOOTER_LINK}
+            data-deliverables-link={tier.id}
+            href="#pro-deliverables"
+          >
+            {t.deliverables}
+            <ArrowDownIcon aria-hidden className="size-3" />
+          </a>
+        )}
       </>
     );
   }
@@ -87,12 +102,14 @@ function TierCardFooter({
 export function TierCard({
   from,
   locale,
+  onInvoiceOpen,
   selected,
   tier,
 }: {
   locale: PricingLocale;
   selected: boolean;
   tier: PricingTier;
+  onInvoiceOpen: () => void;
   from?: PricingAttributionSource;
 }) {
   const t = COPY[locale];
@@ -171,7 +188,11 @@ export function TierCard({
         </ul>
       </div>
       <div className="mt-5 flex items-center justify-between gap-3 border-t pt-3.5">
-        <TierCardFooter locale={locale} tier={tier} />
+        <TierCardFooter
+          locale={locale}
+          tier={tier}
+          onInvoiceOpen={onInvoiceOpen}
+        />
       </div>
     </div>
   );

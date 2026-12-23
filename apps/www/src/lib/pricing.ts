@@ -314,18 +314,6 @@ export function getEnterpriseInquiryHref(
   return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${bodyLines.join('\n')}\n`)}`;
 }
 
-export function getSoloInquiryHref(from?: PricingAttributionSource): string {
-  const source = parsePricingAttributionSource(from);
-  const subject = source
-    ? `Plate Solo developer inquiry (via ${source})`
-    : 'Plate Solo developer inquiry';
-  const body = source
-    ? `Hi Plate team,\n\nI'm a solo developer interested in Plate templates.\nSource: ${source}\n`
-    : "Hi Plate team,\n\nI'm a solo developer interested in Plate templates.\n";
-
-  return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-}
-
 export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 0,
@@ -609,7 +597,7 @@ export const PRO_OUTCOME_BUCKETS: ReadonlyArray<{
 }> = [
   {
     description: {
-      cn: '实时协作房间、分享链接、同步块与带白板视图的关系数据库。',
+      cn: '实时协作房间、分享链接、同步块与带白板视图的关\u2060系\u2060数\u2060据\u2060库。',
       en: 'Real-time rooms, share links, synced blocks, and relational databases with boards.',
     },
     id: 'collab',
