@@ -18,6 +18,11 @@ export type OpenTypeLensPhraseRule = Readonly<{
   terms: readonly string[];
 }>;
 
+export type OpenTypeLensRewriteRule = Readonly<{
+  from: string;
+  to: string;
+}>;
+
 export type OpenTypeLensOptions = Readonly<{
   boldTtfBytes?: Uint8Array | null;
   defaultCalt?: boolean;
@@ -25,6 +30,7 @@ export type OpenTypeLensOptions = Readonly<{
   markdown?: boolean;
   phrases?: readonly OpenTypeLensPhraseRule[];
   redactPhrases?: readonly string[];
+  rewrites?: readonly OpenTypeLensRewriteRule[];
   secrets?: boolean;
   theme?: 'dark' | 'light';
   xray?: boolean;
@@ -432,10 +438,14 @@ function makeWaveGlyph(
   return encodeSimpleGlyph([...top, ...bot]);
 }
 
-function scaleSimpleGlyph(
-  rawGlyf: Uint8Array,
-  scaleFactor: number
-): Uint8Array | null {
+type ParsedSimpleGlyph = Readonly<{
+  endPts: number[];
+  flags: number[];
+  xs: number[];
+  ys: number[];
+}>;
+
+function parseSimpleGlyph(rawGlyf: Uint8Array): ParsedSimpleGlyph | null {
   if (rawGlyf.length < 12) return null;
   const view = new DataView(
     rawGlyf.buffer,
@@ -487,7 +497,7 @@ function scaleSimpleGlyph(
       curX += view.getInt16(pos, false);
       pos += 2;
     }
-    xs.push(Math.round(curX * scaleFactor));
+    xs.push(curX);
   }
 
   const ys: number[] = [];
@@ -503,9 +513,22 @@ function scaleSimpleGlyph(
       curY += view.getInt16(pos, false);
       pos += 2;
     }
-    ys.push(Math.round(curY * scaleFactor));
+    ys.push(curY);
   }
 
+  return { endPts, flags, xs, ys };
+}
+
+function encodeParsedSimpleGlyph(parsed: ParsedSimpleGlyph): {
+  bytes: Uint8Array;
+  contours: number;
+  points: number;
+  xMax: number;
+  xMin: number;
+} {
+  const { endPts, flags, xs, ys } = parsed;
+  const numContours = endPts.length;
+  const numPoints = xs.length;
   let xMin = Number.POSITIVE_INFINITY;
   let yMin = Number.POSITIVE_INFINITY;
   let xMax = Number.NEGATIVE_INFINITY;
@@ -517,7 +540,7 @@ function scaleSimpleGlyph(
     if (ys[i] > yMax) yMax = ys[i];
   }
 
-  // Preserve OVERLAP_SIMPLE (0x40) for CoreText while zeroing instructions so scaled curves stay clean.
+  // Preserve OVERLAP_SIMPLE (0x40) for CoreText while zeroing instructions so curves stay clean.
   const w = new BinaryWriter(16 + numContours * 2 + numPoints * 5);
   w.i16(numContours);
   w.i16(xMin);
@@ -539,7 +562,81 @@ function scaleSimpleGlyph(
     prevY = y;
   }
   w.pad4();
-  return w.toUint8Array();
+  return {
+    bytes: w.toUint8Array(),
+    contours: numContours,
+    points: numPoints,
+    xMax,
+    xMin,
+  };
+}
+
+function scaleSimpleGlyph(
+  rawGlyf: Uint8Array,
+  scaleFactor: number
+): Uint8Array | null {
+  const parsed = parseSimpleGlyph(rawGlyf);
+  if (!parsed) return null;
+  return encodeParsedSimpleGlyph({
+    endPts: parsed.endPts,
+    flags: parsed.flags,
+    xs: parsed.xs.map((x) => Math.round(x * scaleFactor)),
+    ys: parsed.ys.map((y) => Math.round(y * scaleFactor)),
+  }).bytes;
+}
+
+function composeTextGlyph(
+  parts: ReadonlyArray<{ adv: number; raw: Uint8Array }>
+): {
+  adv: number;
+  bytes: Uint8Array;
+  contours: number;
+  lsb: number;
+  points: number;
+  xMax: number;
+} | null {
+  const endPts: number[] = [];
+  const flags: number[] = [];
+  const xs: number[] = [];
+  const ys: number[] = [];
+  let cursorX = 0;
+
+  for (const part of parts) {
+    if (part.raw.length > 0) {
+      const parsed = parseSimpleGlyph(part.raw);
+      if (!parsed) return null;
+      const ptOffset = xs.length;
+      for (const ep of parsed.endPts) endPts.push(ep + ptOffset);
+      for (let i = 0; i < parsed.xs.length; i++) {
+        flags.push(parsed.flags[i] & 0x01);
+        xs.push(parsed.xs[i] + cursorX);
+        ys.push(parsed.ys[i]);
+      }
+    }
+    cursorX += part.adv;
+  }
+
+  if (xs.length === 0) {
+    return {
+      adv: cursorX,
+      bytes: new Uint8Array(0),
+      contours: 0,
+      lsb: 0,
+      points: 0,
+      xMax: 0,
+    };
+  }
+
+  flags[0] |= 0x40;
+  const encoded = encodeParsedSimpleGlyph({ endPts, flags, xs, ys });
+  return {
+    adv: cursorX,
+    bytes: encoded.bytes,
+    contours: encoded.contours,
+    lsb: encoded.xMin,
+    points: encoded.points,
+    xMax: encoded.xMax,
+  };
 }
 
 function buildNameTable(familyName: string): Uint8Array {
@@ -754,6 +851,69 @@ function encodeSingleSubstSubtable(
   w.u16(sorted.length);
   for (const [, toGid] of sorted) w.u16(toGid);
   w.bytes(cov);
+  return w.toUint8Array();
+}
+
+function encodeLigatureSubstSubtable(
+  ligatures: ReadonlyArray<{
+    components: readonly number[];
+    ligatureGlyph: number;
+  }>
+): Uint8Array {
+  const byFirst = new Map<
+    number,
+    Array<{ components: readonly number[]; ligatureGlyph: number }>
+  >();
+  for (const lig of ligatures) {
+    if (lig.components.length < 2) continue;
+    const first = lig.components[0];
+    const bucket = byFirst.get(first) ?? [];
+    bucket.push(lig);
+    byFirst.set(first, bucket);
+  }
+
+  const firstGlyphs = [...byFirst.keys()].sort((a, b) => a - b);
+  const cov = encodeCoverage(firstGlyphs);
+  const ligSets = firstGlyphs.map((first) => {
+    const items = (byFirst.get(first) ?? []).sort(
+      (a, b) => b.components.length - a.components.length
+    );
+    const setHeaderLen = 2 + items.length * 2;
+    let cursor = setHeaderLen;
+    const ligOffs = items.map((item) => {
+      const o = cursor;
+      cursor += 4 + (item.components.length - 1) * 2;
+      return o;
+    });
+    const sw = new BinaryWriter(cursor);
+    sw.u16(items.length);
+    for (const o of ligOffs) sw.u16(o);
+    for (const item of items) {
+      sw.u16(item.ligatureGlyph);
+      sw.u16(item.components.length);
+      for (let i = 1; i < item.components.length; i++) {
+        sw.u16(item.components[i]);
+      }
+    }
+    return sw.toUint8Array();
+  });
+
+  const headerLen = 6 + ligSets.length * 2;
+  const covOff = headerLen;
+  let setCursor = covOff + cov.length;
+  const setOffs = ligSets.map((bytes) => {
+    const o = setCursor;
+    setCursor += bytes.length;
+    return o;
+  });
+
+  const w = new BinaryWriter(setCursor);
+  w.u16(1);
+  w.u16(covOff);
+  w.u16(ligSets.length);
+  for (const o of setOffs) w.u16(o);
+  w.bytes(cov);
+  for (const bytes of ligSets) w.bytes(bytes);
   return w.toUint8Array();
 }
 
@@ -1086,6 +1246,7 @@ export function compileOpenTypeLensFont(
     markdown = true,
     phrases = [],
     redactPhrases = [],
+    rewrites = [],
     secrets = true,
     theme = 'light',
     xray = true,
@@ -1204,6 +1365,10 @@ export function compileOpenTypeLensFont(
   const newAdv = [...adv];
   const newLsb = [...lsb];
   let nextGid = origNumGlyphs;
+  let maxAddedPoints = 0;
+  let maxAddedContours = 0;
+  let maxAddedXMax = 0;
+  let maxAddedAdv = 0;
 
   function addGlyph(
     glyfBytes: Uint8Array,
@@ -1572,6 +1737,7 @@ export function compileOpenTypeLensFont(
   const lookups: GsubLookup[] = [];
   const caltLookups: number[] = [];
   const markdownLookups: number[] = [];
+  const rewriteLookups: number[] = [];
   const streamerLookups: number[] = [];
   const guardrailLookups: number[] = [];
   const xrayLookups: number[] = [];
@@ -1869,6 +2035,115 @@ export function compileOpenTypeLensFont(
         ],
         markdownLookups
       );
+    }
+  }
+
+  if (rewrites.length > 0) {
+    const ligatureEntries: Array<{
+      components: readonly number[];
+      ligatureGlyph: number;
+    }> = [];
+    const rewriteChainSubs: Uint8Array[] = [];
+    const seenKeys = new Set<string>();
+
+    const sortedRewrites = [...rewrites]
+      .map((rule) => ({ from: rule.from.trim(), to: rule.to }))
+      .filter((rule) => rule.from.length >= 2 && rule.to.length > 0)
+      .sort((a, b) => b.from.length - a.from.length);
+
+    for (const rule of sortedRewrites) {
+      const toParts: Array<{ adv: number; raw: Uint8Array }> = [];
+      let canCompose = true;
+      for (const ch of charsOf(rule.to)) {
+        const g = gidOf(ch);
+        if (g === undefined) {
+          canCompose = false;
+          break;
+        }
+        toParts.push({
+          adv: adv[g],
+          raw: origGlyf.slice(origLoca[g], origLoca[g + 1]),
+        });
+      }
+      if (!canCompose) continue;
+      const composed = composeTextGlyph(toParts);
+      if (!composed) continue;
+
+      const ligGid = addGlyph(composed.bytes, composed.adv, composed.lsb);
+      if (composed.points > maxAddedPoints) maxAddedPoints = composed.points;
+      if (composed.contours > maxAddedContours) {
+        maxAddedContours = composed.contours;
+      }
+      if (composed.xMax > maxAddedXMax) maxAddedXMax = composed.xMax;
+      if (composed.adv > maxAddedAdv) maxAddedAdv = composed.adv;
+
+      const lower = rule.from.toLowerCase();
+      const titled =
+        lower.length > 0 ? lower[0].toUpperCase() + lower.slice(1) : lower;
+      const variants = [...new Set([rule.from, lower, titled])];
+
+      for (const variant of variants) {
+        if (seenKeys.has(variant)) continue;
+        const comps: number[] = [];
+        let ok = true;
+        for (const ch of charsOf(variant)) {
+          const g = gidOf(ch);
+          if (g === undefined) {
+            ok = false;
+            break;
+          }
+          comps.push(g);
+        }
+        if (!ok || comps.length < 2) continue;
+        seenKeys.add(variant);
+        ligatureEntries.push({ components: comps, ligatureGlyph: ligGid });
+      }
+    }
+
+    if (ligatureEntries.length > 0) {
+      const ligSubtable = encodeLigatureSubstSubtable(ligatureEntries);
+      const lkLig = lookups.length;
+      lookups.push({ subtables: [ligSubtable], type: 4 });
+      extHeaderBytes += 2 + 6 + 10;
+
+      for (const entry of ligatureEntries) {
+        const input = entry.components.map((g) => [g]);
+        const firstIsWord = wordGids.includes(entry.components[0]);
+        const lastComp = entry.components.at(-1);
+        const lastIsWord =
+          lastComp !== undefined && wordGids.includes(lastComp);
+        if (firstIsWord) {
+          rewriteChainSubs.push(
+            encodeChainContext3Subtable({
+              backtrack: [wordGids],
+              input,
+              substs: [],
+            })
+          );
+        }
+        if (lastIsWord) {
+          rewriteChainSubs.push(
+            encodeChainContext3Subtable({
+              input,
+              lookahead: [wordGids],
+              substs: [],
+            })
+          );
+        }
+        rewriteChainSubs.push(
+          encodeChainContext3Subtable({
+            input,
+            substs: [{ lookupIndex: lkLig, seqIndex: 0 }],
+          })
+        );
+      }
+
+      if (
+        rewriteChainSubs.length > 0 &&
+        !addChainLookup(rewriteChainSubs, rewriteLookups)
+      ) {
+        truncatedRules += 1;
+      }
     }
   }
 
@@ -2391,6 +2666,20 @@ export function compileOpenTypeLensFont(
       headView.setInt16(42, minNeededYMax, false);
     }
   }
+  if (maxAddedXMax > headView.getInt16(40, false)) {
+    headView.setInt16(40, Math.min(32_767, maxAddedXMax), false);
+  }
+  if (maxAddedAdv > hheaView.getUint16(10, false)) {
+    hheaView.setUint16(10, Math.min(65_535, maxAddedAdv), false);
+  }
+  if (maxpBytes.length >= 10) {
+    if (maxAddedPoints > maxpView.getUint16(6, false)) {
+      maxpView.setUint16(6, Math.min(65_535, maxAddedPoints), false);
+    }
+    if (maxAddedContours > maxpView.getUint16(8, false)) {
+      maxpView.setUint16(8, Math.min(65_535, maxAddedContours), false);
+    }
+  }
   headView.setInt16(50, 1, false);
   hheaView.setUint16(34, newNumGlyphs, false);
   maxpView.setUint16(4, newNumGlyphs, false);
@@ -2415,6 +2704,7 @@ export function compileOpenTypeLensFont(
       { lookupIndices: streamerLookups, tag: 'ss02' },
       { lookupIndices: guardrailLookups, tag: 'ss03' },
       { lookupIndices: xrayLookups, tag: 'ss04' },
+      { lookupIndices: rewriteLookups, tag: 'ss05' },
     ])
   );
   // Drop AAT morx/mort if present so Apple CoreText shapes via GSUB calt.
