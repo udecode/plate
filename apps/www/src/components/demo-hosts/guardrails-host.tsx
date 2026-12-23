@@ -352,6 +352,8 @@ function escapeHtml(text: string): string {
     .replaceAll('>', '&gt;');
 }
 
+const MAX_CUSTOM_PHRASE_LENGTH = 120;
+
 let cachedBaseFontsPromise: Promise<{
   bold: Uint8Array;
   regular: Uint8Array;
@@ -368,7 +370,12 @@ function loadBaseInterFonts() {
         if (!res.ok) throw new Error(`Inter-Bold HTTP ${res.status}`);
         return new Uint8Array(await res.arrayBuffer());
       }),
-    ]).then(([regular, bold]) => ({ bold, regular }));
+    ])
+      .then(([regular, bold]) => ({ bold, regular }))
+      .catch((error: unknown) => {
+        cachedBaseFontsPromise = null;
+        throw error;
+      });
   }
 
   return cachedBaseFontsPromise;
@@ -423,6 +430,7 @@ function OpenTypeFontPanel({
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [compiled, setCompiled] = React.useState<{
     compileMs: number;
+    face: FontFace;
     family: string;
     result: CompiledOpenTypeLensFont;
   } | null>(null);
@@ -435,7 +443,10 @@ function OpenTypeFontPanel({
     let cancelled = false;
     loadBaseInterFonts()
       .then((fonts) => {
-        if (!cancelled) setBaseFonts(fonts);
+        if (!cancelled) {
+          setLoadError(null);
+          setBaseFonts(fonts);
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
@@ -449,6 +460,13 @@ function OpenTypeFontPanel({
     };
   }, []);
 
+  React.useEffect(() => {
+    const face = compiled?.face;
+    return () => {
+      if (face) document.fonts.delete(face);
+    };
+  }, [compiled?.face]);
+
   const phraseRules = React.useMemo<readonly OpenTypeLensPhraseRule[]>(() => {
     if (!enableGuardrails) return [];
     const base = extractGuardrailLensPhrases(activePreset);
@@ -460,13 +478,12 @@ function OpenTypeFontPanel({
     const sourceRegular = customFont?.bytes ?? baseFonts?.regular;
     if (!sourceRegular) return undefined;
     let cancelled = false;
-    let activeFace: FontFace | null = null;
     compileSeqRef.current += 1;
     const seq = compileSeqRef.current;
     const family = `PlateLensLive-${seq}`;
 
-    void Promise.resolve()
-      .then(async () => {
+    void (async () => {
+      try {
         const t0 = performance.now();
         const result = compileOpenTypeLensFont(sourceRegular, {
           boldTtfBytes: customFont ? null : (baseFonts?.bold ?? null),
@@ -479,15 +496,13 @@ function OpenTypeFontPanel({
           xray: enableXray,
         });
         const compileMs = performance.now() - t0;
-        const face = new FontFace(family, new Uint8Array(result.bytes));
-        activeFace = face;
-        const loaded = await face.load();
+        const loaded = await new FontFace(family, result.bytes).load();
         if (cancelled) return;
         document.fonts.add(loaded);
         setFontFileError(null);
-        setCompiled({ compileMs, family, result });
-      })
-      .catch((error: unknown) => {
+        setLoadError(null);
+        setCompiled({ compileMs, face: loaded, family, result });
+      } catch (error: unknown) {
         if (cancelled) return;
         const message =
           error instanceof Error ? error.message : 'Failed to compile .ttf';
@@ -496,11 +511,11 @@ function OpenTypeFontPanel({
         } else {
           setLoadError(message);
         }
-      });
+      }
+    })();
 
     return () => {
       cancelled = true;
-      if (activeFace) document.fonts.delete(activeFace);
     };
   }, [
     activePreset.id,
@@ -530,7 +545,7 @@ function OpenTypeFontPanel({
 
   const addCustomTerm = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const trimmed = customTerm.trim();
+    const trimmed = customTerm.trim().slice(0, MAX_CUSTOM_PHRASE_LENGTH);
     if (!trimmed) return;
     setExtraTerms((prev) =>
       prev.includes(trimmed) ? prev : [...prev, trimmed]
@@ -541,7 +556,7 @@ function OpenTypeFontPanel({
 
   const addRedactTerm = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const trimmed = redactTerm.trim();
+    const trimmed = redactTerm.trim().slice(0, MAX_CUSTOM_PHRASE_LENGTH);
     if (!trimmed) return;
     setRedactTerms((prev) =>
       prev.includes(trimmed) ? prev : [...prev, trimmed]
@@ -579,7 +594,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
 
   const downloadTtf = () => {
     if (!compiled) return;
-    const blob = new Blob([new Uint8Array(compiled.result.bytes)], {
+    const blob = new Blob([compiled.result.bytes], {
       type: 'font/ttf',
     });
     const url = URL.createObjectURL(blob);
@@ -627,6 +642,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
                 <Input
                   aria-label="Client or project to black out on stream"
                   className="h-8"
+                  maxLength={MAX_CUSTOM_PHRASE_LENGTH}
                   placeholder="Client or project name"
                   value={redactTerm}
                   onChange={(event) => setRedactTerm(event.target.value)}
@@ -649,6 +665,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
                 <Input
                   aria-label="Phrase to underline in font"
                   className="h-8"
+                  maxLength={MAX_CUSTOM_PHRASE_LENGTH}
                   placeholder="Phrase to underline"
                   value={customTerm}
                   onChange={(event) => setCustomTerm(event.target.value)}
