@@ -1,0 +1,17 @@
+{
+  "name": "@plate-tooling/formal",
+  "private": true,
+  "description": "Isolated @0no-co/react-tla formal verification harness for Plate's native React layer (outside pnpm-workspace.yaml so React 19.3.1 + TS 6.x never collide with workspace React 19.2.8 + TS 7.1.2).",
+  "type": "module",
+  "scripts": {
+    "react-tla": "node ./run-react-tla.mjs",
+    "react-tla:upstream": "node ./run-react-tla.mjs --upstream",
+    "react-tla:calibrate": "node ./run-react-tla.mjs --calibrate"
+  },
+  "dependencies": {
+    "@0no-co/react-tla": "0.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3"
+  }
+}

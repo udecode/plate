@@ -30,7 +30,12 @@ const COMPILER_BAILOUT = 'react-compiler-bailout';
 const registryRoot = 'apps/www/src/registry/';
 const copiedUiRoot = 'apps/www/src/registry/components/editor/';
 const registryHooksRoot = 'apps/www/src/registry/hooks/';
-const skippedManifestRoots = ['apps/www/public/', 'docs/transplant/'];
+const skippedManifestRoots = [
+  'apps/www/public/',
+  'docs/transplant/',
+  // Isolated non-workspace @0no-co/react-tla harness intentionally pinning React 19.3.1 alongside workspace 19.2.8.
+  'tooling/formal/',
+];
 const exactReactVersion = '19.2.8';
 const TEST_FILE_RE =
   /(?:\.(?:spec|test)\.[cm]?[jt]sx?|-test-support\.[cm]?[jt]sx?)$/u;

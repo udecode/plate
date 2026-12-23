@@ -425,6 +425,22 @@ export const steps = [
     ),
   },
   {
+    name: 'react-tla',
+    cores: 1,
+    private: false,
+    land: true,
+    run: 'node tooling/formal/run-react-tla.mjs',
+    light: true,
+    invariant:
+      'Plate native React layer (packages/platejs/src/react/**) upholds F-01..F-07 across both workspace React 19.2.8 and isolated @0no-co/react-tla React 19.3.1: Activity hide->reveal reviveEditorView and StrictMode 0-leak cleanup, live readOnly/viewing useSyncExternalStore subscriptions, StrictMode SSR hydration and DOM adoption parity, flush-pushed ReactMarkPortals with 0 MutationObservers and SSR getServerSnapshot safety, inline usePluginState selector Object.is stability, onSyncHoles notification with 5 pin classes and park/hydrate hysteresis, and useLiveNodePath SSR getServerSnapshot parity, backed by everystate TLA+ replayStoreTrace.',
+    fix: 'Fix the failing invariant under packages/platejs/src/react/ or packages/platejs/src/core/scope.ts; debug with node tooling/formal/run-react-tla.mjs (--calibrate / --upstream / --react 19.2.8|19.3.1)',
+    affected: runsScript(
+      'tooling/formal/plate-react-trace-suite.tsx',
+      'tooling/formal/',
+      'packages/platejs/src/react/'
+    ),
+  },
+  {
     name: 'book-studio-invariants',
     cores: 1,
     private: false,
