@@ -44,6 +44,8 @@ export const mergeNodes = <E extends Editor>(
       return;
     }
 
+    const hasCustomMatch = match != null;
+
     if (match == null) {
       if (PathApi.isPath(at)) {
         const [parent] = editor.api.parent(at)!;
@@ -74,13 +76,42 @@ export const mergeNodes = <E extends Editor>(
 
     const _nodes = editor.api.nodes({ at, match, mode, voids });
     const [current] = Array.from(_nodes);
-    const prev = editor.api.previous({ at, match, mode, voids });
 
-    if (!current || !prev) {
+    if (!current) {
       return;
     }
 
     const [node, path] = current;
+    let prev = editor.api.previous({ at, match, mode, voids });
+
+    // `previous` needs the document start point to bound its search, and a
+    // leading block with no children has none. When the standard lookup finds
+    // nothing for adjacent text nodes with the same marks, take the previous
+    // sibling so the merge that `normalizeNode` asks for still finishes
+    // instead of looping. The node has to sit at the requested path because
+    // the default match can also resolve a reused descendant.
+    if (
+      !prev &&
+      !hasCustomMatch &&
+      PathApi.isPath(at) &&
+      PathApi.equals(path, at) &&
+      TextApi.isText(node)
+    ) {
+      const sibling = editor.api.previous({ at: path, sibling: true });
+
+      if (
+        sibling &&
+        TextApi.isText(sibling[0]) &&
+        TextApi.equals(sibling[0], node, { loose: true })
+      ) {
+        prev = sibling;
+      }
+    }
+
+    if (!prev) {
+      return;
+    }
+
     const [prevNode, prevPath] = prev;
 
     if (path.length === 0 || prevPath.length === 0) {

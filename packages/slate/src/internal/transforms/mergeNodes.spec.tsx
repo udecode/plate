@@ -97,6 +97,166 @@ describe('mergeNodes', () => {
     ]);
   });
 
+  it('merges adjacent text nodes when a leading block has no children', () => {
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [] },
+        { type: 'p', children: [{ text: 'one' }, { text: 'two' }] },
+      ] as any,
+    });
+
+    editor.tf.mergeNodes({ at: [1, 1] });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [] },
+      { type: 'p', children: [{ text: 'onetwo' }] },
+    ]);
+  });
+
+  it('does not merge into a void previous sibling', () => {
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [] },
+        { type: 'tag', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'one' }] },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isVoid = (element) => element.type === 'tag';
+    syncLegacyMethods(editor);
+
+    editor.tf.mergeNodes({ at: [2] });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [] },
+      { type: 'tag', children: [{ text: '' }] },
+      { type: 'p', children: [{ text: 'one' }] },
+    ]);
+  });
+
+  it('does not merge an element with a text previous sibling', () => {
+    const editor = createEditor({
+      children: [
+        {
+          type: 'p',
+          children: [
+            { text: 'left' },
+            { type: 'a', url: 'u', children: [] },
+            { text: 'right' },
+          ],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isInline = (element) => element.type === 'a';
+    syncLegacyMethods(editor);
+
+    editor.tf.mergeNodes({ at: [0, 1] });
+
+    expect(editor.children).toEqual([
+      {
+        type: 'p',
+        children: [
+          { text: 'left' },
+          { type: 'a', url: 'u', children: [] },
+          { text: 'right' },
+        ],
+      },
+    ]);
+  });
+
+  it('does not merge a text node with an element previous sibling', () => {
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [] },
+        {
+          type: 'p',
+          children: [
+            { text: 'left' },
+            { type: 'a', url: 'u', children: [{ text: 'link' }] },
+            { text: 'right' },
+          ],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isInline = (element) => element.type === 'a';
+    syncLegacyMethods(editor);
+
+    editor.tf.mergeNodes({ at: [1, 2] });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [] },
+      {
+        type: 'p',
+        children: [
+          { text: 'left' },
+          { type: 'a', url: 'u', children: [{ text: 'link' }] },
+          { text: 'right' },
+        ],
+      },
+    ]);
+  });
+
+  it('does not merge text nodes with different marks in a non-selectable block', () => {
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [{ text: 'Start.' }] },
+        {
+          type: 'skip',
+          children: [{ text: 'one' }, { text: 'two', bold: true }],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isSelectable = (element) => element.type !== 'skip';
+    syncLegacyMethods(editor);
+
+    editor.tf.mergeNodes({ at: [1, 1] });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [{ text: 'Start.' }] },
+      {
+        type: 'skip',
+        children: [{ text: 'one' }, { text: 'two', bold: true }],
+      },
+    ]);
+  });
+
+  it('does not merge a text node reused below the requested path', () => {
+    const shared = { text: 'x' };
+    const editor = createEditor({
+      children: [
+        { type: 'p', children: [] },
+        {
+          type: 'p',
+          children: [
+            { text: 'left' },
+            { type: 'a', url: 'u', children: [{ text: 'inner' }, shared] },
+            shared,
+          ],
+        },
+      ] as any,
+    }) as Editor & LegacyEditorMethods;
+
+    editor.isInline = (element) => element.type === 'a';
+    syncLegacyMethods(editor);
+
+    editor.tf.mergeNodes({ at: [1, 1] });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [] },
+      {
+        type: 'p',
+        children: [
+          { text: 'left' },
+          { type: 'a', url: 'u', children: [{ text: 'inner' }, { text: 'x' }] },
+          { text: 'x' },
+        ],
+      },
+    ]);
+  });
+
   it('moves cross-parent text nodes together before merging them', () => {
     const editor = createEditor({
       children: [
