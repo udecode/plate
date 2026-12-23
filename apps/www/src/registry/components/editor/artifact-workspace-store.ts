@@ -1026,11 +1026,14 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     document: EditorDocumentValue,
     label?: string
   ) => {
-    const clonedDoc = structuredClone(document);
-    const documentJson = canonicalizeWorkspaceJson(clonedDoc);
     const matchedCp = state.history.checkpoints.find(
       (item) => item.id === checkpointId
     );
+    if (!matchedCp || latestCp(matchedCp.artifactId)?.id !== checkpointId) {
+      return;
+    }
+    const clonedDoc = structuredClone(document);
+    const documentJson = canonicalizeWorkspaceJson(clonedDoc);
     update((prev) => {
       if (!prev.history.checkpoints.some((item) => item.id === checkpointId)) {
         return {};
@@ -1046,7 +1049,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         },
       };
     });
-    if (matchedCp && host.persist?.onCheckpointUpdate) {
+    if (host.persist?.onCheckpointUpdate) {
       const saveUpdate = host.persist.onCheckpointUpdate;
       void enqueuePersist(matchedCp.artifactId, () =>
         saveUpdate({
@@ -1074,8 +1077,10 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         isReconcilableStatus(item.turn.status)
     );
     if (!hasPendingTurn) return;
+    const latestCheckpointId = latestCp(artifactId)?.id;
     let changed = false;
-    const approvedCheckpointIds: string[] = [];
+    let hasApprovedTurn = false;
+    let liveApprovedCheckpointId: string | null = null;
     const changedMessageIds: string[] = [];
     const nextMessages = state.messages.map((item) => {
       if (
@@ -1094,6 +1099,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         seenPendingChanges.add(item.turn.changeId);
         return item;
       }
+      const wasPending = seenPendingChanges.has(item.turn.changeId);
       const outcomes = ids.map((id) => authored.read.outcome(id));
       let nextStatus: AgentWorkspaceTurn['status'] | null = null;
       if (outcomes.every((outcome) => outcome === 'accepted')) {
@@ -1108,53 +1114,61 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         nextStatus = 'approved';
       } else if (outcomes.some((outcome) => outcome === 'rejected')) {
         nextStatus = 'rejected';
-      } else if (
-        options?.settledSync ||
-        seenPendingChanges.has(item.turn.changeId)
-      ) {
+      } else if (options?.settledSync || wasPending) {
         nextStatus = 'approved';
       }
       if (!nextStatus) return item;
       seenPendingChanges.delete(item.turn.changeId);
       changed = true;
       changedMessageIds.push(item.id);
-      if (nextStatus === 'approved' && item.checkpointId) {
-        approvedCheckpointIds.push(item.checkpointId);
+      if (nextStatus === 'approved') {
+        hasApprovedTurn = true;
+        // Only rewrite the latest checkpoint when accepted live in this session;
+        // reload reconciliation of historical turns must leave prior snapshots intact.
+        if (
+          wasPending &&
+          item.checkpointId &&
+          item.checkpointId === latestCheckpointId
+        ) {
+          liveApprovedCheckpointId = item.checkpointId;
+        }
       }
       return { ...item, turn: { ...item.turn, status: nextStatus } };
     });
     if (changed) {
-      if (approvedCheckpointIds.length > 0) {
+      if (liveApprovedCheckpointId) {
+        const checkpointId = liveApprovedCheckpointId;
         const acceptedDoc = structuredClone(editor.read.value());
         const documentJson = canonicalizeWorkspaceJson(acceptedDoc);
-        const approvedSet = new Set(approvedCheckpointIds);
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: acceptedDoc },
           history: {
             checkpoints: prev.history.checkpoints.map((cp) =>
-              approvedSet.has(cp.id) ? { ...cp, documentJson } : cp
+              cp.id === checkpointId ? { ...cp, documentJson } : cp
             ),
             snapshots: {
               ...prev.history.snapshots,
-              ...Object.fromEntries(
-                approvedCheckpointIds.map((id) => [id, acceptedDoc])
-              ),
+              [checkpointId]: acceptedDoc,
             },
           },
           messages: nextMessages,
         }));
         if (host.persist?.onCheckpointUpdate) {
           const saveUpdate = host.persist.onCheckpointUpdate;
-          for (const checkpointId of approvedCheckpointIds) {
-            void enqueuePersist(artifactId, () =>
-              saveUpdate({
-                artifactId,
-                checkpointId,
-                document: acceptedDoc,
-              })
-            );
-          }
+          void enqueuePersist(artifactId, () =>
+            saveUpdate({
+              artifactId,
+              checkpointId,
+              document: acceptedDoc,
+            })
+          );
         }
+      } else if (hasApprovedTurn) {
+        const acceptedDoc = structuredClone(editor.read.value());
+        update((prev) => ({
+          docs: { ...prev.docs, [artifactId]: acceptedDoc },
+          messages: nextMessages,
+        }));
       } else {
         update({ messages: nextMessages });
       }
