@@ -6,6 +6,7 @@ import type * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  getEnterpriseInquiryHref,
   getTierCheckoutHref,
   getTierCtaLabel,
   PRICING_TIERS,
@@ -54,7 +55,9 @@ export function TierCta({
   const rawHref =
     tierId === 'pro' || tierId === 'business'
       ? getTierCheckoutHref(tierId, from)
-      : tier.ctaHref;
+      : tierId === 'enterprise'
+        ? getEnterpriseInquiryHref(from)
+        : tier.ctaHref;
   const href = hrefWithLocale(rawHref, locale);
   const content = (
     <>

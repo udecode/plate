@@ -15,6 +15,7 @@ import {
   PRO_MANAGER_BRIEF,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 import { BusinessDeliverables } from './business-deliverables';
 import { ComparePlans } from './pricing-compare';
@@ -104,12 +105,17 @@ export function PricingPageClient({
             </li>
           ))}
           <li className="whitespace-nowrap">
-            <span
-              className="cursor-help font-mono underline decoration-dotted underline-offset-4"
+            {mobilePaidTermsClass && (
+              <span className="md:hidden">{t.betaPrefix}</span>
+            )}
+            <Link
+              className="font-mono text-foreground/85 underline underline-offset-4 transition-colors hover:text-foreground"
+              href={hrefWithLocale('/docs/releases', locale)}
+              prefetch={false}
               title={PLATE_V54_BETA_NOTICE[locale]}
             >
               platejs@54 beta
-            </span>
+            </Link>
           </li>
         </ul>
 
@@ -144,7 +150,7 @@ export function PricingPageClient({
           />
           <span aria-hidden className="hidden h-4 w-px bg-border sm:inline" />
           <Link
-            className="font-mono font-medium underline-offset-4 hover:underline"
+            className="font-mono font-medium text-foreground/85 underline underline-offset-4 transition-colors hover:text-foreground"
             href="/pricing.md"
             prefetch={false}
           >

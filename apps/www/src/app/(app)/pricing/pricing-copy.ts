@@ -82,6 +82,7 @@ export const COPY = {
   cn: {
     askAi: '问问你的 AI：买还是自研',
     askAiCopied: '已复制提示词',
+    betaPrefix: '构建于 ',
     copyManagerBrief: '复制审批摘要',
     copyManagerBriefCopied: '已复制摘要',
     capability: '能力',
@@ -182,6 +183,7 @@ export const COPY = {
   en: {
     askAi: 'Ask your AI: Buy vs. Build',
     askAiCopied: 'Copied prompt',
+    betaPrefix: 'Built on ',
     copyManagerBrief: 'Copy manager brief',
     copyManagerBriefCopied: 'Copied brief',
     capability: 'Capability',

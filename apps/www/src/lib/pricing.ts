@@ -244,6 +244,11 @@ export function parsePricingAttributionSource(
   return normalized as PricingAttributionSource;
 }
 
+const PLAN_EMAIL_DETAILS: Record<'business' | 'pro', string> = {
+  business: 'Plate Business ($4,990/yr, annual)',
+  pro: 'Plate Pro ($1,490/yr, annual)',
+};
+
 export function buildTierCheckoutHref(
   tierId: 'business' | 'pro',
   stripeEnabled: boolean,
@@ -260,13 +265,19 @@ export function buildTierCheckoutHref(
   const baseSubject =
     tierId === 'pro' ? 'Plate Pro ($1,490/yr)' : 'Plate Business ($4,990/yr)';
   const subject = source ? `${baseSubject} (via ${source})` : baseSubject;
-  const params = [`subject=${encodeURIComponent(subject)}`];
+  const bodyLines = [
+    'Hi Plate team,',
+    '',
+    `We'd like to purchase ${PLAN_EMAIL_DETAILS[tierId]}.`,
+    '',
+    'Company legal name: ',
+    'Billing email: ',
+    'GitHub org (or account): ',
+    'VAT / Tax ID (optional): ',
+    ...(source ? [`Source: ${source}`] : []),
+  ];
 
-  if (source) {
-    params.push(`body=${encodeURIComponent(`Source: ${source}\n`)}`);
-  }
-
-  return `mailto:${PLATE_SALES_EMAIL}?${params.join('&')}`;
+  return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${bodyLines.join('\n')}\n`)}`;
 }
 
 export function getTierCheckoutHref(
@@ -279,6 +290,28 @@ export function getTierCheckoutHref(
       : PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
 
   return buildTierCheckoutHref(tierId, stripeEnabled, from);
+}
+
+export function getEnterpriseInquiryHref(
+  from?: PricingAttributionSource
+): string {
+  const source = parsePricingAttributionSource(from);
+  const subject = source
+    ? `Plate Enterprise / OEM inquiry (via ${source})`
+    : 'Plate Enterprise / OEM inquiry';
+  const bodyLines = [
+    'Hi Plate team,',
+    '',
+    "We'd like a written quote for Plate Enterprise / OEM.",
+    '',
+    'Company legal name: ',
+    'Scope (OEM redistribution, multi-entity org, custom DPA/MSA): ',
+    'Target deploy infra (Cloudflare, Vercel, self-hosted/air-gapped): ',
+    'Target timeline: ',
+    ...(source ? [`Source: ${source}`] : []),
+  ];
+
+  return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${bodyLines.join('\n')}\n`)}`;
 }
 
 export function getSoloInquiryHref(from?: PricingAttributionSource): string {
@@ -481,7 +514,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     ],
     cardHighlightsIntro: 'Everything in Business, plus:',
     checkoutMode: 'contact',
-    ctaHref: `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent('Plate Enterprise / OEM inquiry')}`,
+    ctaHref: getEnterpriseInquiryHref(),
     ctaLabel: getTierCtaLabel('enterprise', 'en'),
     delivery: 'Async written quote, OEM addendum & Net-30/wire billing',
     deliverables: [
