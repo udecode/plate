@@ -49,7 +49,7 @@ export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
             <Link
               key={link.href}
               className="inline-flex min-h-8 items-center gap-1 font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline sm:min-h-0"
-              href={link.href}
+              href={hrefWithLocale(link.href, locale)}
             >
               {link.label}
               <ArrowRightIcon aria-hidden className="size-3" />

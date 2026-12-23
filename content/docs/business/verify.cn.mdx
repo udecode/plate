@@ -1,9 +1,9 @@
 ---
 title: Plate Verify CI
-description: 在本地 CI 与 GitHub Actions 中运行零 PII 的基于属性的编辑器模糊测试、对抗性越权探测与最小反例 CI 检查。
+description: 在本地与 GitHub Actions 中运行零 PII 的基于属性的编辑器模糊测试、对抗性越权探测与最小反例重放。
 ---
 
-`plate verify` 在你自己的 CI 运行器或开发者本机上执行 6 个 Plate Business 验证套件（3 个默认核心套件、配置时自动启用的 `records-security`，以及可选的 `browser-editor` 与 `browser-ime`），覆盖 4 个安全包（`security-kernel`、`agent-security`、`records-security`、`compliance-pdf`）下共 37 项可用安全检查。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施。在线运行通过 `POST https://api.platejs.org/verify/license` 使用 `PLATE_VERIFY_KEY` 换取已签名的 Ed25519 授权 JWT 并在本地缓存（提供最长 72 小时的瞬时 API 故障宽限）；离线隔离环境可通过 `--offline --license-jwt` 实现零外网调用。
+`plate verify` 在你自己的 CI 运行器或开发者本机上运行 6 个验证套件，覆盖最多 37 项可用安全检查。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施。
 
 在 [`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1) 查看真实拉取请求失败、GitHub Code Scanning SARIF 2.1.0 告警、最小化反例以及导出的 `--emit-test` 回归测试。
 
@@ -11,17 +11,17 @@ description: 在本地 CI 与 GitHub Actions 中运行零 PII 的基于属性的
 
 | 套件 | 模式 | 检查内容 |
 | --- | --- | --- |
-| `editor` | 默认 | 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原以及 Markdown 往返一致性。 |
-| `sync-security` | 默认 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式限制，以及评论、变更请求、文档分享、作用域镜头、工作区查询、会话治理、法律保全、网络边界与合规 PDF/光栅脱敏验证。 |
-| `ai-sandbox` | 默认 | 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、媒体 URL 白名单、上下文标签 ACL，以及输入器、入门套件、工作区、记忆、自动化、深度研究、Live Blocks、产物分享与 MCP Apps 边界。 |
-| `records-security` | 可选（配置时自动运行） | 检查记录行/字段级 ACL、统计披露抑制聚合守卫、关联工作簿、按角色隔离门户、行自动化、隔离 CSV/XLSX 表格导入导出、AI 自动填充关联视图与工作区超级标签模式锁。 |
+| `editor` | 默认 | 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原、Markdown 往返一致性、自定义插件 `api`/`update` 视图约束（`readOnly`、`proposeOnly`、`accepted` 与 `config.editor.pluginProbes`），以及独立 `renderStaticHtml` 渲染一致性。 |
+| `sync-security` | 配置后自动运行 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式约束，以及评论、变更请求、文档分享、作用域镜头、工作区查询、会话治理、法律保全、网络边界与合规 PDF/光栅脱敏证明。 |
+| `ai-sandbox` | 配置后自动运行 | 运行零 LLM 调用成本的确定性约束检查，验证隐藏/锁定块隔离、仅建议写入、过期修订拒绝、媒体 URL 白名单、上下文标签 ACL，以及输入器、入门套件、工作区、记忆、自动化、深度研究、Live Blocks、产物分享与 MCP Apps。 |
+| `records-security` | 可选（配置后自动运行） | 检查记录行/字段级 ACL、统计披露抑制聚合守卫、关联工作簿、按角色隔离门户、行自动化、隔离 CSV/XLSX 表格导入导出、AI 自动填充关联视图与工作区超级标签模式。 |
 | `browser-editor` | 可选 | 针对临时测试运行器或 `--url <previewUrl>` 运行无头 Chromium 状态机模糊测试（焦点、选区、撤销/重做、光标可见性、等价路径与模型-DOM 一致性）。 |
 | `browser-ime` | 可选 | 针对临时测试运行器或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。 |
 
-- **自动套件选择（`--suite auto`）与精确执行/跳过计数：** 省略 `--suite` 时默认使用 `--suite auto`（或在 GitHub Actions 中设置 `suites: auto`），运行 3 个核心套件（`editor`、`sync-security`、`ai-sandbox`）并在配置时自动启用 `records-security`（`--suite auto,browser-editor,browser-ime` 可追加 Chromium 套件）。每次文本、GitHub Step Summary 与 JSON 报告都会打印精确的已执行与已跳过套件及探测数量。省略 `--config` 时，`plate verify` 会在当前工作目录自动发现 `plate-verify.config.ts`（及 `.mts`/`.mjs`/`.js`）。
-- **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，输出可折叠的反例追踪记录与内联 GitHub Actions PR 批注，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
-- **抗故障本地 JWT 缓存与离线模式：** 在线 `PLATE_VERIFY_KEY` 运行会在本地缓存已签名 Ed25519 授权 JWT（`--cache-dir`、`PLATE_VERIFY_CACHE_DIR` 或 `$XDG_CACHE_HOME/plate-verify`），并在 `api.platejs.org` 出现瞬时 `5xx` 或网络中断时提供最长 72 小时宽限回退；明确的 `401`/`403` 吊销或无效签名仍严格失败（退出码 `2`）。隔离内网可使用 `--offline --license-jwt` 零外网运行。
-- **诚实的适用范围：** `browser-editor` 仅验证无头 Chromium 下的编辑器状态机预言机，`browser-ime` 仅验证 Chromium Blink CDP 下的 IME 组合输入、preedit 事件顺序、死键提交与剪贴板粘贴往返，不代表对物理 Android Gboard、iOS UIKit 键盘、WebKit 或 Gecko 的覆盖承诺。
+- **自动套件选择（`--suite auto`）与精确计数：** `--suite auto` 运行 `editor` 以及所有已配置的无头安全套件（`--suite auto,browser-editor,browser-ime` 可追加 Chromium 套件）。每次文本、GitHub Summary 与 JSON 报告都会打印精确的已执行和已跳过套件数量，以及各套件的探测名称。`--config` 会自动发现 `plate-verify.config.{ts,mts,mjs,js}`。
+- **单调基线与最小化反例：** 通过 `--baseline` 跟踪既有告警，优先展示净新增回归并折叠基线内条目，在告警修复后打印 `--update-baseline` 提示；将新失败缩减为可用于 `--replay` 的最小反例，通过 `--emit-test`（或 `--replay --emit-test`）生成回归测试，添加 PR 批注并输出 SARIF 2.1.0 报告。
+- **抗故障资源包与授权缓存：** 在线运行通过 `POST https://api.platejs.org/verify/license` 使用 `PLATE_VERIFY_KEY` 换取授权，并在本地缓存经 Ed25519 校验的资源包与已签名授权 JWT（`--cache-dir`、`cache-dir` 或 `$XDG_CACHE_HOME/plate-verify`），在瞬时 `5xx` 或网络波动时提供最长 72 小时宽限。`401`/`403` 吊销严格故障关闭（退出码 `2`）；隔离内网（VPC）可使用 `--offline --license-jwt`。
+- **诚实的适用范围：** `browser-editor` 仅验证无头 Chromium 下的编辑器状态机预言机，`browser-ime` 仅验证 Chromium Blink CDP 下的 IME 与剪贴板行为（不覆盖 Android Gboard、iOS UIKit、WebKit 或 Gecko）。安全检查仅验证接入 `plate-verify.config.ts` 的策略，无法捕获绕过安全内核的外部路由。
 
 ## 快速开始
 
@@ -37,6 +37,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
       - uses: udecode/plate-verify-action@v1
         with:
           entry: src/editor.ts
@@ -64,22 +68,66 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | 参数 | 用途 |
 | --- | --- |
 | `--export <name>` | 当入口文件导出多个插件套件时，选择指定的命名插件元组导出。 |
-| `--suite <list>` | 逗号分隔的套件列表，或 `auto`（默认：`auto`，运行 `editor`、`sync-security`、`ai-sandbox`，并在配置时自动启用 `records-security`；可组合为 `auto,browser-editor,browser-ime`）。合法套件名：`editor`、`sync-security`、`ai-sandbox`、`records-security`、`browser-editor` 与 `browser-ime`。 |
+| `--suite <list>` | 逗号分隔的套件列表，或 `auto`（默认：`auto`，运行 `editor` 以及 `sync-security`、`ai-sandbox`、`records-security` 中所有已配置的无头安全套件；可组合为 `auto,browser-editor,browser-ime`）。合法套件名：`editor`、`sync-security`、`ai-sandbox`、`records-security`、`browser-editor` 与 `browser-ime`。 |
 | `--list-suites` | 按分类打印全部 6 个套件并退出。 |
-| `--config <path>` | 加载导出了 `securityProfile`、`entry`、`exportName`、`schema` 或 `suites`（来自 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 及其可选扩展）的 `plate-verify.config.{ts,mts,mjs,js}` 配置文件；省略时会在工作目录自动发现。 |
+| `--config <path>` | 加载导出了 `securityProfile`、`entry`、`exportName`、`editor`、`schema` 或 `suites`（来自 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 及其可选扩展）的 `plate-verify.config.{ts,mts,mjs,js}` 配置文件；省略时会在工作目录自动发现。 |
 | `--url <url>`、`--selector <css>` | 在 `browser-editor` 或 `browser-ime` 模式下指定运行中的预览 URL 与可编辑区域 CSS 选择器。 |
 | `--format <fmt>`、`--out <file>` | 将 `text`、`json` 或 `sarif` 结果输出到标准输出或文件；`--summary-out <file>` 输出 GitHub Step Summary。 |
 | `--artifact-dir <dir>` | 反例产物输出目录（默认：`.plate-verify`）。 |
 | `--baseline <path>`、`--init-baseline`、`--update-baseline` | 强制执行单调不增长的基线、初始化新基线，或清理已修复条目。 |
 | `--seed <int>`、`--cases <int>`、`--steps <int>` | 控制确定性伪随机模糊测试参数（默认：种子 `1337`；`editor` 为 `12` 个用例、`10` 步操作，`browser-ime` 为 `2` 个额外用例、`6` 步操作）。 |
-| `--replay <file>`、`--emit-test <dir>` | 在本地重放单个缩减反例 JSON，或生成独立的回归测试文件。 |
-| `--offline`、`--license-jwt <jwt>`、`--cache-dir <dir>`、`--api-url <url>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT、自定义本地 JWT 缓存目录（默认 `$XDG_CACHE_HOME/plate-verify` 或 `~/.cache/plate-verify`），或覆盖授权 API 基础 URL（默认：`https://api.platejs.org`）。 |
+| `--replay <file>`、`--emit-test <dir>` | 在本地重放单个最小化反例 JSON、为检出告警生成独立的回归测试文件，或组合两者直接从单个重放文件生成回归测试。 |
+| `--offline`、`--license-jwt <jwt>`、`--cache-dir <dir>`、`--api-url <url>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT、覆盖本地 JWT 缓存目录（默认 `$XDG_CACHE_HOME/plate-verify` 或 `~/.cache/plate-verify`），或覆盖授权 API 基础 URL（默认：`https://api.platejs.org`）。 |
 
 退出码：
 
 - `0`：所选套件全部通过，无新增告警。
 - `1`：检出一个或多个告警，或单调基线检查失败。
 - `2`：配置、入口加载、授权校验错误，或正对照检查结论不明确。
+
+## 完整 37 项检查覆盖表
+
+分布在 4 个 Business 安全包下的全部 37 项可用安全检查，每项均配有一组正对照（授权行为正常通过）与一组对抗性探测（越权行为故障关闭）。各套件仅运行匹配你所配置策略的检查，并在每次运行时报告精确的已执行与已跳过数量。
+
+| # | 检查 ID | 验证的安全边界 |
+| --- | --- | --- |
+| 1 | `wire-redaction` | 投影读取、`document.records`、跨叶子 PII 与服务端智能体中的零金丝雀字节泄露。 |
+| 2 | `agent-confinement` | 智能体 `edit`/`decide` 拒绝、服务端锁拒绝、记录集白名单与媒体 URL 拒绝。 |
+| 3 | `mutation-budgets` | 操作数、字节数、删除比例、触达块数、房间速率限制与克隆前帧限流器。 |
+| 4 | `revision-pinned-approvals` | 非决策者审批拒绝、单字节漂移拒绝且不消耗 nonce，以及重放拒绝。 |
+| 5 | `immutable-audit-chain` | 服务端提交原子封存、仅追加归档前的压缩否决、崩溃对账与篡改检测。 |
+| 6 | `compliance-pdf` | 解压后 `/FlateDecode` 流中的零金丝雀字节泄露、SSRF 拦截、0 次 Chromium 请求、元数据清理与证明篡改检测。 |
+| 7 | `multi-agent-room` | 只读授权撤销、递归智能体追踪 PII/ID 脱敏与职责分离审批检查。 |
+| 8 | `section-tab-redaction` | 实时 WebSocket、`getDocument`、提交后标题越界线上脱敏、智能体嵌套根隔离与洁净导出。 |
+| 9 | `context-chips-command-bar` | 故障关闭拒绝、文本提取前 AST 脱敏、路径穿越拒绝、XML 闭合标签转义与命令工具白名单。 |
+| 10 | `records-field-acl` | 先行后列 ACL 脱敏、零预言机筛选/排序/分组拒绝、公式污点防御、账本基线校验与 OWASP CSV 防注入。 |
+| 11 | `signed-comparison-receipts` | 域分离签名比对回执，拒绝过期文档、版本漂移、`.docx` 篡改、跨协议重放与自审批。 |
+| 12 | `comment-governance` | 已脱敏块与跨锚点引用过滤、内部伦理隔离墙、操作者伪造拒绝与零 PII 仅追加评论审计。 |
+| 13 | `relations-workbook-acl` | 双世界关联连接/汇总无干扰、拒绝列汇总拦截、服务端多工作表校验与域分离证明回执。 |
+| 14 | `records-aggregate-oracle` | 贡献者级小桶抑制、主导值保护、含边缘隐藏的互补透视表抑制与零预言机聚合查询。 |
+| 15 | `table-portals-row-owner-acl` | 双世界行所有者线上无干扰、单元格条件流转、流转级审批职责分离、硬模式锁、仅管理员 View As 围栏、条件表单防伪造与域分离变更回执。 |
+| 16 | `row-automation-policy` | 职责分离行审批锁（阻断自审、智能体审批与管理员越权覆盖）、循环/跳数上限、更新请求字段防火墙与投影脱敏、SSRF 围栏签名 Webhook 与签名仅追加审计链校验。 |
+| 17 | `table-io-quarantine-and-redacted-xlsx` | 隔离 `.csv`/`.xlsx`/Airtable 导入（防 ZIP 炸弹、XXE、外部关系、零回显 DLP 阻断/脱敏、列/主键/替换/模式演进 ACL）、带公式/DDE 防注入的双世界字节一致脱敏多表 `.xlsx` 导出，以及域分离导入导出回执。 |
+| 18 | `agent-composer-security` | 原始上下文展开时的保留技能拒绝、服务端技能与命令工具白名单交集、跨槽位/原始粘贴/语音清理的零回显全出口 DLP，以及防篡改引导回执。 |
+| 19 | `agent-workspace-trust-kernel` | 故障关闭托管工作区策略、按智能体限定的服务端写入上限、强制令牌重放检查、零预言机上下文聚光灯隔离、无条件敏感污点出口拒绝、子智能体防提权与哈希链仅追加工作区回执。 |
+| 20 | `agent-starter-trust-boundary` | 跨租户会话/产物/同步隔离、服务端派生的问卷与 WebMCP 仅建议强制执行、全通道零回显提示词/附件 DLP、部署拓扑白名单与防篡改交接封签。 |
+| 21 | `agent-artifact-workspace-security` | 服务端分节锁（编辑、重排、标题拆分、嵌套根、回退）、不可提权的托管策略权限上限、双世界字节一致零预言机分享脱敏，以及域分离仅追加检查点与回滚回执。 |
+| 22 | `mcp-apps-security` | 组织级只紧不松 CSP 白名单与黑名单、模板固定、不透明 iframe 沙箱强制、服务端应用可见性与跨服务工具调用防火墙、安全链接打开、组件上下文更新聚光灯隔离与签名仅追加 RPC 审计回执。 |
+| 23 | `live-blocks-security` | 故障关闭服务端目录、主根与嵌套根上的解析后 URL 与公式准入、仅建议智能体约束、双世界字节一致 Live Block 与记录元数据脱敏，以及域分离仅追加动作回执。 |
+| 24 | `artifact-ux-share-remix-security` | 闭集枚举服务端设计令牌与目标锁、仅建议直接写入走私防御、双世界字节一致分享与 Remix 投影（仅保留可见块设计令牌并剥离作者评论与图钉），以及域分离仅追加分叉回执。 |
+| 25 | `raster-image-region-redaction` | 归一化边界框内的纯 TypeScript PNG 像素级烧毁、EXIF/tEXt/iTXt/zTXt/iCCP 元数据块剥离、解压后 PDF 图像 XObject 不可恢复性、不可烧毁格式与无效边界的故障关闭剥离，以及洁净导出脱敏。 |
+| 26 | `typst-pdf-real-compilation` | 确定性 SHA-256 Typst WASM 字体资源预加载与缺字故障关闭检查、真实 Typst PDF/A-2b 编译、保留合规标签的字节级解压文本与 `/Info`/XMP 零泄露检查，以及签名证明篡改拒绝。 |
+| 27 | `workspace-query-fts-acl-and-cursor-isolation` | 故障关闭按查看者与租户的 FTS5/JSON1 查询鉴权与双世界字节一致命中投影（剥离被拒摘要、BM25 IDF 漂移与原始计数）、租户/授权/纪元绑定的签名键集游标校验（撤销后拒绝过期纪元缓存）、零预言机聚合 `k`-匿名性/主导值/筛选守卫，以及签名仅追加审计回执。 |
+| 28 | `workspace-schemas-lock-redaction-and-formula-sandbox` | 跨同步与工作区钩子的服务端权威超级标签模式准入锁（阻止锁定字段编辑与锁定标签移除）、双世界字节一致文档/`.base`/FTS5 字段脱敏与 `CloudSafe` 排除、无干扰有界 `/=` 公式沙箱，以及 `/button` 操作的签名仅追加审计回执。 |
+| 29 | `enrichment-firewall-and-linked-view-redaction` | `EnrichmentFirewall` 列 ACL 与传递派生列提示词范围限定、全规格受信任提示词匹配、出口前 PII 清理与 `CloudSafe` 外部 LLM 拦截、持久化原子预算与行数上限、先脱敏的多源关联视图/条件着色/地图/仪表盘无干扰，以及防重放签名仅追加填充回执。 |
+| 30 | `doc-share-commenter-fence-link-expiry-and-export-gate` | 过期授权批注者仅建议服务端准入围栏、链接撤销时的活跃访客会话踢出与查看者读取失效、跨洁净导出与双文档比对的服务端导出拦截、保留同级线程元数据的评论任务校验、按权限隔离的命名版本历史与还原 ACL，以及签名仅追加回执。 |
+| 31 | `scoped-writer-lens-sync-redaction` | 单房间实时 `suggest` 与 `edit` 线上级 `EditorLens` 部分树与子块 `text.mask` 脱敏、静默隐藏提交、授权切换令牌围栏、在线状态坐标屏蔽、服务端写入约束与签名仅追加回执。 |
+| 32 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | 污点追踪防投毒（无一次性人工确认时阻断不可信工具/网页/文档记忆写入）、含 SyncServer 准入围栏的严格项目与租户隔离、无项目无痕模式零持久化证明、写入前 `CloudSafe`/PII 清理，以及带签名仅追加回执的加盐两阶段 GDPR 遗忘。 |
+| 33 | `agent-automations-firewall` | 强制服务端 Always Ask 暂停与签名一次性人工恢复令牌、只紧不松组织策略钳制、触发时创建者 ACL 与连接器范围复核、技能指令漂移锁、参数含密钥拒绝、仅建议服务端准入与签名仅追加审计日志。 |
+| 34 | `deep-research-egress-firewall` | 域名白名单与逐跳 SSRF/DNS 重绑定拦截、敏感污点出口门禁、提示词注入聚光灯隔离、片段验证引用、仅建议服务端准入与签名仅追加审计日志。 |
+| 35 | `session-lifecycle-governance` | 单会话 `jti` 吊销、操作者强制登出水位线（拒绝低于水位线、缺失 `iat` 及秒级时间戳 `iat` 的授权）、空闲与最长生命周期上限、强制会话 ID 与签名仅追加会话回执。 |
+| 36 | `legal-hold-retention-lock` | 故障关闭保全管理员鉴权、对活跃保全阻断清理与压缩同时放行未保全房间、解除者分离职责、重复解除拒绝、证据链校验与签名仅追加保全回执。 |
+| 37 | `network-cidr-perimeter` | IPv4 与 IPv6 CIDR 白名单、对超范围/缺失/格式错误或带区域作用域 IP 的故障关闭拒绝、受信任代理 `X-Forwarded-For` 伪造拦截，以及同步准入 `clientIp` 强制执行。 |
 
 ## 相关文档
 

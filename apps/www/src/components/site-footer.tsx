@@ -80,7 +80,7 @@ export function SiteFooter() {
             </Link>
             <Link
               className="font-medium underline underline-offset-4"
-              href="/docs/license"
+              href={isCn ? '/cn/docs/license' : '/docs/license'}
             >
               {isCn ? '许可证' : 'License'}
             </Link>
