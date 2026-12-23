@@ -21,6 +21,7 @@ import {
 } from './home-content';
 
 const MAYA_DWELL_MS = 6000;
+const MAYA_LABEL_HEIGHT = 18;
 const MAYA_LABEL_WIDTH = 48;
 
 type Box = Readonly<{
@@ -129,6 +130,7 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
       childList: true,
       subtree: true,
     });
+    container.addEventListener('scroll', schedule, { passive: true });
     container.addEventListener('transitionrun', onTransitionStart);
     container.addEventListener('transitionend', onTransitionEnd);
     container.addEventListener('transitioncancel', onTransitionEnd);
@@ -139,6 +141,7 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
       cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
+      container.removeEventListener('scroll', schedule);
       container.removeEventListener('transitionrun', onTransitionStart);
       container.removeEventListener('transitionend', onTransitionEnd);
       container.removeEventListener('transitioncancel', onTransitionEnd);
@@ -188,7 +191,13 @@ function MayaPresence({
         const box = range && boxOf(root, range);
 
         if (box) {
-          if (compact && box.top + box.height > root.clientHeight - 28) {
+          const visibleTop = box.top - root.scrollTop;
+          const visibleBottom = visibleTop + box.height;
+
+          if (
+            visibleTop < 2 ||
+            visibleBottom > root.clientHeight - (compact ? 28 : 4)
+          ) {
             continue;
           }
 
@@ -199,14 +208,30 @@ function MayaPresence({
 
           const wrapped = box.top - blockTop > 6;
           const flip = box.left > root.clientWidth - MAYA_LABEL_WIDTH;
+          let placement: 'above' | 'below' | 'beside' = wrapped
+            ? flip
+              ? 'below'
+              : 'beside'
+            : 'above';
+
+          // When scroll pulls the heading close to the top edge, an "above"
+          // badge would clip to a sliver. Move it beside the caret or skip.
+          if (placement === 'above' && visibleTop < MAYA_LABEL_HEIGHT) {
+            if (flip) continue;
+            placement = 'beside';
+          }
+          if (
+            placement === 'below' &&
+            visibleBottom + MAYA_LABEL_HEIGHT > root.clientHeight
+          ) {
+            continue;
+          }
 
           return {
             flip,
             height: box.height,
             left: box.left,
-            // Wrapped heading lines put the label inline beside the caret so it
-            // neither covers line 1 above nor crowds the metadata row below.
-            placement: wrapped ? (flip ? 'below' : 'beside') : 'above',
+            placement,
             top: box.top,
           } as const;
         }
@@ -330,13 +355,15 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
         // The start padding clears the block gutter, which hangs 22px left of
         // each block and holds the lock on §8.4.
         compact
-          ? 'ps-6 pe-5 pt-4 pb-6 text-base sm:text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+          ? 'ps-6 pe-5 pt-4 pb-12 text-base sm:text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
           : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8'
       )}
       editorVariant="none"
       enableBlockLock
       floatingDiscussion
       frameClassName={cn(
+        // Keep scrolled-to lines clear of the resting bottom fade.
+        '[&_[data-slot=editor-container]]:scroll-pb-14',
         // Phones have no room for the font picker's fixed width.
         'max-sm:[&_[data-slot=fixed-toolbar]_[aria-label^="Font:"]]:w-auto',
         // The tile keeps one reply box, on the comment thread.

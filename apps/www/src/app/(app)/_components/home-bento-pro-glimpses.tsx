@@ -1,12 +1,10 @@
 'use client';
 
-/* oxlint-disable react-doctor/no-tiny-text -- The glimpse tiles are aria-hidden miniatures of the full editors. Each opens the readable, full-size view. */
-
 import {
   ArrowLeftRightIcon,
   FileTextIcon,
-  ListChecksIcon,
-  RocketIcon,
+  HomeIcon,
+  NotebookPenIcon,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -16,75 +14,107 @@ import { HomeAppIcon } from './home-apps';
 import { LEGAL_SERIF } from './home-starter-shared';
 
 const SPACE_PAGES = [
-  { Icon: RocketIcon, label: 'Q4 Launch' },
-  { Icon: FileTextIcon, label: 'Specs' },
-  { Icon: ListChecksIcon, label: 'Tasks' },
+  { Icon: HomeIcon, label: 'Welcome' },
+  { Icon: NotebookPenIcon, label: 'Meeting notes' },
+  { Icon: FileTextIcon, label: 'Project brief' },
 ] as const;
 
 const SPACE_TASKS = [
-  { done: true, label: 'DPA signed' },
-  { done: false, label: 'Pen test' },
+  { label: 'Type / to insert blocks' },
+  { label: 'Turn on Suggest edits' },
 ] as const;
 
-export function SpaceGlimpse() {
+export function SpaceGlimpse({
+  comfortable = false,
+}: {
+  comfortable?: boolean;
+}) {
   return (
-    <div className="grid h-full grid-cols-[5.5rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-0.5 border-r bg-muted/40 px-1 py-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground dark:bg-muted/15">
+    <div
+      className={cn(
+        'grid h-full',
+        comfortable
+          ? 'grid-cols-[8.25rem_minmax(0,1fr)]'
+          : 'grid-cols-[5.75rem_minmax(0,1fr)]'
+      )}
+    >
+      <div
+        className={cn(
+          'flex flex-col gap-0.5 border-r bg-muted/40 whitespace-nowrap text-muted-foreground dark:bg-muted/15',
+          comfortable
+            ? 'px-2 py-2.5 text-xs leading-none'
+            : 'px-1 py-1.5 text-[10.5px] leading-none'
+        )}
+      >
         <span className="flex h-5 items-center gap-1 px-1 font-semibold text-foreground">
           <span className="flex size-3 shrink-0 items-center justify-center rounded-[3px] bg-foreground text-[8px] text-background">
-            H
+            S
           </span>
-          Halcyon
+          Workspace
         </span>
         {SPACE_PAGES.map(({ Icon, label }, index) => (
           <span
             key={label}
             className={cn(
-              'flex h-5 items-center gap-1 rounded-[5px] px-1',
+              'flex h-5 items-center gap-1 truncate rounded-[5px] px-1',
               index === 0 &&
                 'bg-background font-medium text-foreground shadow-xs ring-1 ring-border'
             )}
           >
             <Icon className="size-3 shrink-0" />
-            {label}
+            <span className="truncate">{label}</span>
           </span>
         ))}
       </div>
-      <div className="min-w-0 p-2">
-        <p className="text-sm leading-5 font-semibold tracking-tight">
-          Q4 Launch
+      <div className={cn('min-w-0', comfortable ? 'p-3' : 'p-2')}>
+        <p
+          className={cn(
+            'truncate font-semibold tracking-tight',
+            comfortable ? 'text-base leading-5' : 'text-sm leading-5'
+          )}
+        >
+          Welcome to Space
         </p>
-        <div className="mt-1 flex items-center gap-1.5 text-[10px] leading-none font-medium whitespace-nowrap">
-          <span className="inline-flex h-4 items-center rounded-[5px] bg-amber-500/15 px-1.5 text-amber-800 dark:text-amber-300">
-            In review
+        <div
+          className={cn(
+            'mt-1 flex items-center gap-1.5 leading-none font-medium whitespace-nowrap text-muted-foreground',
+            comfortable ? 'text-xs' : 'text-[10px]'
+          )}
+        >
+          <span className="inline-flex h-4 items-center rounded-[5px] bg-muted px-1.5 text-foreground">
+            Local
           </span>
-          <span className="inline-flex items-center gap-1 text-muted-foreground sm:max-md:hidden lg:max-xl:hidden">
-            <span className="size-1.5 rounded-full bg-emerald-500" />3 synced
+          <span className="inline-flex items-center gap-1 sm:max-md:hidden lg:max-xl:hidden">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            Live sync
           </span>
         </div>
-        <p className="mt-1.5 rounded-md border bg-muted/40 px-2 py-1 text-[10.5px] leading-[1.45] text-muted-foreground dark:bg-muted/20">
+        <p
+          className={cn(
+            'mt-1.5 rounded-md border bg-sky-500/8 text-pretty text-muted-foreground dark:bg-sky-500/12',
+            comfortable
+              ? 'px-2.5 py-1.5 text-xs leading-[1.45]'
+              : 'truncate px-2 py-1 text-[10.5px] leading-[1.4]'
+          )}
+        >
           <PlateAiIcon className="mr-1 inline size-2.5 align-[-1px] text-foreground" />
           <span className="font-medium text-foreground">
-            7 of 9 tasks done.
-          </span>{' '}
-          <span className="lg:max-xl:hidden">Pen test is next.</span>
+            Local-first workspace
+          </span>
+          {comfortable && ' built on Plate.'}
         </p>
-        <ul className="mt-2 space-y-1.5 text-[10.5px] leading-none sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden">
-          {SPACE_TASKS.map(({ done, label }) => (
+        <ul
+          className={cn(
+            'leading-none',
+            comfortable
+              ? 'mt-2.5 space-y-2 text-xs'
+              : 'mt-1.5 space-y-1.5 text-[10.5px] sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden'
+          )}
+        >
+          {SPACE_TASKS.map(({ label }) => (
             <li key={label} className="flex items-center gap-1.5">
-              <span
-                className={cn(
-                  'flex size-3 shrink-0 items-center justify-center rounded-[3px] border text-[8px]',
-                  done && 'border-foreground bg-foreground text-background'
-                )}
-              >
-                {done && '✓'}
-              </span>
-              <span
-                className={cn(done && 'text-muted-foreground line-through')}
-              >
-                {label}
-              </span>
+              <span className="flex size-3 shrink-0 items-center justify-center rounded-[3px] border border-border bg-background" />
+              <span className="truncate">{label}</span>
             </li>
           ))}
         </ul>
@@ -93,39 +123,68 @@ export function SpaceGlimpse() {
   );
 }
 
-export function PaperGlimpse() {
+export function PaperGlimpse({
+  comfortable = false,
+}: {
+  comfortable?: boolean;
+}) {
   return (
     <div className="flex h-full flex-col bg-muted/50 dark:bg-muted/20">
-      <div className="min-h-0 flex-1 overflow-hidden px-3.5 pt-2.5">
+      <div
+        className={cn(
+          'min-h-0 flex-1 overflow-hidden',
+          comfortable ? 'px-4 pt-3' : 'px-3.5 pt-2.5'
+        )}
+      >
         <div
           className={cn(
-            'h-full overflow-hidden rounded-t-[3px] border border-b-0 bg-background px-4 pt-2 text-[11.5px] leading-[1.5] shadow-sm',
+            'h-full overflow-hidden rounded-t-[3px] border border-b-0 bg-background shadow-sm',
+            comfortable
+              ? 'px-4 pt-3 text-xs leading-[1.55]'
+              : 'px-4 pt-2 text-[11.5px] leading-[1.5]',
             LEGAL_SERIF
           )}
         >
-          <p className="text-[9.5px] leading-4 font-semibold tracking-[0.12em] uppercase lg:max-xl:hidden">
-            8. Liability
+          <p
+            className={cn(
+              'font-semibold tracking-[0.1em] uppercase',
+              comfortable
+                ? 'text-[10px] leading-4 text-muted-foreground'
+                : 'text-[9.5px] leading-4 text-muted-foreground lg:max-xl:hidden'
+            )}
+          >
+            Project Proposal
           </p>
           <p className="relative text-pretty">
             <span className="absolute inset-y-0.5 -left-2.5 w-0.5 rounded-full bg-red-600/70" />
-            <strong className="font-semibold">8.2 Cap.</strong> Total liability
-            will not exceed{' '}
+            <strong className="font-semibold">Executive Summary.</strong> Keep
+            p95 sync latency under{' '}
             <span className="text-red-700 line-through decoration-red-600/70 dark:text-red-400">
-              $250k
+              50ms
             </span>{' '}
             <span className="whitespace-nowrap text-emerald-700 underline decoration-emerald-600/60 underline-offset-2 dark:text-emerald-400">
-              12 mo fees
+              40ms
             </span>
             .
           </p>
-          <p className="mt-1.5 text-pretty sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden">
-            <strong className="font-semibold">8.3 Carve-out.</strong> Section 9
-            breach is uncapped.
+          <p
+            className={cn(
+              'mt-1.5 text-pretty text-muted-foreground',
+              !comfortable &&
+                'sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden'
+            )}
+          >
+            Local-first persistence with inline tracked changes.
           </p>
         </div>
       </div>
-      <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-t bg-background px-3 text-[10.5px] text-muted-foreground tabular-nums">
-        <span className="truncate">§8.2 · 1 redline</span>
+      <div
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-2 border-t bg-background px-3 text-muted-foreground tabular-nums',
+          comfortable ? 'h-7 text-xs' : 'h-6 text-[10.5px]'
+        )}
+      >
+        <span className="truncate">Page 1 of 3 · 1 redline</span>
         <span className="flex shrink-0 items-center gap-1 font-medium text-foreground">
           <ArrowLeftRightIcon className="size-2.5" />
           DOCX
@@ -136,19 +195,33 @@ export function PaperGlimpse() {
 }
 
 const AGENT_TIERS = [
-  { price: '$1,200', seats: 100 },
-  { price: '$6,000', seats: 500 },
+  { price: '$15', tier: 'Starter' },
+  { price: '$39', tier: 'Pro' },
 ] as const;
 
-export function AgentGlimpse() {
+export function AgentGlimpse({
+  comfortable = false,
+}: {
+  comfortable?: boolean;
+}) {
   return (
-    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2 dark:bg-muted/15">
+    <div
+      className={cn(
+        'flex h-full flex-col bg-muted/40 dark:bg-muted/15',
+        comfortable ? 'gap-2 p-3' : 'gap-1.5 p-2'
+      )}
+    >
       <div className="flex h-5 shrink-0 items-center gap-1.5">
         <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
           <HomeAppIcon className="size-3" id="agent" strokeWidth={2.25} />
         </span>
-        <span className="min-w-0 truncate text-[11px] font-medium">
-          Model 200 seats
+        <span
+          className={cn(
+            'min-w-0 truncate font-medium',
+            comfortable ? 'text-xs' : 'text-[11px]'
+          )}
+        >
+          Q4 Launch Spec
         </span>
         <span className="ml-auto inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full border bg-background px-1.5 text-[10px] leading-none font-medium text-muted-foreground">
           <span className="size-1.5 rounded-full bg-emerald-500" />
@@ -161,32 +234,64 @@ export function AgentGlimpse() {
           </span>
         </span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col justify-between rounded-lg border bg-background px-2.5 py-2 shadow-xs">
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col justify-between rounded-lg border bg-background shadow-xs',
+          comfortable ? 'px-3 py-2.5' : 'px-2.5 py-2'
+        )}
+      >
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] leading-4 font-semibold">
-            Seat calculator
+          <span
+            className={cn(
+              'truncate font-semibold',
+              comfortable ? 'text-xs leading-4' : 'text-[11px] leading-4'
+            )}
+          >
+            Pricing calculator
           </span>
-          <span className="shrink-0 rounded-[5px] bg-muted px-1.5 text-[10px] leading-4 font-medium tabular-nums lg:max-xl:hidden">
-            200 seats
+          <span
+            className={cn(
+              'shrink-0 rounded-[5px] bg-muted px-1.5 leading-4 font-medium tabular-nums',
+              comfortable ? 'text-xs' : 'text-[10px] lg:max-xl:hidden'
+            )}
+          >
+            5 seats
           </span>
         </div>
         <div className="relative h-1 rounded-full bg-muted">
           <span className="absolute inset-y-0 left-0 w-2/5 rounded-full bg-foreground" />
           <span className="absolute top-1/2 left-2/5 size-2.5 -translate-1/2 rounded-full border-2 border-foreground bg-background" />
         </div>
-        <div className="hidden space-y-1 border-y py-1.5 text-[10px] leading-4 text-muted-foreground tabular-nums lg:[@container(min-height:170px)]:block">
-          {AGENT_TIERS.map(({ price, seats }) => (
-            <div key={seats} className="flex justify-between">
-              <span>{seats} seats</span>
-              <span>{price}/mo</span>
+        <div
+          className={cn(
+            'space-y-1 border-y py-1.5 leading-4 text-muted-foreground tabular-nums',
+            comfortable
+              ? 'block text-xs'
+              : 'hidden text-[10px] lg:[@container(min-height:170px)]:block'
+          )}
+        >
+          {AGENT_TIERS.map(({ price, tier }) => (
+            <div key={tier} className="flex justify-between">
+              <span>{tier}</span>
+              <span>{price}/seat</span>
             </div>
           ))}
         </div>
-        <div className="flex items-baseline justify-between gap-2 text-[10px] leading-4 text-muted-foreground tabular-nums">
-          <span className="truncate">$12 per seat</span>
+        <div
+          className={cn(
+            'flex items-baseline justify-between gap-2 leading-4 text-muted-foreground tabular-nums',
+            comfortable ? 'text-xs' : 'text-[10px]'
+          )}
+        >
+          <span className="truncate">Pro · $39/seat</span>
           <span className="shrink-0">
-            <span className="text-[15px] font-semibold tracking-tight text-foreground">
-              $2,400
+            <span
+              className={cn(
+                'font-semibold tracking-tight text-foreground',
+                comfortable ? 'text-base' : 'text-[15px]'
+              )}
+            >
+              $195
             </span>
             /mo
           </span>

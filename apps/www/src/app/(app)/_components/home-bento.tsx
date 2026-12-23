@@ -198,10 +198,11 @@ export function HomeBento({
         </button>
       )}
       <div
-        // The document runs past the frame; fade it out instead of cutting a
-        // table row in half.
+        // The document runs past the frame; fade it out at rest instead of
+        // cutting a row in half, and lift the fade while the editor has focus
+        // so typed lines stay full contrast.
         className={cn(
-          'min-h-0 flex-1',
+          'min-h-0 flex-1 focus-within:[mask-image:none]',
           expanded
             ? '[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]'
             : '[mask-image:linear-gradient(to_bottom,black_calc(100%-3.5rem),transparent_calc(100%-0.5rem))]'

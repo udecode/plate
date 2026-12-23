@@ -1,7 +1,6 @@
 'use client';
 
 import { ArrowRightIcon, ArrowUpRightIcon } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
@@ -14,6 +13,11 @@ import {
   HomeAppMark,
   type HomeLocale,
 } from './home-apps';
+import {
+  AgentGlimpse,
+  PaperGlimpse,
+  SpaceGlimpse,
+} from './home-bento-pro-glimpses';
 
 export const PRO_ACTION_COPY = {
   cn: { newTab: '新标签页打开', pricing: 'Pro 定价' },
@@ -126,21 +130,17 @@ export function ProMobilePreview({
 
   return (
     <div className="flex flex-col gap-4 bg-background p-4">
-      <div className="overflow-hidden rounded-xl border bg-muted/30 shadow-xs">
-        <Image
-          alt={template.name}
-          className="aspect-[16/10] w-full object-cover object-left-top dark:hidden"
-          height={760}
-          src={template.lightImage}
-          width={1200}
-        />
-        <Image
-          alt={template.name}
-          className="hidden aspect-[16/10] w-full object-cover object-left-top dark:block"
-          height={760}
-          src={template.darkImage}
-          width={1200}
-        />
+      <div
+        aria-hidden
+        className="h-52 overflow-hidden rounded-xl border bg-card shadow-xs"
+      >
+        {app === 'space' ? (
+          <SpaceGlimpse comfortable />
+        ) : app === 'paper' ? (
+          <PaperGlimpse comfortable />
+        ) : (
+          <AgentGlimpse comfortable />
+        )}
       </div>
       <div className="flex flex-col gap-3">
         <p className="text-sm text-pretty text-muted-foreground">
