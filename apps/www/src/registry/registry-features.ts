@@ -2170,7 +2170,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'document-tabs',
     type: 'registry:component',
     description:
-      'Three-level nested document tabs and subtabs with per-tab URLs, inline heading outlines, independent Pageless or Paged layouts, and scoped Markdown/HTML exports.',
+      'Three-level nested document tabs and subtabs with per-tab URLs, collapsible heading outlines, independent Pageless or Paged layouts, and scoped Markdown/HTML exports.',
     title: 'Document Tabs & Subtabs',
     meta: {
       docs: [

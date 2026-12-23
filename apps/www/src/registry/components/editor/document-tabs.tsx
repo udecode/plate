@@ -13,6 +13,7 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
+  PrinterIcon,
   ScissorsIcon,
   SquareSplitHorizontal,
   Trash2Icon,
@@ -62,7 +63,9 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -84,12 +87,28 @@ import {
   splitDocumentIntoTabs,
 } from './document-tabs-plugin';
 
-const QUICK_EMOJIS = ['📄', '🧱', '📋', '🚀', '📊', '🔒', '🧪', '📌'] as const;
+const QUICK_EMOJIS = ['📄', '📐', '📋', '🚀', '📊', '🔒', '🧪', '📌'] as const;
 const OUTLINE_TOP_OFFSET = 64;
 const EMPTY_OUTLINE_HEADINGS: readonly Heading[] = Object.freeze([]);
 const OUTLINE_FLASH_ATTRIBUTES = Object.freeze({
-  className: 'rounded-md bg-highlight/25',
+  className: '-mx-2 rounded-md bg-highlight/25 px-2',
 });
+
+const PAGE_PRESETS = [
+  ['letter', 'US Letter'],
+  ['a4', 'A4'],
+] as const satisfies ReadonlyArray<readonly [DocumentTabPagePreset, string]>;
+
+/** A lone leading H1 is the tab's title, which the tab tree already shows. */
+function omitTitleHeading(headings: readonly Heading[]): readonly Heading[] {
+  const [first, ...sections] = headings;
+
+  return first?.level === 1 &&
+    sections.length > 0 &&
+    sections.every((heading) => heading.level > 1)
+    ? sections
+    : headings;
+}
 
 type DocumentTabsContextValue = Readonly<{
   activeTab: DocumentTabRecord | null;
@@ -391,7 +410,7 @@ ${bodyHtml}
 
 /**
  * Interactive 3-level nested Document Tabs workspace wrapping a single Plate
- * editor with collapsible tab tree, inline per-tab heading outline, per-tab
+ * editor with collapsible tab tree, active-tab heading outline, per-tab
  * Pageless/Paged layout toggle, `?tab=` URL sync, and scoped Current/All export.
  */
 export function DocumentTabsWorkspace({
@@ -530,12 +549,16 @@ export function DocumentTabsWorkspace({
     React.useState<HTMLDivElement | null>(null);
 
   const rawHeadings = useTocHeadings(activeEditor);
-  const activeHeadings: readonly Heading[] = activeTab
-    ? rawHeadings
-    : EMPTY_OUTLINE_HEADINGS;
+  const activeHeadings = React.useMemo(
+    () => (activeTab ? omitTitleHeading(rawHeadings) : EMPTY_OUTLINE_HEADINGS),
+    [activeTab, rawHeadings]
+  );
+  const outlineBaseLevel = Math.min(
+    ...activeHeadings.map((heading) => heading.level)
+  );
 
   const { activeKey: activeHeadingKey, navigate: navigateToOutlineHeading } =
-    useTocActiveHeading(activeHeadings, {
+    useTocActiveHeading(rawHeadings, {
       editor: activeEditor,
       enabled: showOutline,
       flashAttributes: OUTLINE_FLASH_ATTRIBUTES,
@@ -685,7 +708,7 @@ export function DocumentTabsWorkspace({
     activeHeadingKey &&
     activeHeadings.some((heading) => heading.key === activeHeadingKey)
       ? activeHeadingKey
-      : (activeHeadings[0]?.key ?? null);
+      : null;
 
   const renderTreeNode = (node: DocumentTabNode): React.ReactNode => {
     const isActive = node.tabId === effectiveActiveTabId;
@@ -705,7 +728,7 @@ export function DocumentTabsWorkspace({
       <div key={node.tabId} data-slot="document-tab-branch">
         <div
           className={cn(
-            'group flex h-8 items-center gap-1 rounded-md pr-1 text-sm transition-colors',
+            'group relative flex h-11 items-center gap-1 rounded-md pr-0.5 text-sm transition-colors md:h-8',
             isActive
               ? 'bg-accent font-medium text-accent-foreground'
               : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
@@ -719,7 +742,7 @@ export function DocumentTabsWorkspace({
           <button
             aria-label={isCollapsed ? 'Expand tab' : 'Collapse tab'}
             className={cn(
-              'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted hover:text-foreground',
+              'extend-touch-target flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted hover:text-foreground md:size-5',
               !hasChildren && 'invisible'
             )}
             onClick={(e) => {
@@ -745,7 +768,10 @@ export function DocumentTabsWorkspace({
             <Input
               aria-label="Rename tab"
               autoFocus
-              className="h-6 flex-1 px-1.5 py-0 text-xs"
+              className={cn(
+                'h-6 flex-1 px-1.5 py-0 text-xs',
+                !isActive && 'mr-5'
+              )}
               onBlur={() => {
                 renameDocumentTab(model, node.tabId, renameDraft);
                 setRenamingId(null);
@@ -763,7 +789,11 @@ export function DocumentTabsWorkspace({
             />
           ) : (
             <button
-              className="flex h-full min-w-0 flex-1 items-center gap-2 truncate text-left outline-none focus-visible:underline"
+              className={cn(
+                'flex h-full min-w-0 flex-1 items-center gap-2 truncate text-left outline-none focus-visible:underline',
+                !isActive &&
+                  'group-hover:pr-6 group-has-focus-visible:pr-6 group-has-aria-expanded:pr-6'
+              )}
               onClick={() => selectTab(node.tabId)}
               onDoubleClick={() => {
                 setRenamingId(node.tabId);
@@ -783,12 +813,9 @@ export function DocumentTabsWorkspace({
             </button>
           )}
 
-          {node.layout === 'paged' && (
+          {node.layout === 'paged' && !isActive && (
             <span
-              className={cn(
-                'shrink-0 rounded px-1 text-[10px] leading-4 font-medium text-muted-foreground ring-1 ring-border transition-opacity ring-inset',
-                isActive ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'
-              )}
+              className="mr-1 shrink-0 rounded px-1.5 text-[11px] leading-4 font-medium text-muted-foreground ring-1 ring-border ring-inset group-hover:hidden group-has-focus-visible:hidden group-has-aria-expanded:hidden [@media(pointer:coarse)]:hidden"
               data-slot="document-tab-page-tag"
               title={`Paged · ${node.page?.preset === 'a4' ? 'A4' : 'US Letter'}`}
             >
@@ -801,8 +828,10 @@ export function DocumentTabsWorkspace({
               <button
                 aria-label={`Tab actions for ${node.title}`}
                 className={cn(
-                  'extend-touch-target flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:opacity-100',
-                  isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0'
+                  'extend-touch-target flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 aria-expanded:bg-muted aria-expanded:opacity-100 md:size-6 [@media(pointer:coarse)]:opacity-100',
+                  isActive
+                    ? 'opacity-70 hover:opacity-100'
+                    : 'pointer-events-none absolute inset-y-0 right-0.5 my-auto opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-focus-visible:pointer-events-auto group-has-focus-visible:opacity-100 aria-expanded:pointer-events-auto [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:right-0'
                 )}
                 data-slot="document-tab-actions"
                 type="button"
@@ -862,31 +891,33 @@ export function DocumentTabsWorkspace({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
-                Tab icon
-              </DropdownMenuLabel>
-              <div
-                aria-label="Tab icon"
-                className="grid grid-cols-8 gap-0.5 px-1.5 pb-1"
-                data-slot="document-tab-icon-grid"
-                role="group"
-              >
-                {QUICK_EMOJIS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    aria-label={`Set tab icon ${emoji}`}
-                    aria-pressed={node.iconEmoji === emoji}
-                    className={cn(
-                      'flex size-6 items-center justify-center rounded-md text-sm outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring',
-                      node.iconEmoji === emoji && 'bg-accent ring-1 ring-border'
-                    )}
-                    onClick={() => setDocumentTabIcon(model, node.tabId, emoji)}
-                    type="button"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
+              <DropdownMenuGroup aria-label="Tab icon">
+                <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+                  Tab icon
+                </DropdownMenuLabel>
+                <div
+                  className="grid grid-cols-8 gap-0.5 px-1.5 pb-1"
+                  data-slot="document-tab-icon-grid"
+                >
+                  {QUICK_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      aria-label={`Set tab icon ${emoji}`}
+                      aria-pressed={node.iconEmoji === emoji}
+                      className={cn(
+                        'flex size-6 items-center justify-center rounded-md text-sm outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring',
+                        node.iconEmoji === emoji && 'bg-accent'
+                      )}
+                      onClick={() =>
+                        setDocumentTabIcon(model, node.tabId, emoji)
+                      }
+                      type="button"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </DropdownMenuGroup>
               {node.iconEmoji && (
                 <DropdownMenuItem
                   onClick={() =>
@@ -904,7 +935,7 @@ export function DocumentTabsWorkspace({
                     className="text-destructive focus:text-destructive"
                     onClick={() => deleteDocumentTab(model, node.tabId)}
                   >
-                    <Trash2Icon className="mr-2 size-3.5" />
+                    <Trash2Icon className="mr-2 size-3.5 text-destructive" />
                     Delete tab
                   </DropdownMenuItem>
                 </>
@@ -913,51 +944,14 @@ export function DocumentTabsWorkspace({
           </DropdownMenu>
         </div>
 
-        {isActive &&
-          showOutline &&
-          !isCollapsed &&
-          activeHeadings.length > 0 && (
-            <nav
-              aria-label={`Outline for ${node.title}`}
-              className="my-1 border-l border-border pl-1.5"
-              data-slot="document-tab-outline"
-              style={{ marginLeft: `${14 + node.nestingLevel * 14}px` }}
-            >
-              {activeHeadings.map((heading) => {
-                const isHeadingActive =
-                  heading.key === resolvedActiveHeadingKey;
-
-                return (
-                  <button
-                    key={heading.key}
-                    aria-current={isHeadingActive ? 'location' : undefined}
-                    className={cn(
-                      'block h-6 w-full cursor-pointer truncate rounded px-1.5 text-left text-xs transition-colors',
-                      isHeadingActive
-                        ? 'bg-accent/80 font-medium text-foreground'
-                        : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-                    )}
-                    data-active={isHeadingActive ? 'true' : undefined}
-                    onClick={() => navigateToOutlineHeading(heading.key)}
-                    style={{
-                      paddingLeft: `${6 + Math.max(0, heading.level - 1) * 10}px`,
-                    }}
-                    type="button"
-                  >
-                    {heading.title}
-                  </button>
-                );
-              })}
-            </nav>
-          )}
-
         {hasChildren && !isCollapsed && (
           <div
-            className="relative space-y-0.5 before:pointer-events-none before:absolute before:inset-y-0.5 before:left-(--tab-rail-left) before:w-px before:bg-border/70"
+            className="relative space-y-0.5 before:pointer-events-none before:absolute before:inset-y-0.5 before:left-(--tab-rail-left-mobile) before:w-px before:bg-border/70 md:before:left-(--tab-rail-left)"
             data-slot="document-tab-children"
             style={
               {
                 '--tab-rail-left': `${14 + node.nestingLevel * 14}px`,
+                '--tab-rail-left-mobile': `${20 + node.nestingLevel * 14}px`,
               } as React.CSSProperties
             }
           >
@@ -978,7 +972,7 @@ export function DocumentTabsWorkspace({
         data-active-tab={effectiveActiveTabId}
         data-slot="document-tabs-workspace"
       >
-        <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b px-2 py-1.5">
+        <header className="relative flex min-h-11 shrink-0 items-center justify-between gap-2 border-b px-2 py-1.5">
           <div className="flex min-w-0 items-center gap-1">
             <Button
               aria-label={
@@ -993,21 +987,30 @@ export function DocumentTabsWorkspace({
               <SquareSplitHorizontal className="size-4" />
             </Button>
             <Button
-              aria-label={
-                mobileSidebarOpen ? 'Hide document tabs' : 'Show document tabs'
-              }
-              aria-pressed={mobileSidebarOpen}
-              className="text-muted-foreground hover:text-foreground md:hidden"
+              aria-expanded={mobileSidebarOpen}
+              aria-label={`${activeTab?.title ?? 'Tabs'}, ${extracted.flat.length} ${
+                extracted.flat.length === 1 ? 'tab' : 'tabs'
+              }`}
+              className="extend-touch-target h-10 min-w-0 shrink gap-1.5 px-2.5 has-[>svg]:px-2.5 md:hidden"
               onClick={() => setMobileSidebarOpen((open) => !open)}
-              size="icon-sm"
-              variant="ghost"
+              size="sm"
+              variant="outline"
             >
-              <SquareSplitHorizontal className="size-4" />
+              {activeTab?.iconEmoji && (
+                <span className="text-xs max-[359px]:hidden">
+                  {activeTab.iconEmoji}
+                </span>
+              )}
+              <span className="truncate">{activeTab?.title ?? 'Tabs'}</span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums max-[359px]:hidden">
+                {extracted.flat.length}
+              </span>
+              <ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </Button>
 
             <nav
               aria-label="Tab breadcrumbs"
-              className="flex min-w-0 items-center gap-0.5 text-sm text-muted-foreground"
+              className="hidden min-w-0 items-center gap-0.5 text-sm text-muted-foreground md:flex"
             >
               {breadcrumbs.map((crumb, idx) => (
                 <React.Fragment key={crumb.tabId}>
@@ -1021,7 +1024,7 @@ export function DocumentTabsWorkspace({
                     className={cn(
                       'flex min-w-0 items-center gap-1.5 truncate rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground',
                       idx === breadcrumbs.length - 1 &&
-                        'font-medium text-foreground'
+                        'max-w-64 shrink-0 font-medium text-foreground'
                     )}
                     onClick={() => selectTab(crumb.tabId)}
                     type="button"
@@ -1044,7 +1047,7 @@ export function DocumentTabsWorkspace({
                 className={cn(
                   'max-w-64 truncate rounded-full px-2.5 py-0.5 text-xs',
                   statusMessage.error
-                    ? 'inline-block bg-destructive/10 text-destructive'
+                    ? 'bg-destructive/10 text-destructive max-md:absolute max-md:top-full max-md:right-2 max-md:z-30 max-md:mt-2 max-md:border max-md:bg-background max-md:shadow-sm'
                     : 'hidden bg-muted text-muted-foreground md:inline'
                 )}
                 role={statusMessage.error ? 'alert' : 'status'}
@@ -1064,26 +1067,46 @@ export function DocumentTabsWorkspace({
                     {pageLayout.pageCount === 1 ? 'page' : 'pages'}
                   </span>
                 )}
-                <Button
-                  className="h-7 px-2 text-xs"
-                  onClick={() =>
-                    setDocumentTabLayout(model, effectiveActiveTabId, 'paged', {
-                      margins: activeTab?.page?.margins ?? 72,
-                      preset: activePreset === 'letter' ? 'a4' : 'letter',
-                    })
-                  }
-                  size="sm"
-                  title="Switch page size"
-                  variant="outline"
-                >
-                  {activePreset === 'a4' ? 'A4' : 'Letter'}
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger>
+                    <Button
+                      aria-label={`Page size: ${activePreset === 'a4' ? 'A4' : 'US Letter'}`}
+                      className="extend-touch-target h-10 gap-1 px-2.5 text-xs has-[>svg]:px-2.5 md:h-8 md:px-2 md:has-[>svg]:px-2"
+                      size="sm"
+                      variant="outline"
+                    >
+                      {activePreset === 'a4' ? 'A4' : 'Letter'}
+                      <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-36">
+                    {PAGE_PRESETS.map(([preset, label]) => (
+                      <DropdownMenuCheckboxItem
+                        checked={activePreset === preset}
+                        key={preset}
+                        onClick={() =>
+                          setDocumentTabLayout(
+                            model,
+                            effectiveActiveTabId,
+                            'paged',
+                            {
+                              margins: activeTab?.page?.margins ?? 72,
+                              preset,
+                            }
+                          )
+                        }
+                      >
+                        {label}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )}
 
             <div
               aria-label="Tab layout mode"
-              className="inline-flex rounded-lg bg-muted p-0.5"
+              className="inline-flex h-10 items-center rounded-lg bg-muted p-0.5 md:h-8"
               data-slot="document-tab-layout-toggle"
               role="group"
             >
@@ -1094,9 +1117,11 @@ export function DocumentTabsWorkspace({
                 ] as const
               ).map(([mode, icon, label]) => (
                 <Button
+                  aria-label={label}
                   aria-pressed={activeLayout === mode}
                   className={cn(
-                    'h-7 px-2.5 text-xs',
+                    // The pair touches, so each hit area grows outward only.
+                    'extend-touch-target h-9 w-10 text-xs has-[>svg]:px-0 sm:w-auto sm:has-[>svg]:px-2.5 md:h-7 pointer-coarse:first:after:right-0 pointer-coarse:last:after:left-0',
                     activeLayout === mode
                       ? 'bg-background shadow-xs hover:bg-background dark:bg-input/50 dark:hover:bg-input/50'
                       : 'text-muted-foreground'
@@ -1125,74 +1150,80 @@ export function DocumentTabsWorkspace({
                   variant="ghost"
                 >
                   {icon}
-                  {label}
+                  <span className="hidden sm:inline">{label}</span>
                 </Button>
               ))}
             </div>
 
             {extracted.flat.length === 1 && (
               <Button
-                className="h-7 px-2 text-xs"
+                aria-label="Split"
+                className="extend-touch-target h-10 w-10 text-xs has-[>svg]:px-0 sm:w-auto sm:has-[>svg]:px-2 md:h-8"
                 onClick={handleSplitHeadings}
                 size="sm"
                 title="Split headings into nested tabs"
                 variant="ghost"
               >
                 <ScissorsIcon />
-                Split
+                <span className="hidden sm:inline">Split</span>
               </Button>
             )}
 
             <DropdownMenu>
               <DropdownMenuTrigger>
                 <Button
-                  className="h-7 px-2.5 text-xs"
+                  aria-label="Export"
+                  className="extend-touch-target h-10 w-10 gap-1 text-xs has-[>svg]:px-0 sm:w-auto sm:has-[>svg]:px-2.5 md:h-8 pointer-coarse:after:-left-0.5"
                   size="sm"
                   variant="outline"
                 >
                   <DownloadIcon />
-                  Export
+                  <span className="hidden sm:inline">Export</span>
+                  <ChevronDownIcon className="hidden size-3.5 text-muted-foreground sm:inline" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
-                <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">
-                  {activeTab?.title ?? 'Current tab'}
-                </DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => handleExport('current', 'markdown')}
-                >
-                  <FileTextIcon className="mr-2 size-3.5" />
-                  Current tab as Markdown (.md)
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => handleExport('current', 'html')}
-                >
-                  <FileCodeIcon className="mr-2 size-3.5" />
-                  Current tab as HTML (.html)
-                </DropdownMenuItem>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">
+                    {activeTab?.title ?? 'Current tab'}
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onClick={() => handleExport('current', 'markdown')}
+                  >
+                    <FileTextIcon className="mr-2 size-3.5" />
+                    Markdown (.md)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => handleExport('current', 'html')}
+                  >
+                    <FileCodeIcon className="mr-2 size-3.5" />
+                    HTML (.html)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      if (typeof window !== 'undefined') window.print();
+                    }}
+                  >
+                    <PrinterIcon className="mr-2 size-3.5" />
+                    Print
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                  All {extracted.flat.length} tabs
-                </DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => handleExport('all', 'markdown')}
-                >
-                  <DownloadIcon className="mr-2 size-3.5" />
-                  All tabs Markdown bundle (.zip)
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => handleExport('all', 'html')}>
-                  <DownloadIcon className="mr-2 size-3.5" />
-                  All tabs HTML bundle (.zip)
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => {
-                    if (typeof window !== 'undefined') window.print();
-                  }}
-                >
-                  <FileTextIcon className="mr-2 size-3.5" />
-                  Print current tab
-                </DropdownMenuItem>
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                    All {extracted.flat.length} tabs
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onClick={() => handleExport('all', 'markdown')}
+                  >
+                    <DownloadIcon className="mr-2 size-3.5" />
+                    Markdown (.zip)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleExport('all', 'html')}>
+                    <DownloadIcon className="mr-2 size-3.5" />
+                    HTML (.zip)
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -1211,7 +1242,7 @@ export function DocumentTabsWorkspace({
             <aside
               aria-label="Document tabs"
               className={cn(
-                'w-60 max-w-[85%] shrink-0 flex-col border-r',
+                'w-68 max-w-[85%] shrink-0 flex-col border-r md:w-60',
                 mobileSidebarOpen
                   ? 'absolute inset-y-0 left-0 z-20 flex bg-background shadow-lg md:static md:z-auto md:bg-muted/30 md:shadow-none dark:md:bg-muted/10'
                   : 'hidden bg-muted/30 md:flex dark:bg-muted/10',
@@ -1219,39 +1250,91 @@ export function DocumentTabsWorkspace({
               )}
               data-slot="document-tabs-sidebar"
             >
-              <div className="flex h-10 shrink-0 items-center justify-between pr-2 pl-3">
+              <div className="flex h-11 shrink-0 items-center justify-between pr-2.5 pl-4 md:h-10">
                 <span className="text-xs font-medium text-muted-foreground">
                   Tabs
                 </span>
-                <div className="flex items-center gap-0.5">
-                  <Button
-                    aria-label="Toggle outline"
-                    aria-pressed={showOutline}
-                    className={cn(
-                      'text-[11px]',
-                      showOutline ? 'text-foreground' : 'text-muted-foreground'
-                    )}
-                    onClick={() => setShowOutline((v) => !v)}
-                    size="xs"
-                    variant="ghost"
-                  >
-                    Outline
-                  </Button>
-                  <Button
-                    aria-label="Add top-level tab"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={() => handleAddTab(null)}
-                    size="icon-xs"
-                    variant="ghost"
-                  >
-                    <PlusIcon className="size-3.5" />
-                  </Button>
-                </div>
+                <Button
+                  aria-label="Add top-level tab"
+                  className="extend-touch-target size-8 text-muted-foreground hover:text-foreground md:size-6"
+                  onClick={() => handleAddTab(null)}
+                  size="icon-xs"
+                  variant="ghost"
+                >
+                  <PlusIcon className="size-3.5" />
+                </Button>
               </div>
 
-              <div className="flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-3">
+              <div
+                className={cn(
+                  'space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2',
+                  // Capped without regard to the outline's length, so switching
+                  // tabs never moves a tab row.
+                  showOutline ? 'max-h-3/5 shrink-0' : 'min-h-0'
+                )}
+                data-slot="document-tab-tree"
+              >
                 {extracted.tree.map((node) => renderTreeNode(node))}
               </div>
+
+              <button
+                aria-expanded={showOutline}
+                className="flex h-11 shrink-0 items-center justify-between border-t pr-2.5 pl-4 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline md:h-10"
+                onClick={() => setShowOutline((open) => !open)}
+                type="button"
+              >
+                Outline
+                <span className="flex size-8 items-center justify-center md:size-6">
+                  {showOutline ? (
+                    <ChevronDownIcon className="size-3.5" />
+                  ) : (
+                    <ChevronRightIcon className="size-3.5" />
+                  )}
+                </span>
+              </button>
+
+              {showOutline && activeTab && (
+                <nav
+                  aria-label={`Outline for ${activeTab.title}`}
+                  className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-3"
+                  data-slot="document-tab-outline"
+                >
+                  {activeHeadings.length === 0 && (
+                    <p className="px-2 text-xs text-muted-foreground">
+                      No headings in this tab
+                    </p>
+                  )}
+                  {activeHeadings.map((heading) => {
+                    const isHeadingActive =
+                      heading.key === resolvedActiveHeadingKey;
+
+                    return (
+                      <button
+                        key={heading.key}
+                        aria-current={isHeadingActive ? 'location' : undefined}
+                        className={cn(
+                          'flex h-11 w-full cursor-pointer items-center truncate rounded-md pr-2 text-left text-xs transition-colors md:h-7',
+                          isHeadingActive
+                            ? 'bg-accent font-medium text-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                        data-active={isHeadingActive ? 'true' : undefined}
+                        onClick={() => {
+                          navigateToOutlineHeading(heading.key);
+                          setMobileSidebarOpen(false);
+                        }}
+                        style={{
+                          paddingLeft: `${8 + (heading.level - outlineBaseLevel) * 12}px`,
+                        }}
+                        title={heading.title}
+                        type="button"
+                      >
+                        <span className="truncate">{heading.title}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
             </aside>
           )}
 
@@ -1260,8 +1343,8 @@ export function DocumentTabsWorkspace({
             className={cn(
               'min-w-0 flex-1 overflow-y-auto',
               activeLayout === 'paged'
-                ? 'bg-muted/40 px-2 py-4 [--editor-page-shadow:0_1px_3px_rgb(0_0_0/0.08),0_0_0_1px_var(--border)] sm:px-6 sm:py-8 dark:bg-muted/20'
-                : 'bg-background px-4 py-6 sm:px-10 sm:py-8'
+                ? 'bg-muted/40 px-2 py-3 [--editor-page-shadow:0_1px_3px_rgb(0_0_0/0.08),0_0_0_1px_var(--border)] sm:px-6 sm:py-8 dark:bg-muted/20'
+                : 'bg-background px-4 py-4 sm:px-10 sm:py-8'
             )}
             data-layout={activeLayout}
             data-slot="document-tabs-canvas"
@@ -1270,7 +1353,7 @@ export function DocumentTabsWorkspace({
               <EditorContent
                 stages={editorViewStages}
                 className={cn(
-                  'min-h-[480px] outline-none',
+                  'min-h-[480px] outline-none [&>:first-child]:mt-0',
                   activeLayout === 'pageless' && 'mx-auto max-w-3xl'
                 )}
                 root={activeRoot}

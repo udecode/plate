@@ -54,7 +54,7 @@ const INITIAL_DOCUMENT_TABS_VALUE: EditorDocumentValue = {
     p(
       'On ',
       b('March 3'),
-      ', euro payouts move from next-day batches to SEPA Instant: funds land in under ten seconds, 24/7, in all 36 SEPA countries. Settlement terms with our sponsor bank are locked in the ',
+      ', euro payouts move from next-day batches to SEPA Instant: funds land in under ten seconds, 24/7, across SEPA. Settlement terms with our sponsor bank are locked in the ',
       tabLink('Partner SLA', 'partner-sla'),
       ', and every cutover owner is listed in the ',
       tabLink('Go-Live Checklist', 'go-live'),
@@ -62,7 +62,10 @@ const INITIAL_DOCUMENT_TABS_VALUE: EditorDocumentValue = {
     ),
     h(2, 'Key Targets'),
     li(b('< 10 s'), ' payout confirmation for 99.5% of transfers'),
-    li(b('4,200 merchants'), ' moved off batch payouts by the end of Q2'),
+    li(
+      b('4,200 merchants'),
+      ' moved off batch payouts in the first week of March'
+    ),
     li(b('0.6%'), ' maximum reject rate across the first 30 days'),
     li(
       b('€1.8M'),
@@ -126,7 +129,7 @@ const INITIAL_DOCUMENT_TABS_VALUE: EditorDocumentValue = {
       h(1, 'Go-Live Checklist'),
       p(
         'Cutover window: ',
-        b('Monday, March 3, 06:00–08:00 CET'),
+        b('March 3, 06:00–08:00 CET'),
         '. Tick each item as it lands so the bridge call stays short.'
       ),
       h(2, 'Before Cutover'),
@@ -185,7 +188,7 @@ const INITIAL_DOCUMENT_TABS_VALUE: EditorDocumentValue = {
       li(b('120 merchants'), ' in Germany and the Netherlands, invited by AMs'),
       li(b('€15,000'), ' per-transfer cap while the batch rail runs in shadow'),
       li(b('09:30 CET'), ' daily reconciliation review with Treasury'),
-      h(2, 'Phase 2 — General Availability, March 3'),
+      h(2, 'Phase 2 — Full Rollout, March 3'),
       li(b('20% of merchants'), ' per day over five business days'),
       li(b('€100,000'), ' cap once rejects stay under 0.6% for seven days'),
       h(2, 'Fallback'),
@@ -210,7 +213,7 @@ export default function DocumentTabsDemo() {
   });
 
   return (
-    <div className="flex h-[740px] max-h-full w-full min-w-0 flex-col p-4">
+    <div className="flex h-[740px] max-h-full w-full min-w-0 flex-col p-2 sm:p-4">
       <EditorRoot editor={editor}>
         <DocumentTabsWorkspace className="min-h-0 flex-1 rounded-xl shadow-xs" />
       </EditorRoot>
