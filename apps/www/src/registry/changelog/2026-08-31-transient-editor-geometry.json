@@ -40,7 +40,10 @@
     },
     {
       "name": "inactive-selection-demo",
-      "files": ["apps/www/src/registry/examples/inactive-selection-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/inactive-selection-demo.tsx",
+        "apps/www/src/registry/examples/values/inactive-selection-value.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

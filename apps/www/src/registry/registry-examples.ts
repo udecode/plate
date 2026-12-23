@@ -996,14 +996,19 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Shows the live editor selection while an owned control has focus.',
+        'Link a passage from a URL field outside the editor while the passage stays highlighted.',
       files: [
         {
           path: 'examples/inactive-selection-demo.tsx',
           type: 'registry:example',
         },
+        {
+          path: 'examples/values/inactive-selection-value.tsx',
+          type: 'registry:example',
+        },
       ],
       name: 'inactive-selection-demo',
+      title: 'Inactive Selection',
       type: 'registry:example',
     },
     {
