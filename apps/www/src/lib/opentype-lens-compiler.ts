@@ -2180,6 +2180,15 @@ export function compileOpenTypeLensFont(
     emitGuardrailLookups(base, reg, gsub, phrases, guardrailWordGids);
   }
 
+  // Keep adjacent glyphs linked in HarfBuzz so Blink reshapes full words/lines on every keystroke.
+  if (gsub.buckets.calt.length > 0 && reg.allBaseGids.length > 0) {
+    const lkKeep = gsub.addSingle(reg.allBaseGids.map((g) => [g, g] as const));
+    gsub.addChain(
+      [chain([reg.allBaseGids], subst0(lkKeep), [reg.allBaseGids])],
+      []
+    );
+  }
+
   const compiled = assembleCompiledFont(base, reg, gsub, {
     defaultCalt,
     familyName,
