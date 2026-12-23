@@ -82,19 +82,6 @@ function CommentReviewTab() {
       <EditorRoot editor={editor} readOnly>
         <CommentDemoShell
           aria-label="Read-only comments document"
-          banner={
-            view === 'static' ? (
-              <div
-                className={cn(
-                  DEMO_COLUMN,
-                  'border-b bg-muted/30 py-2 text-xs text-muted-foreground'
-                )}
-              >
-                Static HTML snapshot: highlights are read-only with no
-                interactive thread controls.
-              </div>
-            ) : undefined
-          }
           compactMobileCounts
           editorSlot={
             view === 'static' ? (
@@ -112,7 +99,17 @@ function CommentReviewTab() {
           hideCommentButton={view === 'static'}
           hideCounts={view === 'static'}
           readOnly
-          toolbar={
+          toolbarEnd={
+            <span
+              className={cn(
+                'shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground',
+                view === 'static' ? 'inline-flex' : 'hidden sm:inline-flex'
+              )}
+            >
+              {view === 'comment-only' ? 'Text locked' : 'Read-only HTML'}
+            </span>
+          }
+          toolbarStart={
             <div
               aria-label="Review view"
               className="flex h-7 items-center gap-0.5 rounded-md border bg-muted/40 p-0.5"
@@ -142,16 +139,6 @@ function CommentReviewTab() {
                 </span>
               </Button>
             </div>
-          }
-          toolbarEnd={
-            <span
-              className={cn(
-                'shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground',
-                view === 'static' ? 'inline-flex' : 'hidden sm:inline-flex'
-              )}
-            >
-              {view === 'comment-only' ? 'Text locked' : 'Static HTML'}
-            </span>
           }
         />
       </EditorRoot>

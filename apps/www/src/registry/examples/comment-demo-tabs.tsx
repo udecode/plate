@@ -175,6 +175,7 @@ export function CommentDemoShell({
   showHistory = !readOnly,
   toolbar,
   toolbarEnd,
+  toolbarStart,
 }: {
   'aria-label': string;
   banner?: React.ReactNode;
@@ -187,18 +188,25 @@ export function CommentDemoShell({
   showHistory?: boolean;
   toolbar?: React.ReactNode;
   toolbarEnd?: React.ReactNode;
+  toolbarStart?: React.ReactNode;
 }) {
   return (
     <EditorFrame className="min-h-[560px] in-data-[block-preview]:min-h-0">
       <EditorContainer>
         <Toolbar className="flex-wrap gap-1 border-b px-3 py-1">
+          {toolbarStart && (
+            <>
+              {toolbarStart}
+              {(!hideCommentButton || showHistory || toolbar) && DIVIDER}
+            </>
+          )}
           {!hideCommentButton && (
             <>
               <CommentToolbarButton className="h-7 w-7 gap-1.5 px-0 text-xs sm:w-auto sm:px-2">
                 <MessageSquareTextIcon className="size-3.5" />
                 <span className="hidden sm:inline">Comment</span>
               </CommentToolbarButton>
-              {DIVIDER}
+              {(showHistory || toolbar) && DIVIDER}
             </>
           )}
           {showHistory && (

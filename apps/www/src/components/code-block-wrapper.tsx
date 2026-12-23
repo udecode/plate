@@ -10,13 +10,12 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from './ui/collapsible';
-import { Separator } from './ui/separator';
 
 const COLLAPSED_CODE_OVERLAY_CLASSNAME =
   'absolute inset-x-0 flex h-20 items-center justify-center bg-gradient-to-b from-code/70 to-code text-sm text-muted-foreground';
 
 const COLLAPSIBLE_BUTTON_CLASSNAME =
-  'h-7 rounded-md px-2 text-muted-foreground';
+  'h-7 rounded-md bg-code/90 px-2 text-muted-foreground hover:bg-muted hover:text-code-foreground';
 
 function useCollapsibleCodeState({
   onOpenChange,
@@ -54,7 +53,15 @@ export function CodeBlockWrapper({
   open?: boolean;
 }) {
   const { isOpened, setOpen } = useCollapsibleCodeState({ onOpenChange, open });
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [isOverflowing, setIsOverflowing] = React.useState(true);
   const triggerTitle = isOpened ? 'Collapse' : expandButtonTitle;
+
+  React.useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el || full) return;
+    setIsOverflowing(el.scrollHeight > 264);
+  }, [children, full]);
 
   if (full) {
     return (
@@ -73,35 +80,40 @@ export function CodeBlockWrapper({
       className={cn('group/collapsible relative', className)}
       {...props}
     >
-      <CollapsibleTrigger asChild>
-        <div className="absolute top-1.5 right-9 z-10 flex items-center">
+      {isOverflowing && (
+        <CollapsibleTrigger asChild>
           <Button
             size="sm"
             variant="ghost"
-            className={COLLAPSIBLE_BUTTON_CLASSNAME}
+            className={cn(
+              'absolute top-3 right-11 z-10',
+              COLLAPSIBLE_BUTTON_CLASSNAME
+            )}
           >
             {triggerTitle}
           </Button>
-          <Separator orientation="vertical" className="mx-1.5 h-4!" />
-        </div>
-      </CollapsibleTrigger>
+        </CollapsibleTrigger>
+      )}
       <CollapsibleContent
+        ref={contentRef}
         forceMount
         className={cn(
-          'relative mt-6 overflow-hidden data-[state=closed]:max-h-64 data-[state=closed]:[content-visibility:auto]',
-          '[&>figure]:mt-0 [&>figure]:md:mx-0! [&>pre]:my-0 [&_pre]:my-0 group-data-[state=open]/collapsible:[&_pre]:max-h-[650px]'
+          'relative overflow-hidden data-[state=closed]:max-h-64',
+          '[&>figure]:mt-0 [&>figure]:md:mx-0! [&>pre]:my-0 [&_pre]:my-0 group-data-[state=open]/collapsible:[&_pre]:max-h-[650px] group-data-[state=open]/collapsible:[&_pre]:overflow-y-auto'
         )}
       >
         {children}
       </CollapsibleContent>
-      <CollapsibleTrigger
-        className={cn(
-          '-bottom-2 rounded-b-lg group-data-[state=open]/collapsible:hidden',
-          COLLAPSED_CODE_OVERLAY_CLASSNAME
-        )}
-      >
-        {expandButtonTitle}
-      </CollapsibleTrigger>
+      {isOverflowing && (
+        <CollapsibleTrigger
+          className={cn(
+            'bottom-0 rounded-b-md group-data-[state=open]/collapsible:hidden',
+            COLLAPSED_CODE_OVERLAY_CLASSNAME
+          )}
+        >
+          {expandButtonTitle}
+        </CollapsibleTrigger>
+      )}
     </Collapsible>
   );
 }

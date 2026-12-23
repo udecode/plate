@@ -1,7 +1,6 @@
 'use client';
 
 import { Check, Terminal } from 'lucide-react';
-import { isDefined } from 'platejs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -28,10 +27,7 @@ export function ComponentSource({
   src?: string;
   title?: string;
 }) {
-  let full = initialFull;
-  if (!isDefined(full) && !internal) {
-    full = true;
-  }
+  const full = initialFull ?? false;
 
   const displaySrc = title ?? src?.split('/').pop() ?? `${name}.tsx`;
   const installCommand = name ? getRegistryInstallCommand(name) : null;
