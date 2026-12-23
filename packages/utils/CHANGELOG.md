@@ -1,5 +1,11 @@
 # @platejs/utils
 
+## 53.6.4
+
+### Patch Changes
+
+- Updated `@platejs/core`, `@platejs/slate`.
+
 ## 53.6.1
 
 ### Patch Changes
