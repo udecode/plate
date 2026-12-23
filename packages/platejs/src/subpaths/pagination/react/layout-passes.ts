@@ -59,7 +59,9 @@ export function resolveDirectBlockGap(
   marginChanged: boolean;
 }> {
   const existingBreak =
-    el && el.hasAttribute('data-editor-page-gap')
+    el &&
+    el.hasAttribute('data-editor-page-gap') &&
+    Boolean(el.style.getPropertyValue('--editor-page-gap'))
       ? prev?.breaksByKey.get(key)
       : undefined;
   const collapsedMarginTop = existingBreak

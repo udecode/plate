@@ -690,7 +690,7 @@ const PRESERVED_TEXT_HOST_ATTRS =
 
 const VIRTUAL_STYLE_PROPS =
   /*#__PURE__*/
-  'position left right top margin-top margin-bottom transform inset-inline'.split(
+  'position left right top margin-top margin-bottom transform inset-inline --editor-page-gap'.split(
     ' '
   );
 
@@ -728,11 +728,14 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
 
 function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const virtual = hasAttr(el, 'data-virtual-slot');
-  if (virtual) {
-    for (const p of VIRTUAL_STYLE_PROPS) {
-      const v = el.style.getPropertyValue(p);
-      if (v) next.style.setProperty(p, v);
-    }
+  for (
+    let i = virtual ? 0 : VIRTUAL_STYLE_PROPS.length - 1;
+    i < VIRTUAL_STYLE_PROPS.length;
+    i += 1
+  ) {
+    const p = VIRTUAL_STYLE_PROPS[i];
+    const v = el.style.getPropertyValue(p);
+    if (v) next.style.setProperty(p, v);
   }
   const elHost = isEditorElementHost(el);
   const elExtra = elHost ? extraAttrs.get(el) : undefined;

@@ -428,7 +428,10 @@ function useOverlayState(session: ViewSession) {
     }
   };
   const detachedScrollerRef = useRef<HTMLDivElement | null>(null);
-  const pageGapsRef = useRef<Map<string, string> | null>(null);
+  const pageGapsRef = useRef<Map<
+    string,
+    Readonly<{ margin: string; token: string }>
+  > | null>(null);
   function mount(
     ctx: Omit<
       import('./view-overlays').ViewOverlaysHostContext,

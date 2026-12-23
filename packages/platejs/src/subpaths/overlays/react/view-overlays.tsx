@@ -2463,24 +2463,41 @@ function applyRedrawBlocksToPortalState<
   return { ...prev, redrawKeyGens: nextGens };
 }
 
-function snapshotPageGaps(el: HTMLElement): Map<string, string> | null {
-  const gaps = new Map<string, string>();
+type PageGapSnapshot = Readonly<{
+  margin: string;
+  token: string;
+}>;
+
+function snapshotPageGaps(
+  el: HTMLElement
+): Map<string, PageGapSnapshot> | null {
+  const gaps = new Map<string, PageGapSnapshot>();
   for (const ch of el.children) {
-    const gap = ch.getAttribute('data-editor-page-gap');
-    const k = gap !== null ? readDomNodeKeyAttr(ch) : null;
-    if (k && gap !== null) gaps.set(k, gap);
+    const token = ch.getAttribute('data-editor-page-gap');
+    const k = token !== null ? readDomNodeKeyAttr(ch) : null;
+    if (k && token !== null) {
+      const margin =
+        ch instanceof HTMLElement
+          ? ch.style.getPropertyValue('--editor-page-gap')
+          : '';
+      gaps.set(k, { margin, token });
+    }
   }
   return gaps.size ? gaps : null;
 }
 
 function restorePageGaps(
   el: HTMLElement,
-  gaps: ReadonlyMap<string, string>
+  gaps: ReadonlyMap<string, PageGapSnapshot>
 ): void {
   for (const ch of el.children) {
     const k = readDomNodeKeyAttr(ch);
     const gap = k ? gaps.get(k) : undefined;
-    if (gap !== undefined) ch.setAttribute('data-editor-page-gap', gap);
+    if (!gap) continue;
+    ch.setAttribute('data-editor-page-gap', gap.token);
+    if (gap.margin && ch instanceof HTMLElement) {
+      ch.style.setProperty('--editor-page-gap', gap.margin);
+    }
   }
 }
 
