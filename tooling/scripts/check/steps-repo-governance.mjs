@@ -17,6 +17,25 @@ const isUiSlopSourceFile = (file) =>
   !TEST.test(file) &&
   !UI_SLOP_SKIP_DIR_RE.test(file);
 
+const CONTRACT_PROOF_SCAN_ROOTS = [
+  'packages/platejs/src/',
+  'apps/www/tests/',
+  'apps/www/src/registry/',
+  'apps/plite/tests/',
+  'private-apps/space/apps/web/tests/',
+  'private-apps/space/apps/web/src/',
+  'private-apps/paper/tests/',
+  'private-apps/paper/src/',
+  'private-apps/agent/src/',
+];
+const CONTRACT_PROOF_FILE_RE =
+  /\.(?:spec|test|device|native)\.(?:ts|tsx|mts|js|mjs)$/u;
+const isContractProofScanFile = (file) =>
+  CONTRACT_PROOF_SCAN_ROOTS.some((prefix) => file.startsWith(prefix)) &&
+  (CONTRACT_PROOF_FILE_RE.test(file) ||
+    (file.startsWith('apps/www/tests/browser/suites/') &&
+      (file.endsWith('.ts') || file.endsWith('.tsx'))));
+
 const PROD_GUARD_FULL_TOUCHES = touches(
   '.agents/skills/prod-guard/',
   '.gitignore',
@@ -331,10 +350,12 @@ export const steps = [
         'tooling/scripts/private-files.mjs',
         'tooling/scripts/radar/radar.mjs',
         'tooling/scripts/registry-copies.mjs',
-        'tooling/scripts/release-channel.mjs'
+        'tooling/scripts/release-channel.mjs',
+        'tooling/scripts/scenario-coverage-allowlist.json'
       )(files) ||
       files.some(
         (file) =>
+          isContractProofScanFile(file) ||
           /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file) ||
           /^private-apps\/(?:agent|paper|space)\/tooling\/sync-manifest\.json$/u.test(
             file
@@ -403,30 +424,31 @@ export const steps = [
     fix: 'Fix broken scenario catalog paths/specs or Tour world definitions and rerun node tooling/scripts/ceo/verification-index.mjs --check',
     invariant:
       'Behavior scenario catalogs, Tour worlds (without W5 manual demo bloat), and L3 route inventories form one valid generated verification index.',
-    affected: touches(
-      'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
-      'apps/www/scripts/registry-cache.mjs',
-      'apps/www/scripts/www-browser-prod.mjs',
-      'apps/www/src/app/(app)/account/',
-      'apps/www/src/generated/release-index.json',
-      'apps/www/src/lib/',
-      'apps/www/src/registry/registry-examples.ts',
-      'apps/www/tests/browser/',
-      'content/docs/',
-      'docs/editor-behavior/scenarios/',
-      'docs/plans/topics/',
-      'docs/research/review-scopes/',
-      'docs/team/tour-map.json',
-      'tooling/scripts/ceo/tour-map-demos.mjs',
-      'tooling/scripts/ceo/tour-map-worlds.mjs',
-      'tooling/scripts/ceo/tour-map.mjs',
-      'tooling/scripts/ceo/verification-index.mjs',
-      'tooling/scripts/ceo/verification-index.test.mjs',
-      'tooling/scripts/page-health.mjs',
-      'tooling/scripts/playtest.mjs',
-      'tooling/scripts/scenario-coverage-allowlist.json',
-      ...ENSURE_PLATEJS_DIST_INPUTS
-    ),
+    affected: (files) =>
+      touches(
+        'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
+        'apps/www/scripts/registry-cache.mjs',
+        'apps/www/scripts/www-browser-prod.mjs',
+        'apps/www/src/app/(app)/account/',
+        'apps/www/src/generated/release-index.json',
+        'apps/www/src/lib/',
+        'apps/www/src/registry/registry-examples.ts',
+        'apps/www/tests/browser/',
+        'content/docs/',
+        'docs/editor-behavior/scenarios/',
+        'docs/plans/topics/',
+        'docs/research/review-scopes/',
+        'docs/team/tour-map.json',
+        'tooling/scripts/ceo/tour-map-demos.mjs',
+        'tooling/scripts/ceo/tour-map-worlds.mjs',
+        'tooling/scripts/ceo/tour-map.mjs',
+        'tooling/scripts/ceo/verification-index.mjs',
+        'tooling/scripts/ceo/verification-index.test.mjs',
+        'tooling/scripts/page-health.mjs',
+        'tooling/scripts/playtest.mjs',
+        'tooling/scripts/scenario-coverage-allowlist.json',
+        ...ENSURE_PLATEJS_DIST_INPUTS
+      )(files) || files.some(isContractProofScanFile),
     ignoredReads: ['apps/www/src/__registry__'],
     key: [],
   },
