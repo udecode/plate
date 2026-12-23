@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.139
+
+### Patch Changes
+
+- [`77c7666`](https://github.com/udecode/plate/commit/77c76669714df8390dad3f84cb9889900f4ed518) by [@zbeyens](https://github.com/zbeyens) – Preserve the text caret placed by clicking an editable gutter or margin when `ResizeObserver`, DOM mutations, or sub-threshold pointer jitter fire before pointer release in `NodeSelectionDrag`
+
 ## 54.0.0-beta.138
 
 ### Patch Changes
