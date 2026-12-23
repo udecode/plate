@@ -250,6 +250,32 @@ function isSingleCodeCell(children: React.ReactNode): boolean {
   );
 }
 
+function insertCjkPunctuationBreaks(node: React.ReactNode): React.ReactNode {
+  if (typeof node === 'string') {
+    if (!/[、，；]/u.test(node)) return node;
+
+    const parts = node.split(/([、，；])/u);
+    const out: React.ReactNode[] = [];
+    let cursor = 0;
+
+    for (const part of parts) {
+      if (!part) continue;
+      out.push(part);
+      if (part === '、' || part === '，' || part === '；') {
+        out.push(<wbr key={`${part}-${cursor}`} />);
+      }
+      cursor += part.length;
+    }
+
+    return out;
+  }
+  if (Array.isArray(node)) {
+    return React.Children.map(node, insertCjkPunctuationBreaks);
+  }
+
+  return node;
+}
+
 export const TD = ({
   children,
   className,
@@ -259,21 +285,23 @@ export const TD = ({
   const textLength = getNodeTextLength(children);
   const isShortScalarCell = !isCodeCell && textLength > 0 && textLength <= 16;
   const isLongCodeCell = isCodeCell && textLength >= 18;
+  const isLongFirstCell = !isShortScalarCell && textLength > 28;
   const isProseCell = !isCodeCell && textLength > 48;
 
   return (
     <td
       className={cn(
-        'px-3 py-2.5 align-top text-left break-words last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal sm:[&_code[data-short-code]]:whitespace-nowrap sm:first:[&_code]:whitespace-nowrap',
+        'px-3 py-2.5 align-top text-left break-words last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal sm:[&_code[data-short-code]]:whitespace-nowrap',
         isShortScalarCell && 'sm:whitespace-nowrap',
         isCodeCell && 'max-sm:max-w-[10rem]',
         isLongCodeCell && 'max-sm:min-w-[9.5rem]',
+        isLongFirstCell && 'sm:first:max-w-[20rem]',
         isProseCell && 'min-w-[14rem] sm:min-w-[16rem]',
         className
       )}
       {...props}
     >
-      {children}
+      {insertCjkPunctuationBreaks(children)}
     </td>
   );
 };

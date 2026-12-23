@@ -56,6 +56,7 @@ export function SiteHeader() {
             <CopyPromptDialog
               hideOnHome
               label="Quickstart"
+              labelCn="快速开始"
               variant="outline"
               className="hidden h-8 rounded-md px-2.5 text-xs shadow-none sm:inline-flex"
             />

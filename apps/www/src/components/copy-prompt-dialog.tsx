@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { useLocale } from '@/hooks/useLocale';
 import {
   QUICKSTART_FRAMEWORKS,
   QUICKSTART_SETUPS,
@@ -23,6 +24,29 @@ import {
   buildSetupPrompt,
 } from '@/lib/setup-prompts';
 import { cn } from '@/lib/utils';
+
+const i18n = {
+  cn: {
+    copied: '已复制',
+    copyPrompt: '复制提示词',
+    description:
+      '选择你的框架和配置，将此提示词粘贴到编程智能体中，即可安装 Plate、配置本地文档并验证构建。',
+    framework: '框架',
+    pasteHint: '粘贴到你的编程智能体。',
+    setup: '配置',
+    title: '快速开始提示词',
+  },
+  en: {
+    copied: 'Copied',
+    copyPrompt: 'Copy Prompt',
+    description:
+      'Pick your framework and setup, then paste this prompt into your coding agent to install Plate, wire local docs, and verify the build.',
+    framework: 'Framework',
+    pasteHint: 'Paste into your coding agent.',
+    setup: 'Setup',
+    title: 'Quickstart prompt',
+  },
+} as const;
 
 function PromptPickerBody({
   framework,
@@ -35,6 +59,8 @@ function PromptPickerBody({
   onSetupChange: (value: QuickstartSetupId) => void;
   setup: QuickstartSetupId;
 }) {
+  const locale = useLocale();
+  const content = i18n[locale];
   const { copyToClipboard, isCopied: copied, reset } = useCopyToClipboard();
   const idPrefix = React.useId();
   const prompt = React.useMemo(
@@ -61,7 +87,7 @@ function PromptPickerBody({
       <div className="grid gap-3 sm:grid-cols-2">
         <fieldset className="flex flex-col gap-2">
           <legend className="text-xs font-medium text-muted-foreground">
-            Framework
+            {content.framework}
           </legend>
           <RadioGroup
             className="grid grid-cols-2 gap-1.5"
@@ -97,7 +123,7 @@ function PromptPickerBody({
 
         <fieldset className="flex flex-col gap-2">
           <legend className="text-xs font-medium text-muted-foreground">
-            Setup
+            {content.setup}
           </legend>
           <RadioGroup
             className="grid grid-cols-2 gap-1.5"
@@ -139,19 +165,17 @@ function PromptPickerBody({
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          Paste into your coding agent.
-        </p>
+        <p className="text-xs text-muted-foreground">{content.pasteHint}</p>
         <Button size="sm" onClick={handleCopy} className="shrink-0 gap-1.5">
           {copied ? (
             <>
               <CheckIcon className="size-3.5" />
-              Copied
+              {content.copied}
             </>
           ) : (
             <>
               <CopyIcon className="size-3.5" />
-              Copy Prompt
+              {content.copyPrompt}
             </>
           )}
         </Button>
@@ -164,6 +188,7 @@ export function CopyPromptDialog({
   className,
   hideOnHome = false,
   label = 'Copy Prompt',
+  labelCn = '复制提示词',
   showIcon = true,
   size = 'sm',
   variant = 'outline',
@@ -171,10 +196,13 @@ export function CopyPromptDialog({
   className?: string;
   hideOnHome?: boolean;
   label?: string;
+  labelCn?: string;
   showIcon?: boolean;
   size?: React.ComponentProps<typeof Button>['size'];
   variant?: React.ComponentProps<typeof Button>['variant'];
 }) {
+  const locale = useLocale();
+  const content = i18n[locale];
   const pathname = usePathname();
   const [framework, setFramework] =
     React.useState<QuickstartFrameworkId>('next');
@@ -193,17 +221,13 @@ export function CopyPromptDialog({
           className={cn('gap-1.5', className)}
         >
           {showIcon ? <TerminalIcon className="size-3.5" /> : null}
-          <span>{label}</span>
+          <span>{locale === 'cn' ? labelCn : label}</span>
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Quickstart prompt</DialogTitle>
-          <DialogDescription>
-            Pick your framework and setup, then paste this prompt into your
-            coding agent to install Plate, wire local docs, and verify the
-            build.
-          </DialogDescription>
+          <DialogTitle>{content.title}</DialogTitle>
+          <DialogDescription>{content.description}</DialogDescription>
         </DialogHeader>
         <PromptPickerBody
           framework={framework}

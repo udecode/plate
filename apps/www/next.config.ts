@@ -227,6 +227,9 @@ const nextConfig = (_phase: string) => {
     env: {
       NEXT_PUBLIC_PLATE_BROWSER_HANDLE:
         process.env.NEXT_PUBLIC_PLATE_BROWSER_HANDLE ?? '',
+      ...(process.env.NEXT_PUBLIC_SITE_URL
+        ? { NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL }
+        : {}),
       PLATE_WWW_DRIVE: isDev && process.env.PLATE_WWW_DRIVE_DIR ? '1' : '',
     },
     typescript: {

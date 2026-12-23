@@ -1,9 +1,17 @@
-export function resolveSiteUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/u, '');
+// Direct process.env read lets Next.js inline NEXT_PUBLIC_SITE_URL into
+// serverless bundles for dynamic /cn/docs/* routes during prebuilt deploys.
+const BUILD_SITE_URL = process.env.NEXT_PUBLIC_SITE_URL;
+
+export function resolveSiteUrl(env?: NodeJS.ProcessEnv): string {
+  const configured = (env ? env.NEXT_PUBLIC_SITE_URL : BUILD_SITE_URL)
+    ?.trim()
+    .replace(/\/+$/u, '');
 
   if (configured) return configured;
 
-  return env.NODE_ENV === 'development'
+  const nodeEnv = env ? env.NODE_ENV : process.env.NODE_ENV;
+
+  return nodeEnv === 'development'
     ? 'http://localhost:3000'
     : 'https://platejs.org';
 }

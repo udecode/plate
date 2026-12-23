@@ -11,7 +11,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
+
+const i18n = {
+  cn: {
+    onThisPage: '本页目录',
+    scrollToTop: '回到顶部',
+  },
+  en: {
+    onThisPage: 'On This Page',
+    scrollToTop: 'Scroll to top',
+  },
+} as const;
 
 const HEADING_TOP_OFFSET_PX = 128;
 const SCROLL_TO_TOP_THRESHOLD_PX = 400;
@@ -157,6 +169,9 @@ export function DocsTableOfContents({
     }
   }, [activeHeading, variant]);
 
+  const locale = useLocale();
+  const content = i18n[locale];
+
   if (variant === 'dropdown') {
     if (!visibleToc.length) return null;
 
@@ -171,7 +186,7 @@ export function DocsTableOfContents({
               className
             )}
           >
-            <IconMenu3 /> On This Page
+            <IconMenu3 /> {content.onThisPage}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -202,13 +217,13 @@ export function DocsTableOfContents({
   return (
     <nav
       ref={navRef}
-      aria-label="On this page"
+      aria-label={content.onThisPage}
       className={cn('flex flex-col gap-4 text-sm', className)}
     >
       {visibleToc.length > 0 ? (
         <div className="flex flex-col gap-2">
           <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
-            On This Page
+            {content.onThisPage}
           </p>
           <div className="flex flex-col border-l border-border/60">
             {visibleToc.map((item) => (
@@ -239,7 +254,7 @@ export function DocsTableOfContents({
             onClick={scrollToTop}
           >
             <ArrowUpIcon className="size-3.5" />
-            <span>Scroll to top</span>
+            <span>{content.scrollToTop}</span>
           </button>
         </div>
       ) : null}

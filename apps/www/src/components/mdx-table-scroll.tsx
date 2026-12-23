@@ -3,9 +3,11 @@
 import { ArrowRightIcon } from 'lucide-react';
 import * as React from 'react';
 
+import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
 export function MdxTableScroll({ children }: { children: React.ReactNode }) {
+  const locale = useLocale();
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = React.useState({
     atEnd: true,
@@ -53,7 +55,7 @@ export function MdxTableScroll({ children }: { children: React.ReactNode }) {
             !showCue && 'invisible opacity-0'
           )}
         >
-          Scroll
+          {locale === 'cn' ? '滚动' : 'Scroll'}
           <ArrowRightIcon className="size-3" />
         </p>
       )}

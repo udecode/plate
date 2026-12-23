@@ -15,6 +15,7 @@ import { ExperimentalBadge } from '@/components/experimental-badge';
 import { OpenInPlus } from '@/components/open-in-plus';
 import { badgeVariants } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useLocale } from '@/hooks/useLocale';
 import { setActiveDocMarkdown } from '@/lib/docs-active-markdown';
 import { getDocTitle, getRegistryTitle } from '@/lib/registry-utils';
 import { cn } from '@/lib/utils';
@@ -51,19 +52,30 @@ const getItemVariant = (item: DocLink) => {
 };
 
 const NEIGHBOUR_DIRECTIONS = {
-  next: { Icon: IconArrowRight, label: 'Next' },
-  previous: { Icon: IconArrowLeft, label: 'Previous' },
+  next: { Icon: IconArrowRight, label: 'Next', labelCn: '下一页' },
+  previous: { Icon: IconArrowLeft, label: 'Previous', labelCn: '上一页' },
 } as const;
 
 type NeighbourLinkProps = {
   direction: keyof typeof NEIGHBOUR_DIRECTIONS;
   href: string;
+  locale: 'cn' | 'en';
   title?: string;
 };
 
-function NeighbourButton({ direction, href, title }: NeighbourLinkProps) {
-  const { Icon, label } = NEIGHBOUR_DIRECTIONS[direction];
-  const description = title ? `${label}: ${title}` : `${label} page`;
+function NeighbourButton({
+  direction,
+  href,
+  locale,
+  title,
+}: NeighbourLinkProps) {
+  const { Icon, label, labelCn } = NEIGHBOUR_DIRECTIONS[direction];
+  const localizedLabel = locale === 'cn' ? labelCn : label;
+  const description = title
+    ? `${localizedLabel}: ${title}`
+    : locale === 'cn'
+      ? localizedLabel
+      : `${label} page`;
 
   return (
     <Button
@@ -81,8 +93,9 @@ function NeighbourButton({ direction, href, title }: NeighbourLinkProps) {
   );
 }
 
-function NeighbourLink({ direction, href, title }: NeighbourLinkProps) {
-  const { Icon, label } = NEIGHBOUR_DIRECTIONS[direction];
+function NeighbourLink({ direction, href, locale, title }: NeighbourLinkProps) {
+  const { Icon, label, labelCn } = NEIGHBOUR_DIRECTIONS[direction];
+  const localizedLabel = locale === 'cn' ? labelCn : label;
   const isNext = direction === 'next';
 
   return (
@@ -109,7 +122,7 @@ function NeighbourLink({ direction, href, title }: NeighbourLinkProps) {
               : 'group-hover:-translate-x-0.5'
           )}
         />
-        {label}
+        {localizedLabel}
       </span>
       <span className="line-clamp-2 max-w-full text-sm leading-snug font-medium text-foreground/85 transition-colors [overflow-wrap:anywhere] group-hover:text-foreground sm:line-clamp-1">
         {title}
@@ -132,6 +145,7 @@ export function DocContent({
   neighbours?: DocNeighbours;
   toc?: TocItem[];
 } & Partial<RegistryItem>) {
+  const locale = useLocale();
   const title = doc?.title ?? getRegistryTitle(file);
   const hasToc = doc?.toc !== false && Boolean(toc?.length);
   const showRightRail = hasToc || Boolean(doc?.slug);
@@ -155,6 +169,10 @@ export function DocContent({
   }, [doc?.copyPage?.markdown, doc?.slug]);
 
   const { next, previous } = neighbours;
+  const previousTitle =
+    locale === 'cn' ? (previous?.titleCn ?? previous?.title) : previous?.title;
+  const nextTitle =
+    locale === 'cn' ? (next?.titleCn ?? next?.title) : next?.title;
   const hasRelatedLinks = Boolean(doc?.links) || relatedDocs.length > 0;
   const copyPage =
     doc?.slug && doc?.copyPage ? (
@@ -197,14 +215,16 @@ export function DocContent({
                     <NeighbourButton
                       direction="previous"
                       href={previous.href}
-                      title={previous.title}
+                      locale={locale}
+                      title={previousTitle}
                     />
                   ) : null}
                   {next?.href ? (
                     <NeighbourButton
                       direction="next"
                       href={next.href}
-                      title={next.title}
+                      locale={locale}
+                      title={nextTitle}
                     />
                   ) : null}
                 </div>
@@ -247,7 +267,7 @@ export function DocContent({
                         rel="noreferrer"
                         target="_blank"
                       >
-                        Docs
+                        {locale === 'cn' ? '文档' : 'Docs'}
                         <ExternalLinkIcon className="size-3" />
                       </Link>
                     )}
@@ -261,7 +281,7 @@ export function DocContent({
                         rel="noreferrer"
                         target="_blank"
                       >
-                        API Reference
+                        {locale === 'cn' ? 'API 参考' : 'API Reference'}
                         <ExternalLinkIcon className="size-3" />
                       </Link>
                     )}
@@ -298,21 +318,23 @@ export function DocContent({
 
           {previous?.href || next?.href ? (
             <nav
-              aria-label="Pages"
+              aria-label={locale === 'cn' ? '页面导航' : 'Pages'}
               className="mt-14 grid grid-cols-2 items-start gap-4 border-t border-border/70 pt-5 sm:gap-6"
             >
               {previous?.href ? (
                 <NeighbourLink
                   direction="previous"
                   href={previous.href}
-                  title={previous.title}
+                  locale={locale}
+                  title={previousTitle}
                 />
               ) : null}
               {next?.href ? (
                 <NeighbourLink
                   direction="next"
                   href={next.href}
-                  title={next.title}
+                  locale={locale}
+                  title={nextTitle}
                 />
               ) : null}
             </nav>
