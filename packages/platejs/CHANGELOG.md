@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.142
+
+### Patch Changes
+
+- [`a3182b4`](https://github.com/udecode/plate/commit/a3182b40b26a0814966d5fad94c6323847a394df) by [@zbeyens](https://github.com/zbeyens) – Fix suggesting-mode forward and backward deletes on emptied paragraphs before code blocks, headings, and tables so accepting or previewing preserves block types and removes the emptied paragraph instead of demoting code blocks or leaving an empty paragraph before a table.
+
 ## 54.0.0-beta.141
 
 ### Patch Changes

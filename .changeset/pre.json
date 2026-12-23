@@ -137,6 +137,7 @@
     "fix-prod-caret-static-node-selection-dnd",
     "fix-soft-keyboard-reveal-desktop-scroll",
     "fix-suggestion-container-join",
+    "fix-suggestion-empty-paragraph-join",
     "fix-sync-initial-snapshot-delegated-actor",
     "fix-table-lazy-widget-rows",
     "fix-table-orphan-and-emptied-suggestion",
