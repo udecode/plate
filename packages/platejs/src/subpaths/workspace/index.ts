@@ -130,12 +130,12 @@ export type {
   WorkspaceTemplateFilter,
   WorkspaceTemplateItem,
 } from './template-gallery';
-export { SyncedRootCache } from './transclusion-host';
+export { SyncedRootCache } from './synced-root-cache';
 export type {
   SyncedRootSnapshot,
   SyncedRootCacheEntry,
   SyncedRootReconciliation,
-} from './transclusion-host';
+} from './synced-root-cache';
 export {
   resolveWorkspaceVersionSelection,
   executeWorkspaceVersionRestore,

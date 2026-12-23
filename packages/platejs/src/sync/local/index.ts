@@ -17,6 +17,7 @@ export * from './contracts';
 export * from './crypto';
 export * from './eg-walker';
 export * from './ratchet-tree';
+export * from './storage-adapters';
 
 /** In-process publish-subscribe channel for exchanging wire envelopes within a room. */
 export interface LocalSyncChannel {

@@ -52,6 +52,12 @@ import {
   isExtensionNode,
 } from './extension-core';
 import type { Extension } from './facet';
+import {
+  bindHistoryCoordinator,
+  HISTORY_COORDINATORS,
+  type HistoryCoordinatorBinding,
+  type HistoryCoordinatorState,
+} from './history-coordinator-binding';
 import { afterInputCommit } from './input-rules';
 import { createKernelRead } from './kernel-read';
 import {
@@ -276,24 +282,8 @@ function normalizeInitialInput(
   return doc;
 }
 
-/** Binding registered by `HistoryCoordinator.attach()` so `useEditorHistory()` tracks coordinator actions. */
-export interface HistoryCoordinatorBinding {
-  readonly canRedo: () => boolean;
-  readonly canUndo: () => boolean;
-  readonly pending?: () => 'redo' | 'undo' | null;
-  readonly redo: () => unknown;
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly undo: () => unknown;
-}
+export { bindHistoryCoordinator, type HistoryCoordinatorBinding };
 
-interface CoordinatorState {
-  binding?: HistoryCoordinatorBinding | null;
-  detach?: () => void;
-  readonly invalidate: () => void;
-}
-const HISTORY_COORDINATORS =
-  /*#__PURE__*/
-  new WeakMap<Editor, CoordinatorState>();
 const RECONFIGURE_PLUGINS =
   /*#__PURE__*/
   new WeakMap<Editor, (slotOrPlugin: unknown, next?: unknown) => void>();
@@ -2120,7 +2110,7 @@ export function createEditor(
     true
   );
 
-  const coordinator: CoordinatorState = {
+  const coordinator: HistoryCoordinatorState = {
     invalidate: () => {
       if (!isDestroyed() && !inCommitLock) sessionHost.invalidateRead?.();
     },
@@ -2404,25 +2394,6 @@ export function getCompiledEditorSchema(
 /** Returns true while the editor is executing inside an `editor.can(...)` dry-run probe. */
 export const isEditorDryRun = (editor: Editor): boolean =>
   getInternals(editor)?.isDryRun() ?? false;
-
-/** Binds a `HistoryCoordinator` to `editor` so `editor.api.history` and `useEditorHistory()` mirror coordinator state. */
-export function bindHistoryCoordinator(
-  editor: Editor,
-  binding: HistoryCoordinatorBinding | null
-): () => void {
-  const state = HISTORY_COORDINATORS.get(editor);
-  if (!state) return noop;
-  const setBinding = (next: HistoryCoordinatorBinding | null) => {
-    state.detach?.();
-    state.binding = next;
-    state.detach = next?.subscribe(state.invalidate);
-    state.invalidate();
-  };
-  setBinding(binding);
-  return () => {
-    if (state.binding === binding) setBinding(null);
-  };
-}
 
 /** Unified headless editor instance managing transactions, sessions, plugins, and reads. */
 export interface Editor<_T = any, _U = any, _V = any>

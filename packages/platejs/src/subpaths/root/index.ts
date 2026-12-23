@@ -47,6 +47,7 @@ export * from '../../interchange/link-url';
 export { serializePlainText } from '../../features/basic/plain-text';
 export * from '../../core/editor-state';
 export { defineCommand } from '../../core/editor-state';
+export { defineEffect, type EditorEffectType } from '../../core/effect';
 export {
   defineInputRule,
   createTextSubstitutionInputRule,

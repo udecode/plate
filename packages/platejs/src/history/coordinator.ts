@@ -1,10 +1,7 @@
-import {
-  bindHistoryCoordinator,
-  type Commit,
-  type Editor,
-  HistoryReplayPort,
-  type HistoryReplayPortApi,
-} from '../core';
+import type { Editor } from '../core/editor';
+import { bindHistoryCoordinator } from '../core/history-coordinator-binding';
+import { HistoryReplayPort, type HistoryReplayPortApi } from '../core/ports';
+import type { Commit } from '../core/types';
 import type { HistoryJSON, HistorySnapshot } from './snapshot-types';
 
 type SnapshotCapableHistoryPort = HistoryReplayPortApi & {
