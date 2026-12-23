@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.136
+
+### Patch Changes
+
+- [`f633223`](https://github.com/udecode/plate/commit/f63322364ea4d0ef1664dbe1ab544c9e98bc17b3) by [@zbeyens](https://github.com/zbeyens) – Fix `CopilotPlugin` `acceptNextWord` to advance the ghost text anchor past newly inserted rich inline leaves.
+
 ## 54.0.0-beta.135
 
 ### Patch Changes
