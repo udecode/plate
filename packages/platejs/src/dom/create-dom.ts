@@ -40,6 +40,7 @@ import {
   getSingleTextChild,
   syncAttr,
 } from './dom-tree';
+import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
 
 export const TileFlag = {
@@ -174,10 +175,15 @@ export function hydrateNewBlockElement(
   return el;
 }
 
-function slot(parent: HTMLElement, tag: string, attr?: string) {
+function slot(
+  parent: HTMLElement,
+  tag: string,
+  attr?: string,
+  contents = true
+) {
   const el = parent.ownerDocument.createElement(tag);
   if (attr) el.setAttribute(attr, 'true');
-  if (tag !== 'span') el.style.display = 'contents';
+  if (contents && tag !== 'span') el.style.display = 'contents';
   parent.append(el);
   return el;
 }
@@ -249,6 +255,7 @@ export function createBlockElement(
     );
   }
   const plainDom = canRenderPlainText(domSpec, kit);
+  const ios = isIOSBrowser(doc);
   const build = (
     node: ElementNode,
     path: Path,
@@ -303,7 +310,11 @@ export function createBlockElement(
     let portal: HTMLElement | undefined;
     if (widget && !/^(tr|thead|tbody|tfoot)$/.test(hostTag)) {
       const slotTag = phrasing || hostTag === 'pre' ? 'span' : 'div';
-      portal = slot(el, slotTag, ATTR_WIDGET_PORTAL);
+      const keepPortalContents =
+        !ios || tablePart || keepsIOSWidgetContents(node.type, 'portal');
+      const keepContentContents =
+        !ios || keepsIOSWidgetContents(node.type, 'content');
+      portal = slot(el, slotTag, ATTR_WIDGET_PORTAL, keepPortalContents);
       if (isVoid) portal.setAttribute(ATTR_CE, 'false');
       if (isVoid || !kids.length) container = doc.createElement('div');
       else {
@@ -314,7 +325,7 @@ export function createBlockElement(
             kids[0].type
           )
             ? slot(slot(el, 'table'), 'tbody', ATTR_WIDGET_CONTENT)
-            : slot(el, slotTag, ATTR_WIDGET_CONTENT);
+            : slot(el, slotTag, ATTR_WIDGET_CONTENT, keepContentContents);
         if (readOnly) container.setAttribute(ATTR_CE, 'false');
       }
     } else if (figure) {

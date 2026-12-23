@@ -9,6 +9,7 @@ import {
   type Path,
 } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
+import { isIOSBrowser, keepsIOSWidgetContents } from '../../../dom/platform';
 import {
   defaultRenderPlaceholder,
   PlaceholderPortalWrapper,
@@ -75,16 +76,23 @@ export function getAdaptedNodeMeta(
 export const DefaultPromotedElement: React.ComponentType<any> = ({
   attributes,
   children,
+  editor,
+  node,
   nodeKey,
-}) =>
-  createElement(
+}) => {
+  const nodeType = node?.type as string | undefined;
+  const isInline =
+    nodeType !== undefined && Boolean(editor?.kit?.schema?.isInline(nodeType));
+  const useBlock =
+    !isInline && !keepsIOSWidgetContents(nodeType, 'portal') && isIOSBrowser();
+  return createElement(
     'div',
     {
       ...attributes,
       'data-editor-node': 'element',
       ...(nodeKey != null && { 'data-editor-node-key': String(nodeKey) }),
       style: {
-        display: 'contents',
+        ...(useBlock ? undefined : { display: 'contents' }),
         ...(attributes?.style && typeof attributes.style === 'object'
           ? attributes.style
           : undefined),
@@ -92,6 +100,7 @@ export const DefaultPromotedElement: React.ComponentType<any> = ({
     },
     children
   );
+};
 
 export function renderAdaptedWidgetBody(
   TargetComponent: React.ComponentType<any>,

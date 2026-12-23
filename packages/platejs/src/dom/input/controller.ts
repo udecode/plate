@@ -2389,6 +2389,32 @@ export function attachInputController(
           return;
         }
         const sel = selection();
+        const blockCount = editor.read.blockCount(root);
+        const fb = sel && slotView.getBlockElement(sel.focus.path[0]);
+        const b0 = blockCount > 0 && slotView.getBlockElement(0);
+        if (
+          blockCount > 0 &&
+          ((fb && !editable.contains(fb)) ||
+            (b0 && !editable.contains(b0)) ||
+            (slotView.getMountedCount() > 0 && !editable.childElementCount))
+        ) {
+          observer.ignore(() =>
+            slotView.mountAll(
+              editor.read.children(root),
+              (n) => editor.read.key(n, root) ?? (0 as unknown as NodeKey),
+              editor.read.chunks(root)
+            )
+          );
+          if (!readOnly && sel && !input.isComposing) {
+            if (input.inputType.startsWith('delete')) {
+              remove(sel, input.inputType);
+            } else if (input.inputType === 'insertText' && input.data) {
+              edit(sel, input.data, 'input:insertText');
+            }
+          }
+          sync(undefined, true);
+          return;
+        }
         if (
           !sel ||
           input.isComposing ||

@@ -13,6 +13,7 @@ import {
   pathStartsWith,
 } from '../../../core';
 import { getMountedViewsForEditor } from '../../../dom/drag-registry';
+import { isIOSBrowser, keepsIOSWidgetContents } from '../../../dom/platform';
 import { useEditor } from '../../../react/context';
 import {
   clearAttrs,
@@ -370,6 +371,12 @@ export function ContentDOMHost({
   );
 
   if (!contentDOM) return null;
+  const isInline =
+    nodeType !== undefined && editor.kit.schema.isInline(nodeType);
+  const useBlockHost =
+    !isInline &&
+    !keepsIOSWidgetContents(nodeType, 'content') &&
+    isIOSBrowser(contentDOM.ownerDocument);
   return React.createElement(
     nodeType === 'ul' || nodeType === 'ol' ? 'li' : 'span',
     {
@@ -380,7 +387,9 @@ export function ContentDOMHost({
         isCodeHost ||
         (nodeType !== undefined && MEDIA_CAPTION_HOST_TYPES.has(nodeType))
           ? undefined
-          : { display: 'contents' },
+          : useBlockHost
+            ? { display: 'block' }
+            : { display: 'contents' },
       suppressContentEditableWarning: true,
     }
   );

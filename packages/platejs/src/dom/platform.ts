@@ -2,8 +2,10 @@ const appleNavigatorCache =
   /*#__PURE__*/
   new WeakMap<Navigator, boolean>();
 
-/** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
-export function usesAppleDOMHotkeys(target?: unknown): boolean {
+const IOS_CONTENT_RE = /^(?:column_group|[ou]l|table|t(?:body|foot|head|r))$/;
+const IOS_PORTAL_ONLY_RE = /^(?:column|t[dh])$/;
+
+function resolveNavigator(target?: unknown): Navigator | null {
   let nav: Navigator | null = null;
   if (target && typeof target === 'object') {
     const rec = target as {
@@ -21,10 +23,13 @@ export function usesAppleDOMHotkeys(target?: unknown): boolean {
       rec.navigator ??
       null;
   }
-  if (!nav) {
-    if (typeof window === 'undefined' || !window.navigator) return false;
-    nav = window.navigator;
-  }
+  return nav ?? (typeof window !== 'undefined' ? window.navigator : null);
+}
+
+/** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
+export function usesAppleDOMHotkeys(target?: unknown): boolean {
+  const nav = resolveNavigator(target);
+  if (!nav) return false;
   const cached = appleNavigatorCache.get(nav);
   if (cached !== undefined) return cached;
   const ua = typeof nav.userAgent === 'string' ? nav.userAgent : '';
@@ -41,6 +46,30 @@ export function usesAppleDOMHotkeys(target?: unknown): boolean {
   }
   appleNavigatorCache.set(nav, result);
   return result;
+}
+
+/** Returns true when running in an iOS or iPadOS WebKit browser environment. */
+export function isIOSBrowser(target?: unknown): boolean {
+  const nav = resolveNavigator(target);
+  if (!nav) return false;
+  const ua = nav.userAgent || '';
+  return (
+    !/android/i.test(ua) &&
+    (/iPad|iPhone|iPod/i.test(ua) ||
+      (/mac/i.test(nav.platform || '') && nav.maxTouchPoints > 1))
+  );
+}
+
+/** Returns whether an iOS widget slot must keep `display: contents` for table, list, or column layout. */
+export function keepsIOSWidgetContents(
+  nodeType: string | undefined,
+  slot: 'content' | 'portal'
+): boolean {
+  return Boolean(
+    nodeType &&
+    (IOS_CONTENT_RE.test(nodeType) ||
+      (slot === 'portal' && IOS_PORTAL_ONLY_RE.test(nodeType)))
+  );
 }
 
 const closedShadowRoots =
