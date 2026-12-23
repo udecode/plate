@@ -267,7 +267,7 @@
       ]
     },
     "code-block": {
-      "count": 8,
+      "count": 10,
       "groups": [
         {
           "items": [
@@ -277,6 +277,19 @@
             }
           ],
           "title": "Code-block contentMarks exclusion"
+        },
+        {
+          "items": [
+            {
+              "id": "CODE-02",
+              "text": "Native code keeps continuous input, replacement history and caret geometry at lines"
+            },
+            {
+              "id": "CODE-03",
+              "text": "Native syntax follows its block after insertion at width"
+            }
+          ],
+          "title": "Code-block-native-interactions"
         },
         {
           "items": [
@@ -459,8 +472,39 @@
       ]
     },
     "details": {
-      "count": 11,
+      "count": 17,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "BLK-01",
+              "text": "Callout supports multi-block Enter/Backspace rules and appearance controls"
+            }
+          ],
+          "title": "Callout-container"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-06",
+              "text": "Combobox:a mention completed at a block end keeps typing after it"
+            },
+            {
+              "id": "BLK-05",
+              "text": "Combobox:mention completes typed text and undo restores it"
+            }
+          ],
+          "title": "Combobox"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-03",
+              "text": "Picking a day closes the Date calendar and hands typing back to the editor after the date"
+            }
+          ],
+          "title": "Date-calendar-close"
+        },
         {
           "items": [
             {
@@ -478,6 +522,24 @@
             }
           ],
           "title": "Details title slot"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-02",
+              "text": ": unwrap inner Details selected by"
+            }
+          ],
+          "title": "Details-disclosure"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-04",
+              "text": "Undo and redo after saving a new inline equation keep its editor closed and take one step per press"
+            }
+          ],
+          "title": "Inline-equation-undo"
         },
         {
           "items": [
@@ -647,6 +709,38 @@
         }
       ]
     },
+    "find": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FND-01",
+              "text": "Cmd+Shift+H opens Find and Replace on macOS without colliding with HighlightPlugin, while Ctrl+Shift+H toggles Highlight"
+            }
+          ],
+          "title": "Find-replace-ux"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-04",
+              "text": "Lint:selects the next and previous finding with F8 and Shift+F8, wrapping"
+            }
+          ],
+          "title": "Lint"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-03",
+              "text": "Clicking a non-main Document Tabs outline heading scrolls, flashes, and marks it active"
+            }
+          ],
+          "title": "Toc-navigation-and-insert"
+        }
+      ]
+    },
     "footnote": {
       "count": 4,
       "groups": [
@@ -754,7 +848,7 @@
       ]
     },
     "list": {
-      "count": 49,
+      "count": 53,
       "groups": [
         {
           "items": [
@@ -952,6 +1046,10 @@
               "text": "Lifts a list item at the start of a second table cell on Backspace"
             },
             {
+              "id": "LST-05",
+              "text": "List clipboard: copied sibling items remain peers through paste and history"
+            },
+            {
               "id": "EDIT-LIST-DROP-001",
               "text": "List drop: a handle copy dropped away from its list numbers as a list of its own"
             },
@@ -970,6 +1068,18 @@
             {
               "id": "EDIT-TASK-ENTER-001",
               "text": "List keys: Enter at the end of a checked task starts the new task unchecked"
+            },
+            {
+              "id": "LST-02",
+              "text": "List keys: Shift+Tab keeps a clicked root item and leaves no undo step"
+            },
+            {
+              "id": "LST-04",
+              "text": "List marker context menu: right-clicking a marker opens presets and start-at without intercepting text clicks"
+            },
+            {
+              "id": "LST-03",
+              "text": "List task UI: TodoMarker renders inside li and supports click, empty click, arrows, Home, Backspace, Mod+Enter, and triple-click"
             },
             {
               "id": "EDIT-LIST-DROP-001",
@@ -1039,8 +1149,17 @@
       ]
     },
     "selection": {
-      "count": 11,
+      "count": 13,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "SEL-02",
+              "text": "A click on the empty editor padding places a caret at the nearest text that typing uses"
+            }
+          ],
+          "title": "Editor-padding-click"
+        },
         {
           "items": [
             {
@@ -1104,11 +1223,20 @@
             }
           ],
           "title": "NodeSelection"
+        },
+        {
+          "items": [
+            {
+              "id": "SEL-01",
+              "text": "Clicking Restore in version-history returns focus to the editor for immediate typing and undo"
+            }
+          ],
+          "title": "Ui-action-focus-continuity"
         }
       ]
     },
     "table": {
-      "count": 19,
+      "count": 20,
       "groups": [
         {
           "items": [
@@ -1131,6 +1259,15 @@
             }
           ],
           "title": "MergeTableCells"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-07",
+              "text": "Escape closes the multi-cell table toolbar and collapses two selected cells to the end of the focus cell"
+            }
+          ],
+          "title": "Node-selection-input"
         },
         {
           "items": [
