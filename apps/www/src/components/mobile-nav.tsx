@@ -1,12 +1,13 @@
 'use client';
 
-import { ArrowLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from 'lucide-react';
 import type { Route } from 'next';
 import Link, { type LinkProps } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import * as React from 'react';
 
 import { DocsLaneSwitcher } from '@/components/docs-lane-switcher';
+import { ExperimentalBadge } from '@/components/experimental-badge';
 import { LabelPill } from '@/components/label-pill';
 import { resolveLocaleSwitchHref } from '@/components/languages-dropdown-menu';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,11 @@ import {
   isAbsoluteHref,
   normalizeDocsHref,
 } from '@/lib/docs-nav-helpers';
-import { isDocsNavItemExpanded, selectDocsSidebar } from '@/lib/docs-sidebar';
+import {
+  entersNestedRoot,
+  isDocsNavItemExpanded,
+  selectDocsSidebar,
+} from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
@@ -90,8 +95,17 @@ export function MobileNav({
     key: React.Key,
     {
       active = false,
+      alignMarkersRight = false,
       className: innerClassName,
-    }: { active?: boolean; className?: string } = {}
+      expanded,
+      opensRoot = false,
+    }: {
+      active?: boolean;
+      alignMarkersRight?: boolean;
+      className?: string;
+      expanded?: boolean;
+      opensRoot?: boolean;
+    } = {}
   ) => {
     if (item.disabled || !item.href) return null;
 
@@ -102,6 +116,9 @@ export function MobileNav({
       item.href === '/account'
         ? getAccountNavLabel(locale, authenticated)
         : getLocalizedNavTitle(item, locale);
+    const labels = alignMarkersRight
+      ? getVisibleNavLabels(item.label, labelTitle)
+      : [];
 
     return (
       <MobileLink
@@ -113,8 +130,39 @@ export function MobileNav({
         rel={external ? 'noreferrer' : undefined}
         target={external ? '_blank' : undefined}
       >
-        {labelTitle}
-        <NavLabel label={item.label} title={labelTitle} />
+        {alignMarkersRight ? (
+          <>
+            <span className="min-w-0 truncate">{labelTitle}</span>
+            {item.experimental ? <ExperimentalBadge compact /> : null}
+            {labels.length > 0 || expanded !== undefined || opensRoot ? (
+              <span className="ml-auto flex shrink-0 items-center gap-1">
+                {labels.map((value) => (
+                  <LabelPill key={value} label={value} />
+                ))}
+                {expanded === undefined ? null : (
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn(
+                      'size-3.5 text-muted-foreground/70 transition-transform',
+                      expanded && 'rotate-90'
+                    )}
+                  />
+                )}
+                {opensRoot ? (
+                  <ArrowRightIcon
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
+                ) : null}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {labelTitle}
+            <NavLabel label={item.label} title={labelTitle} />
+          </>
+        )}
       </MobileLink>
     );
   };
@@ -254,12 +302,19 @@ export function MobileNav({
                   {section.items?.map((item) => {
                     const shouldFlatten =
                       !item.title || FLATTEN_SECTIONS.has(item.title);
+                    const expanded = item.items?.length
+                      ? isDocsNavItemExpanded(item, pathname)
+                      : undefined;
                     const showChildren =
-                      !shouldFlatten &&
-                      (!item.href || isDocsNavItemExpanded(item, pathname));
+                      !shouldFlatten && (!item.href || Boolean(expanded));
                     const isItemActive = Boolean(
                       item.href &&
                       normalizeDocsHref(item.href) === normalizedPathname
+                    );
+                    const rootSidebar = docsView.backLink ? undefined : sidebar;
+                    const opensRoot = Boolean(
+                      item.opensRoot ||
+                      (item.href && entersNestedRoot(rootSidebar, item.href))
                     );
 
                     if (shouldFlatten && item.items?.length) {
@@ -269,17 +324,24 @@ export function MobileNav({
                           normalizeDocsHref(nestedItem.href) ===
                             normalizedPathname
                         );
+                        const nestedOpensRoot = Boolean(
+                          nestedItem.opensRoot ||
+                          (nestedItem.href &&
+                            entersNestedRoot(rootSidebar, nestedItem.href))
+                        );
 
                         return renderNavLink(
                           nestedItem,
                           `${section.title}:${nestedItem.href ?? nestedItem.title}`,
                           {
                             active: isNestedActive,
+                            alignMarkersRight: true,
                             className: cn(
-                              'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
+                              'inline-flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
                               isNestedActive &&
                                 'bg-accent font-medium text-foreground'
                             ),
+                            opensRoot: nestedOpensRoot,
                           }
                         );
                       });
@@ -292,11 +354,14 @@ export function MobileNav({
                         {item.href ? (
                           renderNavLink(item, item.href, {
                             active: isItemActive,
+                            alignMarkersRight: true,
                             className: cn(
-                              'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
+                              'inline-flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
                               isItemActive &&
                                 'bg-accent font-medium text-foreground'
                             ),
+                            expanded,
+                            opensRoot,
                           })
                         ) : (
                           <div className="px-2 py-1 text-xs font-medium text-foreground/80">
@@ -311,17 +376,27 @@ export function MobileNav({
                                 normalizeDocsHref(nestedItem.href) ===
                                   normalizedPathname
                               );
+                              const nestedOpensRoot = Boolean(
+                                nestedItem.opensRoot ||
+                                (nestedItem.href &&
+                                  entersNestedRoot(
+                                    rootSidebar,
+                                    nestedItem.href
+                                  ))
+                              );
 
                               return renderNavLink(
                                 nestedItem,
                                 nestedItem.href ?? nestedItem.title ?? 'item',
                                 {
                                   active: isNestedActive,
+                                  alignMarkersRight: true,
                                   className: cn(
-                                    'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
+                                    'inline-flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-sm font-normal text-muted-foreground hover:text-foreground',
                                     isNestedActive &&
                                       'bg-accent font-medium text-foreground'
                                   ),
+                                  opensRoot: nestedOpensRoot,
                                 }
                               );
                             })}

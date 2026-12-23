@@ -14,6 +14,35 @@ import {
 import { cn } from '@/lib/utils';
 
 const HEADING_TOP_OFFSET_PX = 128;
+const SCROLL_TO_TOP_THRESHOLD_PX = 400;
+
+function useScrolledPast(thresholdPx: number) {
+  const [scrolledPast, setScrolledPast] = React.useState(false);
+
+  React.useEffect(() => {
+    let frame = 0;
+
+    const update = () => {
+      frame = 0;
+      setScrolledPast(window.scrollY > thresholdPx);
+    };
+
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(update);
+    };
+
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+    };
+  }, [thresholdPx]);
+
+  return scrolledPast;
+}
 
 function useActiveItem(itemIds: string[]) {
   const [activeId, setActiveId] = React.useState<string | null>(
@@ -106,6 +135,7 @@ export function DocsTableOfContents({
     [visibleToc]
   );
   const activeHeading = useActiveItem(itemIds);
+  const showScrollToTop = useScrolledPast(SCROLL_TO_TOP_THRESHOLD_PX);
 
   React.useEffect(() => {
     if (variant !== 'list' || !activeHeading) return;
@@ -167,6 +197,8 @@ export function DocsTableOfContents({
     );
   }
 
+  if (visibleToc.length === 0 && !showScrollToTop) return null;
+
   return (
     <nav
       ref={navRef}
@@ -194,21 +226,23 @@ export function DocsTableOfContents({
         </div>
       ) : null}
 
-      <div
-        className={cn(
-          'flex flex-col gap-2 text-[13px] text-muted-foreground',
-          visibleToc.length > 0 && 'border-t border-border/60 pt-4'
-        )}
-      >
-        <button
-          className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          type="button"
-          onClick={scrollToTop}
+      {showScrollToTop ? (
+        <div
+          className={cn(
+            'flex flex-col gap-2 text-[13px] text-muted-foreground',
+            visibleToc.length > 0 && 'border-t border-border/60 pt-4'
+          )}
         >
-          <ArrowUpIcon className="size-3.5" />
-          <span>Scroll to top</span>
-        </button>
-      </div>
+          <button
+            className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            type="button"
+            onClick={scrollToTop}
+          >
+            <ArrowUpIcon className="size-3.5" />
+            <span>Scroll to top</span>
+          </button>
+        </div>
+      ) : null}
     </nav>
   );
 }

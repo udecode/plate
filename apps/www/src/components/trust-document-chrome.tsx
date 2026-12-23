@@ -49,6 +49,8 @@ function useActiveSection(ids: string[]) {
   return activeId;
 }
 
+const SCROLL_TO_TOP_THRESHOLD_PX = 400;
+
 function scrollToTop() {
   const prefersReduced =
     typeof window !== 'undefined' &&
@@ -70,6 +72,29 @@ export function TrustDocumentRail({
     [sections]
   );
   const activeId = useActiveSection(ids);
+  const [showScrollToTop, setShowScrollToTop] = React.useState(false);
+
+  React.useEffect(() => {
+    let frame = 0;
+
+    const update = () => {
+      frame = 0;
+      setShowScrollToTop(window.scrollY > SCROLL_TO_TOP_THRESHOLD_PX);
+    };
+
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(update);
+    };
+
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+    };
+  }, []);
 
   return (
     <aside className="sticky top-(--header-height) z-30 no-scrollbar hidden h-[calc(100dvh-var(--header-height))] w-60 shrink-0 flex-col gap-5 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-12 pb-8 xl:flex print:hidden">
@@ -95,16 +120,18 @@ export function TrustDocumentRail({
           </div>
         </div>
 
-        <div className="border-t border-border/60 pt-4 text-[13px] text-muted-foreground">
-          <button
-            className="inline-flex w-fit cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
-            type="button"
-            onClick={scrollToTop}
-          >
-            <ArrowUpIcon className="size-3.5" />
-            <span>Scroll to top</span>
-          </button>
-        </div>
+        {showScrollToTop ? (
+          <div className="border-t border-border/60 pt-4 text-[13px] text-muted-foreground">
+            <button
+              className="inline-flex w-fit cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
+              type="button"
+              onClick={scrollToTop}
+            >
+              <ArrowUpIcon className="size-3.5" />
+              <span>Scroll to top</span>
+            </button>
+          </div>
+        ) : null}
       </nav>
     </aside>
   );
