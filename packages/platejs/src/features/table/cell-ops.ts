@@ -1,8 +1,10 @@
 import {
+  type Descendant,
   type Editor,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
+  isTextNode,
   LockPolicyPort,
   type Path,
   type Selection,
@@ -314,6 +316,19 @@ export function insertCellText(
   return clearTableCellsInTx(tx, editor, view, text);
 }
 
+const isDeletedAuthoredNode = (node: unknown): boolean =>
+  Boolean(
+    node &&
+    typeof node === 'object' &&
+    Array.isArray((node as { readonly authored?: unknown }).authored) &&
+    (
+      node as { readonly authored: ReadonlyArray<Record<string, unknown>> }
+    ).authored.some((mark) => mark?.kind === 'delete')
+  );
+
+const isEmptyOrDeletedChild = (child: Descendant): boolean =>
+  isDeletedAuthoredNode(child) || (isTextNode(child) && child.text === '');
+
 export function deleteBesideTable(
   editor: Editor,
   tx: Transaction,
@@ -356,17 +371,41 @@ export function deleteBesideTable(
     return undefined;
   }
   const { path, offset } = selection.anchor;
-  if (path.length !== 2 || offset !== 0 || path[1] !== 0) return undefined;
+  if (path.length < 2) return undefined;
   const index = path[0];
-  const tableIndex = index + (forward ? 1 : -1);
+  const step = forward ? 1 : -1;
+  let tableIndex = index + step;
+  while (tableIndex >= 0) {
+    const sibling = getNodeAtDoc(doc, [tableIndex], root);
+    if (!sibling) break;
+    if (isTable([tableIndex])) {
+      if (isDeletedAuthoredNode(sibling)) return undefined;
+      break;
+    }
+    if (!isDeletedAuthoredNode(sibling)) return undefined;
+    tableIndex += step;
+  }
   if (tableIndex < 0 || !isTable([tableIndex])) return undefined;
   const paragraph = getNodeAtDoc(doc, [index], root);
-  if (!isElementNode(paragraph) || paragraph.type !== 'paragraph') {
+  if (
+    !isElementNode(paragraph) ||
+    paragraph.type !== 'paragraph' ||
+    isDeletedAuthoredNode(paragraph)
+  ) {
     return undefined;
   }
   const empty =
-    paragraph.children.length === 1 && paragraph.children[0].text === '';
+    paragraph.children.length > 0 &&
+    paragraph.children.every(isEmptyOrDeletedChild);
   if (forward && !empty) return undefined;
+  if (
+    !empty &&
+    (path.length !== 2 ||
+      offset !== 0 ||
+      !paragraph.children.slice(0, path[1]).every(isEmptyOrDeletedChild))
+  ) {
+    return undefined;
+  }
   if (locks?.isPathLocked([index], root, { includeDescendants: true })) {
     return false;
   }
@@ -375,8 +414,12 @@ export function deleteBesideTable(
     index === doc.children.length - 1 &&
     editor.kit.pluginsByKey.has('trailingBlock');
   if (empty && !trailing) tx.removeNodes([], index, 1, root);
+  const nextTableIndex =
+    forward && getNodeAtDoc(tx.getValue(), [index], root)?.type === 'table'
+      ? index
+      : tableIndex;
   const point = forward
-    ? tx.points.start([index], root)
+    ? tx.points.start([nextTableIndex], root)
     : tx.points.end([tableIndex], root);
   if (point) {
     tx.setSelection({

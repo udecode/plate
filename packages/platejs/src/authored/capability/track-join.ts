@@ -659,7 +659,39 @@ export const applyInlineJoin = (
       docRoot
     );
   }
-  if (!alreadyRedirectedInPrev && fallbackEndPrev) {
-    ctx.redirectedSelection = makeCollapsedTextSel(fallbackEndPrev, docRoot);
+  if (!alreadyRedirectedInPrev) {
+    const prevParent =
+      parentPath.length === 0
+        ? null
+        : getNodeAtDoc(curDoc, parentPath, docRoot);
+    const prevRequiredPrefix =
+      parentPath.length === 0
+        ? !docRoot &&
+          Boolean(editorInst?.kit.schema.rootConstraint?.prefix[blockIdx - 1])
+        : isElementNode(prevParent) &&
+          Boolean(
+            editorInst?.kit.schema.nodes.get(prevParent.type)?.contentPrefix?.[
+              blockIdx - 1
+            ]
+          );
+    const prevEffectivelyEmpty =
+      !isStruckNode(prevBlock) &&
+      !prevIsContainer &&
+      !blockIsContainer &&
+      !isVoidElementLike(editorInst, prevBlock) &&
+      !isVoidElementLike(editorInst, block) &&
+      !prevRequiredPrefix &&
+      prevBlock.type !== block.type &&
+      prevBlock.children.length > 0 &&
+      prevBlock.children.every(
+        (ch) => isStruckNode(ch) || (isTextNode(ch) && ch.text.length === 0)
+      );
+    const blockStartPt = prevEffectivelyEmpty
+      ? findFirstTextPoint(ctx, ctx.tx.getValue(), path, docRoot)
+      : null;
+    const nextPt = blockStartPt ?? fallbackEndPrev;
+    if (nextPt) {
+      ctx.redirectedSelection = makeCollapsedTextSel(nextPt, docRoot);
+    }
   }
 };

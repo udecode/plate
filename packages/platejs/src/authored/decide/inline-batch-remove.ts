@@ -576,7 +576,8 @@ function resolveBoundaryHit(
         targetPath,
         path,
         root,
-        carryEnds
+        carryEnds,
+        true
       );
     }
     return;

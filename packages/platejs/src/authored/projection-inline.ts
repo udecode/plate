@@ -14,8 +14,11 @@ import {
   coalesceProjectedTextLeaves,
   collectInlineMarkKinds,
   countDescendantInlinePending,
+  extractFirstProjectedContentBlock,
   getExtendedAuthoredEntries,
   hasOwnInlineAuthoredProps,
+  isProjectedBlockContainer,
+  isProjectedEmptyTextBlock,
   isTableCell,
   stripInlineAuthoredProps,
 } from './projection-inline-helpers';
@@ -183,25 +186,77 @@ function resolveInlineAuthoredNodesInternal(
         (mode === 'accepted' && hasSplit) || (mode === 'proposed' && hasJoin);
       const shouldMergeIntoPrev =
         isSiblingMergeCandidate && out.length > 0 && isElementNode(out.at(-1));
+      let projectedChildren = nextChildren;
       if (shouldMergeIntoPrev) {
-        emitLocalPending();
         const prevEl = out.at(-1) as ElementNode;
-        const combinedChildren = coalesceProjectedTextLeaves([
-          ...prevEl.children,
-          ...nextChildren,
-        ]);
-        const mergedEl: ElementNode = {
-          ...prevEl,
-          children: combinedChildren,
-        };
-        recordProjectedNodeOrigin(mergedEl, prevEl);
-        out[out.length - 1] = mergedEl;
-        continue;
+        const isProposedJoin = mode === 'proposed' && hasJoin;
+        const prevIsEmpty = isProjectedEmptyTextBlock(prevEl);
+        const prevIsContainer = isProjectedBlockContainer(
+          prevEl.type,
+          prevEl.children
+        );
+        const curIsContainer = isProjectedBlockContainer(
+          node.type,
+          nextChildren
+        );
+        if (node.type === 'table' || prevEl.type === 'table') {
+          if (
+            isProposedJoin &&
+            node.type === 'table' &&
+            prevEl.type === 'paragraph' &&
+            prevIsEmpty
+          ) {
+            out.pop();
+          }
+        } else if (
+          isProposedJoin &&
+          prevIsEmpty &&
+          !prevIsContainer &&
+          !curIsContainer &&
+          prevEl.type !== node.type &&
+          prevEl.type !== 'summary'
+        ) {
+          out.pop();
+        } else if (!prevIsContainer && curIsContainer) {
+          const pulled = extractFirstProjectedContentBlock(nextChildren);
+          if (pulled) {
+            const mergedEl: ElementNode = {
+              ...prevEl,
+              children: coalesceProjectedTextLeaves([
+                ...prevEl.children,
+                ...pulled.extracted,
+              ]),
+            };
+            recordProjectedNodeOrigin(mergedEl, prevEl);
+            out[out.length - 1] = mergedEl;
+            if (pulled.remaining.length === 0) {
+              emitLocalPending();
+              continue;
+            }
+            projectedChildren = pulled.remaining;
+          }
+        } else if (
+          !prevIsContainer ||
+          (curIsContainer && prevEl.type === node.type)
+        ) {
+          emitLocalPending();
+          const combinedChildren = coalesceProjectedTextLeaves([
+            ...prevEl.children,
+            ...nextChildren,
+          ]);
+          const mergedEl: ElementNode = {
+            ...prevEl,
+            children: combinedChildren,
+          };
+          recordProjectedNodeOrigin(mergedEl, prevEl);
+          out[out.length - 1] = mergedEl;
+          continue;
+        }
       }
 
       const childrenUnchanged =
-        nextChildren.length === node.children.length &&
-        nextChildren.every((child, idx) => child === node.children[idx]);
+        projectedChildren.length === node.children.length &&
+        projectedChildren.every((child, idx) => child === node.children[idx]);
       if (!ownProps && !isSiblingMergeCandidate && childrenUnchanged) {
         const pendingList = emitLocalPending();
         modeCache?.set(node, {
@@ -218,7 +273,7 @@ function resolveInlineAuthoredNodesInternal(
       if (mode === 'accepted' && revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
-      cleaned.children = nextChildren;
+      cleaned.children = projectedChildren;
       const nextEl = cleaned as unknown as ElementNode;
       recordProjectedNodeOrigin(nextEl, node);
       const pendingList = emitLocalPending();

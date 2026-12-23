@@ -7,6 +7,7 @@ import {
   getNodeAtDoc,
   isElementNode,
   isSafeObjectKey,
+  isTextNode,
   type Path,
   pathEquals,
   type Transaction,
@@ -17,6 +18,7 @@ import {
   isBlockContainerElement,
   isStruckNode,
   isTableElement,
+  isVoidElementLike,
 } from '../node-helpers';
 import { mergeNeighborsInTx } from './merge-neighbors';
 
@@ -187,6 +189,28 @@ const pruneEmptyContainers = (
   }
 };
 
+const isRequiredPrefixSlot = (
+  editor: Editor,
+  doc: DocumentValue,
+  parentPath: Path,
+  idx: number,
+  root: string | undefined
+): boolean => {
+  if (parentPath.length === 0) {
+    return !root && Boolean(editor.kit.schema.rootConstraint?.prefix[idx]);
+  }
+  const parent = getNodeAtDoc(doc, parentPath, root);
+  return (
+    isElementNode(parent) &&
+    Boolean(editor.kit.schema.nodes.get(parent.type)?.contentPrefix?.[idx])
+  );
+};
+
+const isEmptyTextBlock = (node: ElementNode): boolean =>
+  node.children.length === 1 &&
+  isTextNode(node.children[0]) &&
+  node.children[0].text.length === 0;
+
 export const joinBlockIntoTarget = (
   editor: Editor,
   matchesMark: (mark: Record<string, unknown>) => boolean,
@@ -194,7 +218,8 @@ export const joinBlockIntoTarget = (
   targetPath: Path,
   sourcePath: Path,
   root: string | undefined,
-  carryEnds: ReadonlyArray<Record<string, unknown>>
+  carryEnds: ReadonlyArray<Record<string, unknown>>,
+  preserveSourceIfTargetEmpty = false
 ) => {
   const curDoc = tx.getValue();
   const targetNode = getNodeAtDoc(curDoc, targetPath, root);
@@ -207,12 +232,53 @@ export const joinBlockIntoTarget = (
   ) {
     return;
   }
+
+  const targetParent = targetPath.slice(0, -1);
+  const sourceParent = sourcePath.slice(0, -1);
+  const targetIdx = targetPath.at(-1) ?? 0;
+  const sourceIdx = sourcePath.at(-1) ?? 0;
+  const targetIsContainer = isBlockContainerElement(editor, targetNode);
+  const sourceIsContainer = isBlockContainerElement(editor, sourceNode);
+  const canDropEmptyTarget =
+    preserveSourceIfTargetEmpty &&
+    pathEquals(targetParent, sourceParent) &&
+    !isTableElement(targetNode) &&
+    !targetIsContainer &&
+    !isVoidElementLike(editor, targetNode) &&
+    isEmptyTextBlock(targetNode) &&
+    !isRequiredPrefixSlot(editor, curDoc, targetParent, targetIdx, root);
+
+  if (canDropEmptyTarget && isTableElement(sourceNode)) {
+    if (targetNode.type === 'paragraph') {
+      tx.removeNodes(targetParent, targetIdx, 1, root);
+    }
+    return;
+  }
+
   if (isTableElement(targetNode) || isTableElement(sourceNode)) {
     return;
   }
 
-  const targetIsContainer = isBlockContainerElement(editor, targetNode);
-  const sourceIsContainer = isBlockContainerElement(editor, sourceNode);
+  if (
+    canDropEmptyTarget &&
+    !sourceIsContainer &&
+    !isVoidElementLike(editor, sourceNode) &&
+    targetNode.type !== sourceNode.type
+  ) {
+    const targetEnds = getAuthoredEntries(targetNode).filter(
+      (m) => m.kind === 'end'
+    );
+    const mergedEnds = [...targetEnds, ...carryEnds];
+    if (mergedEnds.length > 0) {
+      tx.setNodeProps(
+        sourcePath,
+        { authored: [...getAuthoredEntries(sourceNode), ...mergedEnds] },
+        root
+      );
+    }
+    tx.removeNodes(targetParent, targetIdx, 1, root);
+    return;
+  }
 
   if (
     targetIsContainer !== sourceIsContainer ||
@@ -301,10 +367,6 @@ export const joinBlockIntoTarget = (
     return;
   }
 
-  const targetParent = targetPath.slice(0, -1);
-  const sourceParent = sourcePath.slice(0, -1);
-  const targetIdx = targetPath.at(-1) ?? 0;
-  const sourceIdx = sourcePath.at(-1) ?? 0;
   const joinChildIdx = targetNode.children.length;
 
   if (carryEnds.length > 0) {

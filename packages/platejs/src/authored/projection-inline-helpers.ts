@@ -1,6 +1,7 @@
 import {
   cloneValue,
   type Descendant,
+  type ElementNode,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
@@ -332,4 +333,76 @@ export function isExtendedReviewMarkKey(key: string): boolean {
   return (
     key === 'authored' || key === 'suggestion' || key.startsWith('suggestion_')
   );
+}
+
+const PROJECTED_INLINE_TYPES = new Set([
+  'a',
+  'comment',
+  'date',
+  'inline_equation',
+  'link',
+  'mention',
+  'span',
+]);
+
+export function isProjectedEmptyTextBlock(el: ElementNode): boolean {
+  return (
+    el.children.length === 1 &&
+    isTextNode(el.children[0]) &&
+    el.children[0].text === ''
+  );
+}
+
+export function isProjectedBlockContainer(
+  type: string,
+  children: readonly Descendant[]
+): boolean {
+  return (
+    children.length > 0 &&
+    type !== 'table' &&
+    children.every(
+      (c) => isElementNode(c) && !PROJECTED_INLINE_TYPES.has(c.type)
+    )
+  );
+}
+
+const isProjectedVoidLike = (el: ElementNode): boolean =>
+  el.children.length === 1 &&
+  isTextNode(el.children[0]) &&
+  el.children[0].text === '' &&
+  el.type !== 'paragraph' &&
+  el.type !== 'p' &&
+  el.type !== 'code' &&
+  el.type !== 'codeBlock' &&
+  el.type !== 'heading' &&
+  el.type !== 'summary';
+
+export function extractFirstProjectedContentBlock(
+  children: readonly Descendant[]
+): {
+  readonly extracted: Descendant[];
+  readonly remaining: Descendant[];
+} | null {
+  if (children.length === 0) return null;
+  const first = children[0];
+  if (
+    !isElementNode(first) ||
+    first.type === 'table' ||
+    isProjectedVoidLike(first)
+  ) {
+    return null;
+  }
+  if (!isProjectedBlockContainer(first.type, first.children)) {
+    return {
+      extracted: [...first.children],
+      remaining: children.slice(1),
+    };
+  }
+  const nested = extractFirstProjectedContentBlock(first.children);
+  if (!nested) return null;
+  const remaining =
+    nested.remaining.length > 0
+      ? [{ ...first, children: nested.remaining }, ...children.slice(1)]
+      : children.slice(1);
+  return { extracted: nested.extracted, remaining };
 }
