@@ -1,6 +1,8 @@
 export const DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH = 1200;
 export const DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH = 900;
-export const DISCUSSION_MARGIN_RESERVE_MIN_PX = 284;
+export const DISCUSSION_MARGIN_RESERVE_MIN_PX = 320;
+export const DISCUSSION_MARGIN_MIN_NATURAL_PADDING_PX = 316;
+export const DISCUSSION_MARGIN_SIDE_OFFSET_PX = 44;
 export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
 export const DISCUSSION_BLOCK_CLASS =
   'block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block in-data-[editor-paged=true]:flex! in-data-[editor-paged=true]:flex-row in-data-[editor-paged=true]:justify-between';
@@ -347,11 +349,13 @@ export type DiscussionBlockBadgeInfo = Readonly<{
 export function resolveDiscussionBlockBadge({
   cards,
   diffCommentsOnly,
+  hasCardThreads = false,
   isActive,
   visibleComments,
 }: Readonly<{
   cards: number;
   diffCommentsOnly: boolean;
+  hasCardThreads?: boolean;
   isActive: boolean;
   visibleComments: number;
 }>): DiscussionBlockBadgeInfo | null {
@@ -373,7 +377,7 @@ export function resolveDiscussionBlockBadge({
 
   return {
     ariaLabel: `${isActive ? 'Close' : 'Open'} ${totalCount} discussion ${itemLabel} for this block`,
-    icon: hasComments ? 'comment' : 'suggestion',
+    icon: hasComments || hasCardThreads ? 'comment' : 'suggestion',
     title,
     totalCount,
   };

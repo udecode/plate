@@ -400,14 +400,15 @@ export function SuggestionDiscussionCard({
           <>
             <Button
               aria-label="Accept suggestion"
-              className="size-10 touch-manipulation p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 md:size-6 dark:hover:text-emerald-400 pointer-coarse:size-10"
+              className="extend-touch-target h-7 px-2.5 text-xs font-medium md:h-6 md:px-2 pointer-coarse:h-7 pointer-coarse:px-2.5"
               data-ink-passthrough=""
               disabled={!canAccept}
               onClick={() => decide('accept')}
+              size="xs"
               title="Accept suggestion"
-              variant="ghost"
             >
-              <CheckIcon className="size-4" />
+              <CheckIcon className="size-3.5" />
+              <span>Accept</span>
             </Button>
             <Button
               aria-label="Reject suggestion"
@@ -446,6 +447,9 @@ export function SuggestionDiscussionCard({
       />
 
       <div className="relative mt-1 mb-1 flex flex-col gap-1.5 ps-7 text-sm">
+        {threadIds.length > 0 && (
+          <div className="absolute start-[9px] top-0 h-full w-0.5 shrink-0 bg-muted" />
+        )}
         {descriptions.map((description, index) => (
           <p className="text-foreground" key={`${index}:${description}`}>
             {description}
@@ -517,16 +521,21 @@ export function SuggestionDiscussionCard({
         )}
       </div>
 
-      {threadIds.map((id) => (
-        <CommentThreadCard
-          id={id}
-          key={id}
-          onInteractionChange={(blocked) =>
-            setChildInteraction(`thread:${id}`, blocked)
-          }
-          showReply={false}
-        />
-      ))}
+      {threadIds.length > 0 && (
+        <div className="mt-2.5 flex flex-col gap-2.5">
+          {threadIds.map((id) => (
+            <CommentThreadCard
+              id={id}
+              key={id}
+              onInteractionChange={(blocked) =>
+                setChildInteraction(`thread:${id}`, blocked)
+              }
+              showReply={false}
+              showResolve={false}
+            />
+          ))}
+        </div>
+      )}
 
       <CommentComposer
         ariaLabel="Comment on suggestion"

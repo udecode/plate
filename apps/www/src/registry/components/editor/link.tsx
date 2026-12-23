@@ -27,6 +27,8 @@ import {
   nodeTexts,
   selectionRoot,
 } from 'platejs';
+import { useActiveAuthored } from 'platejs/authored/react';
+import { useActiveCommentIds } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
@@ -753,6 +755,8 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   const { api, store } = editor.plugin(linkPlugin);
   const readOnly = useEditorReadOnly();
   const ui = usePluginStore(linkPlugin, 'ui');
+  const activeCommentIds = useActiveCommentIds();
+  const { activeId: activeSuggestionId } = useActiveAuthored();
   const selectedLink = useEditorSelector(
     (innerEditor) => {
       const selection = innerEditor.read.selection();
@@ -837,8 +841,12 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
       : geometry;
   const ownUi = ui.kind !== 'closed' && ui.editorId === editor.id;
   const formOpen = ownUi && ui.kind === 'form';
+  // An open comment or suggestion owns the text, so its link's actions wait.
+  const discussing = activeCommentIds.length > 0 || activeSuggestionId !== null;
   const open =
-    !readOnly && ownUi && (ui.kind === 'form' || selectedLinkKey !== null);
+    !readOnly &&
+    ownUi &&
+    (ui.kind === 'form' || (selectedLinkKey !== null && !discussing));
   useYieldFloatingToolbar(ownUi && !readOnly, {
     mode: formOpen ? 'all' : 'desktop',
   });

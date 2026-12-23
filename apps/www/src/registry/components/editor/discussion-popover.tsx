@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { XIcon } from 'lucide-react';
 import {
   createEditorView,
   type NodeKey,
@@ -47,7 +46,9 @@ import {
   buildDiscussionMarginStyle,
   buildDiscussionPendingStyle,
   DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH,
+  DISCUSSION_MARGIN_MIN_NATURAL_PADDING_PX,
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
+  DISCUSSION_MARGIN_SIDE_OFFSET_PX,
   isDiscussionMarginVariantEligible,
   resolveEnclosingBlockBounds,
   syncDiscussionHostAttr,
@@ -98,15 +99,18 @@ const DISCUSSION_PENDING_STYLE = buildDiscussionPendingStyle(
   '[data-discussion-popover]'
 );
 
+const NO_MARGIN = { margin: false, reserve: false };
+
 /**
- * Whether an inline comment composer (and its immediately posted thread card)
- * opens in the right margin beside its text on wide desktop pages, instead of
- * in a popover below the text. Uses existing right padding with zero layout
- * shift when available, reserving margin only on wide default or demo editors.
+ * Whether an inline discussion opens in the right margin beside its text on
+ * wide desktop pages, instead of in a popover below the text. Existing right
+ * padding holds it with zero layout shift. Without that padding, only a new
+ * comment (`allowReserve`) may reserve a margin, on wide default or demo
+ * editors.
  */
 const useMarginAnchor = (
   editableRef: EditableSiblingProps['editableRef'],
-  enabled: boolean
+  { allowReserve, enabled }: { allowReserve: boolean; enabled: boolean }
 ) => {
   const [state, setState] = React.useState<{
     margin: boolean;
@@ -118,6 +122,7 @@ const useMarginAnchor = (
     const editable = editableRef.current;
     const view = editable?.ownerDocument.defaultView;
 
+    if (!allowReserve) reservingRef.current = false;
     if (!enabled || !editable || !view) {
       reservingRef.current = false;
       setState((previous) =>
@@ -155,8 +160,10 @@ const useMarginAnchor = (
       const naturalPadding =
         !reservingRef.current &&
         !isReservingDom &&
-        Number.parseFloat(view.getComputedStyle(editable).paddingRight) >= 268;
+        Number.parseFloat(view.getComputedStyle(editable).paddingRight) >=
+          DISCUSSION_MARGIN_MIN_NATURAL_PADDING_PX;
       const canReserve =
+        allowReserve &&
         !naturalPadding &&
         editable.clientWidth >= DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH;
       const nextMargin = naturalPadding || canReserve;
@@ -179,9 +186,9 @@ const useMarginAnchor = (
       observer.disconnect();
       view.removeEventListener('resize', measure);
     };
-  }, [editableRef, enabled]);
+  }, [allowReserve, editableRef, enabled]);
 
-  return enabled ? state : { margin: false, reserve: false };
+  return enabled && (allowReserve || !state.reserve) ? state : NO_MARGIN;
 };
 
 const NARROW_VIEWPORT_QUERY = '(max-width: 639px)';
@@ -510,12 +517,12 @@ function DiscussionSheet({
           </h2>
           <Button
             aria-label="Close discussion"
-            className="extend-touch-target -me-2 text-muted-foreground"
+            className="extend-touch-target -me-2 h-8 px-2.5 text-sm font-medium text-muted-foreground hover:text-foreground"
             onClick={onDismiss}
-            size="icon-sm"
+            size="sm"
             variant="ghost"
           >
-            <XIcon />
+            Done
           </Button>
         </div>
         <div
@@ -1024,15 +1031,17 @@ function DiscussionPopover({
       (commentsPanel.open ? null : commentAnchor?.range) ??
       activeSuggestionRange ??
       null);
-  const wantsMargin =
-    !commentsPanel.open &&
-    anchorRange !== null &&
-    rangeStart(anchorRange).root === viewRoot &&
-    (Boolean(effectivePending) ||
-      (Boolean(submitHandoff?.keepMargin) && activeHandoffThreadId !== null));
   const { margin: marginAnchor, reserve: reserveMargin } = useMarginAnchor(
     editableRef,
-    wantsMargin
+    {
+      allowReserve:
+        Boolean(effectivePending) ||
+        (Boolean(submitHandoff?.keepMargin) && activeHandoffThreadId !== null),
+      enabled:
+        !commentsPanel.open &&
+        ((anchorRange !== null && rangeStart(anchorRange).root === viewRoot) ||
+          Boolean(target?.anchor)),
+    }
   );
   const focusEditor = React.useCallback(() => {
     const selection = model.read.selection();
@@ -1084,8 +1093,75 @@ function DiscussionPopover({
   const clip = useEditableClip({ editableRef });
   const anchorBlockKey = previewHidesRange ? shownTrigger : anchorRangeKey;
   const targetElement = target?.anchor ?? null;
+  const targetBlockKey = target?.blockKey ?? null;
   const measureAnchor = React.useMemo(() => {
-    if (targetElement) return () => [targetElement.getBoundingClientRect()];
+    // Only expand to enclosing block bounds while part of the anchor itself is
+    // visible; otherwise keep its raw rects so a scrolled-off comment or block
+    // trigger hides even while sibling lines remain visible.
+    const clearEnclosingBlock = (
+      rects: readonly DOMRectReadOnly[],
+      ...bounds: Parameters<typeof resolveEnclosingBlockBounds>
+    ) => {
+      const editable = editableRef.current;
+      const editableRect = editable?.isConnected
+        ? editable.getBoundingClientRect()
+        : null;
+      const visible = clip(rects).some(
+        (rect) =>
+          !editableRect ||
+          editableRect.height <= 0 ||
+          (rect.bottom > editableRect.top && rect.top < editableRect.bottom)
+      );
+
+      return visible
+        ? anchorRectsToEnclosingBlock(
+            rects,
+            resolveEnclosingBlockBounds(...bounds),
+            editable?.ownerDocument.defaultView
+          )
+        : rects;
+    };
+
+    const projectToMargin = (rects: readonly DOMRectReadOnly[]) => {
+      const editable = editableRef.current;
+
+      if (!editable || rects.length === 0) return rects;
+
+      const editableRect = editable.getBoundingClientRect();
+      const contentRight =
+        editableRect.right -
+        Number.parseFloat(getComputedStyle(editable).paddingRight);
+      const clippedEditable = clip([editableRect])[0];
+      const maxX = (clippedEditable?.right ?? editableRect.right) - 1;
+      const anchorX = Math.min(contentRight, maxX);
+
+      return [...rects]
+        .sort((left, right) => left.top - right.top)
+        .map((rect) =>
+          DOMRectReadOnly.fromRect({
+            height: rect.height,
+            width: 0,
+            x: anchorX,
+            y: rect.top,
+          })
+        );
+    };
+
+    if (targetElement) {
+      return () => {
+        const triggerRect = targetElement.getBoundingClientRect();
+
+        if (marginAnchor) {
+          return projectToMargin([triggerRect]);
+        }
+
+        return clearEnclosingBlock([triggerRect], null, {
+          startFallback: targetBlockKey
+            ? editor.api.dom.resolveDOMNode(targetBlockKey)
+            : null,
+        });
+      };
+    }
 
     const range = anchorRange;
 
@@ -1154,26 +1230,7 @@ function DiscussionPopover({
       if (paintedRects.length > 0) {
         if (marginAnchor) return paintedRects;
 
-        // Only expand to enclosing block bounds when at least part of the
-        // anchored text itself is visible; otherwise keep the raw text rects
-        // so scrolled-off comments hide even while sibling lines remain visible.
-        const visiblePainted = clip(paintedRects);
-        const editable = editableRef.current;
-        const editableRect = editable?.isConnected
-          ? editable.getBoundingClientRect()
-          : null;
-        const hasVisiblePainted =
-          visiblePainted.length > 0 &&
-          (!editableRect ||
-            editableRect.height <= 0 ||
-            visiblePainted.some(
-              (rect) =>
-                rect.bottom > editableRect.top && rect.top < editableRect.bottom
-            ));
-
-        if (!hasVisiblePainted) return paintedRects;
-
-        const blockBounds = resolveEnclosingBlockBounds(domRange, {
+        return clearEnclosingBlock(paintedRects, domRange, {
           endFallback:
             root === viewRoot && anchorRangeEndKey
               ? editor.api.dom.resolveDOMNode(anchorRangeEndKey)
@@ -1183,12 +1240,6 @@ function DiscussionPopover({
               ? editor.api.dom.resolveDOMNode(anchorBlockKey)
               : null,
         });
-
-        return anchorRectsToEnclosingBlock(
-          paintedRects,
-          blockBounds,
-          editable?.ownerDocument.defaultView
-        );
       }
 
       const trigger = anchorBlockKey
@@ -1205,31 +1256,7 @@ function DiscussionPopover({
     // Project every text line to the margin's left edge without pre-clip
     // shifting or clamping, so `useVisibleAnchor` clips scrolled ranges
     // accurately before Floating UI applies `alignOffset`.
-    return () => {
-      const editable = editableRef.current;
-      const rects = measureRange();
-
-      if (!editable || rects.length === 0) return rects;
-
-      const editableRect = editable.getBoundingClientRect();
-      const contentRight =
-        editableRect.right -
-        Number.parseFloat(getComputedStyle(editable).paddingRight);
-      const clippedEditable = clip([editableRect])[0];
-      const maxX = (clippedEditable?.right ?? editableRect.right) - 1;
-      const anchorX = Math.min(contentRight, maxX);
-
-      return [...rects]
-        .sort((left, right) => left.top - right.top)
-        .map((rect) =>
-          DOMRectReadOnly.fromRect({
-            height: rect.height,
-            width: 0,
-            x: anchorX,
-            y: rect.top,
-          })
-        );
-    };
+    return () => projectToMargin(measureRange());
   }, [
     anchorBlockKey,
     anchorRange,
@@ -1240,6 +1267,7 @@ function DiscussionPopover({
     marginAnchor,
     nestedView,
     store,
+    targetBlockKey,
     targetElement,
     viewRoot,
   ]);
@@ -1721,7 +1749,7 @@ function DiscussionPopover({
       <>
         {shownItems.map((item, index) => (
           <React.Fragment key={`${item.kind}-${item.id}`}>
-            <div className="p-4">
+            <div className={marginAnchor ? 'p-3' : 'p-4'}>
               <DiscussionCard
                 autoFocusReply={
                   item.kind === 'comment' && item.id === autoFocusThreadId
@@ -1884,7 +1912,7 @@ function DiscussionPopover({
           aria-label={effectivePending ? 'New comment' : 'Discussion items'}
           boundary={marginAnchor ? undefined : editableElement}
           className={cn(
-            'max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0',
+            'max-h-[min(75dvh,calc(-24px+var(--floating-popover-available-height)))] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0',
             marginAnchor
               ? 'w-[264px] max-w-[288px] min-w-[248px] border-border bg-popover shadow-md ring-1 ring-ring/15'
               : 'w-[380px] max-w-[calc(100vw-24px)] min-w-[130px]'
@@ -1927,7 +1955,7 @@ function DiscussionPopover({
             setPlacedAnchor(anchorElement);
           }}
           side={marginAnchor ? 'right' : 'bottom'}
-          sideOffset={marginAnchor ? 16 : 8}
+          sideOffset={marginAnchor ? DISCUSSION_MARGIN_SIDE_OFFSET_PX : 8}
         >
           {content}
         </FloatingPopoverContent>

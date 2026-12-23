@@ -160,12 +160,14 @@ export function CommentThreadCard({
   onInteractionChange,
   onThreadAction,
   showReply = true,
+  showResolve = true,
 }: {
   autoFocusReply?: boolean;
   id: string;
   onInteractionChange?: (blocked: boolean) => void;
   onThreadAction?: CommentThreadActionHandler;
   showReply?: boolean;
+  showResolve?: boolean;
 }) {
   const editor = useEditor();
   const commentsPortal = editor.plugin(CommentsPlugin);
@@ -253,7 +255,7 @@ export function CommentThreadCard({
     <article className="relative" data-comment-thread={id} ref={articleRef}>
       {thread.messages.map((message, index) => (
         <CommentMessageRow
-          canResolve={index === 0}
+          canResolve={showResolve && index === 0}
           interactionBlocked={interactions.size > 0}
           editing={activeEditingId === message.id}
           excerpt={thread.excerpt}
