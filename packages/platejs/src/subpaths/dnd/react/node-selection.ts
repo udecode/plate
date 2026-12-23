@@ -1489,6 +1489,7 @@ export function NodeSelectionDrag({
         ) {
           gesture.invalid = invalidation;
         }
+        if (gesture.startedOnEditable && !gesture.moved) return;
         if (frame !== undefined) return;
         frame = ownerWindow.requestAnimationFrame(() => updateSelection(true));
       };
@@ -2121,6 +2122,20 @@ export function NodeSelectionDrag({
 
       const onPointerMove = (event: PointerEvent) => {
         if (gesture?.pointerId !== event.pointerId) return;
+        if (gesture.startedOnEditable && !gesture.moved) {
+          if (gesture.primaryButtonHeld && (event.buttons & 1) === 0) {
+            cancelGesture();
+            return;
+          }
+          if (
+            !isTrailingBlockPointDrag(gesture.startClient, {
+              x: event.clientX,
+              y: event.clientY,
+            })
+          ) {
+            return;
+          }
+        }
         // native-override: suppress native text selection updates while dragging the block marquee selection box
         event.preventDefault();
         event.stopPropagation();
