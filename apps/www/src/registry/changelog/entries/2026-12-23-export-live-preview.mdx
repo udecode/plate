@@ -1,0 +1,22 @@
+---
+id: 2026-12-23-export-live-preview
+date: 2026-12-23
+status: draft
+kind: behavior
+summary: 'Preview the exported copy on the canvas and redesign the export demo'
+change: { 'type': 'source', 'date': '2026-12-23', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-23-export-toolbar-preview-exported-copy-canvas-1f2c407a","kind":"behavior","migrationNotes":[]} -->
+
+- **`export-toolbar-button`**, **`editor`**: Show the copy being exported on the canvas while the options are open, open them in a bottom sheet below 640px, pick the format from visible tabs, replace `Clean copy` with `Include comments & changes`, rename the suggestion choices to `Accept changes` and `Reject changes`, state in the caption which changes and comments the file keeps, name the submit button after its file, offer Copy only for HTML and Markdown, confirm each download with a toast, and add `align`, `className`, and `variant` props.
+
+<!-- entry: {"id":"2026-12-23-import-toolbar-file-picker-hook-7c41d9be","kind":"behavior","migrationNotes":[]} -->
+
+- **`import-toolbar-button`**: Add `useImportFilePicker` to open the parent `ImportDropzone` file chooser from a menu, keep the popover inside narrow viewports, and focus the popover instead of its first control after a pointer open.
+
+<!-- entry: {"id":"2026-12-23-export-demo-launch-brief-52e0ab16","kind":"behavior","migrationNotes":[]} -->
+
+- **`export-demo`**: Replace the sample document with a launch brief under review and the full toolbar with a slim one.

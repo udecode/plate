@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-23-export-live-preview",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-23-export-live-preview.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-23",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Preview the exported copy on the canvas and redesign the export demo",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-document-shell.ts",
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-demo",
+      "files": ["apps/www/src/registry/examples/export-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-23-export-toolbar-preview-exported-copy-canvas-1f2c407a",
+      "kind": "behavior",
+      "summary": "Show the copy being exported on the canvas while the options are open, open them in a bottom sheet below 640px, pick the format from visible tabs, replace `Clean copy` with `Include comments & changes`, rename the suggestion choices to `Accept changes` and `Reject changes`, state in the caption which changes and comments the file keeps, name the submit button after its file, offer Copy only for HTML and Markdown, confirm each download with a toast, and add `align`, `className`, and `variant` props.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-toolbar-button", "editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-23",
+          "entry": "2026-12-23-export-live-preview",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-23-import-toolbar-file-picker-hook-7c41d9be",
+      "kind": "behavior",
+      "summary": "Add `useImportFilePicker` to open the parent `ImportDropzone` file chooser from a menu, keep the popover inside narrow viewports, and focus the popover instead of its first control after a pointer open.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["import-toolbar-button"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-23",
+          "entry": "2026-12-23-export-live-preview",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-23-export-demo-launch-brief-52e0ab16",
+      "kind": "behavior",
+      "summary": "Replace the sample document with a launch brief under review and the full toolbar with a slim one.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-demo"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-23",
+          "entry": "2026-12-23-export-live-preview",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -45,6 +45,11 @@ const editorContainerVariants = cva(
   }
 );
 
+// Set by the export popover on the frame, or on the editable without one,
+// while the chosen format drops comments.
+const EXPORT_CLEAN_PREVIEW_CLASS =
+  'data-[export-clean-preview]:**:data-comment-id:border-b-transparent! data-[export-clean-preview]:**:data-comment-id:bg-transparent! data-[export-clean-preview]:**:has-[>[data-discussion-block-trigger]]:hidden! data-[export-clean-preview]:**:data-discussion-block-trigger:hidden!';
+
 export function EditorFrame({
   className,
   ref,
@@ -72,6 +77,7 @@ export function EditorFrame({
       ref={setRef}
       className={cn(
         'relative flex h-full max-h-full min-h-0 w-full min-w-0 flex-col print:h-auto print:max-h-none',
+        EXPORT_CLEAN_PREVIEW_CLASS,
         className
       )}
       data-slot="editor-frame"
@@ -105,6 +111,7 @@ const editorVariants = cva(
     'rounded-md ring-offset-background caret-editor-primary selection:bg-editor-primary selection:text-primary-foreground focus-visible:outline-none',
     'placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 **:data-editor-inactive-selection:ring-1 **:data-editor-inactive-selection:ring-inset **:data-editor-inactive-selection:ring-editor-primary/80 dark:**:data-editor-inactive-selection:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary **:data-nav-target:rounded-xs **:data-nav-target:bg-blue-500/10 **:data-nav-target:ring-4 **:data-nav-target:ring-blue-500/10 dark:**:data-nav-target:bg-blue-400/15 dark:**:data-nav-target:ring-blue-400/15 **:data-[nav-target-kind=range]:rounded-xs **:data-[nav-target-kind=range]:bg-blue-500/20 **:data-[nav-target-kind=range]:ring-0 dark:**:data-[nav-target-kind=range]:bg-blue-400/25',
     '[&_strong]:font-bold [print-color-adjust:exact]',
+    EXPORT_CLEAN_PREVIEW_CLASS,
     '[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_22%,transparent)]'
   ),
   {

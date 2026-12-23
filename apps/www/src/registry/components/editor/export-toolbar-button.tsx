@@ -3,13 +3,18 @@
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
 import { type Editor, HtmlPlugin, nodeText } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  type AuthoredView,
+  projectAuthoredDocument,
+} from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -207,7 +212,7 @@ const fileStem = (name: string) =>
     .join('')
     .replace(/[-.]+$/, '') || 'document';
 
-const toastWarnings = (
+const formatExportWarnings = (
   diagnostics: ReadonlyArray<
     Readonly<{
       code?: string;
@@ -218,7 +223,7 @@ const toastWarnings = (
       severity: 'error' | 'warning';
     }>
   >
-) => {
+): string | null => {
   const lost = new Set<string>();
   const contentDetails = new Set<string>();
   const sourceDetails = new Set<string>();
@@ -237,6 +242,12 @@ const toastWarnings = (
 
     if (label) {
       lost.add(label.replaceAll('-', ' '));
+    } else if (code === 'authored-lossy-projection') {
+      contentDetails.add(
+        message?.includes('"accepted"')
+          ? 'Pending suggestions were omitted.'
+          : 'Pending suggestions were applied without tracking history.'
+      );
     } else if (message?.trim()) {
       if (code?.startsWith('source-')) {
         sourceDetails.add(message.trim());
@@ -268,7 +279,16 @@ const toastWarnings = (
         : `Exported with ${plural(other, 'warning')}.`
     );
   }
-  if (messages.length > 0) toast.warning(messages.join(' '));
+
+  return messages.length > 0 ? messages.join(' ') : null;
+};
+
+const toastWarnings = (
+  diagnostics: Parameters<typeof formatExportWarnings>[0]
+) => {
+  const message = formatExportWarnings(diagnostics);
+
+  if (message) toast.warning(message);
 };
 
 type ExportSelectOption<T extends string> = { label: string; value: T };
@@ -362,7 +382,18 @@ function ExportSwitch({
   );
 }
 
+const SUBMIT_LABELS: Readonly<Record<ExportFormat, string>> = {
+  docx: 'Download .docx',
+  html: 'Download .html',
+  markdown: 'Download .md',
+  pdf: 'Print / Save as PDF',
+};
+
+const decidedChanges = (count: number, projection: CleanProjection) =>
+  `${plural(count, 'change')} ${projection === 'accepted' ? 'rejected' : 'accepted'}`;
+
 const buildPreflightSummary = ({
+  changeCount,
   cleanCopy,
   commentCount,
   format,
@@ -373,9 +404,9 @@ const buildPreflightSummary = ({
   pageSize,
   projection,
   stem,
-  unresolved,
   wordProjection,
 }: Readonly<{
+  changeCount: number;
   cleanCopy: boolean;
   commentCount: number;
   format: ExportFormat;
@@ -386,97 +417,163 @@ const buildPreflightSummary = ({
   pageSize: PageSizePreset;
   projection: CleanProjection;
   stem: string;
-  unresolved: boolean;
   wordProjection: WordProjection;
 }>) => {
-  if (format === 'pdf') {
-    const parts = ['White-paper print layout'];
+  const unresolved = changeCount > 0;
+  const comments = commentCount > 0 ? [plural(commentCount, 'comment')] : [];
 
+  if (format === 'docx') {
+    const file = `${stem}.docx`;
+
+    if (cleanCopy) {
+      const omitted = [
+        ...(unresolved ? [plural(changeCount, 'pending change')] : []),
+        ...comments,
+      ];
+
+      return omitted.length > 0
+        ? `${file} · ${unresolved ? 'Original text' : 'Clean copy'} · ${omitted.join(' & ')} omitted`
+        : `${file} · Clean copy · drops source metadata`;
+    }
+
+    const kept = [
+      ...(unresolved
+        ? [
+            wordProjection === 'review'
+              ? plural(changeCount, 'tracked change')
+              : decidedChanges(changeCount, wordProjection),
+          ]
+        : []),
+      ...comments,
+    ];
+
+    if (kept.length > 0) return `${file} · ${kept.join(', ')}`;
+
+    return hasRetainedSource && !pageNumber && pageSize === 'default'
+      ? `${file} · Keeps original Word layout`
+      : file;
+  }
+
+  const parts: string[] = [];
+
+  if (format === 'pdf') {
+    parts.push('Prints on white background');
     if (pageSize === 'a4') parts.push('A4');
     else if (pageSize === 'letter') parts.push('Letter');
     if (pageNumber) parts.push('Page numbers');
-    if (unresolved) {
-      parts.push(
-        projection === 'accepted'
-          ? 'Excludes pending suggestions'
-          : 'Includes pending suggestions'
-      );
-    }
-
-    return parts.join(' · ');
-  }
-
-  if (format === 'html') {
-    const modeLabel =
+  } else if (format === 'html') {
+    parts.push(
+      `${stem}.html`,
       htmlOutput === 'semantic'
-        ? 'Clean semantic HTML'
+        ? 'Clean HTML'
         : htmlTheme === 'light'
           ? 'Light theme'
           : htmlTheme === 'dark'
             ? 'Dark theme'
-            : 'Scoped app styles';
-    const parts = [`${stem}.html`, modeLabel];
-
-    if (unresolved) {
-      parts.push(
-        projection === 'accepted'
-          ? 'Excludes pending suggestions'
-          : 'Includes pending suggestions'
-      );
-    }
-
-    return parts.join(' · ');
-  }
-
-  if (format === 'markdown') {
-    if (!unresolved) return `${stem}.md`;
-
-    return `${stem}.md · ${
-      projection === 'accepted'
-        ? 'Excludes pending suggestions'
-        : 'Includes pending suggestions'
-    }`;
-  }
-
-  if (cleanCopy) {
-    return `${stem}.docx · Accepted text only; drops comments and source metadata`;
-  }
-
-  const keepsOriginalSource =
-    hasRetainedSource &&
-    !pageNumber &&
-    pageSize === 'default' &&
-    (!unresolved || wordProjection === 'review');
-
-  if (unresolved && wordProjection === 'accepted') {
-    return commentCount > 0
-      ? `${stem}.docx · Accepted text only; includes ${plural(commentCount, 'comment')}`
-      : `${stem}.docx · Accepted text only`;
-  }
-
-  const notes: string[] = [];
-
-  if (unresolved) {
-    notes.push(
-      wordProjection === 'review' ? 'tracked changes' : 'suggested changes'
+            : 'Styled'
     );
+  } else {
+    parts.push(`${stem}.md`);
   }
-  if (commentCount > 0) {
-    notes.push(plural(commentCount, 'comment'));
-  }
+  const notes = [
+    ...(unresolved ? [decidedChanges(changeCount, projection)] : []),
+    ...(commentCount > 0 ? ['no comments'] : []),
+  ];
 
-  if (notes.length === 0) {
-    return keepsOriginalSource
-      ? `${stem}.docx · Keeps original Word layout`
-      : `${stem}.docx`;
-  }
+  if (notes.length > 0) parts.push(notes.join(', '));
 
-  return `${stem}.docx · Includes ${notes.join(' and ')}`;
+  return parts.join(' · ');
 };
 
 const loadReactServer = () => import('react-dom/server');
 
-export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
+const NARROW_VIEWPORT_QUERY = '(max-width: 639px)';
+const SELECT_LAYER_SELECTOR = '[role="listbox"], [data-slot="select-content"]';
+
+const subscribeNarrowViewport = (onChange: () => void) => {
+  const query = window.matchMedia(NARROW_VIEWPORT_QUERY);
+
+  query.addEventListener('change', onChange);
+
+  return () => query.removeEventListener('change', onChange);
+};
+
+/**
+ * Export options for phone-width windows. The page stays undimmed and
+ * interactive so the canvas above keeps showing the copy being exported.
+ */
+function ExportSheet({
+  children,
+  container,
+  onInitialFocus,
+  onOutsidePress,
+  triggerRef,
+}: Readonly<{
+  children: React.ReactNode;
+  container: Element;
+  onInitialFocus: (sheet: HTMLElement) => void;
+  onOutsidePress: () => void;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+}>) {
+  const sheetRef = React.useRef<HTMLDialogElement>(null);
+  const handleInitialFocus = React.useEffectEvent(onInitialFocus);
+  const handleOutsidePress = React.useEffectEvent(onOutsidePress);
+
+  React.useEffect(() => {
+    const sheet = sheetRef.current;
+
+    if (!sheet) return undefined;
+    handleInitialFocus(sheet);
+
+    const { ownerDocument } = sheet;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element;
+
+      if (
+        sheet.contains(target) ||
+        triggerRef.current?.contains(target) ||
+        target.closest?.(SELECT_LAYER_SELECTOR)
+      ) {
+        return;
+      }
+      handleOutsidePress();
+    };
+
+    ownerDocument.addEventListener('pointerdown', onPointerDown, true);
+
+    return () =>
+      ownerDocument.removeEventListener('pointerdown', onPointerDown, true);
+  }, [triggerRef]);
+
+  // An open Select turns off pointer events on the body, so the sheet turns
+  // its own back on. Otherwise a tap on it would count as an outside press.
+  return createPortal(
+    <dialog
+      ref={sheetRef}
+      aria-label="Export options"
+      className="pointer-events-auto fixed inset-x-0 bottom-0 z-40 m-0 max-h-[calc(100dvh-1rem)] w-auto overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground shadow-lg outline-none print:hidden"
+      data-slot="export-sheet"
+      tabIndex={-1}
+      open
+    >
+      {children}
+    </dialog>,
+    container
+  );
+}
+
+/** `primary` renders a filled, always-labeled button for a slim toolbar. */
+export function ExportToolbarButton({
+  align = 'start',
+  className,
+  filename,
+  variant = 'toolbar',
+}: {
+  align?: 'center' | 'end' | 'start';
+  className?: string;
+  filename?: string;
+  variant?: 'primary' | 'toolbar';
+} = {}) {
   const fieldId = React.useId();
   const editor = useEditor();
   const model = useModelEditor();
@@ -493,9 +590,19 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const mountedRef = React.useRef(true);
   const exportingRef = React.useRef(false);
   const suppressFinalFocusRef = React.useRef(false);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const sheetOpenRef = React.useRef(false);
+  const pointerOpenedRef = React.useRef(false);
   const removePrintFrameRef = React.useRef<(() => void) | null>(null);
+  const isMobile = React.useSyncExternalStore(
+    subscribeNarrowViewport,
+    () => window.matchMedia(NARROW_VIEWPORT_QUERY).matches,
+    () => false
+  );
   const [isExporting, setIsExporting] = React.useState(false);
   const [open, setOpen] = React.useState(false);
+  const [openedView, setOpenedView] = React.useState<AuthoredView | null>(null);
   const [format, setFormat] = React.useState<ExportFormat>('docx');
   const [cleanCopy, setCleanCopy] = React.useState(false);
   const [htmlOutput, setHtmlOutput] = React.useState<HtmlOutputMode>('styled');
@@ -516,29 +623,49 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     };
   }, []);
 
-  const exportMeta = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const unresolvedNow =
-        authored.installed &&
-        authored.read.changes({ limit: 1 }).items.length > 0;
-      const mountedPreview = authored.installed
-        ? (authored.read.view().preview ?? 'proposed')
-        : 'proposed';
-      const comments = current.plugin(CommentsPlugin);
-      const commentsCount = comments.installed
-        ? comments.api.getThreads().length
-        : 0;
-      const hasPageSettings = readEditorPageSettings(current) !== null;
+  // FloatingPopover returns focus only from its own content.
+  React.useEffect(() => {
+    if (open) {
+      sheetOpenRef.current = isMobile;
 
-      return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}:${hasPageSettings ? '1' : '0'}`;
+      return undefined;
+    }
+    if (!sheetOpenRef.current) return undefined;
+    sheetOpenRef.current = false;
+    if (suppressFinalFocusRef.current) return undefined;
+    const timer = setTimeout(() => editor.api.dom.focus(), 0);
+
+    return () => clearTimeout(timer);
+  }, [editor, isMobile, open]);
+
+  const exportMeta = useEditorSelector(
+    () => {
+      if (!open) return '0:0:0:0';
+
+      const authored = model.plugin(AuthoredPlugin);
+      const changes = authored.installed ? authored.read.groups().length : 0;
+      const comments = model.plugin(CommentsPlugin);
+      let rangeThreads = 0;
+      let changeThreads = 0;
+
+      if (comments.installed) {
+        for (const { id } of comments.api.getThreads()) {
+          const status = comments.api.attachment(id)?.status;
+
+          if (status === 'attached') rangeThreads += 1;
+          else if (status === 'pending') changeThreads += 1;
+        }
+      }
+      const hasPageSettings = readEditorPageSettings(model) !== null;
+
+      return `${changes}:${rangeThreads}:${changeThreads}:${hasPageSettings ? '1' : '0'}`;
     },
     { dependsOn: ['document', 'authored', 'state'] }
   );
-  const [unresolvedFlag, mountedProjection, commentCountRaw, pageSettingsFlag] =
+  const [changesFlag, rangeThreadsFlag, changeThreadsFlag, pageSettingsFlag] =
     exportMeta.split(':');
-  const unresolved = unresolvedFlag === '1';
-  const commentCount = Number(commentCountRaw) || 0;
+  const changeCount = Number(changesFlag);
+  const unresolved = changeCount > 0;
   const hasStoredPageSettings = pageSettingsFlag === '1';
   const activeFormat: ExportFormat =
     format === 'markdown' && !markdownInstalled ? 'docx' : format;
@@ -547,12 +674,46 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const hasRetainedSource = Boolean(docxSource?.source);
   const projection: CleanProjection =
     projectionChoice ??
-    (mountedProjection === 'accepted' ? 'accepted' : 'proposed');
+    (openedView?.preview === 'accepted' ? 'accepted' : 'proposed');
   const wordProjection: WordProjection = cleanCopy
     ? 'accepted'
     : unresolved
       ? (wordProjectionChoice ?? 'review')
       : 'review';
+  const dropsComments = activeFormat !== 'docx' || cleanCopy;
+  // Word anchors a thread on a tracked change only while the change is tracked.
+  // A copy without comments drops that thread too.
+  const commentCount =
+    Number(rangeThreadsFlag) +
+    (dropsComments || wordProjection === 'review'
+      ? Number(changeThreadsFlag)
+      : 0);
+  const exportedProjection =
+    activeFormat === 'docx' ? wordProjection : projection;
+  const canvasPreview =
+    unresolved && exportedProjection !== 'review' ? exportedProjection : null;
+  const hidesComments = open && dropsComments;
+
+  React.useLayoutEffect(() => {
+    if (!openedView || !canvasPreview) return undefined;
+    const authored = editor.plugin(AuthoredPlugin);
+
+    if (!authored.installed) return undefined;
+    authored.api.setView({ preview: canvasPreview });
+
+    return () => authored.api.setView(openedView);
+  }, [canvasPreview, editor, openedView]);
+
+  React.useLayoutEffect(() => {
+    if (!hidesComments) return undefined;
+    const editable = editor.api.dom.editable();
+    const target = editable?.closest('[data-slot="editor-frame"]') ?? editable;
+
+    target?.setAttribute('data-export-clean-preview', '');
+
+    return () => target?.removeAttribute('data-export-clean-preview');
+  }, [editor, hidesComments]);
+
   const hasDocumentDefaultPageSize =
     activeFormat === 'docx'
       ? hasRetainedSource && !cleanCopy
@@ -560,19 +721,19 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const effectivePageSizeChoice: PageSizePreset =
     pageSize === 'letter' && !hasDocumentDefaultPageSize ? 'default' : pageSize;
   const formatOptions: Array<ExportSelectOption<ExportFormat>> = [
-    { label: 'Word (.docx)', value: 'docx' },
-    { label: 'PDF / Print', value: 'pdf' },
+    { label: 'Word', value: 'docx' },
+    { label: 'PDF', value: 'pdf' },
+    { label: 'HTML', value: 'html' },
     ...(markdownInstalled
-      ? [{ label: 'Markdown (.md)', value: 'markdown' } as const]
+      ? [{ label: 'Markdown', value: 'markdown' } as const]
       : []),
-    { label: 'HTML (.html)', value: 'html' },
   ];
   const suggestionOptions: Array<ExportSelectOption<WordProjection>> = [
     ...(activeFormat === 'docx'
       ? [{ label: 'Track changes', value: 'review' } as const]
       : []),
-    { label: 'Include changes', value: 'proposed' },
-    { label: 'Exclude changes', value: 'accepted' },
+    { label: 'Accept changes', value: 'proposed' },
+    { label: 'Reject changes', value: 'accepted' },
   ];
   const pageSizeOptions: Array<ExportSelectOption<PageSizePreset>> = [
     ...(hasDocumentDefaultPageSize
@@ -587,8 +748,8 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     { label: 'A4', value: 'a4' },
   ];
 
-  const naming = (exportedProjection: WordProjection) => {
-    const name = filename?.trim() || exportedHeading(model, exportedProjection);
+  const naming = (nameProjection: WordProjection) => {
+    const name = filename?.trim() || exportedHeading(model, nameProjection);
 
     return {
       stem: fileStem(name),
@@ -702,11 +863,14 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           const result = serializeSemanticHtml();
 
           if (!result) return;
+          const { stem } = naming(projection);
+
           downloadBlob(
             new Blob([result.data], { type: 'text/html' }),
-            `${naming(projection).stem}.html`,
+            `${stem}.html`,
             getOwnerDocument()
           );
+          toast.success(`Exported ${stem}.html`);
           toastWarnings(result.diagnostics);
 
           return;
@@ -720,12 +884,46 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           `${built.stem}.html`,
           built.ownerDoc
         );
+        toast.success(`Exported ${built.stem}.html`);
         toastWarnings(built.diagnostics);
       } catch (error) {
         console.error('Could not export HTML.', error);
         toast.error('The HTML file could not be exported.');
       }
     });
+
+  const copyToast = (
+    formatLabel: 'HTML' | 'Markdown',
+    copiedProjection: CleanProjection,
+    diagnostics: Parameters<typeof formatExportWarnings>[0]
+  ) => {
+    const notes: string[] = [];
+
+    if (changeCount > 0) {
+      notes.push(
+        copiedProjection === 'accepted'
+          ? `${plural(changeCount, 'change')} rejected`
+          : `${plural(changeCount, 'change')} accepted`
+      );
+    }
+    if (commentCount > 0) {
+      notes.push('no comments');
+    }
+
+    const title =
+      notes.length > 0
+        ? `Copied ${formatLabel} with ${notes.join(', ')}`
+        : `Copied ${formatLabel} to clipboard.`;
+    const otherWarnings = formatExportWarnings(
+      diagnostics.filter(({ code }) => code !== 'authored-lossy-projection')
+    );
+
+    if (otherWarnings) {
+      toast.success(title, { description: otherWarnings });
+    } else {
+      toast.success(title);
+    }
+  };
 
   const copyAsHtml = () =>
     runExclusive(async () => {
@@ -735,8 +933,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
 
           if (!result) return;
           await navigator.clipboard.writeText(result.data);
-          toast.success('Copied HTML to clipboard.');
-          toastWarnings(result.diagnostics);
+          copyToast('HTML', projection, result.diagnostics);
 
           return;
         }
@@ -745,17 +942,14 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
 
         if (!built) return;
         await navigator.clipboard.writeText(built.html);
-        toast.success('Copied HTML to clipboard.');
-        toastWarnings(built.diagnostics);
+        copyToast('HTML', projection, built.diagnostics);
       } catch (error) {
         console.error('Could not copy HTML.', error);
         toast.error('HTML could not be copied to the clipboard.');
       }
     });
 
-  const serializeMarkdown = (
-    markdownProjection: CleanProjection = projection
-  ) => {
+  const serializeMarkdown = () => {
     const markdown = model.plugin(MarkdownPlugin);
 
     if (!markdown.installed) {
@@ -764,7 +958,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       return null;
     }
 
-    const result = markdown.api.serialize({ projection: markdownProjection });
+    const result = markdown.api.serialize({ projection });
 
     if (!result.ok) {
       toast.error(
@@ -785,11 +979,14 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       const result = serializeMarkdown();
 
       if (!result) return;
+      const { stem } = naming(projection);
+
       downloadBlob(
         new Blob([result.data], { type: 'text/markdown' }),
-        `${naming(projection).stem}.md`,
+        `${stem}.md`,
         getOwnerDocument()
       );
+      toast.success(`Exported ${stem}.md`);
       toastWarnings(result.diagnostics);
     } catch (error) {
       console.error('Could not export Markdown.', error);
@@ -797,15 +994,14 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     }
   };
 
-  const copyAsMarkdown = (markdownProjection: CleanProjection = projection) =>
+  const copyAsMarkdown = () =>
     runExclusive(async () => {
       try {
-        const result = serializeMarkdown(markdownProjection);
+        const result = serializeMarkdown();
 
         if (!result) return;
         await navigator.clipboard.writeText(result.data);
-        toast.success('Copied Markdown to clipboard.');
-        toastWarnings(result.diagnostics);
+        copyToast('Markdown', projection, result.diagnostics);
       } catch (error) {
         console.error('Could not copy Markdown.', error);
         toast.error('Markdown could not be copied to the clipboard.');
@@ -821,12 +1017,12 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         if (!mountedRef.current) return;
 
         const authored = model.plugin(AuthoredPlugin);
-        const unresolvedNow =
-          authored.installed &&
-          authored.read.changes({ limit: 1 }).items.length > 0;
+        const pendingChanges = authored.installed
+          ? authored.read.groups().length
+          : 0;
         const resolvedWordProjection: WordProjection = cleanCopy
           ? 'accepted'
-          : unresolvedNow
+          : pendingChanges > 0
             ? (wordProjectionChoice ?? 'review')
             : 'review';
         const hasComments =
@@ -877,6 +1073,21 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         }
 
         downloadBlob(result.blob, `${stem}.docx`, getOwnerDocument());
+        const trackedChanges =
+          resolvedWordProjection === 'review' ? pendingChanges : 0;
+        const attachedThreads =
+          exportedComments?.comments.filter(({ parentId }) => parentId === null)
+            .length ?? 0;
+        const kept = [
+          ...(trackedChanges > 0 ? [plural(trackedChanges, 'change')] : []),
+          ...(attachedThreads > 0 ? [plural(attachedThreads, 'comment')] : []),
+        ].join(' and ');
+
+        toast.success(
+          cleanCopy
+            ? `Exported ${stem}.docx (${pendingChanges > 0 ? 'original text' : 'clean copy'})`
+            : `Exported ${stem}.docx${kept ? ` with ${kept}` : ''}`
+        );
         toastWarnings(result.diagnostics);
         if (omittedCommentCount > 0) {
           toast.warning(
@@ -960,6 +1171,9 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       suppressFinalFocusRef.current = false;
       setProjectionChoice(undefined);
       setWordProjectionChoice(undefined);
+      const authored = editor.plugin(AuthoredPlugin);
+
+      setOpenedView(authored.installed ? authored.read.view() : null);
     }
     setOpen(nextOpen);
   };
@@ -990,9 +1204,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     if (exportingRef.current) return;
     suppressFinalFocusRef.current = false;
     setOpen(false);
-    void copyAsMarkdown(
-      activeFormat === 'docx' && cleanCopy ? 'accepted' : projection
-    );
+    void copyAsMarkdown();
   };
 
   const handleCopyHtml = () => {
@@ -1005,6 +1217,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const showSuggestions = unresolved && !(activeFormat === 'docx' && cleanCopy);
   const preflightSummary = open
     ? buildPreflightSummary({
+        changeCount,
         cleanCopy,
         commentCount,
         format: activeFormat,
@@ -1014,234 +1227,304 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         pageNumber,
         pageSize: effectivePageSizeChoice,
         projection,
-        stem: naming(activeFormat === 'docx' ? wordProjection : projection)
-          .stem,
-        unresolved,
+        stem: naming(exportedProjection).stem,
         wordProjection,
       })
     : '';
 
-  return (
-    <FloatingPopover open={open} onOpenChange={handleOpenChange} modal={false}>
-      <FloatingPopoverTrigger>
-        <ToolbarButton
-          aria-busy={isExporting || undefined}
-          disabled={isExporting}
-          pressed={open}
-          tooltip="Export"
-          isDropdown
-        >
-          {isExporting ? (
-            <Loader2Icon className="size-4 animate-spin" />
-          ) : (
-            <ArrowDownToLineIcon className="size-4" />
-          )}
-        </ToolbarButton>
-      </FloatingPopoverTrigger>
+  const triggerProps = {
+    'aria-busy': isExporting || undefined,
+    disabled: isExporting,
+    onKeyDown: () => {
+      pointerOpenedRef.current = false;
+    },
+    onPointerDown: () => {
+      pointerOpenedRef.current = true;
+    },
+  };
 
-      <FloatingPopoverContent
-        align="start"
-        aria-label="Export options"
-        className="w-80 rounded-lg border bg-popover p-0 text-popover-foreground shadow-md"
-        onFinalFocus={(event) => {
-          event.preventDefault();
-          if (suppressFinalFocusRef.current) {
-            suppressFinalFocusRef.current = false;
-
-            return;
-          }
-          editor.api.dom.focus();
-        }}
+  const panel = (
+    <>
+      <div
+        className={cn(
+          'flex flex-col gap-2.5 p-3',
+          isMobile && 'min-h-[17.25rem]'
+        )}
       >
-        <div className="flex flex-col gap-3 p-3.5">
+        <div
+          className={cn(
+            'grid gap-0.5 rounded-md bg-muted p-0.5',
+            markdownInstalled ? 'grid-cols-4' : 'grid-cols-3'
+          )}
+          aria-label="Export format"
+          role="group"
+        >
+          {formatOptions.map(({ label, value }) => (
+            <button
+              key={value}
+              className="rounded-[5px] px-2 py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+              aria-pressed={activeFormat === value}
+              disabled={isExporting}
+              type="button"
+              onClick={() => setFormat(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {activeFormat === 'docx' && (
+          <div className="flex items-center justify-between gap-3">
+            <Label
+              id={`${fieldId}-include-review-label`}
+              className="cursor-pointer text-sm font-normal text-foreground"
+              htmlFor={`${fieldId}-include-review`}
+            >
+              Include comments & changes
+            </Label>
+            <ExportSwitch
+              id={`${fieldId}-include-review`}
+              checked={!cleanCopy}
+              disabled={isExporting}
+              labelId={`${fieldId}-include-review-label`}
+              onCheckedChange={(checked) => setCleanCopy(!checked)}
+            />
+          </div>
+        )}
+
+        {showSuggestions && (
           <div className="grid grid-cols-[1fr_auto] items-center gap-3">
             <Label
               className="text-sm font-normal text-foreground"
-              htmlFor={`${fieldId}-format`}
+              htmlFor={`${fieldId}-suggestions`}
             >
-              Export format
+              Suggestions
             </Label>
-            <ExportSelect<ExportFormat>
-              id={`${fieldId}-format`}
+            <ExportSelect<WordProjection>
+              id={`${fieldId}-suggestions`}
               disabled={isExporting}
-              options={formatOptions}
-              value={activeFormat}
-              onValueChange={setFormat}
+              options={suggestionOptions}
+              value={activeFormat === 'docx' ? wordProjection : projection}
+              onValueChange={(next) => {
+                if (activeFormat === 'docx') {
+                  setWordProjectionChoice(next);
+                  if (next !== 'review') setProjectionChoice(next);
+                } else if (next !== 'review') {
+                  setProjectionChoice(next);
+                  setWordProjectionChoice(next);
+                }
+              }}
             />
           </div>
+        )}
 
-          {activeFormat === 'docx' && (
-            <div className="flex items-center justify-between gap-3">
-              <Label
-                id={`${fieldId}-clean-copy-label`}
-                className="cursor-pointer text-sm font-normal text-foreground"
-                htmlFor={`${fieldId}-clean-copy`}
-              >
-                Clean copy
-              </Label>
-              <ExportSwitch
-                id={`${fieldId}-clean-copy`}
-                checked={cleanCopy}
-                disabled={isExporting}
-                labelId={`${fieldId}-clean-copy-label`}
-                onCheckedChange={setCleanCopy}
-              />
-            </div>
-          )}
-
-          {showSuggestions && (
+        {(activeFormat === 'docx' || activeFormat === 'pdf') && (
+          <>
             <div className="grid grid-cols-[1fr_auto] items-center gap-3">
               <Label
                 className="text-sm font-normal text-foreground"
-                htmlFor={`${fieldId}-suggestions`}
+                htmlFor={`${fieldId}-page-size`}
               >
-                Suggestions
+                Page size
               </Label>
-              <ExportSelect<WordProjection>
-                id={`${fieldId}-suggestions`}
+              <ExportSelect<PageSizePreset>
+                id={`${fieldId}-page-size`}
                 disabled={isExporting}
-                options={suggestionOptions}
-                value={activeFormat === 'docx' ? wordProjection : projection}
-                onValueChange={(next) => {
-                  if (activeFormat === 'docx') {
-                    setWordProjectionChoice(next);
-                    if (next !== 'review') setProjectionChoice(next);
-                  } else if (next !== 'review') {
-                    setProjectionChoice(next);
-                    setWordProjectionChoice(next);
-                  }
-                }}
+                options={pageSizeOptions}
+                value={effectivePageSizeChoice}
+                onValueChange={setPageSize}
               />
             </div>
-          )}
 
-          {(activeFormat === 'docx' || activeFormat === 'pdf') && (
-            <>
+            <div className="flex items-center justify-between gap-3">
+              <Label
+                id={`${fieldId}-page-numbers-label`}
+                className="cursor-pointer text-sm font-normal text-foreground"
+                htmlFor={`${fieldId}-page-numbers`}
+              >
+                Page numbers
+              </Label>
+              <ExportSwitch
+                id={`${fieldId}-page-numbers`}
+                checked={pageNumber}
+                disabled={isExporting}
+                labelId={`${fieldId}-page-numbers-label`}
+                onCheckedChange={setPageNumber}
+              />
+            </div>
+          </>
+        )}
+
+        {activeFormat === 'html' && (
+          <>
+            {htmlInstalled && (
               <div className="grid grid-cols-[1fr_auto] items-center gap-3">
                 <Label
                   className="text-sm font-normal text-foreground"
-                  htmlFor={`${fieldId}-page-size`}
+                  htmlFor={`${fieldId}-html-output`}
                 >
-                  Page size
+                  Output
                 </Label>
-                <ExportSelect<PageSizePreset>
-                  id={`${fieldId}-page-size`}
+                <ExportSelect<HtmlOutputMode>
+                  id={`${fieldId}-html-output`}
                   disabled={isExporting}
-                  options={pageSizeOptions}
-                  value={effectivePageSizeChoice}
-                  onValueChange={setPageSize}
+                  options={HTML_OUTPUT_OPTIONS}
+                  value={effectiveHtmlOutput}
+                  onValueChange={setHtmlOutput}
                 />
               </div>
+            )}
 
-              <div className="flex items-center justify-between gap-3">
+            {effectiveHtmlOutput === 'styled' && (
+              <div className="grid grid-cols-[1fr_auto] items-center gap-3">
                 <Label
-                  id={`${fieldId}-page-numbers-label`}
-                  className="cursor-pointer text-sm font-normal text-foreground"
-                  htmlFor={`${fieldId}-page-numbers`}
+                  className="text-sm font-normal text-foreground"
+                  htmlFor={`${fieldId}-html-theme`}
                 >
-                  Page numbers
+                  Theme
                 </Label>
-                <ExportSwitch
-                  id={`${fieldId}-page-numbers`}
-                  checked={pageNumber}
+                <ExportSelect<HtmlTheme>
+                  id={`${fieldId}-html-theme`}
                   disabled={isExporting}
-                  labelId={`${fieldId}-page-numbers-label`}
-                  onCheckedChange={setPageNumber}
+                  options={HTML_THEME_OPTIONS}
+                  value={htmlTheme}
+                  onValueChange={setHtmlTheme}
                 />
               </div>
-            </>
+            )}
+          </>
+        )}
+
+        <p
+          className={cn(
+            'text-xs leading-snug text-pretty break-words text-muted-foreground',
+            isMobile && 'mt-auto'
           )}
+          data-slot="export-summary"
+          title={preflightSummary}
+        >
+          {preflightSummary}
+        </p>
+      </div>
 
-          {activeFormat === 'html' && (
-            <>
-              {htmlInstalled && (
-                <div className="grid grid-cols-[1fr_auto] items-center gap-3">
-                  <Label
-                    className="text-sm font-normal text-foreground"
-                    htmlFor={`${fieldId}-html-output`}
-                  >
-                    Output
-                  </Label>
-                  <ExportSelect<HtmlOutputMode>
-                    id={`${fieldId}-html-output`}
-                    disabled={isExporting}
-                    options={HTML_OUTPUT_OPTIONS}
-                    value={effectiveHtmlOutput}
-                    onValueChange={setHtmlOutput}
-                  />
-                </div>
-              )}
-
-              {effectiveHtmlOutput === 'styled' && (
-                <div className="grid grid-cols-[1fr_auto] items-center gap-3">
-                  <Label
-                    className="text-sm font-normal text-foreground"
-                    htmlFor={`${fieldId}-html-theme`}
-                  >
-                    Theme
-                  </Label>
-                  <ExportSelect<HtmlTheme>
-                    id={`${fieldId}-html-theme`}
-                    disabled={isExporting}
-                    options={HTML_THEME_OPTIONS}
-                    value={htmlTheme}
-                    onValueChange={setHtmlTheme}
-                  />
-                </div>
-              )}
-            </>
-          )}
-
-          <p
-            className="text-xs leading-relaxed break-words text-muted-foreground"
-            data-slot="export-summary"
-            title={preflightSummary}
-          >
-            {preflightSummary}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 border-t px-3.5 py-2.5">
+      <div className="flex items-center gap-2 border-t px-3 py-2.5">
+        <Button
+          className="flex-1"
+          disabled={isExporting}
+          size="sm"
+          type="button"
+          onClick={handleExport}
+        >
+          {SUBMIT_LABELS[activeFormat]}
+        </Button>
+        {(activeFormat === 'html' || activeFormat === 'markdown') && (
           <Button
-            className="flex-1"
+            aria-label={
+              activeFormat === 'html' ? 'Copy as HTML' : 'Copy as Markdown'
+            }
+            className="shrink-0"
             disabled={isExporting}
             size="sm"
             type="button"
-            onClick={handleExport}
+            variant="outline"
+            onClick={
+              activeFormat === 'html' ? handleCopyHtml : handleCopyMarkdown
+            }
           >
-            {activeFormat === 'pdf' ? 'Print / Save as PDF' : 'Export'}
+            <CopyIcon className="size-3.5" />
+            {activeFormat === 'html' ? 'Copy HTML' : 'Copy Markdown'}
           </Button>
-          {activeFormat === 'html' ? (
-            <Button
-              aria-label="Copy as HTML"
-              className="shrink-0"
-              disabled={isExporting}
-              size="sm"
-              type="button"
-              variant="outline"
-              onClick={handleCopyHtml}
-            >
-              <CopyIcon className="size-3.5" />
-              Copy HTML
-            </Button>
-          ) : (
-            markdownInstalled && (
-              <Button
-                aria-label="Copy as Markdown"
-                className="shrink-0"
-                disabled={isExporting}
-                size="sm"
-                type="button"
-                variant="outline"
-                onClick={handleCopyMarkdown}
-              >
-                <CopyIcon className="size-3.5" />
-                Copy MD
-              </Button>
-            )
-          )}
-        </div>
-      </FloatingPopoverContent>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <FloatingPopover
+      // ExportSheet handles its own outside presses.
+      isInside={() => isMobile}
+      modal={false}
+      open={open}
+      onOpenChange={handleOpenChange}
+    >
+      <FloatingPopoverTrigger>
+        {variant === 'primary' ? (
+          <Button
+            ref={triggerRef}
+            className={cn('h-7 gap-1.5 px-2.5 text-xs font-medium', className)}
+            size="sm"
+            type="button"
+            {...triggerProps}
+          >
+            {isExporting ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <ArrowDownToLineIcon className="size-3.5" />
+            )}
+            Export
+          </Button>
+        ) : (
+          <ToolbarButton
+            ref={triggerRef}
+            className={className}
+            pressed={open}
+            tooltip="Export"
+            isDropdown
+            {...triggerProps}
+          >
+            {isExporting ? (
+              <Loader2Icon className="size-4 animate-spin" />
+            ) : (
+              <ArrowDownToLineIcon className="size-4" />
+            )}
+          </ToolbarButton>
+        )}
+      </FloatingPopoverTrigger>
+
+      {isMobile ? (
+        open && (
+          <ExportSheet
+            container={getOwnerDocument().body}
+            onInitialFocus={(sheet) => {
+              const target = pointerOpenedRef.current
+                ? sheet
+                : sheet.querySelector('button');
+
+              target?.focus({ preventScroll: true });
+            }}
+            onOutsidePress={() => {
+              suppressFinalFocusRef.current = true;
+              setOpen(false);
+            }}
+            triggerRef={triggerRef}
+          >
+            {panel}
+          </ExportSheet>
+        )
+      ) : (
+        <FloatingPopoverContent
+          ref={contentRef}
+          align={align}
+          aria-label="Export options"
+          className="w-[min(21rem,calc(100vw-1.5rem))] gap-0 rounded-lg border bg-popover p-0 text-popover-foreground shadow-md"
+          onInitialFocus={(event) => {
+            if (!pointerOpenedRef.current) return;
+            event.preventDefault();
+            contentRef.current?.focus({ preventScroll: true });
+          }}
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            if (suppressFinalFocusRef.current) {
+              suppressFinalFocusRef.current = false;
+
+              return;
+            }
+            editor.api.dom.focus();
+          }}
+        >
+          {panel}
+        </FloatingPopoverContent>
+      )}
     </FloatingPopover>
   );
 }

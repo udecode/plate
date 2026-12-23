@@ -831,6 +831,53 @@ type DocumentImportController = ReturnType<typeof useDocumentImportController>;
 const DocumentImportContext =
   React.createContext<DocumentImportController | null>(null);
 
+function ImportFileInput({
+  controller: { formats, importFile },
+  onPick,
+  ref,
+}: {
+  controller: DocumentImportController;
+  onPick?: () => void;
+  ref: React.Ref<HTMLInputElement>;
+}) {
+  return (
+    <input
+      ref={ref}
+      accept={formats.flatMap(({ extensions }) => extensions).join(',')}
+      className="hidden"
+      tabIndex={-1}
+      type="file"
+      aria-hidden
+      onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+
+        event.currentTarget.value = '';
+        onPick?.();
+        void importFile(file);
+      }}
+    />
+  );
+}
+
+/**
+ * Opens the parent `ImportDropzone` file chooser from a menu item. Render
+ * `input` outside the menu, which unmounts before the file is picked.
+ */
+export function useImportFilePicker() {
+  const controller = React.useContext(DocumentImportContext);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  if (!controller) {
+    throw new Error('useImportFilePicker requires a parent ImportDropzone.');
+  }
+
+  return {
+    browse: () => inputRef.current?.click(),
+    disabled: controller.disabled,
+    input: <ImportFileInput ref={inputRef} controller={controller} />,
+  };
+}
+
 export function ImportDropzone({
   children,
   className,
@@ -1024,6 +1071,8 @@ function ImportToolbarButtonView({
     setMode,
     syncApi,
   } = controller;
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const pointerOpenedRef = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   const [isDragging, setIsDragging] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -1053,6 +1102,12 @@ function ImportToolbarButtonView({
           pressed={open}
           tooltip="Import"
           isDropdown
+          onKeyDown={() => {
+            pointerOpenedRef.current = false;
+          }}
+          onPointerDown={() => {
+            pointerOpenedRef.current = true;
+          }}
         >
           {isImporting ? (
             <Loader2Icon className="size-4 animate-spin" />
@@ -1069,26 +1124,17 @@ function ImportToolbarButtonView({
         </ToolbarButton>
       </FloatingPopoverTrigger>
 
-      <input
+      <ImportFileInput
         ref={fileInputRef}
-        accept={formats.flatMap(({ extensions }) => extensions).join(',')}
-        className="hidden"
-        tabIndex={-1}
-        type="file"
-        aria-hidden
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-
-          event.currentTarget.value = '';
-          setOpen(false);
-          void importFile(file);
-        }}
+        controller={controller}
+        onPick={() => setOpen(false)}
       />
 
       <FloatingPopoverContent
+        ref={contentRef}
         align="start"
         aria-label="Import options"
-        className="w-80 rounded-lg border bg-popover p-0 text-popover-foreground shadow-md"
+        className="w-[min(20rem,calc(100vw-1.5rem))] rounded-lg border bg-popover p-0 text-popover-foreground shadow-md"
         onFinalFocus={(event) => {
           event.preventDefault();
           if (suppressFinalFocusRef.current) {
@@ -1097,6 +1143,11 @@ function ImportToolbarButtonView({
             return;
           }
           editor.api.dom.focus();
+        }}
+        onInitialFocus={(event) => {
+          if (!pointerOpenedRef.current) return;
+          event.preventDefault();
+          contentRef.current?.focus({ preventScroll: true });
         }}
       >
         <div className="flex flex-col gap-3 p-3.5">
