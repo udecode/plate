@@ -12,14 +12,14 @@ const i18n = {
     account: '管理 API 密钥',
     explore: '探索 Plate Pro',
     pricing: '定价',
-    productionReady: '生产就绪的 AI 模板、自托管部署技能与企业安全模块。',
+    productionReady: '全栈 AI 模板、20 个自托管模块与部署技能。',
   },
   en: {
     account: 'Manage API keys',
     explore: 'Explore Plate Pro',
     pricing: 'Pricing',
     productionReady:
-      'Full-stack AI templates, self-host deploy skills, and server security modules.',
+      'Full-stack AI templates, 20 self-hosted modules, and deploy skills.',
   },
 };
 

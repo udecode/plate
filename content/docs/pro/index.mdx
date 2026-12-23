@@ -38,9 +38,9 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 
 | Module | What you can do | Links |
 | --- | --- | --- |
-| `@plate-pro/collab-do` | Sync edits and comments in a Cloudflare room that sleeps when idle. | [Docs](/docs/pro/slices/collab-do) |
+| `@plate-pro/collab-do` | Run hibernatable Cloudflare Durable Object rooms, E2EE blind relays, and ink handwriting AI review on top of MIT `platejs/sync`. | [Docs](/docs/pro/slices/collab-do) |
 | `@plate-pro/doc-share` | Set guest permissions, expire links, and compare document versions. | [Docs](/docs/pro/slices/doc-share) · [Demo](/blocks/doc-share-demo) |
-| `@plate-pro/workspace-graph` | Keep shared blocks in sync and trace backlinks across documents. | [Docs](/docs/pro/slices/workspace-graph) · [Demo](/blocks/synced-block-demo) |
+| `@plate-pro/workspace-graph` | Add Cloudflare Durable Object synced blocks, D1 backlinks, citation drift checks, and nested doc tabs on top of MIT `platejs/workspace`. | [Docs](/docs/pro/slices/workspace-graph) · [Demo](/blocks/synced-block-demo) |
 
 ### AI agents & automation
 
@@ -58,14 +58,14 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 | Module | What you can do | Links |
 | --- | --- | --- |
 | `@plate-pro/database-block` | Turn records into boards, calendars, and charts with shared formulas. | [Docs](/docs/pro/slices/database-block) · [Demo](/blocks/records-demo) |
-| `@plate-pro/board-workspace` | Sketch ideas on a shared canvas and edit shapes through chat. | [Docs](/docs/pro/slices/board-workspace) · [Demo](/blocks/board-demo) |
+| `@plate-pro/board-workspace` | Add confined spatial AI tools, live cursor overlays, and a Cloudflare Worker on top of MIT `platejs/board`. | [Docs](/docs/pro/slices/board-workspace) · [Demo](/blocks/board-demo) |
 
 ### Publishing & voice
 
 | Module | What you can do | Links |
 | --- | --- | --- |
 | `@plate-pro/docs-press` | Publish documents as websites, newsletters, Markdown, or PDFs. | [Docs](/docs/pro/slices/docs-press) · [Demo](/blocks/emailpress-demo) |
-| `@plate-pro/deck` | Present slides in sync and export them to PowerPoint or PDF. | [Docs](/docs/pro/slices/deck) · [Demo](/blocks/deck-demo) |
+| `@plate-pro/deck` | Add authenticated Durable Object presenter rooms, Browser Rendering PDFs, and `.pptx` export on top of MIT `platejs/deck`. | [Docs](/docs/pro/slices/deck) · [Demo](/blocks/deck-demo) |
 | `@plate-pro/doc-voice` | Capture meetings without a bot or turn documents into narrated audio. | [Docs](/docs/pro/slices/doc-voice) · [Demo](/blocks/doc-audio-demo) |
 
 ### Governance & legal redlines
@@ -73,13 +73,13 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 | Module | What you can do | Links |
 | --- | --- | --- |
 | `@plate-pro/governance` | Require reviewer approval and check writing rules before publication. | [Docs](/docs/pro/slices/governance) · [Demo](/blocks/approvals-demo) |
-| `@plate-pro/legal-redlines` | Review Word revisions and compare clauses against a legal playbook. | [Docs](/docs/pro/slices/legal-redlines) · [Demo](/blocks/playbook-demo) |
+| `@plate-pro/legal-redlines` | Add clause playbooks, counterparty sub-rooms, PII checks, and redline receipts on top of MIT DOCX and tracked changes. | [Docs](/docs/pro/slices/legal-redlines) · [Demo](/blocks/playbook-demo) |
 
 ### Local-first vault, connectors & mobile sync SDK
 
 | Module | What you can do | Links |
 | --- | --- | --- |
-| `@plate-pro/vault-git` | Review Markdown changes in Git and back up encrypted vaults. | [Docs](/docs/pro/slices/vault-git) · [Demo](/blocks/vault-bridge-workbench-demo) |
+| `@plate-pro/vault-git` | Add a multi-vault MCP server, GitHub/GitLab GitSync Workers, and D1/R2 backup Workers on top of MIT `platejs/workspace` and `platejs/e2ee-vault`. | [Docs](/docs/pro/slices/vault-git) · [Demo](/blocks/vault-bridge-workbench-demo) |
 | `@plate-pro/connectors` | Connect live CRM and issue data or migrate an existing workspace. | [Docs](/docs/pro/slices/connectors) · [Demo](/blocks/smart-chip-demo) |
 | `@plate-pro/mobile-sync` | Edit offline in an Expo app and sync changes on reconnect. | [Docs](/docs/pro/slices/mobile-sync) |
 
@@ -114,7 +114,7 @@ npx skills add plate-plus/pro-skills -y
 
 ## After you subscribe
 
-Pro is non-refundable once provisioned, except under our 14-day documented supported-stack guarantee, so try the [live demos](#flagship-templates) and the MIT editor first. Start from [Pricing](/pricing?from=docs&tier=pro#pro) to complete email checkout (async by default; no required sales calls). Once payment clears:
+Pro is non-refundable once provisioned, except under our 14-day documented supported-stack guarantee, so try the [live demos](#flagship-templates) and the MIT editor first. Start from [Pricing](/pricing?from=docs&tier=pro#pro) to complete email checkout (no sales call required). Once payment clears:
 
 1. **Mint an org key and invite developers in [/account](/account).** Generate a `PLATE_API_KEY` and invite teammates by GitHub username. A Google-only manager can complete email checkout and sign in to /account to manage API keys, billing, and GitHub developer invites without a personal GitHub account.
 2. **Clone templates or install `@plate-pro/*` packs.** Clone Space, Paper, or Agent, or add individual `@plate-pro/*` packs to your repo with the shadcn CLI.

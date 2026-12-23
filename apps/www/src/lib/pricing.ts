@@ -175,8 +175,8 @@ const CHECKOUT_DISCLOSURES: Record<
 > = {
   contact: {
     full: {
-      cn: '邮件下单 · 异步默认',
-      en: 'Email checkout · async default',
+      cn: '邮件下单 · 无需销售电话',
+      en: 'Email checkout · no sales call',
     },
     short: { cn: '邮件下单', en: 'Email checkout' },
   },

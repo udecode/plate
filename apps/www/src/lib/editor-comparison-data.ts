@@ -85,11 +85,11 @@ export const EDITOR_COMPARISON_FILTERS: ReadonlyArray<{
   {
     editors: [
       'tiptap',
-      'blocknote',
       'lexical',
-      'slate',
       'tinymce',
       'ckeditor',
+      'blocknote',
+      'slate',
       'quill',
       'superdoc',
     ],
@@ -97,12 +97,12 @@ export const EDITOR_COMPARISON_FILTERS: ReadonlyArray<{
     label: { cn: '全部 8 款', en: 'All 8' },
   },
   {
-    editors: ['tiptap', 'blocknote', 'lexical', 'slate', 'quill'],
+    editors: ['lexical', 'blocknote', 'tiptap', 'slate', 'quill'],
     id: 'react-oss',
     label: { cn: 'React 与开源', en: 'React & OSS' },
   },
   {
-    editors: ['tiptap', 'blocknote', 'tinymce', 'ckeditor', 'superdoc'],
+    editors: ['tinymce', 'ckeditor', 'superdoc', 'tiptap', 'blocknote'],
     id: 'commercial-docx',
     label: { cn: '商业与 DOCX', en: 'Commercial & DOCX' },
   },
@@ -399,7 +399,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
         'board-deck-ink',
         { cn: '白板、演示与墨迹', en: 'Board, deck & ink' },
         [
-          cell('yes', 'MIT'),
+          cell('yes', 'MIT', {
+            cn: '核心白板（platejs/board）、演示投影（platejs/deck）与墨迹（platejs/ink）均为 MIT；Pro 另提供可选的空间 AI 工具、Durable Object 演示房间与 .pptx/PDF 服务端导出',
+            en: 'Core whiteboard (platejs/board), slide projection (platejs/deck), and ink (platejs/ink) are MIT; Pro adds optional spatial AI tools, Durable Object presenter rooms, and .pptx/PDF server export',
+          }),
           cell('partial', 'Alpha board', {
             cn: '提供实验性 Alpha Whiteboard 扩展，无内置演示文稿或文档级墨迹层',
             en: 'Experimental alpha Whiteboard extension; no built-in slide decks or document ink layer',
