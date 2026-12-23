@@ -31,9 +31,11 @@ export const COPY = {
       '）。权限将在发票款项清算（invoice.paid）后开通，未付款发票不会提前授予访问权限。',
     termsLink: '查看标准条款与许可',
     validationError:
-      '请完整填写公司法定全称、有效账单邮箱、PO 单号并勾选同意标准条款。',
+      '请完整填写公司法定全称（2-160 字符）、有效账单邮箱、PO 单号（1-80 字符）并勾选同意标准条款。',
     vatId: 'VAT / 税号（可选）',
     vatIdPlaceholder: '例如 BE0123456789',
+    vatValidationError:
+      'VAT / 税号需为 3-40 位字母、数字、空格、点、连字符或斜杠。',
   },
   en: {
     acceptTerms:
@@ -67,8 +69,10 @@ export const COPY = {
       '). Access activates only once invoice payment clears (invoice.paid); unpaid invoices never provision access early.',
     termsLink: 'Standard Terms & License',
     validationError:
-      'Enter company legal name, a valid billing email, PO number, and accept the standard Terms.',
+      'Enter a company legal name (2-160 chars), valid billing email, PO number (1-80 chars), and accept the standard Terms.',
     vatId: 'VAT / Tax ID (optional)',
     vatIdPlaceholder: 'BE0123456789',
+    vatValidationError:
+      'VAT / Tax ID must be 3-40 characters using only letters, digits, spaces, dots, hyphens, or slashes.',
   },
 } as const;

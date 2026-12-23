@@ -56,6 +56,7 @@ export type AccountResponse = {
   user: {
     email: string;
     foundingPlusKind: 'personal' | 'team' | null;
+    githubInvitationSent?: boolean;
     githubUsername: string | null;
     id: string;
     image: string | null;

@@ -24,6 +24,17 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import { COPY } from './business-invoice-po-copy';
 import { formatAnnualPrice, type PricingLocale } from './pricing-cta';
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const VAT_ID_RE = /^[A-Z0-9][A-Z0-9 .\-/]{2,39}$/;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function isBelgianVat(value: string): boolean {
   const compact = value.trim().replace(/[\s.-]+/g, '');
   return /^BE(?:[01]\d{9}|\d{9})$/i.test(compact);
@@ -48,6 +59,7 @@ export function BusinessInvoicePoSection({
   const companyInputRef = React.useRef<HTMLInputElement>(null);
   const emailInputRef = React.useRef<HTMLInputElement>(null);
   const poInputRef = React.useRef<HTMLInputElement>(null);
+  const vatInputRef = React.useRef<HTMLInputElement>(null);
   const termsCheckboxRef = React.useRef<HTMLButtonElement>(null);
 
   const clearFeedback = () => {
@@ -57,12 +69,30 @@ export function BusinessInvoicePoSection({
   };
 
   const stripeLive = PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
-  const showPeppolNote = isBelgianVat(vatId);
+  const trimmedCompany = companyLegalName.trim();
+  const trimmedEmail = billingEmail.trim();
+  const trimmedPo = poNumber.trim();
+  const trimmedVat = vatId.trim();
+  const normalizedVat = trimmedVat.toUpperCase();
+  const showPeppolNote = isBelgianVat(trimmedVat);
   const invalidFields = {
     acceptTerms: !acceptTerms,
-    billingEmail: !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(billingEmail.trim()),
-    companyLegalName: companyLegalName.trim().length < 2,
-    poNumber: poNumber.trim().length < 1,
+    billingEmail:
+      !trimmedEmail ||
+      trimmedEmail.length > 254 ||
+      hasControlChar(trimmedEmail) ||
+      !EMAIL_RE.test(trimmedEmail),
+    companyLegalName:
+      trimmedCompany.length < 2 ||
+      trimmedCompany.length > 160 ||
+      hasControlChar(trimmedCompany),
+    poNumber:
+      trimmedPo.length < 1 ||
+      trimmedPo.length > 80 ||
+      hasControlChar(trimmedPo),
+    vatId:
+      trimmedVat.length > 0 &&
+      (hasControlChar(trimmedVat) || !VAT_ID_RE.test(normalizedVat)),
   };
 
   const formattedBody = React.useMemo(
@@ -93,12 +123,18 @@ export function BusinessInvoicePoSection({
         ? emailInputRef
         : invalidFields.poNumber
           ? poInputRef
-          : invalidFields.acceptTerms
-            ? termsCheckboxRef
-            : null;
+          : invalidFields.vatId
+            ? vatInputRef
+            : invalidFields.acceptTerms
+              ? termsCheckboxRef
+              : null;
 
     if (firstInvalidRef) {
-      setError(t.validationError);
+      setError(
+        firstInvalidRef === vatInputRef
+          ? t.vatValidationError
+          : t.validationError
+      );
       firstInvalidRef.current?.focus();
       return false;
     }
@@ -193,6 +229,7 @@ export function BusinessInvoicePoSection({
               aria-invalid={Boolean(error && invalidFields.companyLegalName)}
               className="scroll-mt-24"
               id="po-company-name"
+              maxLength={160}
               placeholder={t.companyLegalNamePlaceholder}
               required
               value={companyLegalName}
@@ -212,6 +249,7 @@ export function BusinessInvoicePoSection({
               aria-invalid={Boolean(error && invalidFields.billingEmail)}
               className="scroll-mt-24"
               id="po-billing-email"
+              maxLength={254}
               placeholder={t.billingEmailPlaceholder}
               required
               type="email"
@@ -232,6 +270,7 @@ export function BusinessInvoicePoSection({
               aria-invalid={Boolean(error && invalidFields.poNumber)}
               className="scroll-mt-24"
               id="po-number"
+              maxLength={80}
               placeholder={t.poNumberPlaceholder}
               required
               value={poNumber}
@@ -246,8 +285,12 @@ export function BusinessInvoicePoSection({
               {t.vatId}
             </Label>
             <Input
+              ref={vatInputRef}
+              aria-describedby={error ? 'po-form-error' : undefined}
+              aria-invalid={Boolean(error && invalidFields.vatId)}
               className="scroll-mt-24"
               id="po-vat-id"
+              maxLength={40}
               placeholder={t.vatIdPlaceholder}
               value={vatId}
               onChange={(e) => {

@@ -44,11 +44,12 @@ export function AccountOrgSeatsSection({
   const githubUsername = account.user.githubUsername ?? null;
   const hasSelfSeat = Boolean(
     githubUsername &&
-    account.licenses.some(
-      (lic) =>
-        lic.githubUsername.trim().toLowerCase() ===
-        githubUsername.trim().toLowerCase()
-    )
+    (account.user.githubInvitationSent ||
+      account.licenses.some(
+        (lic) =>
+          lic.githubUsername.trim().toLowerCase() ===
+          githubUsername.trim().toLowerCase()
+      ))
   );
   const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
     null

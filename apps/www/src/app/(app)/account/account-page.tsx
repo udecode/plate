@@ -687,7 +687,10 @@ function AccountPageContent({
           lic.githubUsername.trim().toLowerCase() === normalizedGithubUsername
       ) ?? null)
     : null;
-  const hasSelfSeat = Boolean(selfSeatLicense);
+  const hasOwnerGithubInvite = Boolean(
+    normalizedGithubUsername && account?.user.githubInvitationSent
+  );
+  const hasSelfSeat = Boolean(selfSeatLicense || hasOwnerGithubInvite);
   const templateSeatStatus = (() => {
     if (!entitlement) return 'needs-seat' as const;
     if (!entitlement.unlimitedOrgDevs) {
@@ -696,10 +699,13 @@ function AccountPageContent({
         : ('needs-seat' as const);
     }
     if (normalizedGithubUsername) {
-      if (!selfSeatLicense) return 'needs-seat' as const;
-      return selfSeatLicense.invitationSentAt
-        ? ('invited-self' as const)
-        : ('pending-invite' as const);
+      if (selfSeatLicense) {
+        return selfSeatLicense.invitationSentAt
+          ? ('invited-self' as const)
+          : ('pending-invite' as const);
+      }
+      if (hasOwnerGithubInvite) return 'invited-self' as const;
+      return 'needs-seat' as const;
     }
     if (account && account.licenses.length > 0) {
       return account.licenses.some((lic) => Boolean(lic.invitationSentAt))

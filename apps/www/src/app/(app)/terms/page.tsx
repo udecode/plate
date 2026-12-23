@@ -98,19 +98,26 @@ const SECTIONS: readonly TrustDocumentSection[] = [
         </p>
         <p>
           You are responsible for evaluating the open-source MIT core, public
-          documentation, and live demos before purchasing. UDECODE SRL makes no
-          warranty that commercial source code is compatible with, or drop-in
-          ready for, any specific framework, router, database, cloud provider,
-          runtime, or AI app builder (including Next.js, TanStack Start, Vite,
-          Cloudflare Workers/D1/Durable Objects, Postgres, Vercel, Expo,
-          Lovable, or specific versions of the shadcn CLI).
+          documentation, and live demos before purchasing. Our documented
+          supported stack is <code>platejs@54</code>,{' '}
+          <code>React &gt;=19.2</code>, <code>Tailwind v4</code>,{' '}
+          <code>Node 22+</code>, <code>Next.js 16</code> or{' '}
+          <code>TanStack Start</code>,{' '}
+          <code>Cloudflare Workers / D1 / Durable Objects</code> or{' '}
+          <code>Vercel</code> (with a Cloudflare or Postgres sync server), and{' '}
+          <code>Expo SDK 58</code> for Space mobile or{' '}
+          <code>@plate-pro/mobile-sync</code>. Except under the express 14-day
+          documented supported-stack guarantee in the Billing section below,
+          UDECODE SRL makes no warranty that commercial source code is
+          compatible with, or drop-in ready for, any undocumented framework,
+          router, database, cloud provider, runtime, or AI app builder.
         </p>
         <p>
-          Stack mismatch, architectural preference, or integration effort is not
-          a defect and is never grounds for a refund. Within your licensed
-          Organization, you are expressly permitted to adapt, refactor, and port
-          copied commercial source code to your own framework, database, or
-          cloud stack.
+          Ports to undocumented custom stacks, architectural preference, or
+          integration effort are not defects and are not grounds for a refund.
+          Within your licensed Organization, you are expressly permitted to
+          adapt, refactor, and port copied commercial source code to your own
+          framework, database, or cloud stack.
         </p>
       </>
     ),
@@ -395,11 +402,12 @@ const SECTIONS: readonly TrustDocumentSection[] = [
           improve Plate without obligation or compensation.
         </p>
         <p>
-          ALL SOFTWARE, TEMPLATES, MODULES, SKILLS, DEMOS, AND CLI TOOLS ARE
-          PROVIDED &quot;AS IS&quot; AND &quot;AS AVAILABLE&quot;, WITHOUT
-          WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY,
-          FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, OR UNINTERRUPTED
-          AVAILABILITY.
+          EXCEPT FOR THE EXPRESS 7-DAY NON-DELIVERY AND 14-DAY DOCUMENTED
+          SUPPORTED-STACK GUARANTEES IN THE BILLING SECTION ABOVE, ALL SOFTWARE,
+          TEMPLATES, MODULES, SKILLS, DEMOS, AND CLI TOOLS ARE PROVIDED &quot;AS
+          IS&quot; AND &quot;AS AVAILABLE&quot;, WITHOUT WARRANTIES OF ANY KIND,
+          EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A
+          PARTICULAR PURPOSE, NON-INFRINGEMENT, OR UNINTERRUPTED AVAILABILITY.
         </p>
         <p>
           To the maximum extent permitted by Belgian law, UDECODE SRL is not
@@ -429,11 +437,13 @@ const SECTIONS: readonly TrustDocumentSection[] = [
           these Terms or the Commercial License.
         </p>
         <p>
-          UDECODE SRL may immediately suspend or terminate access to
-          api.platejs.org and plate-plus upon material breach, leaked
-          credentials, fraud, refund, or chargeback. Sections governing
-          ownership, disclaimers, liability caps, indemnification, payment
-          obligations, and governing law survive termination.
+          UDECODE SRL may immediately suspend access to api.platejs.org and
+          plate-plus upon leaked credentials, fraud, refund, or an uncured
+          unjustified chargeback, and may terminate paid rights for a curable
+          material breach only after the 30-day written notice-and-cure period
+          in the Billing section above. Sections governing ownership,
+          disclaimers, liability caps, indemnification, payment obligations, and
+          governing law survive termination.
         </p>
       </>
     ),
@@ -487,7 +497,7 @@ export default function TermsPage() {
       badgeLabel="Legal"
       crossLinks={CROSS_LINKS}
       crossLinksLabel="Related legal pages"
-      lastUpdated="December 9, 2026"
+      lastUpdated="December 23, 2026"
       sections={SECTIONS}
       summaryHeading="Key terms"
       summaryHeadingId="terms-summary-heading"

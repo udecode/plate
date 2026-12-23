@@ -244,6 +244,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   const persistQueue = createSerializedPersistQueue();
   const listeners = new Set<() => void>();
   const loadGens = new Map<string, number>();
+  let instanceId: string | null = null;
   let seq = 0;
   let shareResolveGen = 0;
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -271,7 +272,13 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   };
   const getTier = () =>
     resolvePermissionTier(state.requestedTier, host.cap).effective;
-  const nextId = (prefix: string) => `${prefix}-${(seq += 1)}`;
+  const nextId = (prefix: string) => {
+    instanceId ??=
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().slice(0, 8)
+        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    return `${prefix}-${instanceId}-${(seq += 1)}`;
+  };
   const notifyTurnChange = (messageId: string) => {
     const { onTurnChange } = host;
     if (!onTurnChange) return;
