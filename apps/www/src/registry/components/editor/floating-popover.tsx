@@ -1473,7 +1473,7 @@ export function FloatingPopoverContent({
         {...props}
         ref={contentRef}
         className={cn(
-          'cn-popover-content z-50 w-72 outline-hidden',
+          'cn-popover-content z-50 w-72 outline-hidden transition-none',
           className,
           // Visibility is transitionable, so each element inside waits out its
           // own transition duration before the inherited hide stops its paint.
