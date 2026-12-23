@@ -55,9 +55,57 @@
         }
       ]
     },
-    "clipboard": {
-      "count": 18,
+    "caption": {
+      "count": 6,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-CAPTION-NAV-003",
+              "text": "ArrowLeft at the end of an RTL paragraph in an LTR editor stops on the image after it"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-003",
+              "text": "ArrowLeft from the block after an image selects it when app CSS hides its caption"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-005",
+              "text": "ArrowUp from below enters an empty caption the app keeps visible"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-006",
+              "text": "ArrowUp from below selects an image whose caption app CSS hides with"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-006",
+              "text": "ArrowUp from selected audio selects the file above while its empty caption is hidden"
+            }
+          ],
+          "title": "Media-caption"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CAPTION-DELETE-001",
+              "text": "Delete clears a fully selected caption without deleting its image"
+            }
+          ],
+          "title": "Media-caption-delete"
+        }
+      ]
+    },
+    "clipboard": {
+      "count": 20,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-EMPTY-LINE-001",
+              "text": "A YouTube link copied with embeds above the empty line"
+            }
+          ],
+          "title": "Media-embed-paste"
+        },
         {
           "items": [
             {
@@ -95,6 +143,15 @@
             }
           ],
           "title": "Paste"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-PLAIN-WITHOUT-FORMATTING-001",
+              "text": "Paste without formatting puts a copied web list in as plain lines"
+            }
+          ],
+          "title": "Paste-without-formatting"
         },
         {
           "items": [
@@ -148,7 +205,7 @@
       ]
     },
     "code-block": {
-      "count": 7,
+      "count": 8,
       "groups": [
         {
           "items": [
@@ -158,6 +215,15 @@
             }
           ],
           "title": "Code-block contentMarks exclusion"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CB-TRIPLE-SELECT-001",
+              "text": "Code-block docs: a triple-click replaces only that code line"
+            }
+          ],
+          "title": "Code-block-selection"
         },
         {
           "items": [
@@ -293,8 +359,30 @@
       ]
     },
     "footnote": {
-      "count": 1,
+      "count": 4,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-FOOTNOTE-NAV-001",
+              "text": "Create definition from the hover preview on a fresh page puts the next typing in the new footnote"
+            }
+          ],
+          "title": "Footnote-create-definition-focus"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-FOOTNOTE-PREVIEW-001",
+              "text": "An editable reference opens its preview on click and on Enter, and Go to footnote lands the caret in the definition"
+            },
+            {
+              "id": "EDIT-FOOTNOTE-NAV-001",
+              "text": "Read-only footnotes scroll, flash and focus jump controls without moving the selection"
+            }
+          ],
+          "title": "Footnote-navigation"
+        },
         {
           "items": [
             {
@@ -307,8 +395,17 @@
       ]
     },
     "heading": {
-      "count": 1,
+      "count": 2,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-H-BS-LAST-001",
+              "text": "Line-forward deletion keeps an emptied heading and Backspace resets it"
+            }
+          ],
+          "title": "Ai-session"
+        },
         {
           "items": [
             {
@@ -552,8 +649,21 @@
       ]
     },
     "math": {
-      "count": 2,
+      "count": 4,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-MATH-REDO-001",
+              "text": "Undo and redo after saving a new block equation keep its editor closed and take one step per press"
+            },
+            {
+              "id": "EDIT-MATH-INLINE-UNDO-001",
+              "text": "Undo and redo after saving a new inline equation keep its editor closed and take one step per press"
+            }
+          ],
+          "title": "Inline-equation-undo"
+        },
         {
           "items": [
             {
@@ -593,7 +703,7 @@
       ]
     },
     "selection": {
-      "count": 2,
+      "count": 11,
       "groups": [
         {
           "items": [
@@ -607,6 +717,52 @@
         {
           "items": [
             {
+              "id": "EDIT-SEL-BLOCK-YIELD-001",
+              "text": "ArrowDown from the media demo paragraph stops on the image before its caption"
+            }
+          ],
+          "title": "Media-caption"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-SEL-BLOCK-ARROW-001",
+              "text": "ArrowDown scrolls each newly selected block into view"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape clears a marquee block selection to the end of the second block"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape closes the block menu on selected blocks before collapsing them"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape closes the media toolbar and collapses a clicked image to the caret right after it"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape closes the multi-cell table toolbar and collapses two selected cells to the end of the focus cell"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ARROW-001",
+              "text": "Plain and shift arrows preserve Details block selection"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-SHIFT-001",
+              "text": "Shift+Arrow extends and contracts a block range through an image"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-YIELD-001",
+              "text": "Shift+ArrowDown still extends a table cell selection"
+            }
+          ],
+          "title": "Node-selection-input"
+        },
+        {
+          "items": [
+            {
               "id": "EDIT-SEL-BLOCK-ARROW-001",
               "text": "Stops ArrowDown before a sibling that a content boundary leaves unmounted"
             }
@@ -616,7 +772,7 @@
       ]
     },
     "table": {
-      "count": 15,
+      "count": 16,
       "groups": [
         {
           "items": [
@@ -664,6 +820,15 @@
             }
           ],
           "title": "Ranges that cross a table edge"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-COL-INSERT-001",
+              "text": "Insert column after and before preserve structure and selection"
+            }
+          ],
+          "title": "Table-selection"
         },
         {
           "items": [

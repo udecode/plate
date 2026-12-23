@@ -171,6 +171,7 @@ vitest.config.*
 /tooling/scripts/package-tests.*
 /tooling/scripts/plan-cuts.*
 /tooling/scripts/playtest.*
+/tooling/scripts/scenario-coverage-allowlist.json
 /tooling/scripts/prompt-ff.*
 /tooling/scripts/proof-worktree.*
 /tooling/scripts/publish-templates.*
@@ -183,7 +184,6 @@ vitest.config.*
 /tooling/scripts/serving-fingerprint.*
 /tooling/scripts/setup-doctor.*
 /tooling/scripts/stop-title-sync.*
-/tooling/scripts/sweep-pass.*
 /tooling/scripts/sync-resources.*
 /tooling/scripts/sync-shadcn/
 /tooling/scripts/teaching-sweep.*

@@ -413,7 +413,8 @@ export const steps = [
       'tooling/scripts/ceo/verification-index.mjs',
       'tooling/scripts/ceo/verification-index.test.mjs',
       'tooling/scripts/page-health.mjs',
-      'tooling/scripts/playtest.mjs'
+      'tooling/scripts/playtest.mjs',
+      'tooling/scripts/scenario-coverage-allowlist.json'
     ),
     ignoredReads: ['apps/www/src/__registry__'],
     key: [],

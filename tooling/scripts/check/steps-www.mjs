@@ -55,7 +55,9 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/scripts/build-spec-evidence.mts',
-        'apps/www/src/generated/spec-evidence-manifest.json'
+        'apps/www/src/generated/spec-evidence-manifest.json',
+        'apps/www/tests/browser/suites/',
+        'docs/editor-behavior/scenarios/'
       )(files) ||
       files.some((file) =>
         /^(?:packages\/platejs\/src|apps\/www\/tests)\/.*\.(?:spec|test)\.tsx?$/u.test(

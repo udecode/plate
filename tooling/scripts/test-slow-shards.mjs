@@ -15,7 +15,6 @@ const TOOLING_OPS_SCRIPTS = new Set([
   'red-recurrence.test.mjs',
   'relapse.test.mjs',
   'review-ledger.test.mjs',
-  'sweep-pass.test.mjs',
 ]);
 
 const TOOLING_OPS_PREFIXES = ['notify.', 'review-ledger.'];

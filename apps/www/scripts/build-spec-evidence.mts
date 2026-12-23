@@ -31,8 +31,9 @@ const args = new Set(process.argv.slice(2));
 
 const TEST_FILE_REGEX = /\.(?:spec|test)\.(?:ts|tsx)$/;
 const EDIT_ID_REGEX = /\[(EDIT-[A-Z0-9-]+)\]/g;
+const CONTRACT_ID_REGEX = /\[([A-Z][A-Z0-9-]{1,15}-\d{2,4})\]/g;
 const BRACKET_TAG_REGEX =
-  /\s*\[(?:EDIT-[A-Z0-9-]+|plate-private#\d+|plate#\d+|#\d+)\]/gi;
+  /\s*\[(?:EDIT-[A-Z0-9-]+|[A-Z][A-Z0-9-]{1,15}-\d{2,4}|plate-private#\d+|plate#\d+|#\d+)\]/gi;
 const PARAM_SUFFIX_REGEX =
   /\s*\((?:[^()]*?(?:%[sdifjoO]|\$[A-Za-z0-9_]+)[^()]*?)\)\s*$/g;
 const INLINE_PARAM_REGEX = /\s*,?\s*with\s+%[sdifjoO]\b/gi;
@@ -102,7 +103,13 @@ function walkTestFiles(dir: string, out: string[] = []): string[] {
 
     if (stat.isDirectory()) {
       walkTestFiles(fullPath, out);
-    } else if (TEST_FILE_REGEX.test(entry)) {
+    } else if (
+      TEST_FILE_REGEX.test(entry) ||
+      (relative(repoRoot, fullPath)
+        .replaceAll('\\', '/')
+        .startsWith('apps/www/tests/browser/suites/') &&
+        (entry.endsWith('.ts') || entry.endsWith('.tsx')))
+    ) {
       out.push(fullPath);
     }
   }
@@ -110,12 +117,80 @@ function walkTestFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-function mapSpecIdToDomain(specId: string): string | null {
+type ScenarioContractLookup = {
+  prefixToDomain: Map<string, string>;
+  rowById: Map<string, { action: string; domain: string; expected: string }>;
+};
+
+function loadScenarioContractLookup(): ScenarioContractLookup {
+  const prefixToDomain = new Map<string, string>();
+  const rowById = new Map<
+    string,
+    { action: string; domain: string; expected: string }
+  >();
+  const dir = join(repoRoot, 'docs/editor-behavior/scenarios');
+
+  let entries: string[];
+  try {
+    entries = readdirSync(dir)
+      .filter((name) => name.endsWith('.md'))
+      .sort();
+  } catch {
+    return { prefixToDomain, rowById };
+  }
+
+  for (const name of entries) {
+    const raw = readFileSync(join(dir, name), 'utf-8');
+    const fm = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+    if (!fm) continue;
+
+    const fields: Record<string, string> = {};
+    for (const line of fm[1].split('\n')) {
+      const m = line.match(/^([\w-]+):\s*(.*)$/);
+      if (m) fields[m[1]] = m[2].trim();
+    }
+
+    const prefix = fields['id-prefix'];
+    const app = fields.app?.toLowerCase();
+    // Keep internal template app-shell contracts out of public Plate plugin docs.
+    if (!prefix || app === 'space' || app === 'paper' || app === 'agent') {
+      continue;
+    }
+
+    const domain = fields['spec-domain'] || fields.feature;
+    if (!domain) continue;
+    prefixToDomain.set(prefix, domain);
+
+    for (const line of fm[2].split('\n')) {
+      if (!line.startsWith('|')) continue;
+      const cells = line
+        .split('|')
+        .slice(1, -1)
+        .map((c) => c.trim());
+      if (cells.length < 3) continue;
+      const [id, action, expected] = cells;
+      if (id.startsWith(`${prefix}-`)) {
+        rowById.set(id, { action, domain, expected });
+      }
+    }
+  }
+
+  return { prefixToDomain, rowById };
+}
+
+function mapSpecIdToDomain(
+  specId: string,
+  contracts: ScenarioContractLookup
+): string | null {
   for (const [prefix, domain] of DOMAIN_PREFIX_MAP) {
     if (specId.startsWith(prefix)) return domain;
   }
 
-  return null;
+  const row = contracts.rowById.get(specId);
+  if (row) return row.domain;
+
+  const contractPrefix = specId.replace(/-\d+$/, '');
+  return contracts.prefixToDomain.get(contractPrefix) ?? null;
 }
 
 function readStaticString(node: ts.Expression | undefined): string | null {
@@ -239,6 +314,7 @@ function getCallKind(
 }
 
 function buildManifest(): SpecEvidenceManifest {
+  const contracts = loadScenarioContractLookup();
   const roots = [
     join(repoRoot, 'packages/platejs/src'),
     join(repoRoot, 'apps/www/tests'),
@@ -252,7 +328,10 @@ function buildManifest(): SpecEvidenceManifest {
   for (const filePath of files) {
     const content = readFileSync(filePath, 'utf-8');
 
-    if (!content.includes('[EDIT-')) continue;
+    const hasEditTag = content.includes('[EDIT-');
+    const hasContractTag =
+      contracts.prefixToDomain.size > 0 && content.includes('[');
+    if (!hasEditTag && !hasContractTag) continue;
 
     const sourceFile = ts.createSourceFile(
       filePath,
@@ -281,17 +360,23 @@ function buildManifest(): SpecEvidenceManifest {
         if (kind === 'test' || kind === 'testEach') {
           const rawTitle = readStaticString(node.arguments[0]);
 
-          if (rawTitle?.includes('[EDIT-')) {
-            const ids = [...rawTitle.matchAll(EDIT_ID_REGEX)].map(
+          if (rawTitle?.includes('[')) {
+            const editIds = [...rawTitle.matchAll(EDIT_ID_REGEX)].map(
               (match) => match[1]
             );
+            const contractIds = [...rawTitle.matchAll(CONTRACT_ID_REGEX)]
+              .map((match) => match[1])
+              .filter(
+                (id) => !id.startsWith('EDIT-') && contracts.rowById.has(id)
+              );
+            const ids = [...new Set([...editIds, ...contractIds])];
             const text = cleanTitle(rawTitle);
 
             if (text && ids.length > 0) {
               const groupTitle = cleanGroupTitle(describeStack);
 
               for (const id of ids) {
-                const domain = mapSpecIdToDomain(id);
+                const domain = mapSpecIdToDomain(id, contracts);
 
                 if (!domain) continue;
 
