@@ -1087,7 +1087,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'gitsync',
     type: 'registry:component',
     description:
-      'Diff-minimal Markdown and MDX source-span patcher, frontmatter editor, RFC spec checklist sidebar, and pre-PR diff and link/secret checks over Plate.',
+      'Diff-minimal Markdown and MDX source-span patcher, frontmatter editor, and pre-PR diff and link/secret checks over Plate.',
     title: 'Git/MDX Sync',
     meta: {
       docs: [{ route: '/docs/markdown' }],

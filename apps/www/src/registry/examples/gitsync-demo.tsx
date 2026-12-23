@@ -2,9 +2,17 @@
 
 import { createCommentValue } from '@/registry/components/editor/comment';
 import {
+  type GitSyncRawEditPreset,
   type GitSyncReviewComment,
   GitSyncWorkbench,
 } from '@/registry/components/editor/gitsync';
+
+const PARAGRAPH_2_EDIT = {
+  from: 'starts at 250 ms and caps at 8 seconds',
+  label: 'Edit paragraph 2',
+  revertLabel: 'Revert paragraph 2',
+  to: 'starts at 400 ms and caps at 12 seconds',
+} satisfies GitSyncRawEditPreset;
 
 const INITIAL_RFC_MDX = `---
 # Keep reviewer comments and key ordering intact across visual edits
@@ -24,7 +32,7 @@ import { Callout } from '@/components/callout';
 
 Each sync room runs as one Durable Object that hibernates between bursts. On wake it rebuilds presence and the op log from SQLite storage, so clients resume inside a 2 second recovery window instead of refetching the whole document.
 
-Clients reconnect with jittered exponential backoff that starts at 250 ms and caps at 8 seconds. Outbound ops are batched every 50 ms, so a flaky mobile link sends one frame per batch instead of one per keystroke.
+Clients reconnect with jittered exponential backoff that ${PARAGRAPH_2_EDIT.from}. Outbound ops are batched every 50 ms, so a flaky mobile link sends one frame per batch instead of one per keystroke.
 
 * Hibernation restores room state cleanly from SQLite storage
 * Sync wire contracts follow [the sync protocol spec][sync-spec]
@@ -33,10 +41,16 @@ Clients reconnect with jittered exponential backoff that starts at 250 ms and ca
 
 - [x] Pin optimistic base commit SHA on every outbound PR @file:git-provider.ts
 - [ ] Verify Durable Object hibernation recovery under reconnect bursts @file:room-worker.ts
-- [ ] Run offline relative link and anchor checks before merge @file:gitsync-engine.ts
+- [ ] Add the 30-minute idle p99 wake number to the rollout gate @file:room-worker.ts
 
 [sync-spec]: ./sync-protocol.mdx "Sync Protocol Specification"
 `;
+
+// The branch opens one paragraph edit ahead of main, so Preview PR has a real diff to show.
+const BRANCH_RFC_MDX = INITIAL_RFC_MDX.replace(
+  PARAGRAPH_2_EDIT.from,
+  PARAGRAPH_2_EDIT.to
+);
 
 const DEMO_REPO_FILES = {
   'docs/rfcs/sync-protocol.mdx': `# Sync Protocol Specification
@@ -95,12 +109,9 @@ export default function GitSyncDemo() {
         branch="gitsync/rfc-042-sync"
         defaultBranch="main"
         filePath="docs/rfcs/rfc-042-sync.mdx"
+        initialDraftSource={BRANCH_RFC_MDX}
         initialSource={INITIAL_RFC_MDX}
-        rawEditPreset={{
-          from: 'starts at 250 ms and caps at 8 seconds',
-          label: 'Edit paragraph 2',
-          to: 'starts at 400 ms and caps at 12 seconds',
-        }}
+        rawEditPreset={PARAGRAPH_2_EDIT}
         repoFiles={DEMO_REPO_FILES}
         repoName="acme/engineering-rfcs"
         review={REVIEW}

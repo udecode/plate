@@ -393,22 +393,22 @@ export function computeUnifiedDiff(
         i += 1;
         j += 1;
       } else if (
-        j < n &&
-        (i === m || dp[i * width + (j + 1)] >= dp[(i + 1) * width + j])
+        i < m &&
+        (j === n || dp[(i + 1) * width + j] >= dp[i * width + (j + 1)])
       ) {
-        edits.push({
-          kind: 'add',
-          line: midAfter[j],
-          newLine: prefix + j + 1,
-        });
-        j += 1;
-      } else {
         edits.push({
           kind: 'del',
           line: midBefore[i],
           oldLine: prefix + i + 1,
         });
         i += 1;
+      } else {
+        edits.push({
+          kind: 'add',
+          line: midAfter[j],
+          newLine: prefix + j + 1,
+        });
+        j += 1;
       }
     }
   } else {
