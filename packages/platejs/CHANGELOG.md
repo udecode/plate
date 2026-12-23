@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.137
+
+### Patch Changes
+
+- [`1822fdf`](https://github.com/udecode/plate/commit/1822fdf4f2d0733cca7d59093ca60a8c616c9714) by [@felixfeng33](https://github.com/felixfeng33) – Fix iOS WebKit wiping editor content on Backspace in empty widget-wrapped blocks
+
+- [`06847f3`](https://github.com/udecode/plate/commit/06847f37936476abe81a8be11e64956acde09b44) by [@natamox](https://github.com/natamox) –
+  - Fix `CaretSlot` hook calls under React Compiler so floating toolbars and AI menus follow nested editor roots in production builds.
+  - Recognize production `Minified React error #321` in `isReactHookContextError` so `renderStaticHtml` falls back cleanly for React-Compiled components.
+  - Route printable `keydown` events when a block `NodeSelection` is active with an empty DOM selection.
+  - Pass `toDOMPoint` and `getSelectionForEditable` into `DndKit` pointer handlers so code-block pointer-down caret snapping stays active alongside drag-and-drop.
+
 ## 54.0.0-beta.136
 
 ### Patch Changes
