@@ -82,14 +82,14 @@ const AI_DRAFT: Value = [
 
 const UNSLOP_INITIAL_VALUE: Value = [
   {
-    children: [{ text: 'Q4 Launch Post Draft' }],
+    children: [{ text: 'Release Notes Draft' }],
     level: 2,
     type: 'heading',
   },
   {
     children: [
       {
-        text: "We're thrilled to announce a game-changing editor release. We leverage synergy in order to build a seamless workflow.",
+        text: 'Excited to announce a groundbreaking cache rewrite. We leverage synergy in order to build a robust pipeline.',
       },
     ],
     type: 'paragraph',
@@ -97,7 +97,7 @@ const UNSLOP_INITIAL_VALUE: Value = [
   {
     children: [
       {
-        text: 'Let that sink in. Compare with a legitimate phrase: Let that sink into the sand.',
+        text: 'Keep real domain terms: cap the leverage ratio before deploy.',
       },
     ],
     type: 'paragraph',

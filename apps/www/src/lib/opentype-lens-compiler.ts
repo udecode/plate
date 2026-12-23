@@ -3,7 +3,7 @@ import type { GuardrailRulepack } from 'platejs/guardrails';
 const ASCII_START = 0x20;
 const ASCII_END = 0x7e;
 const EXTRA_CODE_POINTS = [
-  0x20_18, 0x20_19, 0x20_1c, 0x20_1d, 0x20_14, 0x20_13,
+  0x00_b7, 0x20_18, 0x20_19, 0x20_1c, 0x20_1d, 0x20_14, 0x20_13,
 ];
 const XRAY_ZERO_WIDTH_CODE_POINTS = [0x20_0b, 0xfe_ff];
 const XRAY_HOMOGLYPH_CODE_POINTS = [
@@ -20,6 +20,7 @@ export type OpenTypeLensPhraseRule = Readonly<{
 
 export type OpenTypeLensOptions = Readonly<{
   boldTtfBytes?: Uint8Array | null;
+  defaultCalt?: boolean;
   familyName?: string;
   markdown?: boolean;
   phrases?: readonly OpenTypeLensPhraseRule[];
@@ -431,6 +432,116 @@ function makeWaveGlyph(
   return encodeSimpleGlyph([...top, ...bot]);
 }
 
+function scaleSimpleGlyph(
+  rawGlyf: Uint8Array,
+  scaleFactor: number
+): Uint8Array | null {
+  if (rawGlyf.length < 12) return null;
+  const view = new DataView(
+    rawGlyf.buffer,
+    rawGlyf.byteOffset,
+    rawGlyf.byteLength
+  );
+  const numContours = view.getInt16(0, false);
+  if (numContours <= 0) return null;
+
+  let pos = 10;
+  const endPts: number[] = [];
+  for (let i = 0; i < numContours; i++) {
+    endPts.push(view.getUint16(pos, false));
+    pos += 2;
+  }
+  const lastEndPt = endPts.at(-1);
+  if (lastEndPt === undefined) return null;
+  const numPoints = lastEndPt + 1;
+
+  const instructionLen = view.getUint16(pos, false);
+  pos += 2 + instructionLen;
+  if (pos > rawGlyf.length) return null;
+
+  const flags: number[] = [];
+  while (flags.length < numPoints && pos < rawGlyf.length) {
+    const flag = rawGlyf[pos];
+    pos += 1;
+    flags.push(flag);
+    if ((flag & 0x08) !== 0 && pos < rawGlyf.length) {
+      const repeat = rawGlyf[pos];
+      pos += 1;
+      for (let r = 0; r < repeat && flags.length < numPoints; r++) {
+        flags.push(flag);
+      }
+    }
+  }
+  if (flags.length !== numPoints) return null;
+
+  const xs: number[] = [];
+  let curX = 0;
+  for (const flag of flags) {
+    if ((flag & 0x02) !== 0) {
+      if (pos >= rawGlyf.length) return null;
+      const dx = rawGlyf[pos];
+      pos += 1;
+      curX += (flag & 0x10) !== 0 ? dx : -dx;
+    } else if ((flag & 0x10) === 0) {
+      if (pos + 2 > rawGlyf.length) return null;
+      curX += view.getInt16(pos, false);
+      pos += 2;
+    }
+    xs.push(Math.round(curX * scaleFactor));
+  }
+
+  const ys: number[] = [];
+  let curY = 0;
+  for (const flag of flags) {
+    if ((flag & 0x04) !== 0) {
+      if (pos >= rawGlyf.length) return null;
+      const dy = rawGlyf[pos];
+      pos += 1;
+      curY += (flag & 0x20) !== 0 ? dy : -dy;
+    } else if ((flag & 0x20) === 0) {
+      if (pos + 2 > rawGlyf.length) return null;
+      curY += view.getInt16(pos, false);
+      pos += 2;
+    }
+    ys.push(Math.round(curY * scaleFactor));
+  }
+
+  let xMin = Number.POSITIVE_INFINITY;
+  let yMin = Number.POSITIVE_INFINITY;
+  let xMax = Number.NEGATIVE_INFINITY;
+  let yMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < numPoints; i++) {
+    if (xs[i] < xMin) xMin = xs[i];
+    if (ys[i] < yMin) yMin = ys[i];
+    if (xs[i] > xMax) xMax = xs[i];
+    if (ys[i] > yMax) yMax = ys[i];
+  }
+
+  // Preserve OVERLAP_SIMPLE (0x40) for CoreText while zeroing instructions so scaled curves stay clean.
+  const w = new BinaryWriter(16 + numContours * 2 + numPoints * 5);
+  w.i16(numContours);
+  w.i16(xMin);
+  w.i16(yMin);
+  w.i16(xMax);
+  w.i16(yMax);
+  for (const pt of endPts) w.u16(pt);
+  w.u16(0);
+  for (const flag of flags) w.u8(flag & 0x41);
+
+  let prevX = 0;
+  for (const x of xs) {
+    w.i16(x - prevX);
+    prevX = x;
+  }
+  let prevY = 0;
+  for (const y of ys) {
+    w.i16(y - prevY);
+    prevY = y;
+  }
+  w.pad4();
+  return w.toUint8Array();
+}
+
 function buildNameTable(familyName: string): Uint8Array {
   const entries: ReadonlyArray<readonly [number, string]> = [
     [1, familyName],
@@ -836,13 +947,17 @@ function buildLookupList(lookups: readonly GsubLookup[]): Uint8Array {
 
 function buildGsub(
   lookups: readonly GsubLookup[],
-  featureLookupIndices: readonly number[]
+  features: ReadonlyArray<{ lookupIndices: readonly number[]; tag: string }>
 ): Uint8Array {
-  const langSys = new BinaryWriter(12);
+  const activeFeatures = features
+    .filter((f) => f.lookupIndices.length > 0)
+    .sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+
+  const langSys = new BinaryWriter(6 + activeFeatures.length * 2);
   langSys.u16(0);
   langSys.u16(0xff_ff);
-  langSys.u16(1);
-  langSys.u16(0);
+  langSys.u16(activeFeatures.length);
+  for (let i = 0; i < activeFeatures.length; i++) langSys.u16(i);
   const langSysBytes = langSys.toUint8Array();
 
   const scriptTable = new BinaryWriter(4 + langSysBytes.length);
@@ -860,17 +975,30 @@ function buildGsub(
   scriptList.bytes(scriptTableBytes);
   const scriptListBytes = scriptList.toUint8Array();
 
-  const featureTable = new BinaryWriter(4 + featureLookupIndices.length * 2);
-  featureTable.u16(0);
-  featureTable.u16(featureLookupIndices.length);
-  for (const idx of featureLookupIndices) featureTable.u16(idx);
-  const featureTableBytes = featureTable.toUint8Array();
+  const featureTables = activeFeatures.map((feat) => {
+    const unique = [...new Set(feat.lookupIndices)].sort((a, b) => a - b);
+    const ft = new BinaryWriter(4 + unique.length * 2);
+    ft.u16(0);
+    ft.u16(unique.length);
+    for (const idx of unique) ft.u16(idx);
+    return { bytes: ft.toUint8Array(), tag: feat.tag };
+  });
 
-  const featureList = new BinaryWriter(8 + featureTableBytes.length);
-  featureList.u16(1);
-  featureList.tag('calt');
-  featureList.u16(8);
-  featureList.bytes(featureTableBytes);
+  const flHeader = 2 + featureTables.length * 6;
+  let flCursor = flHeader;
+  const flOffs = featureTables.map((ft) => {
+    const o = flCursor;
+    flCursor += ft.bytes.length;
+    return o;
+  });
+
+  const featureList = new BinaryWriter(flCursor);
+  featureList.u16(featureTables.length);
+  for (let i = 0; i < featureTables.length; i++) {
+    featureList.tag(featureTables[i].tag);
+    featureList.u16(flOffs[i]);
+  }
+  for (const ft of featureTables) featureList.bytes(ft.bytes);
   const featureListBytes = featureList.toUint8Array();
 
   const lookupListBytes = buildLookupList(lookups);
@@ -953,6 +1081,7 @@ export function compileOpenTypeLensFont(
 ): CompiledOpenTypeLensFont {
   const {
     boldTtfBytes = null,
+    defaultCalt = true,
     familyName = 'Plate Lens Sans',
     markdown = true,
     phrases = [],
@@ -1137,6 +1266,11 @@ export function compileOpenTypeLensFont(
     getOverlay(redactByW, w, (bw) =>
       makeRectGlyph(-40 * scale, -240 * scale, bw + 50 * scale, 1620 * scale)
     );
+  const redactTallByW = new Map<number, number>();
+  const getRedactTall = (w: number) =>
+    getOverlay(redactTallByW, w, (bw) =>
+      makeRectGlyph(-40 * scale, -240 * scale, bw + 50 * scale, 2080 * scale)
+    );
 
   const colrEntries: ColrEntry[] = [];
   const banks = {
@@ -1147,10 +1281,17 @@ export function compileOpenTypeLensFont(
     dim: new Map<number, number>(),
     err: new Map<number, number>(),
     heading: new Map<number, number>(),
+    heading2: new Map<number, number>(),
+    heading2Err: new Map<number, number>(),
+    heading2Warn: new Map<number, number>(),
+    heading3: new Map<number, number>(),
+    heading3Err: new Map<number, number>(),
+    heading3Warn: new Map<number, number>(),
     headingErr: new Map<number, number>(),
     headingWarn: new Map<number, number>(),
     quote: new Map<number, number>(),
     redact: new Map<number, number>(),
+    redactH1: new Map<number, number>(),
     strike: new Map<number, number>(),
     warn: new Map<number, number>(),
   };
@@ -1166,11 +1307,32 @@ export function compileOpenTypeLensFont(
     number,
     { adv: number; gid: number; lsb: number }
   >();
-  const mustBold = (cp: number) => {
-    const b = boldBaseByCp.get(cp);
-    if (!b) throw new Error(`Missing bold glyph for U+${cp.toString(16)}`);
-    return b;
+  const h1BaseByCp = new Map<
+    number,
+    { adv: number; gid: number; lsb: number }
+  >();
+  const h2BaseByCp = new Map<
+    number,
+    { adv: number; gid: number; lsb: number }
+  >();
+  const h3BaseByCp = new Map<
+    number,
+    { adv: number; gid: number; lsb: number }
+  >();
+  const mustEntry = (
+    map: Map<number, { adv: number; gid: number; lsb: number }>,
+    cp: number
+  ) => {
+    const entry = map.get(cp);
+    if (!entry) {
+      throw new Error(`Missing glyph variant for U+${cp.toString(16)}`);
+    }
+    return entry;
   };
+
+  const H1_SCALE = 1.3;
+  const H2_SCALE = 1.15;
+  const H3_SCALE = 1.06;
 
   // Allocate each variant bank contiguously so OpenType Coverage Format 2 compresses each bank into 1 range.
   if (markdown) {
@@ -1181,11 +1343,36 @@ export function compileOpenTypeLensFont(
       const boldInfo = boldOutlineForCp?.(cp);
       const bw = boldInfo ? boldInfo.adv : w;
       const bl = boldInfo ? boldInfo.lsb : l;
+      const sourceRaw =
+        boldInfo && boldInfo.raw.length > 0
+          ? boldInfo.raw
+          : origGlyf.slice(origLoca[baseGid], origLoca[baseGid + 1]);
       const boldBaseGid =
         boldInfo && boldInfo.raw.length > 0
           ? addGlyph(boldInfo.raw, bw, bl)
           : baseGid;
       boldBaseByCp.set(cp, { adv: bw, gid: boldBaseGid, lsb: bl });
+
+      const addScaled = (
+        target: Map<number, { adv: number; gid: number; lsb: number }>,
+        factor: number
+      ) => {
+        const scaled = scaleSimpleGlyph(sourceRaw, factor);
+        const sw = Math.round(bw * factor);
+        if (scaled && scaled.length > 0) {
+          const sl = Math.round(bl * factor);
+          target.set(cp, { adv: sw, gid: addGlyph(scaled, sw, sl), lsb: sl });
+        } else {
+          target.set(cp, {
+            adv: cp === 0x20 ? sw : bw,
+            gid: boldBaseGid,
+            lsb: bl,
+          });
+        }
+      };
+      addScaled(h1BaseByCp, H1_SCALE);
+      addScaled(h2BaseByCp, H2_SCALE);
+      addScaled(h3BaseByCp, H3_SCALE);
     }
   }
 
@@ -1233,6 +1420,21 @@ export function compileOpenTypeLensFont(
       layers: [{ gid: getRedact(w), paletteIndex: FOREGROUND_COLOR_INDEX }],
       lsb: 0,
     }));
+    if (markdown) {
+      allocBank(banks.redactH1, (cp) => {
+        const h1 = mustEntry(h1BaseByCp, cp);
+        return {
+          adv: h1.adv,
+          layers: [
+            {
+              gid: getRedactTall(h1.adv),
+              paletteIndex: FOREGROUND_COLOR_INDEX,
+            },
+          ],
+          lsb: 0,
+        };
+      });
+    }
   }
 
   if (markdown) {
@@ -1240,11 +1442,27 @@ export function compileOpenTypeLensFont(
       layers: [{ gid: baseGid, paletteIndex: 3 }],
     }));
     allocBank(banks.heading, (cp) => {
-      const b = mustBold(cp);
+      const h = mustEntry(h1BaseByCp, cp);
       return {
-        adv: b.adv,
-        layers: [{ gid: b.gid, paletteIndex: 2 }],
-        lsb: b.lsb,
+        adv: h.adv,
+        layers: [{ gid: h.gid, paletteIndex: 2 }],
+        lsb: h.lsb,
+      };
+    });
+    allocBank(banks.heading2, (cp) => {
+      const h = mustEntry(h2BaseByCp, cp);
+      return {
+        adv: h.adv,
+        layers: [{ gid: h.gid, paletteIndex: 2 }],
+        lsb: h.lsb,
+      };
+    });
+    allocBank(banks.heading3, (cp) => {
+      const h = mustEntry(h3BaseByCp, cp);
+      return {
+        adv: h.adv,
+        layers: [{ gid: h.gid, paletteIndex: 2 }],
+        lsb: h.lsb,
       };
     });
     allocBank(banks.quote, (_cp, baseGid) => ({
@@ -1257,7 +1475,7 @@ export function compileOpenTypeLensFont(
       ],
     }));
     allocBank(banks.bold, (cp) => {
-      const b = mustBold(cp);
+      const b = mustEntry(boldBaseByCp, cp);
       return {
         adv: b.adv,
         layers: [{ gid: b.gid, paletteIndex: FOREGROUND_COLOR_INDEX }],
@@ -1265,7 +1483,7 @@ export function compileOpenTypeLensFont(
       };
     });
     allocBank(banks.boldErr, (cp) => {
-      const b = mustBold(cp);
+      const b = mustEntry(boldBaseByCp, cp);
       return {
         adv: b.adv,
         layers: [
@@ -1276,7 +1494,7 @@ export function compileOpenTypeLensFont(
       };
     });
     allocBank(banks.boldWarn, (cp) => {
-      const b = mustBold(cp);
+      const b = mustEntry(boldBaseByCp, cp);
       return {
         adv: b.adv,
         layers: [
@@ -1286,28 +1504,37 @@ export function compileOpenTypeLensFont(
         lsb: b.lsb,
       };
     });
-    allocBank(banks.headingErr, (cp) => {
-      const b = mustBold(cp);
-      return {
-        adv: b.adv,
-        layers: [
-          { gid: b.gid, paletteIndex: 2 },
-          { gid: getWave(b.adv), paletteIndex: 0 },
-        ],
-        lsb: b.lsb,
-      };
-    });
-    allocBank(banks.headingWarn, (cp) => {
-      const b = mustBold(cp);
-      return {
-        adv: b.adv,
-        layers: [
-          { gid: b.gid, paletteIndex: 2 },
-          { gid: getWave(b.adv), paletteIndex: 1 },
-        ],
-        lsb: b.lsb,
-      };
-    });
+    const allocHeadingSquiggles = (
+      srcMap: Map<number, { adv: number; gid: number; lsb: number }>,
+      errBank: Map<number, number>,
+      warnBank: Map<number, number>
+    ) => {
+      allocBank(errBank, (cp) => {
+        const h = mustEntry(srcMap, cp);
+        return {
+          adv: h.adv,
+          layers: [
+            { gid: h.gid, paletteIndex: 2 },
+            { gid: getWave(h.adv), paletteIndex: 0 },
+          ],
+          lsb: h.lsb,
+        };
+      });
+      allocBank(warnBank, (cp) => {
+        const h = mustEntry(srcMap, cp);
+        return {
+          adv: h.adv,
+          layers: [
+            { gid: h.gid, paletteIndex: 2 },
+            { gid: getWave(h.adv), paletteIndex: 1 },
+          ],
+          lsb: h.lsb,
+        };
+      });
+    };
+    allocHeadingSquiggles(h1BaseByCp, banks.headingErr, banks.headingWarn);
+    allocHeadingSquiggles(h2BaseByCp, banks.heading2Err, banks.heading2Warn);
+    allocHeadingSquiggles(h3BaseByCp, banks.heading3Err, banks.heading3Warn);
     allocBank(banks.strike, (_cp, baseGid, w) => ({
       layers: [
         { gid: baseGid, paletteIndex: 7 },
@@ -1325,7 +1552,8 @@ export function compileOpenTypeLensFont(
 
   if (markdown) {
     const mkDelim = (cp: number) => {
-      const base = mustCmap(cp);
+      const base = cmap.get(cp);
+      if (base === undefined) return 0;
       const g = addGlyph(new Uint8Array(0), adv[base], lsb[base]);
       colrEntries.push({
         gid: g,
@@ -1342,7 +1570,11 @@ export function compileOpenTypeLensFont(
   }
 
   const lookups: GsubLookup[] = [];
-  const featureLookups: number[] = [];
+  const caltLookups: number[] = [];
+  const markdownLookups: number[] = [];
+  const streamerLookups: number[] = [];
+  const guardrailLookups: number[] = [];
+  const xrayLookups: number[] = [];
   let extHeaderBytes = 2;
   let truncatedRules = 0;
 
@@ -1354,14 +1586,18 @@ export function compileOpenTypeLensFont(
     return idx;
   };
 
-  const addChainLookup = (subtables: Uint8Array[]): boolean => {
+  const addChainLookup = (
+    subtables: Uint8Array[],
+    bucket?: number[]
+  ): boolean => {
     const delta = 2 + 6 + subtables.length * 10;
     if (extHeaderBytes + delta > 60_000) {
       return false;
     }
     const idx = lookups.length;
     lookups.push({ subtables, type: 6 });
-    featureLookups.push(idx);
+    caltLookups.push(idx);
+    bucket?.push(idx);
     extHeaderBytes += delta;
     return true;
   };
@@ -1371,7 +1607,7 @@ export function compileOpenTypeLensFont(
   ): Array<readonly [number, number]> =>
     [...bank.entries()].map(([cp, toGid]) => [mustCmap(cp), toGid] as const);
 
-  const mustGidOf = (ch: string) => mustCmap(ch.charCodeAt(0));
+  const gidOf = (ch: string) => cmap.get(ch.charCodeAt(0));
   const charsOf = (str: string): string[] => {
     const out: string[] = [];
     for (const ch of str) out.push(ch);
@@ -1393,8 +1629,12 @@ export function compileOpenTypeLensFont(
       if (markdown) {
         const bG = banks.bold.get(cp);
         if (bG !== undefined) out.push(bG);
-        const hG = banks.heading.get(cp);
-        if (hG !== undefined) out.push(hG);
+        const h1 = banks.heading.get(cp);
+        if (h1 !== undefined) out.push(h1);
+        const h2 = banks.heading2.get(cp);
+        if (h2 !== undefined) out.push(h2);
+        const h3 = banks.heading3.get(cp);
+        if (h3 !== undefined) out.push(h3);
       }
     }
     return out;
@@ -1407,8 +1647,12 @@ export function compileOpenTypeLensFont(
     if (markdown) {
       const bG = banks.bold.get(cp);
       if (bG !== undefined) wordGids.push(bG);
-      const hG = banks.heading.get(cp);
-      if (hG !== undefined) wordGids.push(hG);
+      const h1 = banks.heading.get(cp);
+      if (h1 !== undefined) wordGids.push(h1);
+      const h2 = banks.heading2.get(cp);
+      if (h2 !== undefined) wordGids.push(h2);
+      const h3 = banks.heading3.get(cp);
+      if (h3 !== undefined) wordGids.push(h3);
     }
   };
   for (let cp = 0x30; cp <= 0x39; cp++) pushWordCp(cp);
@@ -1421,166 +1665,211 @@ export function compileOpenTypeLensFont(
   if (markdown) {
     const lkDim = addSingleLookup(bankPairs(banks.dim));
     const lkHeading = addSingleLookup(bankPairs(banks.heading));
+    const lkHeading2 = addSingleLookup(bankPairs(banks.heading2));
+    const lkHeading3 = addSingleLookup(bankPairs(banks.heading3));
     const lkQuote = addSingleLookup(bankPairs(banks.quote));
     const lkCode = addSingleLookup(bankPairs(banks.code));
     const lkBold = addSingleLookup(bankPairs(banks.bold));
     const lkStrike = addSingleLookup(bankPairs(banks.strike));
-    const lkBtOpen = addSingleLookup([[mustGidOf('`'), btOpenGid]]);
-    const lkBtClose = addSingleLookup([[mustGidOf('`'), btCloseGid]]);
-    const lkStarOpen = addSingleLookup([[mustGidOf('*'), starOpenGid]]);
-    const lkStarClose = addSingleLookup([[mustGidOf('*'), starCloseGid]]);
-    const lkTildeOpen = addSingleLookup([[mustGidOf('~'), tildeOpenGid]]);
-    const lkTildeClose = addSingleLookup([[mustGidOf('~'), tildeCloseGid]]);
 
-    const hashG = mustGidOf('#');
-    const spaceG = mustGidOf(' ');
-    const gtG = mustGidOf('>');
-    const btG = mustGidOf('`');
-    const starG = mustGidOf('*');
-    const tildeG = mustGidOf('~');
-    const headingAll = [...banks.heading.values()];
+    const hashG = gidOf('#');
+    const spaceG = gidOf(' ');
+    const gtG = gidOf('>');
+    const btG = gidOf('`');
+    const starG = gidOf('*');
+    const tildeG = gidOf('~');
+    const heading1All = [...banks.heading.values()];
+    const heading2All = [...banks.heading2.values()];
+    const heading3All = [...banks.heading3.values()];
     const quoteAll = [...banks.quote.values()];
     const codeAll = [...banks.code.values()];
     const boldAll = [...banks.bold.values()];
     const strikeAll = [...banks.strike.values()];
-    const nonBtBase = allBaseGids.filter((g) => g !== btG);
-    const nonStarBase = allBaseGids.filter((g) => g !== starG);
-    const nonTildeBase = allBaseGids.filter((g) => g !== tildeG);
 
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [allBaseGids],
-        input: [[hashG]],
-        substs: [],
-      }),
-      encodeChainContext3Subtable({
-        input: [[hashG], [hashG], [hashG], [spaceG]],
-        substs: [
-          { lookupIndex: lkDim, seqIndex: 0 },
-          { lookupIndex: lkDim, seqIndex: 1 },
-          { lookupIndex: lkDim, seqIndex: 2 },
-          { lookupIndex: lkHeading, seqIndex: 3 },
+    if (hashG !== undefined && spaceG !== undefined) {
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [allBaseGids],
+            input: [[hashG]],
+            substs: [],
+          }),
+          encodeChainContext3Subtable({
+            input: [[hashG], [hashG], [hashG], [spaceG]],
+            substs: [
+              { lookupIndex: lkDim, seqIndex: 0 },
+              { lookupIndex: lkDim, seqIndex: 1 },
+              { lookupIndex: lkDim, seqIndex: 2 },
+              { lookupIndex: lkHeading3, seqIndex: 3 },
+            ],
+          }),
+          encodeChainContext3Subtable({
+            input: [[hashG], [hashG], [spaceG]],
+            substs: [
+              { lookupIndex: lkDim, seqIndex: 0 },
+              { lookupIndex: lkDim, seqIndex: 1 },
+              { lookupIndex: lkHeading2, seqIndex: 2 },
+            ],
+          }),
+          encodeChainContext3Subtable({
+            input: [[hashG], [spaceG]],
+            substs: [
+              { lookupIndex: lkDim, seqIndex: 0 },
+              { lookupIndex: lkHeading, seqIndex: 1 },
+            ],
+          }),
         ],
-      }),
-      encodeChainContext3Subtable({
-        input: [[hashG], [hashG], [spaceG]],
-        substs: [
-          { lookupIndex: lkDim, seqIndex: 0 },
-          { lookupIndex: lkDim, seqIndex: 1 },
-          { lookupIndex: lkHeading, seqIndex: 2 },
-        ],
-      }),
-      encodeChainContext3Subtable({
-        input: [[hashG], [spaceG]],
-        substs: [
-          { lookupIndex: lkDim, seqIndex: 0 },
-          { lookupIndex: lkHeading, seqIndex: 1 },
-        ],
-      }),
-    ]);
+        markdownLookups
+      );
 
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [headingAll],
-        input: [allBaseGids],
-        substs: [{ lookupIndex: lkHeading, seqIndex: 0 }],
-      }),
-    ]);
-
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [allBaseGids],
-        input: [[gtG]],
-        substs: [],
-      }),
-      encodeChainContext3Subtable({
-        input: [[gtG], [spaceG]],
-        substs: [
-          { lookupIndex: lkDim, seqIndex: 0 },
-          { lookupIndex: lkQuote, seqIndex: 1 },
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [heading1All],
+            input: [allBaseGids],
+            substs: [{ lookupIndex: lkHeading, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            backtrack: [heading2All],
+            input: [allBaseGids],
+            substs: [{ lookupIndex: lkHeading2, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            backtrack: [heading3All],
+            input: [allBaseGids],
+            substs: [{ lookupIndex: lkHeading3, seqIndex: 0 }],
+          }),
         ],
-      }),
-    ]);
+        markdownLookups
+      );
+    }
 
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [quoteAll],
-        input: [allBaseGids],
-        substs: [{ lookupIndex: lkQuote, seqIndex: 0 }],
-      }),
-    ]);
+    if (gtG !== undefined && spaceG !== undefined) {
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [allBaseGids],
+            input: [[gtG]],
+            substs: [],
+          }),
+          encodeChainContext3Subtable({
+            input: [[gtG], [spaceG]],
+            substs: [
+              { lookupIndex: lkDim, seqIndex: 0 },
+              { lookupIndex: lkQuote, seqIndex: 1 },
+            ],
+          }),
+        ],
+        markdownLookups
+      );
 
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [codeAll],
-        input: [[btG]],
-        substs: [{ lookupIndex: lkBtClose, seqIndex: 0 }],
-      }),
-      encodeChainContext3Subtable({
-        backtrack: [[btOpenGid, ...codeAll]],
-        input: [nonBtBase],
-        substs: [{ lookupIndex: lkCode, seqIndex: 0 }],
-      }),
-      encodeChainContext3Subtable({
-        input: [[btG]],
-        lookahead: [nonBtBase],
-        substs: [{ lookupIndex: lkBtOpen, seqIndex: 0 }],
-      }),
-    ]);
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [quoteAll],
+            input: [allBaseGids],
+            substs: [{ lookupIndex: lkQuote, seqIndex: 0 }],
+          }),
+        ],
+        markdownLookups
+      );
+    }
 
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [boldAll],
-        input: [[starG], [starG]],
-        substs: [
-          { lookupIndex: lkStarClose, seqIndex: 0 },
-          { lookupIndex: lkStarClose, seqIndex: 1 },
+    if (btG !== undefined && btOpenGid > 0 && btCloseGid > 0) {
+      const lkBtOpen = addSingleLookup([[btG, btOpenGid]]);
+      const lkBtClose = addSingleLookup([[btG, btCloseGid]]);
+      const nonBtBase = allBaseGids.filter((g) => g !== btG);
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [codeAll],
+            input: [[btG]],
+            substs: [{ lookupIndex: lkBtClose, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            backtrack: [[btOpenGid, ...codeAll]],
+            input: [nonBtBase],
+            substs: [{ lookupIndex: lkCode, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            input: [[btG]],
+            lookahead: [nonBtBase],
+            substs: [{ lookupIndex: lkBtOpen, seqIndex: 0 }],
+          }),
         ],
-      }),
-      encodeChainContext3Subtable({
-        backtrack: [[starOpenGid, ...boldAll]],
-        input: [nonStarBase],
-        substs: [{ lookupIndex: lkBold, seqIndex: 0 }],
-      }),
-      encodeChainContext3Subtable({
-        backtrack: [boldAll],
-        input: [[starG]],
-        lookahead: [nonStarBase],
-        substs: [{ lookupIndex: lkBold, seqIndex: 0 }],
-      }),
-      encodeChainContext3Subtable({
-        input: [[starG], [starG]],
-        lookahead: [nonStarBase],
-        substs: [
-          { lookupIndex: lkStarOpen, seqIndex: 0 },
-          { lookupIndex: lkStarOpen, seqIndex: 1 },
-        ],
-      }),
-    ]);
+        markdownLookups
+      );
+    }
 
-    addChainLookup([
-      encodeChainContext3Subtable({
-        backtrack: [strikeAll],
-        input: [[tildeG], [tildeG]],
-        substs: [
-          { lookupIndex: lkTildeClose, seqIndex: 0 },
-          { lookupIndex: lkTildeClose, seqIndex: 1 },
+    if (starG !== undefined && starOpenGid > 0 && starCloseGid > 0) {
+      const lkStarOpen = addSingleLookup([[starG, starOpenGid]]);
+      const lkStarClose = addSingleLookup([[starG, starCloseGid]]);
+      const nonStarBase = allBaseGids.filter((g) => g !== starG);
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [boldAll],
+            input: [[starG], [starG]],
+            substs: [
+              { lookupIndex: lkStarClose, seqIndex: 0 },
+              { lookupIndex: lkStarClose, seqIndex: 1 },
+            ],
+          }),
+          encodeChainContext3Subtable({
+            backtrack: [[starOpenGid, ...boldAll]],
+            input: [nonStarBase],
+            substs: [{ lookupIndex: lkBold, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            backtrack: [boldAll],
+            input: [[starG]],
+            lookahead: [nonStarBase],
+            substs: [{ lookupIndex: lkBold, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            input: [[starG], [starG]],
+            lookahead: [nonStarBase],
+            substs: [
+              { lookupIndex: lkStarOpen, seqIndex: 0 },
+              { lookupIndex: lkStarOpen, seqIndex: 1 },
+            ],
+          }),
         ],
-      }),
-      encodeChainContext3Subtable({
-        backtrack: [[tildeOpenGid, ...strikeAll]],
-        input: [nonTildeBase],
-        substs: [{ lookupIndex: lkStrike, seqIndex: 0 }],
-      }),
-      encodeChainContext3Subtable({
-        input: [[tildeG], [tildeG]],
-        lookahead: [nonTildeBase],
-        substs: [
-          { lookupIndex: lkTildeOpen, seqIndex: 0 },
-          { lookupIndex: lkTildeOpen, seqIndex: 1 },
+        markdownLookups
+      );
+    }
+
+    if (tildeG !== undefined && tildeOpenGid > 0 && tildeCloseGid > 0) {
+      const lkTildeOpen = addSingleLookup([[tildeG, tildeOpenGid]]);
+      const lkTildeClose = addSingleLookup([[tildeG, tildeCloseGid]]);
+      const nonTildeBase = allBaseGids.filter((g) => g !== tildeG);
+      addChainLookup(
+        [
+          encodeChainContext3Subtable({
+            backtrack: [strikeAll],
+            input: [[tildeG], [tildeG]],
+            substs: [
+              { lookupIndex: lkTildeClose, seqIndex: 0 },
+              { lookupIndex: lkTildeClose, seqIndex: 1 },
+            ],
+          }),
+          encodeChainContext3Subtable({
+            backtrack: [[tildeOpenGid, ...strikeAll]],
+            input: [nonTildeBase],
+            substs: [{ lookupIndex: lkStrike, seqIndex: 0 }],
+          }),
+          encodeChainContext3Subtable({
+            input: [[tildeG], [tildeG]],
+            lookahead: [nonTildeBase],
+            substs: [
+              { lookupIndex: lkTildeOpen, seqIndex: 0 },
+              { lookupIndex: lkTildeOpen, seqIndex: 1 },
+            ],
+          }),
         ],
-      }),
-    ]);
+        markdownLookups
+      );
+    }
   }
 
   if (hasRedaction) {
@@ -1591,8 +1880,13 @@ export function compileOpenTypeLensFont(
         if (redactG === undefined) continue;
         const bG = banks.bold.get(cp);
         if (bG !== undefined) redactPairs.push([bG, redactG]);
-        const hG = banks.heading.get(cp);
-        if (hG !== undefined) redactPairs.push([hG, redactG]);
+        const h1G = banks.heading.get(cp);
+        const h1RedactG = banks.redactH1.get(cp) ?? redactG;
+        if (h1G !== undefined) redactPairs.push([h1G, h1RedactG]);
+        const h2G = banks.heading2.get(cp);
+        if (h2G !== undefined) redactPairs.push([h2G, redactG]);
+        const h3G = banks.heading3.get(cp);
+        if (h3G !== undefined) redactPairs.push([h3G, redactG]);
         const qG = banks.quote.get(cp);
         if (qG !== undefined) redactPairs.push([qG, redactG]);
         const cG = banks.code.get(cp);
@@ -1600,7 +1894,7 @@ export function compileOpenTypeLensFont(
       }
     }
     const lkRedact = addSingleLookup(redactPairs);
-    const redactAll = [...banks.redact.values()];
+    const redactAll = [...banks.redact.values(), ...banks.redactH1.values()];
 
     const variantsOfCp = (cp: number): number[] => {
       const out: number[] = [];
@@ -1609,8 +1903,12 @@ export function compileOpenTypeLensFont(
       if (markdown) {
         const bG = banks.bold.get(cp);
         if (bG !== undefined) out.push(bG);
-        const hG = banks.heading.get(cp);
-        if (hG !== undefined) out.push(hG);
+        const h1 = banks.heading.get(cp);
+        if (h1 !== undefined) out.push(h1);
+        const h2 = banks.heading2.get(cp);
+        if (h2 !== undefined) out.push(h2);
+        const h3 = banks.heading3.get(cp);
+        if (h3 !== undefined) out.push(h3);
         const qG = banks.quote.get(cp);
         if (qG !== undefined) out.push(qG);
         const cG = banks.code.get(cp);
@@ -1640,144 +1938,178 @@ export function compileOpenTypeLensFont(
 
     if (secrets) {
       // 1. Emails (user@domain.tld) run first so backward local-part expansion only sees email redacts.
-      addChainLookup([
-        encodeChainContext3Subtable({
-          backtrack: [emailBodyGids],
-          input: [atVariants],
-          lookahead: [emailBodyGids],
-          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
-        }),
-      ]);
-      addChainLookup([
-        encodeChainContext3Subtable({
-          backtrack: [redactAll],
-          input: [emailBodyGids],
-          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
-        }),
-        encodeChainContext3Subtable({
-          backtrack: [redactAll],
-          input: [dotVariants],
-          lookahead: [emailBodyGids],
-          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
-        }),
-      ]);
-      const emailLeftChars = [...emailBodyGids, ...dotVariants];
-      for (let pass = 0; pass < 18; pass++) {
-        addChainLookup([
+      if (atVariants.length > 0 && emailBodyGids.length > 0) {
+        addChainLookup(
+          [
+            encodeChainContext3Subtable({
+              backtrack: [emailBodyGids],
+              input: [atVariants],
+              lookahead: [emailBodyGids],
+              substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+            }),
+          ],
+          streamerLookups
+        );
+        const forwardEmailSubs = [
           encodeChainContext3Subtable({
-            input: [emailLeftChars],
-            lookahead: [redactAll],
+            backtrack: [redactAll],
+            input: [emailBodyGids],
             substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
           }),
-        ]);
+        ];
+        if (dotVariants.length > 0) {
+          forwardEmailSubs.push(
+            encodeChainContext3Subtable({
+              backtrack: [redactAll],
+              input: [dotVariants],
+              lookahead: [emailBodyGids],
+              substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+            })
+          );
+        }
+        addChainLookup(forwardEmailSubs, streamerLookups);
+        const emailLeftChars = [...emailBodyGids, ...dotVariants];
+        for (let pass = 0; pass < 18; pass++) {
+          addChainLookup(
+            [
+              encodeChainContext3Subtable({
+                input: [emailLeftChars],
+                lookahead: [redactAll],
+                substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+              }),
+            ],
+            streamerLookups
+          );
+        }
       }
 
       // 2. IPv4 addresses (a.b.c.d): require 3 numeric dots so semver (54.0.0) stays untouched.
-      const baseDot = mustGidOf('.');
-      const dotW = adv[baseDot];
-      const dotL = lsb[baseDot];
-      const mkDotMarker = () => {
-        const g = addGlyph(new Uint8Array(0), dotW, dotL);
-        colrEntries.push({
-          gid: g,
-          layers: [{ gid: baseDot, paletteIndex: FOREGROUND_COLOR_INDEX }],
-        });
-        return g;
-      };
-      const ipDot1 = mkDotMarker();
-      const ipDot2 = mkDotMarker();
-      const ipDot3 = mkDotMarker();
-      const lkIpDot1 = addSingleLookup(
-        dotVariants.map((g) => [g, ipDot1] as const)
-      );
-      const lkIpDot2 = addSingleLookup([[ipDot1, ipDot2]]);
-      const lkIpDot3 = addSingleLookup([[ipDot2, ipDot3]]);
-      const lkIpDotRedact = addSingleLookup([
-        [ipDot1, banks.redact.get(0x2e) ?? ipDot1],
-        [ipDot2, banks.redact.get(0x2e) ?? ipDot2],
-        [ipDot3, banks.redact.get(0x2e) ?? ipDot3],
-      ]);
+      const baseDot = gidOf('.');
+      if (
+        baseDot !== undefined &&
+        dotVariants.length > 0 &&
+        digitGids.length > 0
+      ) {
+        const dotW = adv[baseDot];
+        const dotL = lsb[baseDot];
+        const mkDotMarker = () => {
+          const g = addGlyph(new Uint8Array(0), dotW, dotL);
+          colrEntries.push({
+            gid: g,
+            layers: [{ gid: baseDot, paletteIndex: FOREGROUND_COLOR_INDEX }],
+          });
+          return g;
+        };
+        const ipDot1 = mkDotMarker();
+        const ipDot2 = mkDotMarker();
+        const ipDot3 = mkDotMarker();
+        const lkIpDot1 = addSingleLookup(
+          dotVariants.map((g) => [g, ipDot1] as const)
+        );
+        const lkIpDot2 = addSingleLookup([[ipDot1, ipDot2]]);
+        const lkIpDot3 = addSingleLookup([[ipDot2, ipDot3]]);
+        const lkIpDotRedact = addSingleLookup([
+          [ipDot1, banks.redact.get(0x2e) ?? ipDot1],
+          [ipDot2, banks.redact.get(0x2e) ?? ipDot2],
+          [ipDot3, banks.redact.get(0x2e) ?? ipDot3],
+        ]);
 
-      addChainLookup([
-        encodeChainContext3Subtable({
-          backtrack: [digitGids],
-          input: [dotVariants],
-          lookahead: [digitGids],
-          substs: [{ lookupIndex: lkIpDot1, seqIndex: 0 }],
-        }),
-      ]);
-      addChainLookup([
-        encodeChainContext3Subtable({
-          input: [[ipDot1]],
-          lookahead: [digitGids, [ipDot1]],
-          substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
-        }),
-        encodeChainContext3Subtable({
-          input: [[ipDot1]],
-          lookahead: [digitGids, digitGids, [ipDot1]],
-          substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
-        }),
-        encodeChainContext3Subtable({
-          input: [[ipDot1]],
-          lookahead: [digitGids, digitGids, digitGids, [ipDot1]],
-          substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
-        }),
-      ]);
-      addChainLookup([
-        encodeChainContext3Subtable({
-          input: [[ipDot2]],
-          lookahead: [digitGids, [ipDot2]],
-          substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
-        }),
-        encodeChainContext3Subtable({
-          input: [[ipDot2]],
-          lookahead: [digitGids, digitGids, [ipDot2]],
-          substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
-        }),
-        encodeChainContext3Subtable({
-          input: [[ipDot2]],
-          lookahead: [digitGids, digitGids, digitGids, [ipDot2]],
-          substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
-        }),
-      ]);
-      addChainLookup([
-        encodeChainContext3Subtable({
-          input: [digitGids, digitGids, digitGids, [ipDot3]],
-          substs: [
-            { lookupIndex: lkRedact, seqIndex: 0 },
-            { lookupIndex: lkRedact, seqIndex: 1 },
-            { lookupIndex: lkRedact, seqIndex: 2 },
-            { lookupIndex: lkIpDotRedact, seqIndex: 3 },
+        addChainLookup(
+          [
+            encodeChainContext3Subtable({
+              backtrack: [digitGids],
+              input: [dotVariants],
+              lookahead: [digitGids],
+              substs: [{ lookupIndex: lkIpDot1, seqIndex: 0 }],
+            }),
           ],
-        }),
-        encodeChainContext3Subtable({
-          input: [digitGids, digitGids, [ipDot3]],
-          substs: [
-            { lookupIndex: lkRedact, seqIndex: 0 },
-            { lookupIndex: lkRedact, seqIndex: 1 },
-            { lookupIndex: lkIpDotRedact, seqIndex: 2 },
+          streamerLookups
+        );
+        addChainLookup(
+          [
+            encodeChainContext3Subtable({
+              input: [[ipDot1]],
+              lookahead: [digitGids, [ipDot1]],
+              substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
+            }),
+            encodeChainContext3Subtable({
+              input: [[ipDot1]],
+              lookahead: [digitGids, digitGids, [ipDot1]],
+              substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
+            }),
+            encodeChainContext3Subtable({
+              input: [[ipDot1]],
+              lookahead: [digitGids, digitGids, digitGids, [ipDot1]],
+              substs: [{ lookupIndex: lkIpDot2, seqIndex: 0 }],
+            }),
           ],
-        }),
-        encodeChainContext3Subtable({
-          input: [digitGids, [ipDot3]],
-          substs: [
-            { lookupIndex: lkRedact, seqIndex: 0 },
-            { lookupIndex: lkIpDotRedact, seqIndex: 1 },
+          streamerLookups
+        );
+        addChainLookup(
+          [
+            encodeChainContext3Subtable({
+              input: [[ipDot2]],
+              lookahead: [digitGids, [ipDot2]],
+              substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
+            }),
+            encodeChainContext3Subtable({
+              input: [[ipDot2]],
+              lookahead: [digitGids, digitGids, [ipDot2]],
+              substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
+            }),
+            encodeChainContext3Subtable({
+              input: [[ipDot2]],
+              lookahead: [digitGids, digitGids, digitGids, [ipDot2]],
+              substs: [{ lookupIndex: lkIpDot3, seqIndex: 0 }],
+            }),
           ],
-        }),
-      ]);
-      addChainLookup([
-        encodeChainContext3Subtable({
-          backtrack: [redactAll],
-          input: [digitGids],
-          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
-        }),
-        encodeChainContext3Subtable({
-          backtrack: [redactAll],
-          input: [[ipDot1, ipDot2, ipDot3]],
-          substs: [{ lookupIndex: lkIpDotRedact, seqIndex: 0 }],
-        }),
-      ]);
+          streamerLookups
+        );
+        addChainLookup(
+          [
+            encodeChainContext3Subtable({
+              input: [digitGids, digitGids, digitGids, [ipDot3]],
+              substs: [
+                { lookupIndex: lkRedact, seqIndex: 0 },
+                { lookupIndex: lkRedact, seqIndex: 1 },
+                { lookupIndex: lkRedact, seqIndex: 2 },
+                { lookupIndex: lkIpDotRedact, seqIndex: 3 },
+              ],
+            }),
+            encodeChainContext3Subtable({
+              input: [digitGids, digitGids, [ipDot3]],
+              substs: [
+                { lookupIndex: lkRedact, seqIndex: 0 },
+                { lookupIndex: lkRedact, seqIndex: 1 },
+                { lookupIndex: lkIpDotRedact, seqIndex: 2 },
+              ],
+            }),
+            encodeChainContext3Subtable({
+              input: [digitGids, [ipDot3]],
+              substs: [
+                { lookupIndex: lkRedact, seqIndex: 0 },
+                { lookupIndex: lkIpDotRedact, seqIndex: 1 },
+              ],
+            }),
+          ],
+          streamerLookups
+        );
+        addChainLookup(
+          [
+            encodeChainContext3Subtable({
+              backtrack: [redactAll],
+              input: [digitGids],
+              substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+            }),
+            encodeChainContext3Subtable({
+              backtrack: [redactAll],
+              input: [[ipDot1, ipDot2, ipDot3]],
+              substs: [{ lookupIndex: lkIpDotRedact, seqIndex: 0 }],
+            }),
+          ],
+          streamerLookups
+        );
+      }
 
       // 3. API keys, tokens, and JWTs (sk_, pk_, sk-ant-, sk-proj-, ghp_, AKIA, xoxb-, eyJ).
       const tokenChars = [...wordGids];
@@ -1805,16 +2137,23 @@ export function compileOpenTypeLensFont(
           input: [tokenChars],
           substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
         }),
-        encodeChainContext3Subtable({
-          backtrack: [redactAll],
-          input: [dotVariants],
-          lookahead: [tokenChars],
-          substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
-        }),
       ];
+      if (dotVariants.length > 0) {
+        secretSubs.push(
+          encodeChainContext3Subtable({
+            backtrack: [redactAll],
+            input: [dotVariants],
+            lookahead: [tokenChars],
+            substs: [{ lookupIndex: lkRedact, seqIndex: 0 }],
+          })
+        );
+      }
 
       for (const pfx of prefixes) {
-        const input = charsOf(pfx).map((ch) => variantsOfCp(ch.charCodeAt(0)));
+        const input = charsOf(pfx)
+          .map((ch) => variantsOfCp(ch.charCodeAt(0)))
+          .filter((a) => a.length > 0);
+        if (input.length !== pfx.length) continue;
         secretSubs.push(
           encodeChainContext3Subtable({
             backtrack: [wordGids],
@@ -1831,7 +2170,9 @@ export function compileOpenTypeLensFont(
           })
         );
       }
-      addChainLookup(secretSubs);
+      if (tokenChars.length > 0) {
+        addChainLookup(secretSubs, streamerLookups);
+      }
     }
 
     // 4. Custom Streamer Mode blackout phrases (client names, internal codenames, sidebar items).
@@ -1867,7 +2208,10 @@ export function compileOpenTypeLensFont(
           })
         );
       }
-      if (customRedactSubs.length > 0 && !addChainLookup(customRedactSubs)) {
+      if (
+        customRedactSubs.length > 0 &&
+        !addChainLookup(customRedactSubs, streamerLookups)
+      ) {
         truncatedRules += 1;
       }
     }
@@ -1921,7 +2265,8 @@ export function compileOpenTypeLensFont(
 
     if (xrayPairs.length > 0) {
       const lkXray = addSingleLookup(xrayPairs);
-      featureLookups.push(lkXray);
+      caltLookups.push(lkXray);
+      xrayLookups.push(lkXray);
     }
   }
 
@@ -1930,20 +2275,23 @@ export function compileOpenTypeLensFont(
     const warnPairs = bankPairs(banks.warn);
 
     if (markdown) {
+      const headingBanks: ReadonlyArray<
+        readonly [Map<number, number>, Map<number, number>, Map<number, number>]
+      > = [
+        [banks.bold, banks.boldErr, banks.boldWarn],
+        [banks.heading, banks.headingErr, banks.headingWarn],
+        [banks.heading2, banks.heading2Err, banks.heading2Warn],
+        [banks.heading3, banks.heading3Err, banks.heading3Warn],
+      ];
       for (const cp of trackedCps) {
-        const bG = banks.bold.get(cp);
-        const beG = banks.boldErr.get(cp);
-        const bwG = banks.boldWarn.get(cp);
-        if (bG !== undefined && beG !== undefined && bwG !== undefined) {
-          errPairs.push([bG, beG]);
-          warnPairs.push([bG, bwG]);
-        }
-        const hG = banks.heading.get(cp);
-        const heG = banks.headingErr.get(cp);
-        const hwG = banks.headingWarn.get(cp);
-        if (hG !== undefined && heG !== undefined && hwG !== undefined) {
-          errPairs.push([hG, heG]);
-          warnPairs.push([hG, hwG]);
+        for (const [baseBank, errBank, warnBank] of headingBanks) {
+          const bG = baseBank.get(cp);
+          const eG = errBank.get(cp);
+          const wG = warnBank.get(cp);
+          if (bG !== undefined && eG !== undefined && wG !== undefined) {
+            errPairs.push([bG, eG]);
+            warnPairs.push([bG, wG]);
+          }
         }
       }
     }
@@ -2006,7 +2354,10 @@ export function compileOpenTypeLensFont(
         );
       }
 
-      if (subtables.length > 0 && !addChainLookup(subtables)) {
+      if (
+        subtables.length > 0 &&
+        !addChainLookup(subtables, guardrailLookups)
+      ) {
         truncatedRules += 1;
       }
     }
@@ -2033,6 +2384,13 @@ export function compileOpenTypeLensFont(
     hmtxOut.i16(newLsb[i]);
   }
 
+  if (markdown) {
+    const origYMax = headView.getInt16(42, false);
+    const minNeededYMax = Math.round(2080 * scale);
+    if (origYMax < minNeededYMax) {
+      headView.setInt16(42, minNeededYMax, false);
+    }
+  }
   headView.setInt16(50, 1, false);
   hheaView.setUint16(34, newNumGlyphs, false);
   maxpView.setUint16(4, newNumGlyphs, false);
@@ -2049,7 +2407,16 @@ export function compileOpenTypeLensFont(
   outTables.set('GDEF', buildGdef(newNumGlyphs));
   outTables.set('CPAL', buildCpal(palette));
   outTables.set('COLR', buildColr(colrEntries));
-  outTables.set('GSUB', buildGsub(lookups, featureLookups));
+  outTables.set(
+    'GSUB',
+    buildGsub(lookups, [
+      ...(defaultCalt ? [{ lookupIndices: caltLookups, tag: 'calt' }] : []),
+      { lookupIndices: markdownLookups, tag: 'ss01' },
+      { lookupIndices: streamerLookups, tag: 'ss02' },
+      { lookupIndices: guardrailLookups, tag: 'ss03' },
+      { lookupIndices: xrayLookups, tag: 'ss04' },
+    ])
+  );
   // Drop AAT morx/mort if present so Apple CoreText shapes via GSUB calt.
   outTables.delete('morx');
   outTables.delete('mort');

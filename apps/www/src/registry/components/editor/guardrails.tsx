@@ -349,6 +349,7 @@ export const UNSLOP_GUARDRAIL_PACK: GuardrailRulepack = {
     {
       category: 'style',
       enforcement: 'advisory',
+      exceptions: ['leverage ratio'],
       fixes: [{ label: 'Plain verb', text: 'use' }],
       id: 'unslop/utilize',
       kind: 'term',

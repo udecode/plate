@@ -8,6 +8,7 @@ import {
   ExternalLinkIcon,
   EyeOffIcon,
   PlusIcon,
+  UploadIcon,
   XIcon,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
@@ -305,23 +306,34 @@ function WritingLintPanel({ switcher }: { switcher: React.ReactNode }) {
 }
 
 const FONT_SIDEBAR_THREADS = [
-  'Acme Corp auth refactor',
-  'Billing (ziad@acme.dev)',
-  'Prod 192.168.1.42 logs',
-  'Release v54.0.0 plan',
+  'Northstar OAuth fix',
+  'Meridian checkout',
+  'SSH 10.42.8.19 logs',
+  'Release v22.14.0 plan',
 ] as const;
 
 const FONT_TEXTAREA_INITIAL = [
-  '# Fix auth middleware for Acme Corp',
+  '# Ship OAuth fix for Northstar',
+  '## Real 1.3x H1 & 1.15x H2 headings inside plain text',
   '',
   '> Never leak keys, emails, or client names on a live stream.',
   '',
-  "We're thrilled to announce a **game-changing** patch in `src/auth.ts`.",
-  'Rotate sk_test_98a7f6d5c4b3a210 · JWT: eyJhbGciOiJIUzI1NiJ9.payload',
-  'Owner: ziad@acme.dev · Host: 192.168.1.42 · Version: 54.0.0',
-  'Let that sink in. Compare: Let that sink into the sand. ~~old handler~~',
-  'Homoglyph X-Ray: p\u0430ypal.com',
+  'This **groundbreaking** patch will utilize `src/oauth.ts` in order to cache tokens.',
+  'Export sk_test_98a7f6d5c4b3a210 · JWT: eyJhbGciOiJIUzI1NiJ9.payload',
+  'Owner: sara@northstar.io · Host: 10.42.8.19 · Node: 22.14.0',
+  'Skip leverage. Keep leverage ratio. ~~legacy token~~',
+  'Homoglyph X-Ray: github.c\u043Em',
 ].join('\n');
+
+function isTrueTypeSfnt(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 12) return false;
+  const tag = new DataView(
+    bytes.buffer,
+    bytes.byteOffset,
+    bytes.byteLength
+  ).getUint32(0, false);
+  return tag === 0x00_01_00_00 || tag === 0x74_72_75_65;
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -394,7 +406,7 @@ function OpenTypeFontPanel({
   const [extraTerms, setExtraTerms] = React.useState<readonly string[]>([]);
   const [redactTerm, setRedactTerm] = React.useState('');
   const [redactTerms, setRedactTerms] = React.useState<readonly string[]>([
-    'Acme Corp',
+    'Northstar',
   ]);
   const [ruleOpen, setRuleOpen] = React.useState(false);
   const [redactOpen, setRedactOpen] = React.useState(false);
@@ -403,6 +415,11 @@ function OpenTypeFontPanel({
     bold: Uint8Array;
     regular: Uint8Array;
   } | null>(null);
+  const [customFont, setCustomFont] = React.useState<{
+    bytes: Uint8Array;
+    name: string;
+  } | null>(null);
+  const [fontFileError, setFontFileError] = React.useState<string | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [compiled, setCompiled] = React.useState<{
     compileMs: number;
@@ -411,6 +428,7 @@ function OpenTypeFontPanel({
   } | null>(null);
 
   const compileSeqRef = React.useRef(0);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const activePreset = GUARDRAIL_PRESETS[presetIndex] ?? UNSLOP_GUARDRAIL_PACK;
 
   React.useEffect(() => {
@@ -439,48 +457,55 @@ function OpenTypeFontPanel({
   }, [activePreset, enableGuardrails, extraTerms]);
 
   React.useEffect(() => {
-    if (!baseFonts) return undefined;
+    const sourceRegular = customFont?.bytes ?? baseFonts?.regular;
+    if (!sourceRegular) return undefined;
     let cancelled = false;
+    let activeFace: FontFace | null = null;
     compileSeqRef.current += 1;
     const seq = compileSeqRef.current;
     const family = `PlateLensLive-${seq}`;
-    const t0 = performance.now();
-    const result = compileOpenTypeLensFont(baseFonts.regular, {
-      boldTtfBytes: baseFonts.bold,
-      familyName: `Plate Lens ${activePreset.id}`,
-      markdown: enableMarkdown,
-      phrases: phraseRules,
-      redactPhrases: enableSecrets ? redactTerms : [],
-      secrets: enableSecrets,
-      theme: fontTheme,
-      xray: enableXray,
-    });
-    const compileMs = performance.now() - t0;
 
-    const fontBuffer = new Uint8Array(result.bytes);
-    const face = new FontFace(family, fontBuffer);
-    face
-      .load()
-      .then((loaded) => {
+    void Promise.resolve()
+      .then(async () => {
+        const t0 = performance.now();
+        const result = compileOpenTypeLensFont(sourceRegular, {
+          boldTtfBytes: customFont ? null : (baseFonts?.bold ?? null),
+          familyName: `Plate Lens ${customFont ? customFont.name : activePreset.id}`,
+          markdown: enableMarkdown,
+          phrases: phraseRules,
+          redactPhrases: enableSecrets ? redactTerms : [],
+          secrets: enableSecrets,
+          theme: fontTheme,
+          xray: enableXray,
+        });
+        const compileMs = performance.now() - t0;
+        const face = new FontFace(family, new Uint8Array(result.bytes));
+        activeFace = face;
+        const loaded = await face.load();
         if (cancelled) return;
         document.fonts.add(loaded);
+        setFontFileError(null);
         setCompiled({ compileMs, family, result });
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          setLoadError(
-            error instanceof Error ? error.message : 'Font failed to load'
-          );
+        if (cancelled) return;
+        const message =
+          error instanceof Error ? error.message : 'Failed to compile .ttf';
+        if (customFont) {
+          setFontFileError(message);
+        } else {
+          setLoadError(message);
         }
       });
 
     return () => {
       cancelled = true;
-      document.fonts.delete(face);
+      if (activeFace) document.fonts.delete(activeFace);
     };
   }, [
     activePreset.id,
     baseFonts,
+    customFont,
     enableMarkdown,
     enableSecrets,
     enableXray,
@@ -488,6 +513,20 @@ function OpenTypeFontPanel({
     phraseRules,
     redactTerms,
   ]);
+
+  const handleFontFile = async (file: File) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!isTrueTypeSfnt(bytes)) {
+      setFontFileError(
+        'Only TrueType (.ttf) fonts are supported right now (OTF/WOFF2 outlines are skipped).'
+      );
+      return;
+    }
+    const displayName =
+      file.name.replace(/\.ttf$/i, '').slice(0, 32) || 'Custom';
+    setFontFileError(null);
+    setCustomFont({ bytes, name: displayName });
+  };
 
   const addCustomTerm = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -546,7 +585,10 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `plate-lens-${activePreset.id}.ttf`;
+    const slug = customFont
+      ? customFont.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
+      : 'plate-lens';
+    link.download = `${slug}-${activePreset.id}.ttf`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -638,7 +680,20 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
         </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div
+        className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault();
+          }
+        }}
+        onDrop={(event) => {
+          const file = event.dataTransfer.files[0];
+          if (!file) return;
+          event.preventDefault();
+          void handleFontFile(file);
+        }}
+      >
         <div className="flex min-h-[380px] flex-col overflow-hidden rounded-md border bg-background">
           <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
             <span className="truncate font-medium text-foreground">
@@ -736,7 +791,7 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
             >
               <span>Markdown syntax</span>
               <span className="text-muted-foreground">
-                {enableMarkdown ? 'On' : 'Off'}
+                {enableMarkdown ? 'H1 · H2 · Bold' : 'Off'}
               </span>
             </Button>
             <Button
@@ -817,9 +872,65 @@ textarea { width: 100%; height: 78vh; padding: 20px; border: 1px solid ${isDark 
             </div>
           )}
 
+          <div className="flex flex-col gap-1.5 border-t pt-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs text-muted-foreground">
+                Base:{' '}
+                <strong className="font-medium text-foreground">
+                  {customFont ? customFont.name : 'Inter'}
+                </strong>
+              </span>
+              <div className="flex items-center gap-1">
+                {customFont && (
+                  <Button
+                    className="h-6 px-1.5 text-xs"
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setCustomFont(null);
+                      setFontFileError(null);
+                    }}
+                  >
+                    Reset
+                  </Button>
+                )}
+                <Button
+                  className="h-6 gap-1 px-2 text-xs"
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <UploadIcon className="size-3" />
+                  Load .ttf
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  accept=".ttf,font/ttf"
+                  aria-label="Load custom TrueType font"
+                  className="sr-only"
+                  type="file"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void handleFontFile(file);
+                    event.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
+            {fontFileError && (
+              <p className="text-xs text-destructive" role="alert">
+                {fontFileError}
+              </p>
+            )}
+          </div>
+
           <p className="mt-auto text-xs leading-relaxed text-muted-foreground">
-            One compiled <code className="font-mono">.ttf</code> adapts to light
-            and dark mode in any prompt box, sidebar, VS Code, or Apple Notes.
+            One compiled <code className="font-mono">.ttf</code> works in light
+            and dark mode. Toggle <code className="font-mono">ss01</code>-
+            <code className="font-mono">ss04</code> per app without swapping
+            fonts.
           </p>
         </aside>
       </div>
