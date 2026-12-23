@@ -31,6 +31,7 @@ import {
 } from '@/registry/components/editor/discussion-panel-model';
 import { Discussion } from '@/registry/components/editor/discussion-popover';
 import {
+  attachDiscussionBlockTriggerOffset,
   DISCUSSION_BLOCK_CLASS,
   DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
   resolveDiscussionBlockBadge,
@@ -195,8 +196,10 @@ function DiscussionBlockTriggerButton({
     () => store.getBlockSnapshot(blockKey),
     () => store.getBlockSnapshot(blockKey)
   );
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const setTriggerRef = React.useCallback(
     (trigger: HTMLButtonElement | null) => {
+      triggerRef.current = trigger;
       store.setBlockTrigger(blockKey, trigger);
     },
     [blockKey, store]
@@ -213,6 +216,15 @@ function DiscussionBlockTriggerButton({
     isActive,
     visibleComments,
   });
+  const hasBadge = badge !== null;
+
+  React.useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+
+    if (!hasBadge || !trigger) return undefined;
+
+    return attachDiscussionBlockTriggerOffset(trigger);
+  }, [hasBadge]);
 
   if (!badge) return null;
 

@@ -9,6 +9,137 @@ export const DISCUSSION_BLOCK_CLASS =
 export const DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS =
   'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12 in-data-[editor-paged=true]:start-0! in-data-[editor-paged=true]:mb-0! in-data-[editor-paged=true]:block! in-data-[editor-paged=true]:size-0!';
 
+const MAX_TRIGGER_LINE_CENTER_OFFSET_PX = 48;
+
+/**
+ * Computes the unscaled vertical offset needed on the side-margin trigger slot
+ * so the badge aligns with the block's first line rather than its top margin.
+ */
+export function resolveDiscussionBlockTriggerOffset(
+  discussionBlock: HTMLElement,
+  trigger: HTMLElement
+): number {
+  const view = discussionBlock.ownerDocument.defaultView;
+  if (!view) return 0;
+
+  if (view.getComputedStyle(discussionBlock).display !== 'flex') return 0;
+
+  const contentWrap = discussionBlock.firstElementChild;
+  const blockEl =
+    contentWrap?.querySelector<HTMLElement>(ENCLOSING_BLOCK_SELECTOR) ??
+    (contentWrap?.firstElementChild instanceof HTMLElement
+      ? contentWrap.firstElementChild
+      : null);
+
+  if (!blockEl) return 0;
+
+  const blockRect = discussionBlock.getBoundingClientRect();
+  const elemRect = blockEl.getBoundingClientRect();
+  const scale =
+    discussionBlock.offsetHeight > 0 && blockRect.height > 0
+      ? blockRect.height / discussionBlock.offsetHeight
+      : 1;
+  const elemTopOffset = scale > 0 ? (elemRect.top - blockRect.top) / scale : 0;
+  const elemStyle = view.getComputedStyle(blockEl);
+  const paddingTop = Number.parseFloat(elemStyle.paddingTop) || 0;
+  const fontSize = Number.parseFloat(elemStyle.fontSize) || 0;
+  const parsedLineHeight = Number.parseFloat(elemStyle.lineHeight);
+  const lineHeight = Number.isFinite(parsedLineHeight)
+    ? parsedLineHeight
+    : fontSize * 1.25;
+  const badgeHeight =
+    trigger.offsetHeight ||
+    (scale > 0 ? trigger.getBoundingClientRect().height / scale : 0) ||
+    24;
+  const lineCenterOffset =
+    lineHeight > badgeHeight
+      ? Math.min(
+          MAX_TRIGGER_LINE_CENTER_OFFSET_PX,
+          (lineHeight - badgeHeight) / 2
+        )
+      : 0;
+  const buttonMarginTop =
+    Number.parseFloat(view.getComputedStyle(trigger).marginTop) || 0;
+
+  return Math.max(
+    0,
+    Math.round(elemTopOffset + paddingTop + lineCenterOffset - buttonMarginTop)
+  );
+}
+
+/**
+ * Keeps a block discussion trigger's margin slot vertically aligned with its
+ * block's first line across resizes, block type swaps, and spacing edits.
+ */
+export function attachDiscussionBlockTriggerOffset(
+  trigger: HTMLElement
+): () => void {
+  const slot = trigger.parentElement;
+  const discussionBlock = trigger.closest<HTMLElement>(
+    '[data-slot="discussion-block"]'
+  );
+
+  if (!slot || !discussionBlock) return () => {};
+
+  const contentWrap = discussionBlock.firstElementChild;
+  let observedBlockEl: HTMLElement | null = null;
+  let mutationObserver: MutationObserver | null = null;
+
+  const observeCurrentBlock = () => {
+    if (!mutationObserver || !contentWrap) return;
+    const nextBlockEl =
+      contentWrap.querySelector<HTMLElement>(ENCLOSING_BLOCK_SELECTOR) ??
+      (contentWrap.firstElementChild instanceof HTMLElement
+        ? contentWrap.firstElementChild
+        : null);
+
+    if (nextBlockEl && nextBlockEl !== observedBlockEl) {
+      observedBlockEl = nextBlockEl;
+      mutationObserver.observe(nextBlockEl, {
+        attributeFilter: ['class', 'style'],
+        attributes: true,
+      });
+    }
+  };
+
+  const syncOffset = () => {
+    observeCurrentBlock();
+    const nextOffset = resolveDiscussionBlockTriggerOffset(
+      discussionBlock,
+      trigger
+    );
+    const nextTop = nextOffset > 0 ? `${nextOffset}px` : '';
+
+    if (slot.style.top !== nextTop) {
+      slot.style.top = nextTop;
+    }
+  };
+
+  const view = discussionBlock.ownerDocument.defaultView;
+  const resizeObserver =
+    typeof view?.ResizeObserver === 'function'
+      ? new view.ResizeObserver(syncOffset)
+      : null;
+  resizeObserver?.observe(discussionBlock);
+
+  mutationObserver =
+    typeof view?.MutationObserver === 'function'
+      ? new view.MutationObserver(syncOffset)
+      : null;
+
+  if (mutationObserver && contentWrap) {
+    mutationObserver.observe(contentWrap, { childList: true });
+  }
+
+  syncOffset();
+
+  return () => {
+    resizeObserver?.disconnect();
+    mutationObserver?.disconnect();
+    slot.style.removeProperty('top');
+  };
+}
+
 const ENCLOSING_BLOCK_SELECTOR =
   '[data-editor-node="element"]:not([data-editor-inline])';
 
