@@ -1,5 +1,7 @@
 # @platejs/core
 
+## 53.6.4
+
 ## 53.6.1
 
 ### Patch Changes

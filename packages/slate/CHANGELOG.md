@@ -1,5 +1,12 @@
 # @udecode/slate
 
+## 53.6.4
+
+### Patch Changes
+
+- [#5564](https://github.com/udecode/plate/pull/5564) by [@zbeyens](https://github.com/zbeyens) –
+  - Resolve default path-based `mergeNodes` calls from the direct previous sibling instead of document-wide cursor traversal, fixing infinite normalization loops when the leading block is childless or a block is non-selectable and preventing dropped or misdirected sibling block merges.
+
 ## 53.6.1
 
 ### Patch Changes
