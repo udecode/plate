@@ -66,6 +66,16 @@ const wait = (ms: number, signal: AbortSignal) =>
     );
   });
 
+const buildStreamingReplacementSpans = (
+  before: string,
+  inserted: string
+): WordDiffSpan[] => {
+  const spans: WordDiffSpan[] = [];
+  if (before) spans.push({ kind: 'delete', text: before });
+  if (inserted) spans.push({ kind: 'insert', text: inserted });
+  return spans;
+};
+
 const consumeTurnStream = async (
   output: AsyncIterable<ArtifactTurnChunk>,
   before: string,
@@ -77,14 +87,24 @@ const consumeTurnStream = async (
 ): Promise<string> => {
   let reply = '';
   let text = '';
+  let streamed = false;
+  let stopped = false;
   for await (const chunk of output) {
     if (chunk.type === 'reply') {
       reply += chunk.text;
       continue;
     }
+    streamed = true;
     text = chunk.type === 'delta' ? text + chunk.text : chunk.text;
     const words = countArtifactWords(text);
-    if (!apply(diffWords(before, text), words, 0)) break;
+    if (!apply(buildStreamingReplacementSpans(before, text), words, 0)) {
+      stopped = true;
+      break;
+    }
+  }
+  if (streamed && !stopped) {
+    const words = countArtifactWords(text);
+    apply(diffWords(before, text), words, words);
   }
   return reply;
 };
@@ -149,9 +169,13 @@ const executeTurnOutput = async ({
   const { totalWords } = computeStreamedWordDiff(before, result.rewrite, 0);
   const reply = result.reply ?? '';
   if (totalWords === 0) apply(diffWords(before, result.rewrite), 0, 0);
+  let lastAppliedKey = '';
   for (let words = 1; words <= totalWords; words += 1) {
-    await wait(streamIntervalMs, signal);
     const step = computeStreamedWordDiff(before, result.rewrite, words);
+    const key = step.spans.map((s) => `${s.kind}:${s.text}`).join('\0');
+    if (key === lastAppliedKey && words < totalWords) continue;
+    await wait(streamIntervalMs, signal);
+    lastAppliedKey = key;
     if (!apply(step.spans, step.visibleWordCount, step.totalWords)) break;
   }
   return reply;

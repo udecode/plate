@@ -71,7 +71,7 @@ export const INITIAL_WHITEBOARD_DOC: EditorDocumentValue = {
   roots: {
     [BOARD_ROOT]: [
       {
-        children: [p('Price anchor: $18/seat annual, $22 monthly')],
+        children: [p('Pro: $39 monthly, $31.20 annual')],
         fill: 'blue',
         place: { x: 28, y: 36 },
         shapeId: 'note-anchor',

@@ -619,30 +619,53 @@ export function diffWords(
   return spans;
 }
 
+function revealInsertSpanWords(
+  text: string,
+  maxWords: number
+): Readonly<{ revealed: string; usedWords: number }> {
+  if (maxWords <= 0 || !text) return { revealed: '', usedWords: 0 };
+  const tokens = tokenizeWords(text);
+  let words = 0;
+  let endTokenIndex = -1;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (/\S/.test(tokens[i])) {
+      words += 1;
+      if (words <= maxWords) {
+        endTokenIndex = i;
+      }
+      if (words === maxWords) break;
+    }
+  }
+
+  if (endTokenIndex < 0) return { revealed: '', usedWords: 0 };
+  if (words < maxWords) {
+    return { revealed: text, usedWords: words };
+  }
+
+  return {
+    revealed: tokens.slice(0, endTokenIndex + 1).join(''),
+    usedWords: words,
+  };
+}
+
 /**
  * Computes a progressive word-level tracked diff for streamed agent rewrites.
- * Clamps `revealedWords` to a finite non-negative integer.
+ * Fixes the diff structure up front and only grows inserted spans so words
+ * never un-strike or rearrange mid-stream.
  */
 export function computeStreamedWordDiff(
   beforeText: string,
   afterText: string,
   revealedWords?: number
 ): StreamedWordDiffResult {
-  const afterTokens = tokenizeWords(afterText);
-  const wordTokenIndexes: number[] = [];
-
-  for (let i = 0; i < afterTokens.length; i += 1) {
-    if (/\S/.test(afterTokens[i])) {
-      wordTokenIndexes.push(i);
-    }
-  }
-
-  const totalWords = wordTokenIndexes.length;
+  const finalSpans = diffWords(beforeText, afterText);
+  const totalWords = countWordsInText(afterText);
 
   if (revealedWords === undefined) {
     return {
       complete: true,
-      spans: diffWords(beforeText, afterText),
+      spans: finalSpans,
       totalWords,
       visibleWordCount: totalWords,
     };
@@ -656,20 +679,36 @@ export function computeStreamedWordDiff(
   if (clamped >= totalWords) {
     return {
       complete: true,
-      spans: diffWords(beforeText, afterText),
+      spans: finalSpans,
       totalWords,
       visibleWordCount: totalWords,
     };
   }
 
-  const partialAfter =
-    clamped === 0
-      ? ''
-      : afterTokens.slice(0, wordTokenIndexes[clamped - 1] + 1).join('');
+  let remaining = clamped;
+  const spans: WordDiffSpan[] = [];
+
+  for (const span of finalSpans) {
+    if (span.kind === 'delete') {
+      pushSpan(spans, 'delete', span.text);
+      continue;
+    }
+    if (span.kind === 'equal') {
+      pushSpan(spans, 'equal', span.text);
+      remaining = Math.max(0, remaining - countWordsInText(span.text));
+      continue;
+    }
+    if (remaining <= 0) continue;
+    const { revealed, usedWords } = revealInsertSpanWords(span.text, remaining);
+    if (revealed) {
+      pushSpan(spans, 'insert', revealed);
+    }
+    remaining = Math.max(0, remaining - usedWords);
+  }
 
   return {
     complete: false,
-    spans: diffWords(beforeText, partialAfter),
+    spans,
     totalWords,
     visibleWordCount: clamped,
   };

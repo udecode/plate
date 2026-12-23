@@ -212,17 +212,18 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
     {
       cells: {
         aiSummary:
-          'Wave 1 dogfood pilot: 35 Pro seats at $39 ($1,365/mo), low risk on live sync.',
+          'Wave 2 pilot customer: 35 Pro seats at $39 ($1,365/mo), low risk on live sync.',
         brief: ['northwind-rollout-plan.pdf', 'sso-config-spec.md'],
         owner: ['priya'],
         rate: 39,
         seats: 35,
         status: ['done'],
-        targetDate: '2026-11-14',
-        wave: ['wave-1'],
+        targetDate: '2026-12-02',
+        wave: ['wave-2'],
       },
       id: 'northwind',
-      notes: 'First dogfood pilot on live sync. Weekly check-in Tuesdays.',
+      notes:
+        'First Wave 2 pilot customer on live sync. Weekly check-in Tuesdays.',
       title: 'Northwind Traders',
     },
     {

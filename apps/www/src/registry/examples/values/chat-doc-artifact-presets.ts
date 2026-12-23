@@ -209,7 +209,7 @@ const buildSpecGoalsRewrite = () => {
   return {
     reply:
       'Turned the goal into a dated commitment and named who owns each dependency.',
-    rewrite: `Move all 42 pilot customers to Workspace Sync by ${ship}. Priya owns migration tooling, frozen on ${freeze}, and Sam leads on-call support through launch week.`,
+    rewrite: `Move all 42 pilot customers to Workspace Sync by ${ship}. Elena owns the cutover, Priya gets 50k-row table hydration under 4s by ${freeze}, and Sam leads on-call support through launch week.`,
   };
 };
 
