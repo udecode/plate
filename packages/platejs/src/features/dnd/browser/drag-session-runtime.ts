@@ -7,6 +7,7 @@ import {
   getAllMountedViews,
   type MountedViewEntry,
 } from '../../../dom/drag-registry';
+import { getActiveElement } from '../../../dom/platform';
 import {
   getGlobalDragStore,
   getOrCreateDocDragState,
@@ -294,11 +295,24 @@ export function retainCopyModifierTracker(doc: Document): () => void {
       detach: () => {
         doc.removeEventListener('keydown', onKeyDown, true);
         doc.removeEventListener('keyup', onKeyUp, true);
+        doc.removeEventListener('pointerdown', onPointerDown, true);
+        doc.removeEventListener('pointerup', onPointerUp, true);
         win?.removeEventListener('keydown', onKeyDown, true);
         win?.removeEventListener('keyup', onKeyUp, true);
         win?.removeEventListener('blur', onWindowBlur, true);
       },
       refCount: 0,
+    };
+    const onPointerDown = () => {
+      const docState = getOrCreateDocDragState(doc);
+      docState.pointerDownActive = getActiveElement(doc);
+      docState.hasPointerDownActive = true;
+    };
+    const onPointerUp = () => {
+      const docState = getGlobalDragStore().byDoc.get(doc);
+      if (!docState) return;
+      docState.pointerDownActive = null;
+      docState.hasPointerDownActive = false;
     };
     const onKeyDown = (ev: Event) => {
       const ke = ev as KeyboardEvent;
@@ -316,10 +330,13 @@ export function retainCopyModifierTracker(doc: Document): () => void {
       if (ev.target === win) {
         nextTracker.alt = false;
         nextTracker.ctrl = false;
+        onPointerUp();
       }
     };
     doc.addEventListener('keydown', onKeyDown, true);
     doc.addEventListener('keyup', onKeyUp, true);
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('pointerup', onPointerUp, true);
     win?.addEventListener('keydown', onKeyDown, true);
     win?.addEventListener('keyup', onKeyUp, true);
     win?.addEventListener('blur', onWindowBlur, true);

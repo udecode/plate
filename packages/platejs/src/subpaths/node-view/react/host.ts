@@ -588,24 +588,58 @@ export function syncWidgetVoidHostEffect(
     const draggable = (mode === 'void' || isVoid) && !inline && !readOnly;
     syncAttr(hostEl, 'draggable', draggable ? 'true' : null);
     if (draggable) {
+      const suspended: HTMLElement[] = [];
+      const restore = () => {
+        for (const el of suspended) {
+          if (el.isConnected && el.getAttribute('draggable') === 'false') {
+            el.setAttribute('draggable', 'true');
+          }
+        }
+        suspended.length = 0;
+      };
       const onDown = (ev: PointerEvent) => {
-        const t = ev.target;
-        const near =
-          t instanceof HTMLElement ? t.closest('[data-editor="true"]') : null;
-        const inEd =
-          t instanceof HTMLElement &&
+        restore();
+        const raw = ev.target;
+        const t =
+          raw instanceof HTMLElement
+            ? raw
+            : raw instanceof Node
+              ? raw.parentElement
+              : null;
+        const near = t?.closest<HTMLElement>('[data-editor="true"]') ?? null;
+        const inEd = Boolean(
+          t &&
           (isNativeTextControlElement(t) ||
-            Boolean(t.closest('input, textarea, select')) ||
-            Boolean(
-              t.isContentEditable &&
+            t.closest('input, textarea, select') ||
+            (t.isContentEditable &&
               near &&
               near !== hostEl &&
-              hostEl.contains(near)
-            ));
+              hostEl.contains(near)))
+        );
         hostEl.style.setProperty('-webkit-user-drag', inEd ? 'none' : '');
+        if (!inEd || !t) return;
+        for (
+          let cur: HTMLElement | null = near ?? t;
+          cur;
+          cur = cur === hostEl ? null : cur.parentElement
+        ) {
+          if (cur.getAttribute('draggable') === 'true') {
+            cur.setAttribute('draggable', 'false');
+            suspended.push(cur);
+          }
+        }
+        if (suspended.length) {
+          for (const type of ['pointerup', 'pointercancel'] as const) {
+            hostEl.ownerDocument.addEventListener(type, restore, {
+              capture: true,
+              once: true,
+            });
+          }
+        }
       };
       hostEl.addEventListener('pointerdown', onDown, true);
       detachDrag = () => {
+        restore();
         hostEl.removeEventListener('pointerdown', onDown, true);
         hostEl.style.removeProperty('-webkit-user-drag');
       };

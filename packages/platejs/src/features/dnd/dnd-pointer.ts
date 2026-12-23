@@ -895,12 +895,17 @@ function createInputPointerDragController(
     } | null;
     const targetEl =
       rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+    const chromeMatch = targetEl?.closest?.(
+      'button,[data-editor-drag-handle],[draggable="true"]'
+    );
+    const nodeCtor = doc.defaultView?.Node;
     const isNonEditableChrome = Boolean(
       targetEl &&
       (!targetEl.isContentEditable ||
-        targetEl.closest?.(
-          'button,[data-editor-drag-handle],[draggable="true"]'
-        ))
+        (nodeCtor &&
+          chromeMatch instanceof nodeCtor &&
+          chromeMatch !== editable &&
+          editable.contains(chromeMatch)))
     );
     if (mouseEv.button === 0 && !mouseEv.shiftKey) {
       const existingSel = getActiveSelection();

@@ -20,6 +20,7 @@ import {
   orderedSelectionPoints,
   sameTextLeafMarks,
 } from './input-helpers';
+import { getCaretViewportRect } from './selection-writes';
 import type { MountedBlockSlotView } from './types';
 
 export function textBlockPath(
@@ -43,17 +44,27 @@ export function deletionTarget(
 ): TextSelection | null {
   if (!target || isCollapsedSelection(target)) return null;
   const [from, to] = orderedSelectionPoints(target);
-  if (
-    type.endsWith('LineBackward') &&
-    pathEquals(from.path, to.path) &&
-    to.offset - from.offset > 1
-  ) {
+  if (pathEquals(from.path, to.path)) {
     const leaf = readNode(from.path);
-    if (
-      isTextNode(leaf) &&
-      leaf.text.slice(from.offset, to.offset).includes('\n')
-    ) {
-      return null;
+    if (isTextNode(leaf)) {
+      if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
+        const forward = type === 'deleteContentForward';
+        const step = codePointStep(
+          leaf.text,
+          forward ? from.offset : to.offset,
+          forward
+        );
+        if (step > 0 && to.offset - from.offset < step) {
+          return null;
+        }
+      }
+      if (
+        type.endsWith('LineBackward') &&
+        to.offset - from.offset > 1 &&
+        leaf.text.slice(from.offset, to.offset).includes('\n')
+      ) {
+        return null;
+      }
     }
   }
   return target;
@@ -216,6 +227,79 @@ export function lineEdge(
   };
 }
 
+function verticalDecoratedBlockEntry(
+  editor: Editor,
+  editable: HTMLElement,
+  point: Point,
+  forward: boolean,
+  root: string | undefined,
+  getBlockEl: (i: number) => HTMLElement | null,
+  toDOM: (p: Point) => readonly [Node, number] | null,
+  hitPoint: (x: number, y: number) => Point | null
+): Point | null {
+  const curIdx = point.path[0];
+  const nextIdx = curIdx + (forward ? 1 : -1);
+  const curBlock = editor.read.blockAt(curIdx, root);
+  const nextBlock = editor.read.blockAt(nextIdx, root);
+  const nextEl = nextBlock ? getBlockEl(nextIdx) : null;
+  if (
+    !isElementNode(curBlock) ||
+    !isElementNode(nextBlock) ||
+    (!nextEl?.matches('pre,code') &&
+      !nextEl?.querySelector('[data-editor-decoration="true"],pre,code'))
+  ) {
+    return null;
+  }
+  const path = forward
+    ? findFirstLeafPath(nextBlock.children, [nextIdx])
+    : findLastLeafPoint(nextBlock, [nextIdx]).path;
+  const leaf = editor.read.node(path, root);
+  if (!isTextNode(leaf) || !leaf.text.includes('\n')) return null;
+
+  const doc = editable.ownerDocument;
+  const rect = (p: Point) => {
+    const pt = toDOM(p);
+    if (!pt) return null;
+    try {
+      const r = doc.createRange();
+      r.setStart(pt[0], pt[1]);
+      r.collapse(true);
+      const h = r.getClientRects?.()[0] ?? r.getBoundingClientRect?.();
+      return h && (h.height > 0 || h.width > 0) ? h : null;
+    } catch {
+      return null;
+    }
+  };
+  const caret = getCaretViewportRect(editable) ?? rect(point);
+  const edge = rect(
+    forward
+      ? findLastLeafPoint(curBlock, [curIdx])
+      : { offset: 0, path: findFirstLeafPath(curBlock.children, [curIdx]) }
+  );
+  if (
+    !caret ||
+    (edge &&
+      (forward ? caret.bottom < edge.top - 2 : caret.top > edge.bottom + 2))
+  ) {
+    return null;
+  }
+  const start = forward ? 0 : leaf.text.lastIndexOf('\n') + 1;
+  const nl = forward ? leaf.text.indexOf('\n') : -1;
+  const end = nl === -1 ? leaf.text.length : nl;
+  const sr = rect({ offset: start, path });
+  if (!sr || caret.left <= sr.left + 1) return { offset: start, path };
+  const er = end > start ? rect({ offset: end, path }) : sr;
+  if (er && caret.left >= er.right - 1) return { offset: end, path };
+  const hit = hitPoint(caret.left, (sr.top + sr.bottom) / 2);
+  return {
+    offset:
+      hit && pathEquals(hit.path, path)
+        ? Math.max(start, Math.min(end, hit.offset))
+        : start,
+    path,
+  };
+}
+
 export function navigationPoint(
   editor: Editor,
   key: KeyboardEvent,
@@ -223,7 +307,9 @@ export function navigationPoint(
   adjacent: (p: Point, forward: boolean) => Point | null,
   root?: string,
   navigateVertical?: MountedBlockSlotView['navigateVertical'],
-  hitPoint?: (x: number, y: number) => Point | null
+  hitPoint?: (x: number, y: number) => Point | null,
+  getBlockEl?: (i: number) => HTMLElement | null,
+  toDOM?: (p: Point) => readonly [Node, number] | null
 ): Point | null {
   if (typeof key.key !== 'string') return null;
   const el = key.currentTarget instanceof Element ? key.currentTarget : null;
@@ -258,7 +344,20 @@ export function navigationPoint(
       return edge(p.path[0]);
     }
     if (!key.metaKey && !key.ctrlKey && !key.altKey && verticalArrow) {
-      const next = acrossInlineVoid(editor, p, forward, adjacent, root);
+      const next =
+        acrossInlineVoid(editor, p, forward, adjacent, root) ??
+        (getBlockEl && toDOM && hitPoint && el instanceof HTMLElement
+          ? verticalDecoratedBlockEntry(
+              editor,
+              el,
+              p,
+              forward,
+              root,
+              getBlockEl,
+              toDOM,
+              hitPoint
+            )
+          : null);
       if (next && next.path[0] !== p.path[0]) return next;
       if (navigateVertical && hitPoint && el instanceof HTMLElement) {
         return navigateVertical(editor, el, p, forward, root, hitPoint);

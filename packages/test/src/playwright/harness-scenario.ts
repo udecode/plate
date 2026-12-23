@@ -74,6 +74,58 @@ const assertNumberBudget = (
   }
 };
 
+type LastCommitSummary = {
+  changedRoots?: readonly unknown[];
+  tags?: readonly string[];
+  version?: number;
+};
+
+type SavedAppliedChange = {
+  readonly tags: readonly string[] | undefined;
+  readonly version: number | undefined;
+};
+
+const DOC_MUTATING_SCENARIO_STEPS = new Set([
+  'applyChange',
+  'composeText',
+  'deleteBackward',
+  'deleteForward',
+  'dropHtml',
+  'insertText',
+  'mutateTextDOM',
+  'pasteHtml',
+  'pasteText',
+  'type',
+  'typeThenUndo',
+  'undo',
+]);
+
+const READ_ONLY_SCENARIO_STEPS = new Set([
+  'captureNodeKey',
+  'resetRenderProfiler',
+  'settle',
+  'snapshot',
+]);
+
+const isLaterDocumentCommit = (
+  lastCommit: LastCommitSummary | null,
+  saved: SavedAppliedChange,
+  allowVersionlessMatch: boolean
+): boolean => {
+  if (
+    !Array.isArray(lastCommit?.changedRoots) ||
+    lastCommit.changedRoots.length === 0
+  ) {
+    return false;
+  }
+
+  if (saved.version !== undefined && lastCommit.version !== undefined) {
+    return lastCommit.version !== saved.version;
+  }
+
+  return allowVersionlessMatch;
+};
+
 export const createEditorHarnessScenario = ({
   getHarness,
   page,
@@ -128,6 +180,7 @@ export const createEditorHarnessScenario = ({
         ? null
         : recordBrowserRuntimeErrors(page, options.runtimeErrors);
     let cachedUndoHotkey: string | null = null;
+    let lastAppliedChange: SavedAppliedChange | undefined;
     const undoWithScenarioTransport = async () => {
       if (options.metadata?.platform === 'mobile') {
         await getHarness().undo();
@@ -183,7 +236,7 @@ export const createEditorHarnessScenario = ({
             break;
           }
           case 'applyValueChange': {
-            await root.evaluate(
+            lastAppliedChange = await root.evaluate(
               (
                 element: HTMLElement,
                 {
@@ -208,6 +261,14 @@ export const createEditorHarnessScenario = ({
                   value,
                   tag === undefined ? undefined : { tags: tag }
                 );
+                const commit = handle.getLastCommit?.() as {
+                  tags?: readonly string[];
+                  version?: number;
+                } | null;
+
+                return commit
+                  ? { tags: commit.tags, version: commit.version }
+                  : undefined;
               },
               {
                 key: BROWSER_HANDLE_KEY,
@@ -544,9 +605,23 @@ export const createEditorHarnessScenario = ({
           case 'assertLastCommitTags': {
             await expect
               .poll(async () => {
-                const lastCommit = (await getHarness().get.lastCommit()) as {
-                  tags?: readonly string[];
-                } | null;
+                const lastCommit =
+                  (await getHarness().get.lastCommit()) as LastCommitSummary | null;
+
+                if (
+                  lastAppliedChange !== undefined &&
+                  isLaterDocumentCommit(lastCommit, lastAppliedChange, true)
+                ) {
+                  lastAppliedChange = undefined;
+                }
+
+                if (
+                  Array.isArray(lastCommit?.changedRoots) &&
+                  lastCommit.changedRoots.length === 0 &&
+                  lastAppliedChange !== undefined
+                ) {
+                  return lastAppliedChange.tags;
+                }
 
                 return lastCommit?.tags;
               }, FAST_POLL_OPTIONS)
@@ -837,6 +912,31 @@ export const createEditorHarnessScenario = ({
                 unsupportedStep.kind
               )}`
             );
+          }
+        }
+
+        if (
+          lastAppliedChange !== undefined &&
+          step.kind !== 'applyValueChange'
+        ) {
+          if (DOC_MUTATING_SCENARIO_STEPS.has(step.kind)) {
+            lastAppliedChange = undefined;
+          } else {
+            const currentCommit =
+              (await getHarness().get.lastCommit()) as LastCommitSummary | null;
+            const isReadOnlyStep =
+              step.kind.startsWith('assert') ||
+              READ_ONLY_SCENARIO_STEPS.has(step.kind);
+
+            if (
+              isLaterDocumentCommit(
+                currentCommit,
+                lastAppliedChange,
+                !isReadOnlyStep
+              )
+            ) {
+              lastAppliedChange = undefined;
+            }
           }
         }
 

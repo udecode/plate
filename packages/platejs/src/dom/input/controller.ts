@@ -89,6 +89,7 @@ import {
   isOwnedBlockVoidContentNode,
   modifyDOMSelection,
   readDOMSelectionRange,
+  restoreUnlockedInlineVoids,
   writeDOMSelectionPoints,
 } from '../selection-writes';
 import { bindEditorStages, type Listener } from '../stages';
@@ -208,6 +209,7 @@ export function attachInputController(
   let destroyed = false;
   let writingSelection = false;
   let syncedSel: TextSelection | null = null;
+  let pinnedEdge: Point | null = null;
   let inCommand = false;
   let compositionReplaced = false;
   let cancelReplacement: (() => void) | undefined;
@@ -328,6 +330,32 @@ export function attachInputController(
   const isInline = (n: unknown) => isElementNode(n) && schema().isInline(n);
   const isVoid = (n: unknown) => isElementNode(n) && schema().isVoid(n);
   const voidAt = (p: Point) => isVoid(atNode(parentOf(p.path)));
+  const isInlinePeer = (p: Point, other: Point): boolean => {
+    const leaf = atNode(p.path);
+    if (!isTextNode(leaf)) return false;
+    const bp = blockPath(p.path);
+    const pIn = isInline(atNode(parentOf(p.path)));
+    for (const fwd of [false, true]) {
+      if (p.offset !== (fwd ? leaf.text.length : 0)) continue;
+      const adj = adjacent(p, fwd);
+      if (
+        adj &&
+        !comparePoints(adj, other) &&
+        pathEquals(blockPath(adj.path), bp) &&
+        !pathEquals(parentOf(adj.path), parentOf(p.path)) &&
+        (pIn || isInline(atNode(parentOf(adj.path))))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const pinEdge = (sel: TextSelection | null) => {
+    pinnedEdge =
+      sel && !isPointerPressed() && isCollapsedSelection(sel)
+        ? sel.focus
+        : null;
+  };
   const objectSelection = (path: Path) => ({
     anchorPath: path,
     focusPath: path,
@@ -442,6 +470,7 @@ export function attachInputController(
         anchorNode = a[0];
       }
       syncedSel = sel;
+      pinEdge(sel);
     } finally {
       writingSelection = false;
     }
@@ -496,6 +525,11 @@ export function attachInputController(
     }
     const active = getActiveElement(doc);
     const liveDom = domSel();
+    restoreUnlockedInlineVoids(
+      editable,
+      liveDom?.isCollapsed ? null : liveDom?.anchorNode,
+      liveDom?.isCollapsed ? null : liveDom?.focusNode
+    );
     if (!canImportSelection(active, liveDom)) return;
     peers?.observeSelection();
     if (
@@ -551,6 +585,17 @@ export function attachInputController(
       sync();
     }
     if (!next || kind === 'node' || kind === 'grid') return;
+    if (
+      pinnedEdge &&
+      !isPointerPressed() &&
+      prev &&
+      isCollapsedSelection(prev) &&
+      !comparePoints(prev.focus, pinnedEdge) &&
+      isCollapsedSelection(next) &&
+      isInlinePeer(prev.focus, next.focus)
+    ) {
+      return;
+    }
     const applyNext = () => {
       if (
         !prev ||
@@ -639,11 +684,16 @@ export function attachInputController(
           erase,
           findFirstLeafPath,
           findLastLeafPoint,
+          getBlockElement: (i) => slotView.getBlockElement(i),
+          ignoreMutations: (fn) => observer.ignore(fn),
           isInlineTypeName,
           root,
         })
       : null;
-    if (tablePt) return tablePt;
+    if (tablePt) {
+      clearEditableSel();
+      return tablePt;
+    }
     const kids = tx.children(root);
     const last = kids.length - 1;
     const noPrefix = !schema().rootConstraint?.prefix.length;
@@ -1366,6 +1416,8 @@ export function attachInputController(
     nativeDelete = undefined;
     dragSource = undefined;
     pointerFocus = 'none';
+    pinnedEdge = null;
+    restoreUnlockedInlineVoids(editable);
   };
 
   const startComposition = (event: Event) => {
@@ -1803,6 +1855,7 @@ export function attachInputController(
         }
       }
       if (isPostCompositionEnterGuard(event, lease, safari)) {
+        lease.lastEndAt = 0;
         prevent(event);
         return;
       }
@@ -1819,7 +1872,10 @@ export function attachInputController(
       ) {
         return;
       }
-      if (isNavKey) peers?.openKeyGesture();
+      if (isNavKey) {
+        pinnedEdge = null;
+        peers?.openKeyGesture();
+      }
       if (android && key === 'Control') ctrl = true;
       unidentified = android && (ctrlKey || ctrl) && key === 'Unidentified';
     }
@@ -1877,11 +1933,11 @@ export function attachInputController(
     const voidFocus = Boolean(sel && voidAt(sel.focus));
     const collapsed = Boolean(sel && isCollapsedSelection(sel));
     if (back || del) {
-      if (sel && locked(sel)) {
+      if (readOnly || (sel && locked(sel))) {
         prevent(event);
         return;
       }
-      if (!readOnly && (current?.kind === 'node' || (collapsed && voidFocus))) {
+      if (current?.kind === 'node' || (collapsed && voidFocus)) {
         handleSpecialEdit(
           event,
           current,
@@ -1968,6 +2024,15 @@ export function attachInputController(
       prevPrevNavPoint = null;
     }
     if (isNavKey && !setRoot && (shiftKey || collapsed)) {
+      if (
+        !lease.active &&
+        !event.isComposing &&
+        getActiveElement(doc) === editable &&
+        !domSel()?.rangeCount &&
+        !projectedSelection()
+      ) {
+        sync(undefined, true);
+      }
       let next = navigationPoint(
         editor,
         event,
@@ -1975,7 +2040,9 @@ export function attachInputController(
         adjacent,
         root,
         slotView.navigateVertical,
-        (x, y) => posAtCoords(editable, getBlock, x, y)
+        (x, y) => posAtCoords(editable, getBlock, x, y),
+        (i) => slotView.getBlockElement(i),
+        (pt) => toDOMPoint(slotView, pt, null, getBlock)
       );
       if (next && navDir) {
         next = resolveBounceFreeMotion(sel.focus, next, prevPrevNavPoint, () =>
@@ -2021,6 +2088,7 @@ export function attachInputController(
       return;
     }
     if (lineKey || key === 'Home' || key === 'End') {
+      pinnedEdge = null;
       prevent(event);
       const edge = lineEdge(
         editor,
@@ -2168,6 +2236,7 @@ export function attachInputController(
     const hit = t instanceof Node && inEditable(t);
     const touch = (ev as PointerEvent).pointerType === 'touch';
     if (ev.type === 'pointerdown') {
+      if (hit) pinnedEdge = null;
       pointerFocus = hit ? (touch ? 'touch-down' : 'ready') : 'none';
       return;
     }
@@ -2208,6 +2277,7 @@ export function attachInputController(
       'blur',
       () => {
         pointerFocus = 'none';
+        restoreUnlockedInlineVoids(editable);
         finishRejectedComposition();
       },
     ],
@@ -2234,6 +2304,24 @@ export function attachInputController(
         ) {
           const next = readSelection();
           if (next && !voidAt(next.focus)) commitSelection(next);
+        } else if (
+          ev.isTrusted &&
+          !ev.defaultPrevented &&
+          !readOnly &&
+          !lease.active &&
+          getActiveElement(doc) === editable &&
+          !domSel()?.rangeCount &&
+          !curSel()
+        ) {
+          const b0 = getBlock(0);
+          const pt =
+            posAtCoords(
+              editable,
+              getBlock,
+              (ev as MouseEvent).clientX,
+              (ev as MouseEvent).clientY
+            ) ?? (isElementNode(b0) ? firstLeaf(b0.children, [0]) : null);
+          if (pt) commitSelection(range(pt), true);
         }
         if (!liveOpts.onSemanticClick) return;
         for (
@@ -2601,6 +2689,7 @@ export function attachInputController(
   return {
     afterCommit(commit, track, structureChanged, isLocal, focused) {
       const origin = commit.meta.origin ?? '';
+      if (origin !== 'dom:selection') pinEdge(selection());
       const baseShouldSync =
         (commit.selectionChanged || structureChanged) &&
         origin !== 'dom:selection' &&

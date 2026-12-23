@@ -113,7 +113,13 @@ export function createLeafDomNode(
     inner = zw;
   } else if (decorated && renderDecorated && spans) {
     inner = renderDecorated(doc, text, spans, ids);
-    if (extra) inner.appendChild(doc.createTextNode('\n'));
+    if (extra) {
+      const trail = doc.createElement('span');
+      trail.setAttribute('data-editor-string', 'true');
+      trail.setAttribute('data-editor-length', '0');
+      trail.textContent = '\n';
+      inner.appendChild(trail);
+    }
   } else {
     inner = doc.createTextNode(extra ? `${text}\n` : text);
   }

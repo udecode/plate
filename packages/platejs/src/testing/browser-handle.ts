@@ -1274,10 +1274,15 @@ export function browserHandle(options: MountInspection): () => void {
       ) {
         mutated = true;
       }
-      if (!hasMarks && expectedText.endsWith('\n')) {
-        const strSpan = textHost.querySelector<HTMLElement>(
+      if (
+        !hasMarks &&
+        expectedText.endsWith('\n') &&
+        !textHost.querySelector('[data-editor-decoration="true"]')
+      ) {
+        const strSpans = textHost.querySelectorAll<HTMLElement>(
           '[data-editor-string="true"]'
         );
+        const strSpan = strSpans.length === 1 ? strSpans[0] : null;
         const lenStr = String(expectedText.length);
         if (strSpan && strSpan.getAttribute('data-editor-length') !== lenStr) {
           strSpan.setAttribute('data-editor-length', lenStr);

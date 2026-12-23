@@ -305,6 +305,31 @@ function canWriteSelection(
 const LAST_SELECTION_ASSOC =
   /*#__PURE__*/
   new WeakMap<Document | ShadowRoot, -1 | 1>();
+const UNLOCKED_INLINE_VOIDS =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, Set<HTMLElement>>();
+
+/** Restores `contenteditable="false"` on inline voids temporarily unlocked for expanded DOM ranges. */
+export function restoreUnlockedInlineVoids(
+  editable: HTMLElement,
+  anchorNode?: Node | null,
+  focusNode?: Node | null
+): void {
+  const unlocked = UNLOCKED_INLINE_VOIDS.get(editable);
+  if (!unlocked?.size) return;
+  const collapsed = !anchorNode || !focusNode || anchorNode === focusNode;
+  for (const el of unlocked) {
+    if (!el.isConnected) {
+      unlocked.delete(el);
+    } else if (
+      collapsed ||
+      (!el.contains(anchorNode) && !el.contains(focusNode))
+    ) {
+      el.setAttribute('contenteditable', 'false');
+      unlocked.delete(el);
+    }
+  }
+}
 
 /** Ref-counted suppression flag preventing virtual slot hides from clearing model selection. */
 export function adjustVirtualHideSuppress(
@@ -404,11 +429,57 @@ export function writeEditableDOMSelection(
   ) {
     domSel.removeAllRanges();
   }
+  restoreUnlockedInlineVoids(
+    editable,
+    collapsed ? null : aNode,
+    collapsed ? null : fNode
+  );
   writeDOMSelectionPoints(domSel, aNode, aOff, fNode, fOff, {
     backward: options?.backward,
     collapseWhenEqual: true,
     doc: editable.ownerDocument,
   });
+  if (
+    !collapsed &&
+    editable.getAttribute('aria-readonly') !== 'true' &&
+    (domSel.anchorNode !== aNode || domSel.focusNode !== fNode)
+  ) {
+    let unlocked = false;
+    for (const n of [aNode, fNode]) {
+      const content = elementOf(n)?.closest<HTMLElement>(
+        '[data-widget-content="true"]'
+      );
+      const host = content?.closest<HTMLElement>(
+        '[data-editor-void="true"][data-editor-inline="true"]'
+      );
+      if (
+        content &&
+        host &&
+        editable.contains(host) &&
+        host.querySelector(
+          ':scope > [data-widget-portal="true"][contenteditable="false"]'
+        )
+      ) {
+        let set = UNLOCKED_INLINE_VOIDS.get(editable);
+        if (!set) UNLOCKED_INLINE_VOIDS.set(editable, (set = new Set()));
+        for (const el of [host, content]) {
+          if (el.getAttribute('contenteditable') === 'false') {
+            el.removeAttribute('contenteditable');
+            set.add(el);
+            unlocked = true;
+          }
+        }
+      }
+    }
+    if (unlocked) {
+      domSel.removeAllRanges();
+      writeDOMSelectionPoints(domSel, aNode, aOff, fNode, fOff, {
+        backward: options?.backward,
+        collapseWhenEqual: true,
+        doc: editable.ownerDocument,
+      });
+    }
+  }
   return finish(true);
 }
 

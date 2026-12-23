@@ -251,7 +251,10 @@ export function mediaFormats(type: MediaKind) {
           'data-editor-html-crop'
         );
         const width = dimensions.exec(
-          attrs['data-editor-html-media-width'] ?? media.style.width ?? ''
+          attrs['data-editor-html-media-width'] ??
+            media.style.width ??
+            figure?.style.width ??
+            ''
         );
         const provider = attrs['data-editor-html-media-provider'];
         const sourceUrl = attrs['data-editor-html-media-source-url'];

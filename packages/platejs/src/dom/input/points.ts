@@ -355,12 +355,15 @@ export function fromDOMPoint(
   };
 }
 
-const textLength = (n: Text | number) =>
-  typeof n === 'number'
-    ? n
-    : n.parentElement && isZeroWidth(n.parentElement)
-      ? 0
-      : n.length;
+const textLength = (n: Text | number) => {
+  if (typeof n === 'number') return n;
+  const p = n.parentElement;
+  if (!p) return n.length;
+  if (isZeroWidth(p)) return 0;
+  const d = getAttr(p, 'data-editor-length');
+  const v = d === null ? -1 : +d;
+  return v >= 0 ? v : n.length;
+};
 
 function mapOffset(
   from: ReadonlyArray<Text | number>,

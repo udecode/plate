@@ -62,6 +62,7 @@ import {
   extractWidgetParts,
 } from './hole-tracker.internal';
 import * as points from './input/points';
+import { getActiveElement } from './platform';
 import {
   type DOMSpec,
   type DOMSyncTrack,
@@ -770,10 +771,41 @@ function createChildPatcher(
         return;
       }
       markTrack(track, part);
+      const doc = parent.ownerDocument;
+      const active = doc && getActiveElement(doc);
+      const focusedInside = Boolean(
+        active && active !== parent && part.contains(active)
+      );
+      if (
+        focusedInside &&
+        part.parentNode === parent &&
+        child?.parentNode === parent
+      ) {
+        let cur: ChildNode | null = child;
+        while (cur && cur !== part) cur = cur.nextSibling;
+        if (cur === part) {
+          const ref = part.nextSibling;
+          for (let n: ChildNode | null = child; n && n !== part;) {
+            const next: ChildNode | null = n.nextSibling;
+            if (parent.moveBefore) parent.moveBefore(n, ref);
+            else if (ref) ref.before(n);
+            else parent.append(n);
+            n = next;
+          }
+          return;
+        }
+      }
       if (part.parentNode === parent && parent.moveBefore) {
         parent.moveBefore(part, child);
       } else if (child) child.before(part);
       else parent.append(part);
+      if (
+        focusedInside &&
+        active?.isConnected &&
+        getActiveElement(doc) !== active
+      ) {
+        (active as HTMLElement).focus?.({ preventScroll: true });
+      }
     },
     take(key) {
       advance();

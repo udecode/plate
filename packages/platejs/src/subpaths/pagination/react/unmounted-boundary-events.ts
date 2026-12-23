@@ -250,6 +250,8 @@ export function attachUnmountedBoundaryEvents(
     const modified = ev.altKey || ev.ctrlKey || ev.metaKey;
     const mkDrag = (anchor: Point) => ({
       anchor,
+      lastX: ev.clientX,
+      lastY: ev.clientY,
       moved: false,
       shift: ev.shiftKey,
       startX: ev.clientX,
@@ -447,25 +449,34 @@ export function attachUnmountedBoundaryEvents(
     projection.clearViewportBackedSelectionState();
   });
 
-  (ctx.resolvedScrollContainer ?? doc.defaultView ?? el)?.addEventListener(
-    'scroll',
-    () =>
-      (state.projectedSel || env.isVirtualized()) &&
-      projection.projectVisibleSelectionForUnmounted(),
-    { passive: true, signal: env.ac.signal }
-  );
-
-  on(doc.defaultView, 'mousemove', (ev: MouseEvent) => {
+  let dragScrollRaf: number | null = null;
+  const stopDragScroll = () => {
+    if (dragScrollRaf !== null) {
+      doc.defaultView?.cancelAnimationFrame?.(dragScrollRaf);
+      dragScrollRaf = null;
+    }
+  };
+  const dragEdgeDelta = (y: number) => {
+    const host = ctx.resolvedScrollContainer ?? el;
+    const box = host.getBoundingClientRect();
+    const edge = Math.min(48, box.height / 2);
+    if (edge <= 0) return { box, delta: 0, host };
+    const top = y - box.top;
+    const bottom = box.bottom - y;
+    const delta =
+      top < edge && host.scrollTop > 0
+        ? -Math.max(8, Math.round((edge - Math.max(0, top)) * 0.75))
+        : bottom < edge &&
+            host.scrollTop + host.clientHeight < host.scrollHeight - 1
+          ? Math.max(8, Math.round((edge - Math.max(0, bottom)) * 0.75))
+          : 0;
+    return { box, delta, host };
+  };
+  const syncDragSelectionAt = (x: number, y: number, ev?: MouseEvent) => {
     if (!state.drag) return;
-    if (!(ev.buttons & 1)) {
-      state.drag = null;
-      return;
-    }
     const { anchor, moved, shift, startX, startY } = state.drag;
-    if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) {
-      return;
-    }
-    const next = resolveCoordsToPoint(env, ev.clientX, ev.clientY);
+    if (!moved && Math.hypot(x - startX, y - startY) < 4) return;
+    const next = resolveCoordsToPoint(env, x, y);
     if (
       !next ||
       (!shift &&
@@ -478,17 +489,81 @@ export function attachUnmountedBoundaryEvents(
     state.drag.moved = true;
     state.forceViewport = true;
     state.preferPinned = false;
-    consume(ev, false);
+    if (ev) consume(ev, false);
     env.select(anchor, next, shift ? 'dom:shift-drag' : 'dom:virtual-drag');
     projection.projectVisibleSelectionForUnmounted();
+  };
+  const stepDragEdgeScroll = () => {
+    dragScrollRaf = null;
+    if (env.isDisposed() || !state.drag || !env.isVirtualized()) return;
+    const { lastX, lastY } = state.drag;
+    const { box, delta, host } = dragEdgeDelta(lastY);
+    if (!delta) return;
+    const before = host.scrollTop;
+    host.scrollTop = Math.max(
+      0,
+      Math.min(host.scrollHeight - host.clientHeight, before + delta)
+    );
+    if (host.scrollTop !== before) {
+      syncDragSelectionAt(
+        lastX,
+        Math.max(box.top + 4, Math.min(box.bottom - 4, lastY))
+      );
+      dragScrollRaf =
+        doc.defaultView?.requestAnimationFrame?.(stepDragEdgeScroll) ?? null;
+    }
+  };
+
+  (ctx.resolvedScrollContainer ?? doc.defaultView ?? el)?.addEventListener(
+    'scroll',
+    () => {
+      if (state.drag && env.isVirtualized()) {
+        const box = (ctx.resolvedScrollContainer ?? el).getBoundingClientRect();
+        syncDragSelectionAt(
+          state.drag.lastX,
+          Math.max(box.top + 4, Math.min(box.bottom - 4, state.drag.lastY))
+        );
+      }
+      if (state.projectedSel || env.isVirtualized()) {
+        projection.projectVisibleSelectionForUnmounted();
+      }
+    },
+    { passive: true, signal: env.ac.signal }
+  );
+
+  on(doc.defaultView, 'mousemove', (ev: MouseEvent) => {
+    if (!state.drag) return;
+    if (!(ev.buttons & 1)) {
+      stopDragScroll();
+      state.drag = null;
+      return;
+    }
+    state.drag.lastX = ev.clientX;
+    state.drag.lastY = ev.clientY;
+    syncDragSelectionAt(ev.clientX, ev.clientY, ev);
+    if (
+      env.isVirtualized() &&
+      dragScrollRaf === null &&
+      (state.drag.moved ||
+        Math.hypot(
+          ev.clientX - state.drag.startX,
+          ev.clientY - state.drag.startY
+        ) >= 4) &&
+      dragEdgeDelta(ev.clientY).delta
+    ) {
+      dragScrollRaf =
+        doc.defaultView?.requestAnimationFrame?.(stepDragEdgeScroll) ?? null;
+    }
   });
 
   on(doc.defaultView, 'mouseup', () => {
+    stopDragScroll();
     state.activeNonShift = false;
     state.drag = null;
   });
 
   return () => {
+    stopDragScroll();
     if (clipboard?.writeSelection === writeSelection) {
       clipboard.writeSelection = originalWrite;
     }

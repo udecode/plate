@@ -32,6 +32,13 @@ export interface TableKeydownCtx {
   readonly findEnclosingTablePath?: (path: Path) => Path | null;
 }
 
+interface TableBlockElLike {
+  readonly offsetHeight: number;
+  readonly querySelector: (selector: string) => TableBlockElLike | null;
+  readonly style: { display: string };
+  readonly tagName: string;
+}
+
 export interface TableDeleteContext {
   readonly editor: Editor;
   readonly root?: string;
@@ -50,6 +57,8 @@ export interface TableDeleteContext {
     t: string,
     pred?: (t: string) => boolean
   ) => boolean;
+  readonly getBlockElement?: (index: number) => TableBlockElLike | null;
+  readonly ignoreMutations?: (fn: () => void) => void;
 }
 export interface TableHandlers {
   readonly deleteSelectedTableRange: (

@@ -264,8 +264,10 @@ export function compileHtmlToNodes(
   const root: ElementNode = { children: [], type: '__root__' };
   const stack: Array<{
     readonly figure?: {
+      isEmbed?: boolean;
       provider?: string;
       sourceUrl?: string;
+      url?: string;
       width?: number | string;
     };
     readonly marks?: Record<string, unknown>;
@@ -648,6 +650,13 @@ export function compileHtmlToNodes(
             }
             others.push(child);
           }
+          if (!image && !embed && figMeta?.isEmbed && figMeta.url) {
+            embed = {
+              children: [{ text: '' }],
+              type: 'mediaEmbed',
+              url: figMeta.url,
+            };
+          }
           const media = image ?? embed;
           if (media) {
             const updated: ElementNode & Record<string, unknown> = {
@@ -673,13 +682,22 @@ export function compileHtmlToNodes(
           }
           return;
         }
-        const width = parseStyleDeclarations(attrs.style).width?.trim();
+        const width = (
+          attrs['data-editor-html-media-width'] ??
+          parseStyleDeclarations(attrs.style).width
+        )?.trim();
         const source = attrs['data-editor-html-media-source-url'];
+        const rawMediaUrl = attrs['data-editor-html-media-url'];
+        const isEmbed = Boolean(
+          attrs.class?.split(/\s+/).includes('editor-media-embed')
+        );
         if (canNest) {
           stack.push({
             figure: {
+              isEmbed,
               provider: attrs['data-editor-html-media-provider'],
               sourceUrl: (source && sanitizeUrl(source)) || undefined,
+              url: (rawMediaUrl && sanitizeUrl(rawMediaUrl)) || undefined,
               width:
                 width && /^\d+(?:\.\d+)?px$/i.test(width)
                   ? Number(width.slice(0, -2))

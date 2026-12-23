@@ -471,6 +471,8 @@ export function serializeEditorNodesToHtml(
                 isString(n.provider) && n.provider ? n.provider : undefined,
               'data-editor-html-media-source-url':
                 isString(n.sourceUrl) && n.sourceUrl ? n.sourceUrl : undefined,
+              'data-editor-html-media-url': src,
+              'data-editor-html-media-width': w,
             }
           : undefined
       )}>${body}${plainTextOf(n) ? `<figcaption>${kids()}</figcaption>` : ''}</figure>`;

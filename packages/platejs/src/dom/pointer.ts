@@ -133,12 +133,14 @@ export function createDesktopDragTracker(
     onDown(e: PointerEvent) {
       const n = e.target as Node | null;
       const t = n?.nodeType === 1 ? (n as HTMLElement) : n?.parentElement;
+      const ed = e.currentTarget instanceof Node ? e.currentTarget : null;
+      const chrome = t?.closest(
+        'button,[data-editor-drag-handle],[draggable="true"]'
+      );
       anchor =
         (t &&
           (!t.isContentEditable ||
-            t.closest(
-              'button,[data-editor-drag-handle],[draggable="true"]'
-            ))) ||
+            (chrome && (!ed || (chrome !== ed && ed.contains(chrome)))))) ||
         e.defaultPrevented ||
         e.button ||
         e.shiftKey ||

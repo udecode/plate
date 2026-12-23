@@ -11,6 +11,11 @@ import {
   DRAG_SESSION_MIME,
   DRAGGING_ATTR,
 } from '../../../dom/drag-registry';
+import { getActiveElement } from '../../../dom/platform';
+import {
+  clearDOMSelection,
+  getSelectionForEditable,
+} from '../../../dom/selection-writes';
 
 const DRAG_SESSION_SYMBOL =
   /*#__PURE__*/
@@ -57,6 +62,7 @@ export interface DocumentDragState {
   autoscrollContainer: HTMLElement | null;
   autoscrollRaf: number | null;
   autoscrollVelocity: number;
+  hasPointerDownActive: boolean;
   lastDragOver: {
     readonly clientX: number;
     readonly clientY: number;
@@ -64,6 +70,7 @@ export interface DocumentDragState {
   } | null;
   originX: number | undefined;
   ownerId: string | null;
+  pointerDownActive: Element | null;
   repaint: {
     readonly owner: object;
     readonly repaint: () => void;
@@ -111,9 +118,11 @@ export function getOrCreateDocDragState(doc: Document): DocumentDragState {
       autoscrollContainer: null,
       autoscrollRaf: null,
       autoscrollVelocity: 0,
+      hasPointerDownActive: false,
       lastDragOver: null,
       originX: undefined,
       ownerId: null,
+      pointerDownActive: null,
       repaint: null,
       rest: null,
     };
@@ -372,11 +381,47 @@ export function beginDragSession(
   const curSession = params.sourceEditor.getSession();
   const state = getOrCreateDocDragState(doc);
   const store = getGlobalDragStore();
+  const preDragActive = state.hasPointerDownActive
+    ? state.pointerDownActive
+    : getActiveElement(doc);
+  state.pointerDownActive = null;
+  state.hasPointerDownActive = false;
+
+  let blurredSource: HTMLElement | null = null;
+  if (params.kind === 'block') {
+    const active = getActiveElement(doc);
+    if (
+      active &&
+      (active === params.sourceEditable ||
+        params.sourceEditable.contains(active))
+    ) {
+      clearDOMSelection(getSelectionForEditable(params.sourceEditable));
+      (active as HTMLElement).blur?.();
+    }
+    if (
+      preDragActive &&
+      (preDragActive === params.sourceEditable ||
+        params.sourceEditable.contains(preDragActive))
+    ) {
+      blurredSource =
+        preDragActive === params.sourceEditable ||
+        !preDragActive.closest?.('button,[data-editor-drag-handle]')
+          ? (preDragActive as HTMLElement)
+          : params.sourceEditable;
+    }
+  }
   let released = false;
 
   const endIfCurrent = () => {
     const cur = store.byDoc.get(doc)?.active ?? store.activeGlobal;
     if (cur?.id === id) {
+      endActiveDragSession(doc);
+    }
+  };
+  const onDragEnd = () => {
+    const cur = store.byDoc.get(doc)?.active ?? store.activeGlobal;
+    if (cur?.id === id) {
+      if (!cur.consumed) cur.cancelled = true;
       endActiveDragSession(doc);
     }
   };
@@ -414,7 +459,7 @@ export function beginDragSession(
   };
 
   const listeners: ReadonlyArray<readonly [string, EventListener]> = [
-    ['dragend', endIfCurrent],
+    ['dragend', onDragEnd],
     ['keydown', onKeyDownEscape],
     ['dragover', onTrackDragOver],
     ['scroll', onScrollRepaint],
@@ -465,6 +510,17 @@ export function beginDragSession(
       params.textAnchor?.destroy();
       clearDropIndicators();
       stopDragAutoscroll(doc);
+      if (session.cancelled && blurredSource?.isConnected) {
+        const cur = getActiveElement(doc);
+        if (
+          !cur ||
+          cur === doc.body ||
+          cur === doc.documentElement ||
+          cur.closest?.('[data-editor-drag-handle]')
+        ) {
+          blurredSource.focus({ preventScroll: true });
+        }
+      }
     },
     slicePayload: params.slicePayload ?? null,
     sourceBlockIndex:

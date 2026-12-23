@@ -63,6 +63,8 @@ export interface UnmountedBoundaryController {
 
 interface UnmountedBoundaryDragState {
   anchor: Point;
+  lastX: number;
+  lastY: number;
   moved: boolean;
   shift: boolean;
   startX: number;
