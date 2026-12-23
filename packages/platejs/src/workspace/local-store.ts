@@ -84,6 +84,13 @@ export type LocalWorkspaceStore<
   mutate: <TResult>(
     mutator: (state: TState) => Promise<TResult> | TResult
   ) => Promise<TResult>;
+  /**
+   * Runs a serialized read-modify-write transaction and reports whether the
+   * updated snapshot actually persisted to the backing storage adapter.
+   */
+  mutateWithStatus: <TResult>(
+    mutator: (state: TState) => Promise<TResult> | TResult
+  ) => Promise<Readonly<{ persisted: boolean; result: TResult }>>;
   /** Reads persisted state (reconciled with any unpersisted cache) without seeding when empty. */
   peek: () => Promise<TState | null>;
   /**
@@ -336,9 +343,9 @@ export const createLocalWorkspaceStore = <
     });
   };
 
-  const mutate = <TResult>(
+  const mutateWithStatus = <TResult>(
     mutator: (state: TState) => Promise<TResult> | TResult
-  ): Promise<TResult> =>
+  ): Promise<Readonly<{ persisted: boolean; result: TResult }>> =>
     queue.enqueue(async () => {
       const runEpoch = epoch;
       const adapter = getAdapter();
@@ -357,8 +364,13 @@ export const createLocalWorkspaceStore = <
         hasUnpersistedCache = !saved;
         if (saved) lastPersistedBase = cloneValue(fresh);
       }
-      return result;
+      return { persisted: saved, result };
     });
+
+  const mutate = <TResult>(
+    mutator: (state: TState) => Promise<TResult> | TResult
+  ): Promise<TResult> =>
+    mutateWithStatus(mutator).then((entry) => entry.result);
 
   const reset = (): Promise<TState> =>
     queue.enqueue(async () => {
@@ -384,6 +396,7 @@ export const createLocalWorkspaceStore = <
     getAdapter,
     load,
     mutate,
+    mutateWithStatus,
     peek,
     prune,
     reset,

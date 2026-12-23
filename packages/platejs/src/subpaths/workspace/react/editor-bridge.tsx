@@ -206,6 +206,7 @@ export type WorkspaceEditorShellLocalSaveOptions<TSnapshot, TResult> =
     enabled: boolean;
     onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
     onError?: (error: unknown) => void;
+    onUnloadSnapshot?: (snapshot: TSnapshot) => void;
     readSnapshot: () => TSnapshot | null;
     registerSaveHandle?: (
       editor: Editor,
@@ -312,6 +313,7 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
     enabled: Boolean(localSave?.enabled),
     onAfterSave: localSave?.onAfterSave,
     onError: localSave?.onError,
+    onUnloadSnapshot: localSave?.onUnloadSnapshot,
     readSnapshot: localSave?.readSnapshot ?? RETURN_NULL,
     registerSaveHandle: localSave?.registerSaveHandle,
     registerSettle: localSave?.registerSettle,

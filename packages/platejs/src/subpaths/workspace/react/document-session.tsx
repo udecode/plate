@@ -61,6 +61,7 @@ export type UseWorkspaceLocalSaveOptions<TSnapshot, TResult> = Readonly<{
   enabled: boolean;
   onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
   onError?: (error: unknown) => void;
+  onUnloadSnapshot?: (snapshot: TSnapshot) => void;
   readSnapshot: () => TSnapshot | null;
   registerSaveHandle?: (
     editor: Editor,
@@ -75,7 +76,8 @@ export type UseWorkspaceLocalSaveOptions<TSnapshot, TResult> = Readonly<{
 
 /**
  * Wires a serialized debounced local/guest document content saver into React
- * lifecycle, registering save-handle and settle-gate hooks while enabled.
+ * lifecycle, registering save-handle, settle-gate, and pagehide/visibilitychange
+ * flush hooks while enabled.
  */
 export const useWorkspaceLocalSave = <TSnapshot, TResult>({
   debounceMs,
@@ -84,6 +86,7 @@ export const useWorkspaceLocalSave = <TSnapshot, TResult>({
   enabled,
   onAfterSave,
   onError,
+  onUnloadSnapshot,
   readSnapshot,
   registerSaveHandle,
   registerSettle,
@@ -101,10 +104,14 @@ export const useWorkspaceLocalSave = <TSnapshot, TResult>({
       save,
     })
   );
+  const readSnapshotRef = useRef(readSnapshot);
+  const onUnloadSnapshotRef = useRef(onUnloadSnapshot);
 
   useEffect(() => {
+    readSnapshotRef.current = readSnapshot;
+    onUnloadSnapshotRef.current = onUnloadSnapshot;
     saver.updateCallbacks({ onAfterSave, onError, readSnapshot, save });
-  }, [onAfterSave, onError, readSnapshot, save, saver]);
+  }, [onAfterSave, onError, onUnloadSnapshot, readSnapshot, save, saver]);
 
   useEffect(() => {
     if (!enabled || !documentId) return undefined;
@@ -112,7 +119,41 @@ export const useWorkspaceLocalSave = <TSnapshot, TResult>({
     const unregisterHandle = registerSaveHandle?.(editor, saver.handle);
     const unregisterSettle = registerSettle?.(documentId, saver.whenSettled);
 
+    const flushOnHide = () => {
+      if (!saver.isSaving()) return;
+      try {
+        const snapshot = readSnapshotRef.current();
+        if (snapshot !== null) {
+          onUnloadSnapshotRef.current?.(snapshot);
+        }
+      } catch {
+        // Best-effort synchronous unload snapshot before flushing.
+      }
+      saver.flush();
+    };
+    const onVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        flushOnHide();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', flushOnHide);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', flushOnHide);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       unregisterSettle?.();
       unregisterHandle?.();
       saver.flush();
