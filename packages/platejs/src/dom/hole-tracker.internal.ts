@@ -7,6 +7,8 @@ import {
 } from '../core';
 import {
   ATTR_FOREIGN,
+  ATTR_NODE,
+  ATTR_NODE_KEY,
   ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
@@ -30,6 +32,10 @@ export const findWidgetChild = (
   return null;
 };
 
+const logicalParentOf = (node: HTMLElement): HTMLElement | null | undefined =>
+  (node as { readonly __edLogicalParent?: HTMLElement | null })
+    .__edLogicalParent;
+
 export const extractWidgetParts = (el: EditorDomElement) => {
   let portalEl: HTMLElement | null = null;
   let contentDOM: HTMLElement | null = null;
@@ -46,15 +52,27 @@ export const extractWidgetParts = (el: EditorDomElement) => {
   }
   if (!contentDOM && portalEl) {
     const linked = el.__edWidgetContent;
-    if (linked && el.contains(linked)) contentDOM = linked;
-    else {
+    if (linked && el.contains(linked)) {
+      contentDOM = linked;
+    } else if (!linked || logicalParentOf(linked) !== el) {
+      const ownerKey = getAttr(el, ATTR_WIDGET_KEY);
       for (const c of portalEl.querySelectorAll<HTMLElement>(
         `[${ATTR_WIDGET_CONTENT}="true"]`
       )) {
-        if (c.closest(`[${ATTR_WIDGET_KEY}]`) === el) {
-          contentDOM = c;
-          break;
+        if (c.closest(`[${ATTR_WIDGET_KEY}]`) !== el) continue;
+        const lp = logicalParentOf(c);
+        if (
+          lp &&
+          lp !== el &&
+          (!ownerKey || getAttr(lp, ATTR_WIDGET_KEY) !== ownerKey)
+        ) {
+          continue;
         }
+        const elemEl = c.closest(`[${ATTR_NODE}="element"]`);
+        const elemKey = elemEl ? getAttr(elemEl, ATTR_NODE_KEY) : null;
+        if (elemKey && ownerKey && elemKey !== ownerKey) continue;
+        contentDOM = c;
+        break;
       }
     }
   }
