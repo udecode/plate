@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
+import { resolveSharedBrowserShardCount } from '../../../tooling/scripts/shared-playwright-browser.mjs';
+
 export const DEFAULT_PREWARM_ROUTE = '/blocks/editor-basic';
 
 const SPEC_ROUTE_PATTERN =
@@ -1309,17 +1311,27 @@ export const buildSharedBrowserPrewarmSpecs = (
       '--disable-renderer-backgrounding',
       ...(platform === 'darwin' ? ['--disable-best-effort-tasks'] : []),
     ];
-    specs.push({
-      browserName: 'chromium',
-      launchOptions: {
-        ...(chromiumExecutablePath
-          ? { executablePath: chromiumExecutablePath }
-          : {}),
-        args: chromiumArgs,
-        ignoreDefaultArgs: ['--hide-scrollbars'],
-      },
-      options: { scope: 'www' },
+    const shardCount = resolveSharedBrowserShardCount('chromium', {
+      env,
+      platform,
     });
+    const scopes =
+      shardCount > 1
+        ? Array.from({ length: shardCount }, (_, index) => `www-s${index}`)
+        : ['www'];
+    for (const scope of scopes) {
+      specs.push({
+        browserName: 'chromium',
+        launchOptions: {
+          ...(chromiumExecutablePath
+            ? { executablePath: chromiumExecutablePath }
+            : {}),
+          args: chromiumArgs,
+          ignoreDefaultArgs: ['--hide-scrollbars'],
+        },
+        options: { scope },
+      });
+    }
   }
 
   if (projects.includes('firefox')) {

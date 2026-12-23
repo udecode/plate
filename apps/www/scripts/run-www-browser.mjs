@@ -6,7 +6,11 @@ import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { ensureSharedPlaywrightBrowserPool } from '../../../tooling/scripts/shared-playwright-browser.mjs';
+import {
+  ensureSharedPlaywrightBrowserPool,
+  resolveSharedBrowserShardCount,
+  SHARED_BROWSER_SHARDS_ENV_VAR,
+} from '../../../tooling/scripts/shared-playwright-browser.mjs';
 import {
   buildSharedBrowserPrewarmSpecs,
   pruneRedundantPrewarmRoutes,
@@ -124,13 +128,21 @@ const defaultWorkerArgs =
     ? [`--workers=${projects.length}`]
     : [];
 // Single shared Chromium processes serialize browser/GPU/network work when
-// 10+ Chromium workers run concurrently; per-worker Chromium eliminates that
-// bottleneck while keeping shared pools for smaller shards and Firefox/WebKit.
-const usePerWorkerChromium =
-  !process.env.PW_SHARED_BROWSER &&
-  projects.length === 1 &&
-  projects[0] === 'chromium' &&
-  (requestedWorkers ?? 0) >= 10;
+// 10+ Chromium workers run concurrently, while per-worker Chromium leaks
+// WindowServer Mach ports on macOS 27.x. Shard high-worker Chromium runs
+// across a small pool (3 long-lived servers, collapsing to 1 under watchdog
+// WindowServer pressure) so workers stay parallel without per-wave churn.
+const chromiumShardCount = resolveSharedBrowserShardCount('chromium', {
+  env: process.env,
+  requestedWorkers:
+    projects.length === 1 && projects[0] === 'chromium'
+      ? requestedWorkers
+      : null,
+});
+const sharedShardEnv =
+  chromiumShardCount > 1
+    ? { [SHARED_BROWSER_SHARDS_ENV_VAR]: String(chromiumShardCount) }
+    : {};
 
 const playwrightCacheDir = path.join(
   appRoot,
@@ -144,12 +156,9 @@ const playwrightCacheDir = path.join(
 const runPlaywright = (env, extraArgs = playwrightArgs) => {
   const childEnv = {
     ...env,
+    ...sharedShardEnv,
     PWTEST_CACHE_DIR: env.PWTEST_CACHE_DIR || playwrightCacheDir,
   };
-  if (usePerWorkerChromium) {
-    childEnv.PW_SHARED_BROWSER = '0';
-    delete childEnv.PLATE_PW_SHARED_BROWSER_WS;
-  }
   return runChild(
     process.execPath,
     [
@@ -243,7 +252,9 @@ const runWavePipeline = async ({
 
 const prewarmSharedBrowsers = (pool) => {
   if (!pool?.prewarm || isListMode) return;
-  for (const spec of buildSharedBrowserPrewarmSpecs(projects)) {
+  for (const spec of buildSharedBrowserPrewarmSpecs(projects, {
+    env: { ...process.env, ...sharedShardEnv },
+  })) {
     void pool.prewarm(spec.browserName, spec.launchOptions, spec.options);
   }
 };
@@ -268,11 +279,9 @@ if (!needsManagedServer) {
       !isSharedProdServer &&
       shouldUseSharedServerWavePlan(wavePlan, alreadyWarmed)
     ) {
-      sharedBrowserPool = usePerWorkerChromium
-        ? null
-        : await ensureSharedPlaywrightBrowserPool({
-            argv: passthroughArgs,
-          });
+      sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
+        argv: passthroughArgs,
+      });
       prewarmSharedBrowsers(sharedBrowserPool);
       const result = await runWavePipeline({
         baseEnv: {
@@ -300,14 +309,12 @@ if (!needsManagedServer) {
               { alreadyWarmed }
             )
           : Promise.resolve([]),
-        usePerWorkerChromium
-          ? Promise.resolve(null)
-          : ensureSharedPlaywrightBrowserPool({
-              argv: passthroughArgs,
-            }).then((pool) => {
-              prewarmSharedBrowsers(pool);
-              return pool;
-            }),
+        ensureSharedPlaywrightBrowserPool({
+          argv: passthroughArgs,
+        }).then((pool) => {
+          prewarmSharedBrowsers(pool);
+          return pool;
+        }),
       ]);
       sharedBrowserPool = poolResult;
       if (terminatingSignal) {
@@ -378,14 +385,12 @@ try {
         isProdServerMode || wavePlan ? [] : prewarmTargetRoutes,
       signal: abortController.signal,
     }),
-    usePerWorkerChromium
-      ? Promise.resolve(null)
-      : ensureSharedPlaywrightBrowserPool({
-          argv: passthroughArgs,
-        }).then((pool) => {
-          prewarmSharedBrowsers(pool);
-          return pool;
-        }),
+    ensureSharedPlaywrightBrowserPool({
+      argv: passthroughArgs,
+    }).then((pool) => {
+      prewarmSharedBrowsers(pool);
+      return pool;
+    }),
   ]);
   managedServer = serverResult;
   sharedBrowserPool = poolResult;

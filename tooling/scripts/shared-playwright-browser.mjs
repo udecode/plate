@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import net from 'node:net';
@@ -7,11 +8,100 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SHARED_BROWSER_ENV_VAR = 'PLATE_PW_SHARED_BROWSER_WS';
+export const SHARED_BROWSER_SHARDS_ENV_VAR = 'PLATE_PW_SHARED_BROWSER_SHARDS';
 export const SHARED_BROWSER_ENGINES = Object.freeze([
   'chromium',
   'firefox',
   'webkit',
 ]);
+const WS_PRESSURE_MAX_AGE_MS = 10 * 60_000;
+const HIGH_WORKER_SHARD_THRESHOLD = 10;
+const DEFAULT_HIGH_WORKER_SHARDS = 3;
+const MAX_SHARED_BROWSER_SHARDS = 8;
+
+export const readWindowServerPressure = ({
+  env = process.env,
+  now = Date.now(),
+  platform = process.platform,
+} = {}) => {
+  const empty = {
+    forceSharedBrowser: false,
+    level: 'normal',
+    pauseBackgroundBrowsers: false,
+    ports: null,
+  };
+  const explicitPath = env.MAC_WATCHDOG_WS_PRESSURE_FILE?.trim();
+  if (platform !== 'darwin' && !explicitPath) return empty;
+  const filePath =
+    explicitPath ||
+    path.join(
+      env.HOME || os.homedir(),
+      'Library/Logs/mac-watchdog/windowserver-pressure.json'
+    );
+  if (!existsSync(filePath)) return empty;
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf-8'));
+    if (!raw || typeof raw !== 'object') return empty;
+    const updatedMs = Date.parse(String(raw.updatedAt ?? ''));
+    if (
+      !Number.isFinite(updatedMs) ||
+      now - updatedMs > WS_PRESSURE_MAX_AGE_MS
+    ) {
+      return empty;
+    }
+    return {
+      forceSharedBrowser: Boolean(raw.forceSharedBrowser),
+      level: typeof raw.level === 'string' ? raw.level : 'normal',
+      pauseBackgroundBrowsers: Boolean(raw.pauseBackgroundBrowsers),
+      ports: typeof raw.ports === 'number' ? raw.ports : null,
+    };
+  } catch {
+    return empty;
+  }
+};
+
+export const resolveSharedBrowserShardCount = (
+  browserName,
+  {
+    env = process.env,
+    platform = process.platform,
+    requestedWorkers = null,
+  } = {}
+) => {
+  if (browserName !== 'chromium') return 1;
+  if (readWindowServerPressure({ env, platform }).forceSharedBrowser) return 1;
+  const raw = env[SHARED_BROWSER_SHARDS_ENV_VAR]?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      return Math.min(parsed, MAX_SHARED_BROWSER_SHARDS);
+    }
+  }
+  if (
+    typeof requestedWorkers === 'number' &&
+    requestedWorkers >= HIGH_WORKER_SHARD_THRESHOLD
+  ) {
+    return DEFAULT_HIGH_WORKER_SHARDS;
+  }
+  return 1;
+};
+
+export const resolveSharedBrowserScope = (
+  browserName,
+  baseScope,
+  { env = process.env, platform = process.platform } = {}
+) => {
+  const trimmed = typeof baseScope === 'string' ? baseScope.trim() : '';
+  const shards = resolveSharedBrowserShardCount(browserName, { env, platform });
+  if (shards <= 1) return trimmed || undefined;
+  const rawIndex = env.TEST_PARALLEL_INDEX ?? env.TEST_WORKER_INDEX ?? '0';
+  const parsedIndex = Number.parseInt(rawIndex, 10);
+  const shard =
+    Number.isInteger(parsedIndex) && parsedIndex >= 0
+      ? parsedIndex % shards
+      : 0;
+  return trimmed ? `${trimmed}-s${shard}` : `s${shard}`;
+};
 
 const MAX_PROXY_HEADER_SIZE = 1024 * 1024;
 const DEFAULT_HEALTH_TIMEOUT_MS = 1000;
@@ -119,8 +209,12 @@ export const resolveSharedBrowserConnectOptions = (
   }
 
   parsed.searchParams.set('browser', browserName);
-  if (typeof scope === 'string' && scope.trim() !== '') {
-    parsed.searchParams.set('scope', scope.trim());
+  const resolvedScope = resolveSharedBrowserScope(browserName, scope, {
+    env,
+    platform,
+  });
+  if (resolvedScope) {
+    parsed.searchParams.set('scope', resolvedScope);
   }
   return { wsEndpoint: parsed.href };
 };
