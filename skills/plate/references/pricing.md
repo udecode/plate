@@ -15,11 +15,11 @@ Canonical: https://beta.platejs.org/pricing.md (HTML: https://beta.platejs.org/p
 
 **4 `@plate-business/*`:** `@plate-business/security-kernel`, `@plate-business/agent-security`, `@plate-business/records-security`, `@plate-business/compliance-pdf`.
 
-**Checkout, guarantee & cure:** Email checkout via `zbeyens@udecode.dev` until card opens; Business PO: https://beta.platejs.org/pricing#business-invoice. Non-refundable once provisioned, except our 14-day documented supported-stack guarantee (`platejs@54`, `React >=19.2`, `Tailwind v4`, `Node 22+`, `Next.js 16`/`TanStack Start`, `Cloudflare`/`Vercel`, `Expo SDK 58`) and 7-day non-delivery remedy. Material breaches have a 30-day written notice-and-cure period; good-faith disputes keep perpetual fallback on paid builds.
+**Checkout, guarantee & cure:** Email checkout via `zbeyens@udecode.dev` until card opens; Business PO: https://beta.platejs.org/pricing#business-invoice. Non-refundable once provisioned, except our 14-day documented supported-stack guarantee (`platejs@54`, `React >=19.2`, `Tailwind v4`, `Node 22+`, `Next.js 16`/`TanStack Start`, `Cloudflare`/`Vercel`, `Expo SDK 58`) and 7-day non-delivery remedy. Curable license breaches have a 30-day written notice-and-cure period; good-faith disputes keep perpetual fallback on paid builds.
 
 **Security proof:** Printable sheet: https://beta.platejs.org/security. 37-check table: https://beta.platejs.org/docs/business/verify#complete-37-check-coverage-table. Live Red PR #1: https://github.com/udecode/plate-verify-demo/pull/1. Supports internal controls; does not certify compliance.
 
-**Account & Founding Plus:** Google-only manager checkout and dev invites at https://beta.platejs.org/account. Founding Plus keeps lifetime Pro and 20% off Business.
+**Account & Founding Plus:** Google-only managers can complete email checkout and manage API keys, billing, and GitHub developer invites at https://beta.platejs.org/account. Founding Plus keeps lifetime Pro and 20% off Business.
 
 ## CLI (`PLATE_API_KEY`)
 

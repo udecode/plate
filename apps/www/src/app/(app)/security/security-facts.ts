@@ -21,6 +21,12 @@ const checkoutChannel = PRICING_CHECKOUT_FLAGS.businessStripeHandoff
   ? 'Self-serve annual card checkout'
   : 'Email checkout';
 
+const invoiceChannel = PRICING_CHECKOUT_FLAGS.businessStripeHandoff
+  ? 'via Stripe'
+  : 'issued via email checkout';
+
+export const INVOICE_DELIVERY_COPY = `Peppol e-invoices for Belgian domestic B2B. VAT-compliant invoices ${invoiceChannel} for EU and non-EU buyers.`;
+
 export const CHECKOUT_COPY = `${checkoutChannel} or prepaid annual invoice & Purchase Order (PO) at ${BUSINESS_PRICE} under standard click-through Terms (async default, optional 15-min diligence call; access provisions once payment clears).`;
 
 export const PAGE_DESCRIPTION = `What stays in your infra vs. api.platejs.org, ${BUSINESS_CANARY_COUNT} CI checks across ${BUSINESS_MODULE_COUNT} self-hosted security packs, SOC 2 scope, and ${BUSINESS_PRICE} ${checkoutChannel.toLowerCase()} or prepaid invoice & PO.`;

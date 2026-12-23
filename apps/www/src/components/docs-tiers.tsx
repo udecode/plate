@@ -19,7 +19,11 @@ import {
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
+import { PlateReleaseLink } from './plate-release-link';
+
 import styles from './docs-tiers.module.css';
+
+const [ORG_SCOPE, CODE_RIGHTS] = DOCS_TIER_SCOPE.split(' · ');
 
 export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
   const { badge, checkout, monthly, name, price } = getDocsTier(tier);
@@ -53,8 +57,9 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
             ~${monthly}/mo equiv · Annual only, excl. VAT
           </p>
         </div>
-        <p className="mt-3 text-sm leading-relaxed text-pretty text-muted-foreground">
-          {DOCS_TIER_SCOPE}
+        <p className="mt-3 text-sm leading-relaxed text-balance text-muted-foreground">
+          <span className="block">{ORG_SCOPE}</span>
+          {CODE_RIGHTS} · <PlateReleaseLink />
         </p>
       </div>
       <div className="grid shrink-0 grid-cols-2 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:p-6 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l">
@@ -106,7 +111,7 @@ export function TierTable() {
                   part.startsWith('`') && part.endsWith('`') ? (
                     <code
                       key={part}
-                      className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.8125rem]"
+                      className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.8125rem] whitespace-nowrap"
                     >
                       {part.slice(1, -1)}
                     </code>

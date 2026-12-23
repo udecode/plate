@@ -26,6 +26,7 @@ import {
   BUSINESS_PRICE,
   CHECK_GROUPS,
   CHECKOUT_COPY,
+  INVOICE_DELIVERY_COPY,
   INVOICE_HREF,
   SECURITY_PACKS,
   VAT_NUMBER,
@@ -478,11 +479,7 @@ const VENDOR_RECORD = [
   },
   { label: 'Register', value: 'RPM Bruxelles / RPR Brussel' },
   { label: 'Enterprise & VAT', value: VAT_NUMBER },
-  {
-    label: 'Invoices',
-    value:
-      'Peppol e-invoices for Belgian domestic B2B. VAT-compliant invoices via Stripe for EU and non-EU buyers.',
-  },
+  { label: 'Invoices', value: INVOICE_DELIVERY_COPY },
 ] as const;
 
 function VendorRecord() {
@@ -538,7 +535,7 @@ function VendorRecord() {
             air-gapped CI delivery, OEM redistribution, and multi-entity
             licensing.
           </p>
-          <div className="mt-auto pt-3">
+          <div className="mt-auto flex flex-wrap items-center pt-3">
             <a className={QUIET_LINK} href={`mailto:${PLATE_SALES_EMAIL}`}>
               {PLATE_SALES_EMAIL}
               <ArrowUpRightIcon aria-hidden className="size-3" />

@@ -186,7 +186,7 @@ export function AccountApiKeysSection({
               </div>
               <div className="order-2 flex w-full flex-wrap items-center gap-x-4 gap-y-1 pb-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:order-none lg:w-auto lg:flex-nowrap lg:pb-0">
                 {entitlement.hasPlateVerifyCi && key.scopes && (
-                  <span className="flex w-full gap-1.5 sm:w-52">
+                  <span className="flex w-full flex-wrap gap-1.5 sm:w-52">
                     {key.scopes.split(',').map((scope) => (
                       <Badge
                         key={scope}

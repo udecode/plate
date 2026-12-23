@@ -1,6 +1,7 @@
 import { ArrowUpRightIcon, CheckIcon } from 'lucide-react';
 import Link from 'next/link';
 
+import { PlateReleaseLink } from '@/components/plate-release-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -110,12 +111,15 @@ export function UpgradeCard({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
         <span>{t.foundingNote}</span>
-        <Link
-          className="font-medium text-foreground hover:underline"
-          href={hrefWithLocale('/pricing#compare-heading', locale)}
-        >
-          {t.compare} →
-        </Link>
+        <div className="flex items-center gap-x-4">
+          <PlateReleaseLink locale={locale} />
+          <Link
+            className="font-medium text-foreground hover:underline"
+            href={hrefWithLocale('/pricing#compare-heading', locale)}
+          >
+            {t.compare} →
+          </Link>
+        </div>
       </div>
     </section>
   );

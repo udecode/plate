@@ -178,6 +178,7 @@ export const COPY = {
         { href: '/docs/license', label: '商业许可' },
         { href: '/security', label: '安全' },
       ],
+      releaseNotes: '查看发布记录',
     },
     hero: {
       subtitle:
@@ -268,6 +269,7 @@ export const COPY = {
         { href: '/docs/license', label: 'License' },
         { href: '/security', label: 'Security' },
       ],
+      releaseNotes: 'See release notes',
     },
     hero: {
       subtitle:

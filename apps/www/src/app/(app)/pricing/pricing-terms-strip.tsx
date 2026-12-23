@@ -11,6 +11,11 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import {
+  PLATE_RELEASE_LABEL,
+  PlateReleaseLink,
+  REFERENCE_LINK,
+} from '@/components/plate-release-link';
+import {
   Popover,
   PopoverContent,
   PopoverDescription,
@@ -35,6 +40,9 @@ import { QUIET_LINK } from './pricing-primitives';
 
 const STRIP_ACTION =
   'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-sm font-medium whitespace-nowrap text-foreground/80 underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:text-foreground';
+
+const STRIP_REFERENCE =
+  'hidden min-h-8 items-center text-muted-foreground md:inline-flex';
 
 const SHARE_ROW =
   'inline-grid h-9 w-full justify-start gap-2 px-2 text-[13px] font-medium shadow-none has-[>svg]:px-2';
@@ -70,7 +78,7 @@ function StripPopover({
       <PopoverContent
         aria-labelledby={titleId}
         className={cn(
-          'flex max-h-[min(32rem,var(--radix-popover-content-available-height))] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0',
+          'flex max-h-[min(36rem,var(--radix-popover-content-available-height))] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0',
           className
         )}
         collisionPadding={16}
@@ -136,6 +144,18 @@ export function PricingTermsStrip({
                 </dd>
               </div>
             ))}
+            <div data-slot="pricing-beta-notice">
+              <dt className="font-medium">{PLATE_RELEASE_LABEL}</dt>
+              <dd className="mt-0.5 leading-relaxed text-pretty text-muted-foreground">
+                {PLATE_V54_BETA_NOTICE[locale]}{' '}
+                <PlateReleaseLink
+                  className="py-1 font-medium text-foreground"
+                  locale={locale}
+                >
+                  {t.guarantee.releaseNotes}
+                </PlateReleaseLink>
+              </dd>
+            </div>
           </dl>
           <div className="flex shrink-0 flex-wrap gap-x-4 border-t bg-muted/30 px-4 py-2">
             {t.guarantee.links.map((link) => (
@@ -148,15 +168,6 @@ export function PricingTermsStrip({
                 <ArrowRightIcon aria-hidden className="size-3" />
               </Link>
             ))}
-            <Link
-              className={cn(QUIET_LINK, 'min-h-7 font-mono text-xs md:hidden')}
-              href={hrefWithLocale('/docs/releases', locale)}
-              prefetch={false}
-              title={PLATE_V54_BETA_NOTICE[locale]}
-            >
-              platejs@54 beta
-              <ArrowRightIcon aria-hidden className="size-3" />
-            </Link>
           </div>
         </StripPopover>
 
@@ -197,26 +208,13 @@ export function PricingTermsStrip({
         </StripPopover>
 
         <Link
-          className={cn(
-            STRIP_ACTION,
-            'hidden font-mono hover:underline md:inline-flex'
-          )}
+          className={cn(REFERENCE_LINK, STRIP_REFERENCE)}
           href="/pricing.md"
           prefetch={false}
         >
           /pricing.md
         </Link>
-        <Link
-          className={cn(
-            STRIP_ACTION,
-            'hidden font-mono hover:underline md:inline-flex'
-          )}
-          href={hrefWithLocale('/docs/releases', locale)}
-          prefetch={false}
-          title={PLATE_V54_BETA_NOTICE[locale]}
-        >
-          platejs@54 beta
-        </Link>
+        <PlateReleaseLink className={STRIP_REFERENCE} locale={locale} />
       </div>
 
       <div className="sr-only" data-agent-prompt="buy-vs-build">
