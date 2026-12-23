@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.138
+
+### Patch Changes
+
+- [`ebb3b20`](https://github.com/udecode/plate/commit/ebb3b20354a0af2e63341188cb993bf9e0067a67) by [@zbeyens](https://github.com/zbeyens) –
+  - Default `editor.api.dom.focus()` to `preventScroll: true` so returning focus to a scrolled editor preserves scroll position unless `{ preventScroll: false }` is passed
+  - Forward direct `EditorContainer` focus from outside into its editable content so Firefox `Tab` navigation does not stop on scrollable editor containers
+
 ## 54.0.0-beta.137
 
 ### Patch Changes
