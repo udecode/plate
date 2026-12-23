@@ -86,7 +86,8 @@ export const examples: Registry['items'] = [
     },
   },
   {
-    description: 'Renders AI ghost text suggestions at the cursor position.',
+    description:
+      'Finish a launch brief with inline ghost text you accept in full, word by word, or dismiss.',
     files: [
       { path: 'examples/copilot-demo.tsx', type: 'registry:example' },
       {
@@ -103,6 +104,7 @@ export const examples: Registry['items'] = [
       ],
     },
     name: 'copilot-demo',
+    title: 'Copilot',
     type: 'registry:example',
   },
   {

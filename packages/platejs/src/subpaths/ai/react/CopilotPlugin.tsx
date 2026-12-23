@@ -1617,6 +1617,9 @@ const BaseCopilotPlugin = definePlugin({
               portalStore.current?.parentElement === mountParent &&
               portalStore.current.isConnected
             ) {
+              if (mountParent.lastChild !== portalStore.current) {
+                mountParent.appendChild(portalStore.current);
+              }
               return;
             }
             portalStore.current?.remove();
@@ -1866,7 +1869,27 @@ const BaseCopilotPlugin = definePlugin({
           }
           insertCopilotInlineNodes(tx, accepted);
           if (remaining.length > 0) {
-            current.lane.revise({ hypothesisTail: remaining }, { tx });
+            const nextSel = tx.selection();
+            const currentAnchor = current.lane.snapshot().anchor;
+            const nextRoot =
+              nextSel && isRange(nextSel)
+                ? plateSelectionRoot(nextSel)
+                : undefined;
+            current.lane.revise(
+              {
+                ...(nextSel && isRange(nextSel) && rangeIsCollapsed(nextSel)
+                  ? {
+                      anchor: {
+                        ...currentAnchor,
+                        at: nextSel.anchor,
+                        ...(nextRoot !== undefined ? { root: nextRoot } : {}),
+                      },
+                    }
+                  : {}),
+                hypothesisTail: remaining,
+              },
+              { tx }
+            );
             setDraftLaneEntry(tx, {
               blockKey: current.blockKey,
               lane: current.lane,

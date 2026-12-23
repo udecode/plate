@@ -2,111 +2,55 @@ import type { Value } from 'platejs';
 
 export const copilotValue: Value = [
   {
+    children: [{ text: 'Sync v2.4 Brief' }],
+    level: 1,
     type: 'heading',
+  },
+  {
+    children: [
+      { text: 'Ships to every workspace on ' },
+      { bold: true, text: 'January 14' },
+      { text: '. Docs freeze a week earlier.' },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [{ text: 'Before launch' }],
     level: 2,
-    children: [
-      {
-        text: 'Copilot',
-      },
-    ],
+    type: 'heading',
   },
   {
-    type: 'paragraph',
+    children: [{ text: 'Publish the migration guide' }],
     indent: 1,
     listType: 'numbered',
-    children: [
-      {
-        text: 'Position your cursor at the',
-      },
-      {
-        text: ' end of a paragraph ',
-        bold: true,
-      },
-      {
-        text: 'where you want to add or modify text.',
-      },
-    ],
+    type: 'paragraph',
   },
   {
-    type: 'paragraph',
+    children: [{ text: 'Load test 10,000 reconnects' }],
     indent: 1,
     listType: 'numbered',
-    children: [
-      {
-        text: 'Press Control + Space to trigger Copilot',
-      },
-    ],
+    type: 'paragraph',
   },
   {
-    type: 'paragraph',
+    children: [{ text: 'Walk support through the rollout' }],
     indent: 1,
     listType: 'numbered',
-    children: [
-      {
-        text: 'Copilot will',
-      },
-      {
-        text: ' automatically',
-        bold: true,
-      },
-      {
-        text: ' suggest completions as you type.',
-      },
-    ],
+    type: 'paragraph',
   },
   {
-    type: 'paragraph',
-    indent: 1,
-    listType: 'numbered',
-    children: [
-      {
-        text: 'Choose from the suggested completions:',
-      },
-    ],
+    children: [{ text: 'What customers get' }],
+    level: 2,
+    type: 'heading',
   },
   {
-    type: 'paragraph',
-    indent: 2,
-    listType: 'bulleted',
     children: [
       {
-        text: 'Tab',
-        bold: true,
-      },
-      {
-        text: ':',
-      },
-      {
-        text: 'Accept the entire suggested completion',
+        text: 'Teams upgrading to Sync v2.4 get offline drafts, faster reconnects, and ',
       },
     ],
-  },
-  {
     type: 'paragraph',
-    indent: 2,
-    listType: 'bulleted',
-    children: [
-      {
-        text: 'Command + Right Arrow',
-        bold: true,
-      },
-      {
-        text: ': Complete one word at a time',
-      },
-    ],
-  },
-  {
-    type: 'paragraph',
-    indent: 2,
-    listType: 'bulleted',
-    children: [
-      {
-        text: 'Escape',
-        bold: true,
-      },
-      {
-        text: ': Cancel the Copilot',
-      },
-    ],
   },
 ];
+
+export const copilotInitialSuggestion =
+  '**automatic conflict recovery** with `sync.reconnect()` across every tab.';

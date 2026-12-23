@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-23-polish-copilot-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-23-polish-copilot-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-23",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Show Copilot ghost text on mobile and add accept, next word, and dismiss controls to the Copilot demo",
+  "targets": [
+    {
+      "name": "copilot",
+      "files": ["apps/www/src/registry/components/editor/copilot.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot-demo",
+      "files": [
+        "apps/www/src/registry/examples/copilot-demo.tsx",
+        "apps/www/src/registry/examples/values/copilot-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-23-copilot-ghost-text-mobile-accept-e6868dfe",
+      "kind": "fix",
+      "summary": "Show Copilot ghost text on mobile and add accept, next word, and dismiss controls to the Copilot demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["copilot", "copilot-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-23",
+          "entry": "2026-12-23-polish-copilot-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

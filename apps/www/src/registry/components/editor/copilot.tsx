@@ -24,7 +24,7 @@ function renderGhostLeaf(node: Descendant & { text: string }): React.ReactNode {
 
   if (leaf.code === true) {
     content = (
-      <code className="rounded-md bg-muted/60 px-[0.3em] py-[0.2em] font-mono text-[0.9em]">
+      <code className='rounded-md border border-border/40 bg-muted/60 px-[0.25em] py-[0.15em] font-mono [font-feature-settings:"liga"_0,"calt"_0] text-sm whitespace-pre-wrap [font-variant-ligatures:none]'>
         {content}
       </code>
     );
@@ -215,7 +215,7 @@ function GhostTextContent() {
 
   return (
     <span
-      className="pointer-events-none text-muted-foreground/70 max-sm:hidden"
+      className="pointer-events-none text-muted-foreground/70"
       contentEditable={false}
       data-copilot-ghost=""
     >

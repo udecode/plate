@@ -88,6 +88,13 @@ const copilotCompletions = [
   ' while keeping the original meaning intact.',
 ];
 
+const copilotSentenceCompletions = [
+  ' Rollback stays one command away if error rates climb.',
+  ' Workspace admins can pin a release window in settings.',
+  ' Existing links and comments carry over with no migration step.',
+  ' Telemetry dashboards track p95 reconnect times per region.',
+];
+
 const boundedChunkDelayMs = (contentLength: number, baseDelayMs: number) => {
   const estimatedChunks = Math.max(1, Math.ceil(contentLength / 4));
 
@@ -355,6 +362,13 @@ const quotedContextEndsWithSpace = (prompt: string) => {
   return /\s/.test(last ?? '');
 };
 
+const quotedContextEndsSentence = (prompt: string) =>
+  /[.!?]\s*$/.test(
+    extractCopilotPrefix(prompt).replace(/&#x([\da-f]+);$/i, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16))
+    )
+  );
+
 export function copilotDemoConfig({
   prompt = '',
 }: {
@@ -366,7 +380,10 @@ export function copilotDemoConfig({
     hash = (hash * 31 + char.charCodeAt(0)) % 2_147_483_647;
   }
 
-  const completion = copilotCompletions[hash % copilotCompletions.length];
+  const pool = quotedContextEndsSentence(prompt)
+    ? copilotSentenceCompletions
+    : copilotCompletions;
+  const completion = pool[hash % pool.length];
 
   return {
     rules: [
