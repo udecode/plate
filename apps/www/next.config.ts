@@ -243,6 +243,10 @@ const nextConfig = (_phase: string) => {
         (process.env.PLATE_WWW_TURBOPACK_FS_CACHE !== '0' &&
           isMainCheckout(REPO_ROOT)),
       turbopackSharedRuntime: false,
+      useLightningcss: true,
+      lightningCssFeatures: {
+        exclude: ['dir-selector'],
+      },
       instantInsights: {
         validationLevel: 'manual-warning',
       },

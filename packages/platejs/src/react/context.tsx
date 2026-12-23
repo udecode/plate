@@ -1,6 +1,5 @@
 import React, {
   createContext,
-  createElement,
   useCallback,
   useContext,
   useMemo,
@@ -70,14 +69,6 @@ export interface EditorPresentationStore {
     readonly entry: EditorPresentationStandaloneEntry;
     readonly unregister: () => void;
   }>;
-  readonly renderCaret: (
-    props: {
-      readonly Comp: React.ComponentType<any>;
-      readonly editableRef: React.RefObject<HTMLDivElement | null>;
-      readonly editor: Editor;
-    },
-    Host: React.ComponentType<any>
-  ) => React.ReactElement;
   readonly resolveView: (
     editor: Editor,
     root?: string,
@@ -215,36 +206,6 @@ export function createEditorPresentationStore(
           notify();
         },
       };
-    },
-    renderCaret(props, Host) {
-      const { editableRef, editor } = props;
-      // oxlint-disable-next-line react-hooks/rules-of-hooks -- Called unconditionally by CaretSlot when store is present.
-      const sub = useCallback(
-        (fn: () => void) => subscribeCaretView(editor, store, fn),
-        [editor]
-      );
-      // oxlint-disable-next-line react-hooks/rules-of-hooks -- Called unconditionally by CaretSlot when store is present.
-      const view = useSyncExternalStore(
-        sub,
-        () => store.resolveView(editor, undefined, editableRef.current),
-        () => editor
-      );
-      return createElement(
-        EditorContext.Provider,
-        { value: view },
-        createElement(
-          Host,
-          view === editor
-            ? props
-            : {
-                Comp: props.Comp,
-                editableRef: {
-                  current: view.api.dom.editable() as HTMLDivElement | null,
-                },
-                editor: view,
-              }
-        )
-      );
     },
     resolveView(editor, root, area) {
       const sel = (source ?? editor).read.selection();

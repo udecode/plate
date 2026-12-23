@@ -75,6 +75,7 @@ const wwwAutoScopedAffected = (shard) => {
 // drain the tail instead of straggler heavy suites stretching wall-clock time.
 const WWW_EDITOR_SPEC_PRIORITY = [
   'tests/browser/ai-copilot-agent.spec.ts',
+  'tests/browser/ai-agent-and-webmcp.spec.ts',
   'tests/browser/ink.spec.ts',
   'tests/browser/details-voids-callout.spec.ts',
   'tests/browser/showcase-demos.spec.ts',

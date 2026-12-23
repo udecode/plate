@@ -100,7 +100,7 @@ export function validateStaticDocument(
 }
 
 const REACT_HOOK_ERROR_RE =
-  /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher/i;
+  /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher|Minified React error #(?:300|310|321)\b|react\.dev\/errors\/(?:300|310|321)\b/i;
 
 // Production React reads the hook directly from a null dispatcher. Engines
 // report either the property name or the expression that tried to read it.

@@ -10,7 +10,7 @@ const DEFAULT_ROOT = path.resolve(
 );
 
 const SUITE_ROUTE_LITERAL_RE =
-  /['"`](\/(?:blocks|docs|view|dev|account|create|pricing|cn)(?:\/[a-zA-Z0-9._/?=&%#-]+)?)['"`]/gu;
+  /['"`](\/(?:blocks|docs|view|dev|account|create-preview|create|pricing|cn)(?:\/[a-zA-Z0-9._/?=&%#-]+)?)['"`]/gu;
 const SUITE_IMPORT_RE = /from\s+['"](\.\/suites\/[a-zA-Z0-9/_-]+)['"]/gu;
 const BROAD_REVIEW_SCOPES = new Set([
   'documents',
@@ -26,7 +26,6 @@ const BROAD_REVIEW_SCOPES = new Set([
   'ui',
 ]);
 const SUITE_SHARD_BY_NAME = {
-  'ai-agent-and-webmcp.spec.ts': 'quarantine',
   'clipboard.spec.ts': 'clipboard',
   'fields-tabbable.spec.ts': 'clipboard',
   'focus-continuity.spec.ts': 'focus',
@@ -202,6 +201,9 @@ function extractSuiteRoutes(browserDir, specName) {
     }
     if (/openHomePlayground\s*\(/u.test(src)) routes.add('/');
     if (/openDoc\s*\(/u.test(src)) routes.add('/dev/ink-qa');
+    if (/getPlateCreatePreviewPath\s*\(/u.test(src)) {
+      routes.add('/create-preview');
+    }
     for (const match of src.matchAll(SUITE_IMPORT_RE)) {
       scanFile(path.join(browserDir, `${match[1].slice(2)}.ts`));
     }

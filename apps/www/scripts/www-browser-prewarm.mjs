@@ -6,7 +6,7 @@ import path from 'node:path';
 export const DEFAULT_PREWARM_ROUTE = '/blocks/editor-basic';
 
 const SPEC_ROUTE_PATTERN =
-  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|dev)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#]|\$\{)/gu;
+  /['"`](\/(?:(?:blocks|docs|cn\/docs|create-preview|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|dev)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#]|\$\{)/gu;
 const ROOT_APP_ROUTE_PATTERN = /['"`](\/)(?=\?app=)/gu;
 
 const DEDICATED_BLOCK_ROUTES = new Set([
@@ -966,6 +966,10 @@ const extractRoutesFromSlices = (slices, routes, families) => {
     for (const match of slice.matchAll(ROOT_APP_ROUTE_PATTERN)) {
       routes.add(match[1]);
       families.add(routeFamily(match[1]));
+    }
+    if (/getPlateCreatePreviewPath\s*\(/u.test(slice)) {
+      routes.add('/create-preview');
+      families.add(routeFamily('/create-preview'));
     }
   }
   for (const slice of slices) {

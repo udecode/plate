@@ -1748,8 +1748,9 @@ function BlockContextMenuItems() {
             if (editor.read.view.isReadOnly()) return;
 
             editor.update((tx) => {
-              tx.blocks.duplicate();
+              tx.blocks.duplicate({ select: true });
             });
+            editor.api.dom.focus();
           }}
         />
         <BlockMenuQuickAction

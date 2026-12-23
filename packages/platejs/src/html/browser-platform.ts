@@ -27,6 +27,7 @@ import { fromDOMPoint } from '../dom/input/points';
 import type { MountTransfer, PointerMount } from '../dom/input/transfer';
 import { textBlockPath } from '../dom/motion';
 import { getActiveElement } from '../dom/platform';
+import { toDOMPoint } from '../dom/reconciler';
 import {
   getSelectionForEditable,
   readDOMSelectionRange,
@@ -98,6 +99,7 @@ export const mountClipboard: MountTransfer = (m) => {
     getDefaultParagraphType: () =>
       schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph',
     getDomSel: () => getSelectionForEditable(editable),
+    getSelectionForEditable,
     getEditableActiveElement: () => getActiveElement(doc),
     getLastInteractedEditable: () => last,
     getNodeSelectionFocus: () => m.options.nodeSelectionFocus,
@@ -147,6 +149,7 @@ export const mountClipboard: MountTransfer = (m) => {
         ?.scrollIntoView?.({ block: 'nearest' }),
     pluginRuntime: runtime,
     readDOMSelectionRange,
+    toDOMPoint,
     resolveBlockPathForPoint: (p) => blockPath(p.path),
     resolveNodeSelectionFocusTarget: (target) =>
       nodeFocusTarget(editable, target),

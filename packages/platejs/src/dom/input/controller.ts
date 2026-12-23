@@ -1893,6 +1893,26 @@ export function attachInputController(
         return;
       }
     }
+    if (
+      !readOnly &&
+      current?.kind === 'node' &&
+      !setRoot &&
+      !altKey &&
+      !metaKey &&
+      !ctrlKey &&
+      !event.isComposing &&
+      // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
+      event.keyCode !== 229 &&
+      typeof key === 'string' &&
+      key.length === 1
+    ) {
+      if (sel && locked(sel)) {
+        prevent(event);
+        return;
+      }
+      handleSpecialEdit(event, current, sel, 'insertText', key, true);
+      return;
+    }
     const objArrow = () =>
       feats().objectArrow?.(inputContext, event, current, sel, blockPath);
     if (!sel) {

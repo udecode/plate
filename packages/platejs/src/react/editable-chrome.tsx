@@ -1,10 +1,12 @@
 import React, {
   createElement,
   Fragment,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
 } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -21,7 +23,9 @@ import {
 } from '../dom/roots/state';
 import {
   collectPluginSlotComponents,
+  EditorContext,
   EditorPresentationContext,
+  subscribeCaretView,
 } from './context';
 import {
   defaultRenderPlaceholder,
@@ -136,9 +140,36 @@ const SlotHost = ({ Comp, editableRef, editor }: SlotProps) =>
 
 function CaretSlot(props: SlotProps) {
   const store = useContext(EditorPresentationContext);
-  return store
-    ? store.renderCaret(props, SlotHost)
-    : createElement(SlotHost, props);
+  const { editableRef, editor } = props;
+  const sub = useCallback(
+    (fn: () => void) => subscribeCaretView(editor, store, fn),
+    [editor, store]
+  );
+  const view = useSyncExternalStore(
+    sub,
+    () =>
+      store
+        ? store.resolveView(editor, undefined, editableRef.current)
+        : editor,
+    () => editor
+  );
+  if (!store) return createElement(SlotHost, props);
+  return createElement(
+    EditorContext.Provider,
+    { value: view },
+    createElement(
+      SlotHost,
+      view === editor
+        ? props
+        : {
+            Comp: props.Comp,
+            editableRef: {
+              current: view.api.dom.editable() as HTMLDivElement | null,
+            },
+            editor: view,
+          }
+    )
+  );
 }
 
 const renderPluginSlots: EditableChromeAdapter[6] = (editor, editableRef) => {
