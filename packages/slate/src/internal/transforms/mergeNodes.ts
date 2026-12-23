@@ -44,6 +44,8 @@ export const mergeNodes = <E extends Editor>(
       return;
     }
 
+    const usesDefaultSiblingMatch = match == null && PathApi.isPath(at);
+
     if (match == null) {
       if (PathApi.isPath(at)) {
         const [parent] = editor.api.parent(at)!;
@@ -74,13 +76,26 @@ export const mergeNodes = <E extends Editor>(
 
     const _nodes = editor.api.nodes({ at, match, mode, voids });
     const [current] = Array.from(_nodes);
-    const prev = editor.api.previous({ at, match, mode, voids });
 
-    if (!current || !prev) {
+    if (!current) {
       return;
     }
 
     const [node, path] = current;
+    // Resolve default path-based merges from the direct previous sibling so
+    // structural merges do not depend on document-wide cursor traversal (which
+    // fails when an earlier block has no text node or is non-selectable).
+    // Require `path` to equal `at` because `parent.children.includes` can also
+    // match a reused descendant node.
+    const prev =
+      usesDefaultSiblingMatch && PathApi.isPath(at) && PathApi.equals(path, at)
+        ? editor.api.previous({ at: path, sibling: true })
+        : editor.api.previous({ at, match, mode, voids });
+
+    if (!prev) {
+      return;
+    }
+
     const [prevNode, prevPath] = prev;
 
     if (path.length === 0 || prevPath.length === 0) {
