@@ -86,7 +86,7 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
       as="a"
       className={cn(
         'font-medium text-foreground underline decoration-foreground/40 underline-offset-4 transition-colors hover:decoration-foreground',
-        inlineSuggestionVariants()
+        inlineSuggestionVariants({ on: 'text' })
       )}
       attributes={{
         ...props.attributes,
