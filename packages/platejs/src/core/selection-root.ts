@@ -1,3 +1,4 @@
+import { failErr } from './plugin-utils';
 import type { Range, RootKey } from './tree-api';
 import type { Selection } from './types';
 
@@ -20,7 +21,7 @@ export function resolveSelectionRoot(
   const aRoot = explicitRootOf(anchor);
   const fRoot = explicitRootOf(focus);
   if (aRoot !== undefined && fRoot !== undefined && aRoot !== fRoot) {
-    throw new Error(`Range spans two roots ("${aRoot}" and "${fRoot}")`);
+    failErr(`Range spans two roots ("${aRoot}" and "${fRoot}")`);
   }
   return aRoot ?? fRoot ?? directRoot;
 }

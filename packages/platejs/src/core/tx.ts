@@ -3,7 +3,7 @@ import { type Command, runCommand } from './command';
 import type { Editor } from './editor-types';
 import { findInTxDraft } from './node-index';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
-import { isNumber, isFunction } from './plugin-utils';
+import { failErr, isFunction, isNumber } from './plugin-utils';
 import { countWork, HistoryReplayPort } from './ports';
 import type { ReadState } from './reader';
 import {
@@ -158,7 +158,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       const rawPath = mintRawPath(path);
       const leaf = getNode(draft, rawPath, normRoot);
       if (!isTextNode(leaf)) {
-        throw new Error(`Expected text at [${path.join(',')}]`);
+        failErr(`Expected text at [${path.join(',')}]`);
       }
       const removed = leaf.text.slice(offset, offset + length);
       if (removed.length === 0) return;

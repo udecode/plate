@@ -8,14 +8,14 @@ import {
   type Point,
   isTextNode,
   isElementNode,
-  pathEquals,
 } from '../core';
 import { comparePoints, hasSameLeafMarks } from '../core/clone';
 import { nextSiblingPath } from '../core/commit-pipeline';
 import { graphemeStep } from '../core/render-values';
 import { explicitRootOf } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
-import { getAttr, hasAttr } from './dom-tree';
+import { isRangeExpanded, orderRangePoints } from '../core/tx-delete';
+import { getAttr, hasAttr, isNode } from './dom-tree';
 import { FORM_CONTROL_TAGS as FORM_TAGS } from './selection-writes';
 import type { EditorDomElement } from './types';
 
@@ -73,12 +73,11 @@ export function orderedSelectionPoints({
   anchor,
   focus,
 }: TextSelection): [Point, Point] {
-  return comparePoints(anchor, focus) <= 0 ? [anchor, focus] : [focus, anchor];
+  return orderRangePoints(anchor, focus) as [Point, Point];
 }
 
 export const isCollapsedSelection = (sel: TextSelection): boolean =>
-  sel.anchor.offset === sel.focus.offset &&
-  pathEquals(sel.anchor.path, sel.focus.path);
+  !isRangeExpanded(sel.anchor, sel.focus);
 
 export { graphemeStep as codePointStep };
 
@@ -149,15 +148,14 @@ export function findEnclosingBlockEl(
     }
   }
   for (const dir of [1, -1] as const) {
-    let sib: Element | null =
-      dir === 1
-        ? directChild.previousElementSibling
-        : directChild.nextElementSibling;
+    const nextSib = (e: Element) =>
+      dir === 1 ? e.previousElementSibling : e.nextElementSibling;
+    let sib = nextSib(directChild);
     for (let step = 1; step <= 8 && sib; step += 1) {
       const idx: number | undefined = (sib as EditorDomElement).__edBlockIdx;
       const t: number = typeof idx === 'number' ? idx + dir * step : -1;
       if (kids[t] === directChild) return hit(t);
-      sib = dir === 1 ? sib.previousElementSibling : sib.nextElementSibling;
+      sib = nextSib(sib);
     }
   }
   // Bidirectional scan from both ends so end-of-10k-block lookups hit in O(1)
@@ -182,12 +180,12 @@ export function isInsideNestedEditorRoot(
   editable: HTMLElement,
   target: EventTarget | null
 ): HTMLElement | null {
-  let cur: Node | null = target instanceof Node ? target : null;
+  let cur: Node | null = isNode(target) ? target : null;
   while (cur && cur !== editable) {
     if (
       cur.nodeType === 1 &&
       (hasAttr(cur as Element, 'data-editor-root') ||
-        (cur as Element).getAttribute('data-editor') === 'true')
+        getAttr(cur as Element, 'data-editor') === 'true')
     ) {
       return cur as HTMLElement;
     }

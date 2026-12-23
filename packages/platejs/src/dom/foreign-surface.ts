@@ -81,26 +81,17 @@ export function readShadowAwareSelectionPoints(
       const first = sel.getComposedRanges({ shadowRoots })[0];
       if (first) {
         const { endContainer, endOffset, startContainer, startOffset } = first;
-        const collapsed =
-          startContainer === endContainer && startOffset === endOffset;
+        const start = [startContainer, startOffset] as const;
+        const end = [endContainer, endOffset] as const;
         const backward =
-          !collapsed &&
+          (startContainer !== endContainer || startOffset !== endOffset) &&
           (sel.direction === 'backward' ||
             (sel.direction !== 'forward' &&
-              !!prevAnchor &&
-              prevAnchor[0] === endContainer &&
-              prevAnchor[1] === endOffset &&
-              (prevAnchor[0] !== startContainer ||
-                prevAnchor[1] !== startOffset)));
+              prevAnchor?.[0] === endContainer &&
+              prevAnchor[1] === endOffset));
         return backward
-          ? {
-              anchor: [endContainer, endOffset],
-              focus: [startContainer, startOffset],
-            }
-          : {
-              anchor: [startContainer, startOffset],
-              focus: [endContainer, endOffset],
-            };
+          ? { anchor: end, focus: start }
+          : { anchor: start, focus: end };
       }
     } catch {
       // fall through to standard Selection properties

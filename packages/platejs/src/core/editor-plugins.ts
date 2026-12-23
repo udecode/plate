@@ -21,10 +21,13 @@ import {
   asArr,
   asObject,
   asString,
+  failErr,
+  failType,
   flattenPlugins,
   getOrInit,
   isFunction as isFn,
   isObj,
+  isPromiseLike,
   isString,
 } from './plugin-utils';
 import {
@@ -47,6 +50,7 @@ import {
   type StateStore,
 } from './plugins';
 import { SyncPolicyPort } from './ports';
+import { words } from './render-values';
 import type {
   CompiledSchema,
   NodeSchema,
@@ -159,12 +163,9 @@ export const updateLocators =
   >();
 const BUILTIN_EDITOR_COMMANDS =
   /*#__PURE__*/
-  (() =>
-    new Set(
-      'addMark delete deleteSlice deleteText insertBreak insertNodes insertText redo removeMark removeNodes replaceSlice select setNodes splitNodes toggleMark undo unwrapNodes wrapNodes'.split(
-        ' '
-      )
-    ))();
+  words(
+    'addMark delete deleteSlice deleteText insertBreak insertNodes insertText redo removeMark removeNodes replaceSlice select setNodes splitNodes toggleMark undo unwrapNodes wrapNodes'
+  );
 
 export const resolveCommandName = (cmd: unknown): string => {
   const d = asObject(cmd);
@@ -283,7 +284,7 @@ const makePluginInstance = <THandle extends HandleLike>(opts: {
     read,
     rules: access.options?.rules ?? spec?.rules ?? {},
     get schema() {
-      if (!installed) throw new Error(`Plugin "${key}" is not installed`);
+      if (!installed) failErr(`Plugin "${key}" is not installed`);
       return schema;
     },
     shortcuts: opts.shortcuts ?? meta?.shortcuts ?? spec?.shortcuts ?? {},
@@ -639,7 +640,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
   const preparePluginEntry = (key: string, handle: AnyPluginHandle) => {
     const entry = host.getActiveKit().pluginsByKey.get(key);
     if (entry && getPluginLineage(entry.handle) !== getPluginLineage(handle)) {
-      throw new Error(
+      failErr(
         `Plugin handle mismatch for key "${key}": unrelated handle does not match the kit's plugin lineage (different descriptor family)`
       );
     }
@@ -992,12 +993,8 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         targetEditor,
         false
       );
-      if (
-        mode === 'tx' &&
-        res &&
-        isFn((res as { readonly then?: unknown }).then)
-      ) {
-        throw new TypeError('Transaction authors must be synchronous');
+      if (mode === 'tx' && isPromiseLike(res)) {
+        failType('Transaction authors must be synchronous');
       }
       return res;
     };
@@ -1211,10 +1208,10 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         if (prop in mergedUpdates) return Reflect.get(mergedUpdates, prop);
         if (prop in mergedCommands) return Reflect.get(mergedCommands, prop);
         if (liveOwn(prop)) {
-          throw new TypeError(`${String(prop)} is read-only.`);
+          failType(`${String(prop)} is read-only.`);
         }
         if (prop === 'text' || prop === 'nodes' || prop === 'selection') {
-          throw new TypeError(`${String(prop)} is not callable.`);
+          failType(`${String(prop)} is not callable.`);
         }
         return undefined;
       },
@@ -1259,7 +1256,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         const curTx = host.getActiveUpdateTx();
         if (prop === TX_FORWARD_TARGET) return curTx;
         if (!curTx) {
-          throw new Error(
+          failErr(
             `Plugin "${key}" accessed tx.${String(prop)} outside a transaction`
           );
         }
@@ -1277,7 +1274,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         if (isTransactionOnly(raw) || isTransactionOnly(v)) {
           Object.defineProperty(mergedUpdates, k, {
             value: () => {
-              throw new TypeError(`${key}.${k} is transaction-only.`);
+              failType(`${key}.${k} is transaction-only.`);
             },
           });
         } else if (isFn(v)) {
@@ -1327,7 +1324,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
           if (isObj(layer.formats)) {
             const p = asObject(layer.formats.html)?.priority;
             if (p !== undefined && !Number.isFinite(p)) {
-              throw new TypeError(`Invalid HTML priority for ${key}`);
+              failType(`Invalid HTML priority for ${key}`);
             }
             resolvedOptions.formats = layer.formats;
           }
@@ -1376,11 +1373,11 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       }
       if (isFn(layer.api)) {
         const res = layer.api(fullCtx);
-        if ((isObj(res) || isFn(res)) && 'then' in res && isFn(res.then)) {
-          throw new TypeError('Plugin API factories must be synchronous.');
+        if (isPromiseLike(res)) {
+          failType('Plugin API factories must be synchronous.');
         }
         if (!isPlainRecord(res)) {
-          throw new TypeError('Plugin API must return a plain object.');
+          failType('Plugin API must return a plain object.');
         }
         Object.assign(mergedApi, res);
       }
@@ -1555,7 +1552,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
               : !target && hasUpdate && hasApi
                 ? `${command} matches both update and API commands`
                 : null;
-      if (err) throw new TypeError(err);
+      if (err) failType(err);
     }
     if (spec.node || activeKit.schema.element(nodeType)) {
       attachUpdateResult(
@@ -2023,7 +2020,7 @@ export function pluginsSurface(tx: Transaction) {
     ) => {
       assertOpen(draft);
       if (draft.reconfiguration) {
-        throw new Error(
+        failErr(
           'Cannot reconfigure two plugin compartments in one transaction.'
         );
       }
@@ -2031,7 +2028,7 @@ export function pluginsSurface(tx: Transaction) {
         options?.migrate &&
         options.migrate({ document: draft.curValue }) !== draft.curValue
       ) {
-        throw new Error(
+        failErr(
           'Use value.replace to migrate a document before reconfiguration.'
         );
       }
@@ -2181,7 +2178,7 @@ function createDefaultNodeUpdates(
       } = {}
     ) => {
       if (opts.before !== undefined && opts.replaceEmpty !== undefined) {
-        throw new TypeError('replaceEmpty applies only to an after landing');
+        failType('replaceEmpty applies only to an after landing');
       }
       if (!inline && isFn(mergedUpdates.upsert)) {
         return (mergedUpdates.upsert as any)(props, { ...opts, reuse: false });
@@ -2482,7 +2479,7 @@ export function reconfigurePlugins(
       prevId.kind === 'named' &&
       !sameValue(prevId, nextKit.schema.identity())
     ) {
-      throw new Error(
+      failErr(
         `Cannot reconfigure synced schema "${prevId.id}@${prevId.version}" while sync is active.`
       );
     }

@@ -21,6 +21,8 @@ import {
   asArr,
   asObject,
   asString,
+  failErr,
+  failType,
   isFunction,
   isNumber,
   isObj,
@@ -65,13 +67,6 @@ import {
   type Path,
   type Step,
 } from './types';
-
-function failType(msg: string): never {
-  throw new TypeError(msg);
-}
-function failErr(msg: string): never {
-  throw new Error(msg);
-}
 
 const parentOf = (h: AnyPluginHandle): AnyPluginHandle | undefined => {
   const p = HANDLE_META.get(h)?.parent;
@@ -896,7 +891,7 @@ export function forEachInjectPropRich(
         continue;
       }
       if (/^data-editor-(selected|selection-mode)$/i.test(k)) {
-        throw new Error(`${k} is reserved by the editor`);
+        failErr(`${k} is reserved by the editor`);
       }
       onEntry(k, v === false ? 'false' : v);
     }
@@ -1202,7 +1197,7 @@ export function normalizeInitialRecordsRich(
   );
   if (!invalid.length) return doc;
   if (unknownRecords !== 'omit') {
-    throw new Error(`Undeclared record set "${invalid[0]}" in editor schema.`);
+    failErr(`Undeclared record set "${invalid[0]}" in editor schema.`);
   }
   if (invalid.length === keys.length) {
     const { records: _dropped, ...rest } = doc;

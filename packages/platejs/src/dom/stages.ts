@@ -1,6 +1,7 @@
 import type { Editor } from '../core';
 import { inputStages as collectStages } from '../core/input-stages';
 import { getOrInit } from '../core/plugin-utils';
+import { elOf } from './dom-tree';
 import { isInsideNestedEditorRoot } from './input-helpers';
 import { historyKey } from './input/android';
 import { inputFeatures } from './input/features';
@@ -13,8 +14,6 @@ import {
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
 
-const eventTargetEl = (t: EventTarget | null) =>
-  t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
 const inNonEditableChild = (el: HTMLElement, a: Element) => {
   const ce = a.closest('[contenteditable]');
   return Boolean(
@@ -127,7 +126,7 @@ function bindStages(
         if (target === editable && ev.target !== editable) {
           if (isInsideNestedEditorRoot(editable, ev.target)) return;
           if (input) {
-            const el = eventTargetEl(ev.target);
+            const el = elOf(ev.target);
             const foreign = surfaces.contains(ev.target);
             const doc = editable.ownerDocument;
             // A closed shadow tree retargets key events and activeElement to its host.

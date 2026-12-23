@@ -16,7 +16,7 @@ import { EDITOR_INTERNALS, unwrapParentEditor } from '../core/commit-pipeline';
 import { normalizeRoot } from '../core/step-validate';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
 import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
-import { syncAttr, withEditorClass } from './dom-tree';
+import { elOf, getAttr, hasAttr, syncAttr, withEditorClass } from './dom-tree';
 import {
   type DOMDragPortApi,
   type DragRuntimeHandle,
@@ -286,7 +286,7 @@ export function mountEditor(
         '[data-foreign-surface]'
       )) {
         if (foreignSurfaces.contains(el)?.element === el) continue;
-        const k = el.getAttribute('data-foreign-surface');
+        const k = getAttr(el, 'data-foreign-surface');
         (autoForeign ??= new Map()).set(
           el,
           foreignSurfaces.register({
@@ -354,12 +354,7 @@ export function mountEditor(
       ? (target as Path)
       : editor.read.nodes?.path(target as Descendant | NodeKey, r ?? 'main');
   const ownedEl = (target: unknown): HTMLElement | null => {
-    const el =
-      target instanceof HTMLElement
-        ? target
-        : target instanceof Node
-          ? target.parentElement
-          : null;
+    const el = elOf(target as EventTarget | null);
     return el &&
       editable.contains(el) &&
       (el.closest('[data-editor="true"]') ?? editable) === editable
@@ -380,8 +375,7 @@ export function mountEditor(
       return node ? (key != null && findByKey(blk, key)) || blk : null;
     }
     const wKey =
-      !blk.hasAttribute('data-editor-node-key') &&
-      blk.getAttribute('data-widget-key');
+      !hasAttr(blk, 'data-editor-node-key') && getAttr(blk, 'data-widget-key');
     return (wKey && findByKey(blk, wKey)) || blk;
   };
   const findDOMNodeForTarget = (target: unknown): HTMLElement | null => {
@@ -406,8 +400,8 @@ export function mountEditor(
     );
     const rawKey =
       keyed && editable.contains(keyed)
-        ? (keyed.getAttribute('data-editor-node-key') ??
-          keyed.getAttribute('data-widget-key'))
+        ? (getAttr(keyed, 'data-editor-node-key') ??
+          getAttr(keyed, 'data-widget-key'))
         : null;
     const resolved = rawKey && editor.read.nodes?.path(rawKey, root);
     if (resolved) return resolved;
@@ -499,12 +493,14 @@ export function mountEditor(
       readonly clientY?: number;
       readonly target?: unknown;
     } | null;
+    const x = ev?.clientX;
+    const y = ev?.clientY;
     const pt =
-      (typeof ev?.clientX === 'number' &&
-      typeof ev.clientY === 'number' &&
-      Number.isFinite(ev.clientX) &&
-      Number.isFinite(ev.clientY)
-        ? posAtCoords(editable, blockAt, ev.clientX, ev.clientY)
+      (typeof x === 'number' &&
+      typeof y === 'number' &&
+      Number.isFinite(x) &&
+      Number.isFinite(y)
+        ? posAtCoords(editable, blockAt, x, y)
         : null) ?? resolvePoint(ev?.target, 0);
     return pt ? makeTextRange(pt) : null;
   };
@@ -641,7 +637,7 @@ export function mountEditor(
     const patch = (i: number, b: Descendant | null | undefined) => {
       if (!b) return false;
       if (slotView.isPinned?.(i, 'composition')) {
-        inputController.markDeferredCompositionBlock(i);
+        inputController.deferComp(i);
         return false;
       }
       slotView.patchBlock(i, b, SLOT_DIRTY_ALL, resolveKey);
@@ -687,9 +683,7 @@ export function mountEditor(
       if (inputController.isComposing()) {
         const curSel = editor.read.selection();
         if (curSel?.kind === 'text') {
-          inputController.markDeferredCompositionBlock(
-            curSel.anchor.path[0] ?? 0
-          );
+          inputController.deferComp(curSel.anchor.path[0] ?? 0);
         }
         return;
       }
@@ -817,8 +811,8 @@ export function mountEditor(
       if (cur.matches('button,input,textarea,select,[role="button"]')) {
         interactive = true;
       }
-      if (cur.hasAttribute('data-foreign-surface')) return false;
-      const ce = cur.getAttribute('contenteditable');
+      if (hasAttr(cur, 'data-foreign-surface')) return false;
+      const ce = getAttr(cur, 'contenteditable');
       if (ce === 'false') return false;
       if (ce === 'true' || ce === '') return !interactive;
     }
@@ -843,8 +837,8 @@ export function mountEditor(
         } | null;
         return Boolean(
           el &&
-          !el.hasAttribute('data-widget-key') &&
-          (el.hasAttribute('placeholder') ||
+          !hasAttr(el, 'data-widget-key') &&
+          (hasAttr(el, 'placeholder') ||
             el.querySelector('[placeholder]') ||
             (n?.children?.length === 1 && n.children[0].text === ''))
         );
@@ -904,7 +898,7 @@ export function mountEditor(
           root,
           resolveKey,
           track,
-          inputController.markDeferredCompositionBlock
+          inputController.deferComp
         )
       );
     const structureChanged = slotView.runUpdate

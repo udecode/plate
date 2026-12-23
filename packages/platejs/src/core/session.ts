@@ -5,7 +5,7 @@ import {
   isOwnedSequence,
 } from './chunk-list';
 import { cloneRecords, cloneValue, isSafeObjectKey } from './clone';
-import { getOrInit, isObj, isString } from './plugin-utils';
+import { failErr, getOrInit, isObj, isString } from './plugin-utils';
 import type { StateStore } from './plugins';
 import {
   type CapabilityInstance,
@@ -446,7 +446,7 @@ export function createDocumentSession(
     impl: T
   ): void => {
     if (session.ports.has(token.id)) {
-      throw new Error(
+      failErr(
         `Port "${token.description}" is already registered on session "${id}"`
       );
     }
@@ -511,7 +511,7 @@ export function createDocumentSession(
       !session.detached &&
       !session.destroyed
     ) {
-      throw new Error(
+      failErr(
         `DocumentSession "${id}" is already attached to another editor; detach() it first`
       );
     }
@@ -631,7 +631,7 @@ export function createDocumentSession(
     },
     resume: (slots, host) => {
       if (session.destroyed) {
-        throw new Error(`Cannot resume destroyed DocumentSession "${id}"`);
+        failErr(`Cannot resume destroyed DocumentSession "${id}"`);
       }
       assertAvailable(host);
       const prevHost = activeHost;

@@ -6,14 +6,16 @@ import {
   pathEquals,
 } from './clone';
 import {
-  isString,
   asArr,
   asObject,
   asString,
+  failErr,
   getOrInit,
   isObj,
+  isString,
   nonEmptyString,
 } from './plugin-utils';
+import { words } from './render-values';
 import { compileRichSchema } from './schema-rich';
 import { fnv1a64Hex } from './schema-targets';
 import { setRootStorageContract } from './set-root-storage';
@@ -242,7 +244,7 @@ export function parseValidationDoc(
     Array.isArray(candidate) ||
     !Array.isArray(candidate.children)
   ) {
-    throw new Error('Invalid document: expected "children" array');
+    failErr('Invalid document: expected "children" array');
   }
   const policy = (v: unknown) => asObject(v)?.elements ?? v;
   const up = policy(schemaConfig?.unknown);
@@ -374,10 +376,7 @@ export function validateRecordSets(
 
 const STRUCTURAL_BLOCKS =
   /*#__PURE__*/
-  (() =>
-    new Set(
-      'column summary tableCell tableHeader tableRow td th tr'.split(' ')
-    ))();
+  words('column summary tableCell tableHeader tableRow td th tr');
 
 export type StorageContractBuilder = (
   nodes: ReadonlyMap<string, NodeSchema>,
@@ -861,7 +860,7 @@ export function contentPrefix(slots: readonly unknown[], root = false) {
       'level' in properties &&
       ![1, 2, 3, 4, 5, 6].includes(Number(properties.level))
     ) {
-      throw new Error('Invalid heading level in schema prefix');
+      failErr('Invalid heading level in schema prefix');
     }
     prefix.push(Object.freeze({ properties, type }));
   }

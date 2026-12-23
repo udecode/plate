@@ -11,13 +11,16 @@ import { getDocRootNodes } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { patchTxNodeIndex } from './node-index';
 import { findEdgeTextPointIn } from './node-query';
-import { getOrInit, isString, asObject } from './plugin-utils';
+import {
+  asObject,
+  failErr,
+  failType,
+  getOrInit,
+  isString,
+} from './plugin-utils';
 import { countWork } from './ports';
 import { isInline } from './repair';
-import {
-  applyTreePropertyDefaults,
-  EditorSchemaValidationError,
-} from './schema';
+import { applyTreePropertyDefaults, schemaError } from './schema';
 import {
   mintRawPoint,
   rawChild,
@@ -157,7 +160,7 @@ export const gcOrphanedChildRoots = (draft: TxDraft): void => {
 
 export const assertOpen = (draft: TxDraft) => {
   if (draft.sealed) {
-    throw new Error('Transaction handle cannot be used after commit');
+    failErr('Transaction handle cannot be used after commit');
   }
 };
 
@@ -189,10 +192,9 @@ export const getDefaultBlockType = (draft: TxDraft) =>
     ? 'paragraph'
     : 'p';
 
-const readPointRoot = (draft: TxDraft, pt: Point) => pt.root;
+const readPointRoot = (pt: Point) => pt.root;
 
 const resolveRangeRoot = (
-  draft: TxDraft,
   range: {
     readonly anchor: Point;
     readonly focus: Point;
@@ -203,8 +205,8 @@ const resolveRangeRoot = (
   const optVal = normalizeRoot(rawOptRoot);
   const outerVal = normalizeRoot(range.root);
   const fallback = range.root !== undefined ? outerVal : optVal;
-  const aRoot = readPointRoot(draft, range.anchor);
-  const fRoot = readPointRoot(draft, range.focus);
+  const aRoot = readPointRoot(range.anchor);
+  const fRoot = readPointRoot(range.focus);
   const effAnchor = aRoot !== undefined ? normalizeRoot(aRoot) : fallback;
   const effFocus = fRoot !== undefined ? normalizeRoot(fRoot) : fallback;
   return effAnchor !== effFocus ||
@@ -219,7 +221,7 @@ export const resolveTxTarget = (
   rawOptRoot?: string,
   rawAt?: unknown
 ): string | undefined | typeof INVALID_ROOT => {
-  if (isRangeLike(rawAt)) return resolveRangeRoot(draft, rawAt, rawOptRoot);
+  if (isRangeLike(rawAt)) return resolveRangeRoot(rawAt, rawOptRoot);
   const optVal = normalizeRoot(rawOptRoot);
   const requestedRoot = Array.isArray(rawAt)
     ? undefined
@@ -391,14 +393,10 @@ export const canInsertNodesAt = (
       continue;
     }
     if (!path.length && draft.activeSchema.hasNamedRoots) {
-      throw new TypeError(
-        `Element ${n.type} is not allowed in the document root.`
-      );
+      failType(`Element ${n.type} is not allowed in the document root.`);
     }
     if (normRoot && n.childRoots) {
-      throw new EditorSchemaValidationError(
-        `Element "${type}" cannot contain "${n.type}".`
-      );
+      schemaError(`Element "${type}" cannot contain "${n.type}".`);
     }
     return false;
   }
@@ -458,7 +456,7 @@ export const removeNodes = (
   if (isUnknownPreserveSchema(draft.activeSchema)) {
     const locked = findLockedUnknownChildRootNode(removed, draft.activeSchema);
     if (locked) {
-      throw new Error(`Cannot delete preserved unknown "${locked.type}"`);
+      failErr(`Cannot delete preserved unknown "${locked.type}"`);
     }
   }
   // Preserve live node refs inside removed so invertStep + applyStep restores NodeKeys on undo.
@@ -492,17 +490,16 @@ export const setNodeProps = (
     props.type.length > 0 &&
     props.type !== node.type
   ) {
-    if (path.length === 1 && normRoot === undefined) {
-      if (!draft.activeSchema.allowsElementType('root', props.type)) return;
-    } else if (path.length > 1) {
-      const parentNode = getNode(draft, rawParent(path), normRoot);
-      if (
-        parentNode &&
-        isElementNode(parentNode) &&
-        !draft.activeSchema.allowsElementType(parentNode.type, props.type)
-      ) {
-        return;
-      }
+    const parentNode =
+      path.length > 1 ? getNode(draft, rawParent(path), normRoot) : null;
+    if (
+      (path.length === 1 &&
+        normRoot === undefined &&
+        !draft.activeSchema.allowsElementType('root', props.type)) ||
+      (isElementNode(parentNode) &&
+        !draft.activeSchema.allowsElementType(parentNode.type, props.type))
+    ) {
+      return;
     }
     if (
       draft.activeSchema.hasPropertyDefaults &&
@@ -549,7 +546,7 @@ export const setNodeProps = (
       { ...node, ...effectiveProps },
       (key) => {
         if (Object.hasOwn(diff.next, key) && lostProperty(key)) {
-          throw new EditorSchemaValidationError(
+          schemaError(
             `Editor element property "${key}" fails custom property validation.`
           );
         }

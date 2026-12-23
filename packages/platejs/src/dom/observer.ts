@@ -211,8 +211,7 @@ export function createDOMObserver(): DOMObserver {
     noteFocus() {
       focusMarkedAt = Date.now();
     },
-    readSelection(pre) {
-      const live = pre !== undefined ? pre : sample();
+    readSelection(live = sample()) {
       if (!live || same(live)) return false;
       setSel(live.anchor, live.focus);
       return true;
@@ -238,7 +237,7 @@ export function createDOMObserver(): DOMObserver {
       }
       if (wrote) {
         const live = sample();
-        setSel(live ? live.anchor : [aN, aO], live ? live.focus : [fN, fO]);
+        setSel(live?.anchor ?? [aN, aO], live?.focus ?? [fN, fO]);
       }
       return wrote;
     },

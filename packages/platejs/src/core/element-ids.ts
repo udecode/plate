@@ -1,5 +1,5 @@
 import type { Editor } from './editor-types';
-import { getOrInit } from './plugin-utils';
+import { failErr, getOrInit } from './plugin-utils';
 import { countWork } from './ports';
 import { type CompiledSchema, findElement } from './schema';
 import { getNodeAtDoc } from './steps';
@@ -110,7 +110,7 @@ function createElementIdIndex(initial: DocumentValue) {
     const release = (id: string) => change(id, false);
     const claim = (orig?: string) => {
       if (orig !== undefined && (typeof orig !== 'string' || !orig)) {
-        throw new Error('Element property "id" must be a non-empty string.');
+        failErr('Element property "id" must be a non-empty string.');
       }
       let id = orig;
       if (id === undefined || has(id)) {
@@ -175,7 +175,7 @@ function createElementIdIndex(initial: DocumentValue) {
           Object.hasOwn(step.next, 'id') &&
           step.next.id !== step.prev.id
         ) {
-          throw new Error('Element property "id" cannot be changed.');
+          failErr('Element property "id" cannot be changed.');
         }
         return step;
       },

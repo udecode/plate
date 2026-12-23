@@ -199,9 +199,21 @@ export function resolveContainerPoint(
   return [finalContainer, offset === 0 ? 0 : finalContainer.childNodes.length];
 }
 
-export const withEditorClass = (className?: string) =>
+export const isNode = (t: EventTarget | null | undefined): t is Node =>
+  typeof (t as Node | null | undefined)?.nodeType === 'number';
+export const elOf = (t: EventTarget | null | undefined): HTMLElement | null =>
+  isNode(t) ? (t.nodeType === 1 ? (t as HTMLElement) : t.parentElement) : null;
+export const isIdleEl = (
+  el: EventTarget | null | undefined,
+  doc?: Document | null
+) => !el || el === doc?.body || el === doc?.documentElement;
+
+export const withClass = (cls: string, className?: string) =>
   className
-    ? className.split(/\s+/).includes('editor-editor')
+    ? className.split(/\s+/).includes(cls)
       ? className
-      : `editor-editor ${className}`
-    : 'editor-editor';
+      : `${cls} ${className}`
+    : cls;
+
+export const withEditorClass = (className?: string) =>
+  withClass('editor-editor', className);

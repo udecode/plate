@@ -1,3 +1,4 @@
+import { elOf, getAttr, hasAttr, isIdleEl } from './dom-tree';
 import { readShadowAwareSelectionPoints } from './foreign-surface';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
@@ -191,30 +192,27 @@ export const FORM_CONTROL_TAGS =
   /*#__PURE__*/
   new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
-const elementOf = (node: Node): Element | null =>
-  node.nodeType === 1 ? (node as Element) : node.parentElement;
-
 /** Returns whether node lives inside an editor-owned block void widget content container. */
 export function isOwnedBlockVoidContentNode(
   editable: HTMLElement,
   node: Node,
   foreignSurfaces?: ForeignSurfaceRegistry
 ): boolean {
-  const el = editable.contains(node) ? elementOf(node) : null;
+  const el = editable.contains(node) ? elOf(node) : null;
   const content = el?.closest<HTMLElement>('[data-widget-content="true"]');
   const voidHost = content?.closest<HTMLElement>('[data-editor-void="true"]');
   if (!content || !voidHost || !editable.contains(voidHost)) return false;
 
   for (
-    let cur = el as HTMLElement | null, reached = false;
+    let cur = el, reached = false;
     cur && cur !== editable;
     cur = cur.parentElement
   ) {
     if (
-      cur.hasAttribute('data-editor-root') ||
-      cur.getAttribute('data-editor') === 'true' ||
+      hasAttr(cur, 'data-editor-root') ||
+      getAttr(cur, 'data-editor') === 'true' ||
       FORM_CONTROL_TAGS.has(cur.tagName) ||
-      (!reached && cur.hasAttribute('data-foreign-surface'))
+      (!reached && hasAttr(cur, 'data-foreign-surface'))
     ) {
       return false;
     }
@@ -260,12 +258,12 @@ function canWriteSelection(
   const shadow = rn.nodeType === 11 ? (rn as ShadowRoot) : null;
   const active = shadow ? shadow.activeElement : doc.activeElement;
   const allowsRo = (target: Element): boolean => {
-    if (editable.getAttribute('aria-readonly') !== 'true') return false;
+    if (getAttr(editable, 'aria-readonly') !== 'true') return false;
     const live = resetRanges ? null : domSel.anchorNode;
     if (
       live?.isConnected &&
       !editable.contains(live) &&
-      elementOf(live)?.closest('[data-editor="true"]')
+      elOf(live)?.closest('[data-editor="true"]')
     ) {
       return false;
     }
@@ -278,7 +276,7 @@ function canWriteSelection(
     );
   };
   const idleOrRo = (el: Element | null) =>
-    !el || el === doc.body || el === doc.documentElement || allowsRo(el);
+    !el || isIdleEl(el, doc) || allowsRo(el);
   if (active) {
     return (
       active === editable ||
@@ -434,19 +432,21 @@ export function writeEditableDOMSelection(
     collapsed ? null : aNode,
     collapsed ? null : fNode
   );
-  writeDOMSelectionPoints(domSel, aNode, aOff, fNode, fOff, {
-    backward: options?.backward,
-    collapseWhenEqual: true,
-    doc: editable.ownerDocument,
-  });
+  const write = () =>
+    writeDOMSelectionPoints(domSel, aNode, aOff, fNode, fOff, {
+      backward: options?.backward,
+      collapseWhenEqual: true,
+      doc: editable.ownerDocument,
+    });
+  write();
   if (
     !collapsed &&
-    editable.getAttribute('aria-readonly') !== 'true' &&
+    getAttr(editable, 'aria-readonly') !== 'true' &&
     (domSel.anchorNode !== aNode || domSel.focusNode !== fNode)
   ) {
     let unlocked = false;
     for (const n of [aNode, fNode]) {
-      const content = elementOf(n)?.closest<HTMLElement>(
+      const content = elOf(n)?.closest<HTMLElement>(
         '[data-widget-content="true"]'
       );
       const host = content?.closest<HTMLElement>(
@@ -463,7 +463,7 @@ export function writeEditableDOMSelection(
         let set = UNLOCKED_INLINE_VOIDS.get(editable);
         if (!set) UNLOCKED_INLINE_VOIDS.set(editable, (set = new Set()));
         for (const el of [host, content]) {
-          if (el.getAttribute('contenteditable') === 'false') {
+          if (getAttr(el, 'contenteditable') === 'false') {
             el.removeAttribute('contenteditable');
             set.add(el);
             unlocked = true;
@@ -473,14 +473,31 @@ export function writeEditableDOMSelection(
     }
     if (unlocked) {
       domSel.removeAllRanges();
-      writeDOMSelectionPoints(domSel, aNode, aOff, fNode, fOff, {
-        backward: options?.backward,
-        collapseWhenEqual: true,
-        doc: editable.ownerDocument,
-      });
+      write();
     }
   }
   return finish(true);
+}
+
+const rangeRect = (r: Range): DOMRect | null => {
+  const h = r.getClientRects?.()[0] ?? r.getBoundingClientRect?.();
+  return h && (h.height > 0 || h.width > 0) ? h : null;
+};
+
+/** Measures the viewport DOMRect of a collapsed range at the given DOM node and offset. */
+export function collapsedRangeRect(
+  doc: Document,
+  node: Node,
+  offset: number
+): DOMRect | null {
+  try {
+    const r = doc.createRange();
+    r.setStart(node, offset);
+    r.collapse(true);
+    return rangeRect(r);
+  } catch {
+    return null;
+  }
 }
 
 /** Measures the viewport DOMRect of the current collapsed caret inside editable. */
@@ -489,32 +506,23 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
   const dom = getSelectionForRoot(editable, tree);
   const inEd = (n: Node | null | undefined): n is Node =>
     Boolean(n && editable.contains(n));
-  const collapseAt = (n: Node, o: number) => {
-    try {
-      const r = editable.ownerDocument.createRange();
-      r.setStart(n, o);
-      r.collapse(true);
-      return r;
-    } catch {
-      return null;
-    }
+  const doc = editable.ownerDocument;
+  const fallback = (n: Node) => {
+    const t = elOf(n);
+    return t && t !== editable ? (t.getBoundingClientRect?.() ?? null) : null;
   };
-  let range =
-    dom && !dom.isCollapsed && inEd(dom.focusNode)
-      ? collapseAt(dom.focusNode, dom.focusOffset)
-      : readDOMSelectionRange(dom, 0);
-  if ((!range || !inEd(range.startContainer)) && 'host' in tree) {
-    const pts = readShadowAwareSelectionPoints(editable, dom, [tree]);
-    if (pts && inEd(pts.focus[0])) range = collapseAt(...pts.focus);
+  const atPoint = (n: Node, o: number) =>
+    collapsedRangeRect(doc, n, o) ?? fallback(n);
+  if (dom && !dom.isCollapsed && inEd(dom.focusNode)) {
+    return atPoint(dom.focusNode, dom.focusOffset);
   }
-  if (!range || !inEd(range.startContainer)) return null;
-  const ok = (r: DOMRect | undefined) =>
-    r && (r.height > 0 || r.width > 0) ? r : null;
-  const hit =
-    ok(range.getClientRects?.()[0]) ?? ok(range.getBoundingClientRect?.());
-  if (hit) return hit;
-  const target = elementOf(range.startContainer);
-  return target && target !== editable
-    ? (target.getBoundingClientRect?.() ?? null)
-    : null;
+  const range = readDOMSelectionRange(dom, 0);
+  if (range && inEd(range.startContainer)) {
+    return rangeRect(range) ?? fallback(range.startContainer);
+  }
+  const pts =
+    'host' in tree
+      ? readShadowAwareSelectionPoints(editable, dom, [tree])
+      : null;
+  return pts && inEd(pts.focus[0]) ? atPoint(pts.focus[0], pts.focus[1]) : null;
 }

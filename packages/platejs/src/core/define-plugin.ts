@@ -1,5 +1,5 @@
 import type { Editor } from './editor-types';
-import { isObj } from './plugin-utils';
+import { failType, isFunction as isFn, isObj } from './plugin-utils';
 import type {
   AnyPlugin,
   AnyPluginHandle,
@@ -12,10 +12,8 @@ import type { ElementNode, TextNode } from './types';
 
 type EmptyRecord = Record<string, never>;
 type PluginCommandMap = Readonly<Record<string, (...args: any[]) => any>>;
-type AnyFn = (...args: any[]) => any;
 
 const { freeze } = Object;
-const isFn = (v: unknown): v is AnyFn => typeof v === 'function';
 
 export interface HandleMeta {
   act?: ReadonlyArray<(ctx: Record<string, unknown>) => unknown>;
@@ -96,7 +94,7 @@ export function pluginNodeType<T extends ElementNode | TextNode>():
 
 const checkLeafConfig = (value: unknown): Record<string, unknown> => {
   if (!isObj(value) || Array.isArray(value)) {
-    throw new TypeError('Expected plugin configuration object');
+    failType('Expected plugin configuration object');
   }
   return value;
 };

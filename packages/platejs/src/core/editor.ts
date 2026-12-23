@@ -55,10 +55,13 @@ import type { Extension } from './facet';
 import { afterInputCommit } from './input-rules';
 import { createKernelRead } from './kernel-read';
 import {
+  failErr as fail,
+  failType,
   flattenPlugins,
   getOrInit,
   isFunction as isFn,
   isObj,
+  isPromiseLike,
   isString,
 } from './plugin-utils';
 import {
@@ -96,9 +99,9 @@ import {
 import {
   assertValidRootKey,
   type CompiledSchema,
-  EditorSchemaValidationError,
   mapElements,
   normalizeElementChildren,
+  schemaError,
   type SchemaIdentity,
 } from './schema';
 import {
@@ -161,9 +164,6 @@ const EMPTY_ROOT_SET: ReadonlySet<string> =
   freeze(new Set<string>());
 
 const noop = () => {};
-const fail: (msg: string) => never = (msg) => {
-  throw new Error(msg);
-};
 const bestEffort = (fn: () => void) => {
   try {
     fn();
@@ -172,9 +172,7 @@ const bestEffort = (fn: () => void) => {
   }
 };
 const assertSyncTx = <T>(value: T): T => {
-  if (value && isFn((value as { readonly then?: unknown }).then)) {
-    throw new TypeError('Transaction authors must be synchronous');
-  }
+  if (isPromiseLike(value)) failType('Transaction authors must be synchronous');
   return value;
 };
 const arrChanged = (a: readonly unknown[], b: readonly unknown[]) =>
@@ -845,7 +843,7 @@ export function createEditor(
     }
     onVeto?.();
     if (throwOnFail) {
-      throw new EditorSchemaValidationError(
+      schemaError(
         invalidProperty
           ? `Editor element property "${invalidProperty}" fails custom property validation.`
           : 'Invalid node properties.'

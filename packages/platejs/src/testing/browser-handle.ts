@@ -512,6 +512,7 @@ export function browserHandle(options: MountInspection): () => void {
   let sawBeforeInputInsertData = false;
   let repairing = false;
   let repairScheduled = false;
+  let skipSelectionSync = false;
   let nativeInputActive = false;
 
   const doc = editable.ownerDocument;
@@ -2266,14 +2267,15 @@ export function browserHandle(options: MountInspection): () => void {
             repairing ||
             isComposing ||
             nativeInputActive ||
-            repairScheduled
+            repairScheduled ||
+            skipSelectionSync
           ) {
             return;
           }
           repairScheduled = true;
           scheduleMicrotask(() => {
             repairScheduled = false;
-            if (!isComposing && !nativeInputActive) {
+            if (!isComposing && !nativeInputActive && !skipSelectionSync) {
               syncTextHostsAndRepair(true);
             }
           });
@@ -2340,7 +2342,7 @@ export function browserHandle(options: MountInspection): () => void {
             : 'model-owned',
       });
     }
-    if (commit.docChanged || commit.sessionSwapped) {
+    if (!skipSelectionSync && (commit.docChanged || commit.sessionSwapped)) {
       syncTextHostsAndRepair(commit.selectionChanged || commit.docChanged);
     }
   });
@@ -2383,8 +2385,13 @@ export function browserHandle(options: MountInspection): () => void {
   const handle = {
     applyChange: (
       change: unknown,
-      policy?: { readonly tags?: string | readonly string[] }
+      policy?: {
+        readonly skipSelectionSync?: boolean;
+        readonly tags?: string | readonly string[];
+      }
     ) => {
+      skipSelectionSync = policy?.skipSelectionSync === true;
+      if (skipSelectionSync) mutationObserver?.takeRecords();
       const tags =
         policy?.tags === undefined
           ? undefined
@@ -2405,7 +2412,7 @@ export function browserHandle(options: MountInspection): () => void {
           origin,
           ...(tags ? { tags } : {}),
         });
-        if (!isComposing) syncSelectionToDOM();
+        if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
         return;
       }
       editor.tx(
@@ -2423,7 +2430,7 @@ export function browserHandle(options: MountInspection): () => void {
         },
         tags ? { tags } : undefined
       );
-      if (!isComposing) syncSelectionToDOM();
+      if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
     },
     applyValueChange: (
       value: {

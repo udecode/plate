@@ -34,6 +34,20 @@ export const isString = (v: unknown): v is string => typeof v === 'string';
 export const isNumber = (value: unknown): value is number =>
   typeof value === 'number';
 
+export function failType(msg: string): never {
+  throw new TypeError(msg);
+}
+
+export function failErr(msg: string): never {
+  throw new Error(msg);
+}
+
+export const isPromiseLike = (v: unknown): boolean =>
+  Boolean(
+    (isObj(v) || isFunction(v)) &&
+    isFunction((v as { readonly then?: unknown }).then)
+  );
+
 export function flattenPlugins(input: unknown, depth = Infinity): AnyPlugin[] {
   return [input]
     .flat(depth)

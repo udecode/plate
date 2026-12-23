@@ -1,4 +1,5 @@
 import type {
+  ChunkDiffSpan,
   ChunkedList,
   Descendant,
   DOMElementSpecHint,
@@ -271,6 +272,7 @@ export interface MountedBlockSlotView {
     node: ElementNode,
     resolveKey: (node: Descendant) => NodeKey
   ) => boolean;
+  readonly firstPin?: (reason: SlotPinReason) => number;
   readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;
   readonly getBlockElement: (index: number) => EditorDomElement | null;
   readonly getMountedBlockIndices?: () => Iterable<number>;
@@ -301,6 +303,14 @@ export interface MountedBlockSlotView {
     nextChunks: ChunkedList<Descendant> | null,
     resolveKey: (node: Descendant) => NodeKey,
     track?: DOMSyncTrack
+  ) => boolean;
+  readonly reconcileSpans?: (
+    spans: readonly ChunkDiffSpan[],
+    nextChildren: readonly Descendant[] | null,
+    nextChunks: ChunkedList<Descendant> | null,
+    resolveKey: (node: Descendant) => NodeKey,
+    track?: DOMSyncTrack,
+    deferComposingBlock?: (blockIndex: number) => void
   ) => boolean;
   readonly getBlockOffset?: (index: number) => {
     height: number;

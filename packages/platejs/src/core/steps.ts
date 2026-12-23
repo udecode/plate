@@ -19,6 +19,7 @@ import {
   pathEquals,
   sameValue,
 } from './clone';
+import { failErr as fail, failType } from './plugin-utils';
 import { countWork } from './ports';
 import type {
   Descendant,
@@ -58,10 +59,6 @@ export type StepNodeObserver = NodeReplaceObserver | NodeLiveTracker;
 const STRUCTURAL_NODE_KEYS =
   /*#__PURE__*/
   new Set(['children', 'text']);
-
-function fail(msg: string): never {
-  throw new Error(msg);
-}
 
 const nonEmpty = <T extends Record<string, unknown>>(obj: T): T | undefined =>
   Object.keys(obj).length > 0 ? obj : undefined;
@@ -688,9 +685,7 @@ export function applyStep(
     case 'recordOp': {
       assertSafeObjectKey(step.collection, 'record collection');
       // Row IDs are opaque and only assigned to null-prototype dictionaries.
-      if (typeof step.id !== 'string') {
-        throw new TypeError('Expected record id');
-      }
+      if (typeof step.id !== 'string') failType('Expected record id');
       const existingCol = getOwn(value.records, step.collection);
       if (
         step.next === undefined &&

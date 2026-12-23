@@ -36,16 +36,18 @@ import {
   markPlainTextPaste,
 } from '../../core/transfer-formats';
 import { isComposingKeyEvent } from '../composing-key';
+import {
+  clampOffset,
+  elOf,
+  getAttr,
+  isIdleEl,
+  isNode,
+  isTextDOM,
+} from '../dom-tree';
 import { runEditableKeyDownHandler } from '../editable-keydown.internal';
 import {
-  beginComposition,
-  clearStaleComposition,
-  createCompositionLease,
+  type CompositionLeaseState,
   DEFER_COMPOSITION_MERGE_TAG,
-  handleBeforeInputIme,
-  isMobileAutocapitalizeShift,
-  isPostCompositionEnterGuard,
-  resetCompositionLease,
 } from '../ime-runtime';
 import {
   codePointStep,
@@ -128,7 +130,7 @@ export interface InputControllerHandle {
   readonly beforeCommit: () => DOMSyncTrack;
   readonly destroy: () => void;
   readonly isComposing: () => boolean;
-  readonly markDeferredCompositionBlock: (blockIndex: number) => void;
+  readonly deferComp: (blockIndex: number) => void;
   readonly observer: DOMObserver;
   readonly onFocusIn: () => void;
   readonly onSessionSwapped: () => void;
@@ -195,11 +197,18 @@ export function attachInputController(
   const safari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|Firefox/i.test(ua);
   const observer = createDOMObserver();
   observer.connect(editable);
-  const lease = createCompositionLease();
+  const lease: CompositionLeaseState = {
+    active: false,
+    blockIndex: -1,
+    bufferedData: '',
+    committedData: '',
+    lastEndAt: 0,
+    startPoint: null,
+  };
   const liveOpts = { ...options };
   const keyboard = watchKeyboard(editable, options.scrollContainer);
 
-  let pointerFocus: 'none' | 'ready' | 'touch-down' = 'none';
+  let pointerFocus: 0 | 1 | 2 = 0;
   let readOnly = options.readOnly === true;
   let nativeDelete: (() => void) | undefined;
   let nativeInsert: TextSelection | null = null;
@@ -220,6 +229,7 @@ export function attachInputController(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingComposition: TextSelection | null = null;
   let rejectedComposition: Set<number> | null = null;
+  const deferredComp = new Set<number>();
   let terminalText: string | null = null;
   let lastNavDir: 'ArrowLeft' | 'ArrowRight' | null = null;
   let prevNavPoint: Point | null = null;
@@ -248,13 +258,14 @@ export function attachInputController(
   });
   const zeroRest = (p: Path) => p.slice(1).every((i) => !i);
   const inRoot = (s: unknown) => normalizeRoot(explicitRootOf(s)) === root;
+  const blockEl = slotView.getBlockElement;
   const COV = '[data-editor-dom-coverage-boundary]';
   const hiddenBoundary = (i: number) => {
-    const b = slotView.getBlockElement(i);
+    const b = blockEl(i);
     return Boolean(b && (b.matches(COV) || b.querySelector(COV)));
   };
   const isSetRoot = () =>
-    editable.getAttribute('data-editor-root-structure') === 'set';
+    getAttr(editable, 'data-editor-root-structure') === 'set';
   const projectedSelection = () => {
     const e = editor as {
       __externalTextHeldSelection?: boolean;
@@ -272,22 +283,19 @@ export function attachInputController(
       (editable as HTMLElement & { __edVirtualHideSuppress?: boolean })
         .__edVirtualHideSuppress
     );
+  const activeEl = () => getActiveElement(doc);
+  const isFocused = () => activeEl() === editable;
   const isForeign = (target: EventTarget | null) => {
     if (foreignSurfaces.contains(target)) return true;
-    const node =
-      target &&
-      target !== editable &&
-      typeof (target as Node).nodeType === 'number' &&
-      editable.contains(target as Node)
-        ? (target as Node)
+    const match =
+      target !== editable
+        ? elOf(target)?.closest?.(
+            'input,textarea,select,[data-foreign-surface]'
+          )
         : null;
-    const match = (
-      node?.nodeType === 1 ? (node as Element) : node?.parentElement
-    )?.closest?.('input,textarea,select,[data-foreign-surface]');
     return Boolean(match && match !== editable && editable.contains(match));
   };
-  const isIdle = (el: EventTarget | null) =>
-    !el || el === doc.body || el === doc.documentElement;
+  const isIdle = (el: EventTarget | null) => isIdleEl(el, doc);
   const isForeignEvent = (ev: Event) => isForeign(getComposedEventTarget(ev));
   const isLocked = (p: Point) =>
     p.path.some((_, i) => {
@@ -328,7 +336,8 @@ export function attachInputController(
     kind: 'text',
     ...(root ? { root } : {}),
   });
-  const isInline = (n: unknown) => isElementNode(n) && schema().isInline(n);
+  const isInline = (n: unknown): n is ElementNode =>
+    isElementNode(n) && schema().isInline(n);
   const isVoid = (n: unknown) => isElementNode(n) && schema().isVoid(n);
   const voidAt = (p: Point) => isVoid(atNode(parentOf(p.path)));
   const isInlinePeer = (p: Point, other: Point): boolean => {
@@ -366,24 +375,20 @@ export function attachInputController(
     ...(root ? { root } : {}),
   });
 
+  const keyOf = (n: Descendant) =>
+    editor.read.key(n, root) ?? (0 as unknown as NodeKey);
+  const toDom = (p: Point) => toDOMPoint(slotView, p, null, getBlock);
+  const hitCoords = (x: number, y: number) =>
+    posAtCoords(editable, getBlock, x, y);
+  const hitEvent = (e: MouseEvent) => hitCoords(e.clientX, e.clientY);
   const repair = (i: number) => {
     const block = getBlock(i);
     if (block) {
-      observer.ignore(() =>
-        slotView.patchBlock(
-          i,
-          block,
-          undefined,
-          (n) => editor.read.key(n, root) ?? (0 as unknown as NodeKey)
-        )
-      );
+      observer.ignore(() => slotView.patchBlock(i, block, undefined, keyOf));
     }
   };
 
-  const readSelection = (
-    pre?: ReturnType<DOMObserver['sample']>
-  ): TextSelection | null => {
-    const pts = pre !== undefined ? pre : observer.sample();
+  const readSelection = (pts = observer.sample()): TextSelection | null => {
     if (!pts || !inEditable(pts.anchor[0]) || !inEditable(pts.focus[0])) {
       return null;
     }
@@ -437,7 +442,7 @@ export function attachInputController(
         current.kind === 'node'
           ? nodeFocusTarget(editable, liveOpts.nodeSelectionFocus)
           : null;
-      const active = getActiveElement(doc);
+      const active = activeEl();
       if (
         focus?.isConnected &&
         focus !== active &&
@@ -450,13 +455,11 @@ export function attachInputController(
       return;
     }
     const sel = override ?? selection();
-    if (!sel || (!force && !readOnly && getActiveElement(doc) !== editable)) {
+    if (!sel || (!force && !readOnly && !isFocused())) {
       return;
     }
-    const a = toDOMPoint(slotView, sel.anchor, null, getBlock);
-    const b = isCollapsedSelection(sel)
-      ? a
-      : toDOMPoint(slotView, sel.focus, null, getBlock);
+    const a = toDom(sel.anchor);
+    const b = isCollapsedSelection(sel) ? a : toDom(sel.focus);
     if (!a || !b) return;
     writingSelection = true;
     try {
@@ -478,7 +481,7 @@ export function attachInputController(
   };
 
   const isExtPressed = () =>
-    pointerFocus === 'ready' || Boolean(transfer?.isPointerPressed());
+    pointerFocus === 1 || Boolean(transfer?.isPointerPressed());
   const peers = peerViews?.createController({
     editable,
     editor,
@@ -489,36 +492,6 @@ export function attachInputController(
   });
   const isPointerPressed = () =>
     isExtPressed() || Boolean(peers?.isPointerPressed());
-
-  const tripleClickSelection = (pt: Point): TextSelection | null => {
-    const leaf = atNode(pt.path);
-    if (isTextNode(leaf) && leaf.text.includes('\n')) {
-      const off = Math.max(0, Math.min(pt.offset, leaf.text.length));
-      const prevNl = off > 0 ? leaf.text.lastIndexOf('\n', off - 1) : -1;
-      const nextNl = leaf.text.indexOf('\n', off);
-      return range(
-        { offset: prevNl !== -1 ? prevNl + 1 : 0, path: pt.path },
-        { offset: nextNl !== -1 ? nextNl : leaf.text.length, path: pt.path }
-      );
-    }
-    const bp = blockPath(pt.path);
-    const block = atNode(bp);
-    if (!isElementNode(block) || isVoid(block)) return null;
-    const anchor = firstLeaf(block.children, bp);
-    const nextBp = nextSiblingPath(bp);
-    const nextBlock = atNode(nextBp);
-    const nextStart =
-      isElementNode(nextBlock) &&
-      !isVoid(nextBlock) &&
-      !schema().element(nextBlock.type)?.isolating
-        ? firstLeaf(nextBlock.children, nextBp)
-        : null;
-    const focus =
-      nextStart && pathEquals(blockPath(nextStart.path), nextBp)
-        ? nextStart
-        : findLastLeafPoint(block, bp);
-    return range(anchor, focus);
-  };
 
   const commitSelection = (
     next: EditorSelection | null,
@@ -541,10 +514,7 @@ export function attachInputController(
     return Boolean(committed);
   };
 
-  const canImportSelection = (
-    active = getActiveElement(doc),
-    liveDom = domSel()
-  ) =>
+  const canImportSelection = (active = activeEl(), liveDom = domSel()) =>
     !isForeign(active) &&
     (isIdle(active) || editable.contains(active) || !liveDom?.isCollapsed) &&
     !projectedSelection() &&
@@ -554,7 +524,7 @@ export function attachInputController(
     if (writingSelection || lease.active || rejectedComposition || destroyed) {
       return;
     }
-    const active = getActiveElement(doc);
+    const active = activeEl();
     const liveDom = domSel();
     restoreUnlockedInlineVoids(
       editable,
@@ -715,8 +685,8 @@ export function attachInputController(
           erase,
           findFirstLeafPath,
           findLastLeafPoint,
-          getBlockElement: (i) => slotView.getBlockElement(i),
-          ignoreMutations: (fn) => observer.ignore(fn),
+          getBlockElement: blockEl,
+          ignoreMutations: observer.ignore,
           isInlineTypeName,
           root,
         })
@@ -728,7 +698,7 @@ export function attachInputController(
     const kids = tx.children(root);
     const last = kids.length - 1;
     const noPrefix = !schema().rootConstraint?.prefix.length;
-    if (noPrefix && !a.offset && a.path.every((i) => !i)) {
+    if (noPrefix && !a.offset && !a.path[0] && zeroRest(a.path)) {
       const [first, lastNode] = [kids[0], kids[last]];
       if (
         (mode === 'delete' || !samePath) &&
@@ -804,7 +774,7 @@ export function attachInputController(
         if (!a.offset && !i) return adjacent(a, false) ?? a;
         if (
           b.offset === leaf.text.length &&
-          i === (container as ElementNode).children.length - 1
+          i === container.children.length - 1
         ) {
           return adjacent(b, true) ?? a;
         }
@@ -818,7 +788,6 @@ export function attachInputController(
       !b.offset &&
       zeroRest(b.path) &&
       !a.offset &&
-      a.path.length === 2 &&
       !a.path[1] &&
       isTextNode(start) &&
       isElementNode(startBlock) &&
@@ -871,7 +840,7 @@ export function attachInputController(
       isTextNode(before) &&
       isTextNode(after) &&
       sameTextLeafMarks(before, after) &&
-      !tx.tags.has?.('defer-composition-merge')
+      !tx.tags.has?.(DEFER_COMPOSITION_MERGE_TAG)
     ) {
       if (after.text) {
         tx.insertText(a.path, before.text.length, after.text, root);
@@ -1300,8 +1269,7 @@ export function attachInputController(
       const node = atNode(parent);
       if (
         isInline(node) &&
-        (sc.isVoid(node as ElementNode) ||
-          sc.getElementBehavior(node as ElementNode).readOnly)
+        (isVoid(node) || sc.getElementBehavior(node).readOnly)
       ) {
         if (!isLocked(p)) txSync((tx) => removeInlineAt(tx, parent, p), origin);
         return;
@@ -1357,11 +1325,10 @@ export function attachInputController(
   };
 
   const remove = (sel: TextSelection, type: string) => {
+    const forward = type.endsWith('Forward');
     const init = {
       at: isCollapsedSelection(sel) ? undefined : sel,
-      direction: type.endsWith('Forward')
-        ? ('forward' as const)
-        : ('backward' as const),
+      direction: forward ? ('forward' as const) : ('backward' as const),
       unit: type.includes('Word')
         ? ('word' as const)
         : type.includes('Line')
@@ -1378,14 +1345,13 @@ export function attachInputController(
         !tx ||
         r === init ||
         (r.at === init.at &&
-          (r.unit === undefined || r.unit === init.unit) &&
-          (r.distance === undefined || r.distance === 1) &&
-          (r.direction === undefined || r.direction === init.direction) &&
-          (r.reverse === undefined ||
-            r.reverse === (init.direction === 'backward')) &&
+          (r.unit ?? init.unit) === init.unit &&
+          (r.distance ?? 1) === 1 &&
+          (r.direction ?? init.direction) === init.direction &&
+          (r.reverse ?? !forward) === !forward &&
           r.offset === undefined &&
           r.length === undefined &&
-          (r.root === undefined || r.root === root))
+          (r.root ?? root) === root)
       ) {
         removeDefault(sel, type);
         return;
@@ -1418,15 +1384,11 @@ export function attachInputController(
     pendingDelete = undefined;
   };
   const noteRejectedComposition = (event?: InputEvent) => {
-    if (!rejectedComposition) rejectedComposition = new Set();
+    rejectedComposition ??= new Set();
     const blocks = rejectedComposition;
-    const pt = readSelection()?.anchor;
-    blocks.add(pt ? pt.path[0] : 0);
-    const tp = event ? targetPoints(event) : null;
-    if (tp) {
-      blocks.add(tp[0].path[0]);
-      blocks.add(tp[1].path[0]);
-    }
+    blocks.add(readSelection()?.anchor.path[0] ?? 0);
+    const tp = event && targetPoints(event);
+    if (tp) blocks.add(tp[0].path[0]).add(tp[1].path[0]);
   };
   const finishRejectedComposition = () => {
     const blocks = rejectedComposition;
@@ -1438,15 +1400,30 @@ export function attachInputController(
     if (curSel()?.kind === 'node') clearEditableSel();
   };
 
+  const setCompPin = (target = -1) =>
+    observer.ignore(() => {
+      slotView.clearPins?.('composition');
+      if (target >= 0) slotView.pinBlock?.(target, 'composition');
+    });
+
+  const setLease = (active: boolean, point: Point | null = null) => {
+    lease.active = active;
+    lease.bufferedData = '';
+    lease.committedData = '';
+    lease.startPoint = point;
+    if (active) lease.blockIndex = point?.path[0] ?? 0;
+    setCompPin(active ? lease.blockIndex : -1);
+  };
+
   const reset = () => {
     clearKey();
-    slotView.unpinBlock?.(lease.blockIndex, 'composition');
-    resetCompositionLease(lease);
+    deferredComp.clear();
+    setLease(false);
     rejectedComposition = null;
     nativeInsert = null;
     nativeDelete = undefined;
     dragSource = undefined;
-    pointerFocus = 'none';
+    pointerFocus = 0;
     pinnedEdge = null;
     restoreUnlockedInlineVoids(editable);
   };
@@ -1476,8 +1453,7 @@ export function attachInputController(
       (isElementNode(block) ? firstLeaf(block.children, [0]) : null);
     if (!p) return;
     if (mobile) keyboard?.reveal();
-    beginComposition(lease, p);
-    slotView.pinBlock?.(lease.blockIndex, 'composition');
+    setLease(true, p);
   };
 
   const untrack = editor.subscribe((commit) => {
@@ -1486,18 +1462,22 @@ export function attachInputController(
       if (!lease.startPoint) break;
       const mapped = mapPoint(lease.startPoint, step, root);
       lease.startPoint = mapped;
-      if (mapped && mapped.path[0] !== lease.blockIndex) {
-        slotView.unpinBlock?.(lease.blockIndex, 'composition');
-        lease.blockIndex = mapped.path[0];
-        slotView.pinBlock?.(lease.blockIndex, 'composition');
-      }
+      if (mapped) lease.blockIndex = mapped.path[0];
       if (pendingComposition) {
         const a = mapPoint(pendingComposition.anchor, step, root);
-        pendingComposition =
-          a && lease.startPoint ? range(a, lease.startPoint) : null;
+        pendingComposition = a && mapped ? range(a, mapped) : null;
       }
     }
   });
+
+  const endComp = (extra: number[], commit?: () => void) => {
+    const stale = new Set([...deferredComp, ...extra]);
+    reset();
+    lease.lastEndAt = Date.now();
+    commit?.();
+    stale.forEach(repair);
+    sync(undefined, true);
+  };
 
   const finish = (event: Event) => {
     if (!lease.active) {
@@ -1518,20 +1498,17 @@ export function attachInputController(
       (lease.startPoint ? range(lease.startPoint) : selection());
     pendingComposition = null;
     terminalText = data;
-    const i = lease.blockIndex;
-    reset();
-    lease.lastEndAt = Date.now();
-    if (data && sel) insert(sel, data, 'input:compositionEnd');
-    repair(i);
-    sync(undefined, true);
+    endComp(
+      [
+        lease.blockIndex >= 0 ? lease.blockIndex : (sel?.focus.path[0] ?? -1),
+        readSelection()?.anchor.path[0] ?? -1,
+      ],
+      data && sel ? () => insert(sel, data, 'input:compositionEnd') : undefined
+    );
     if (ios) observer.flushSoon(20);
   };
 
-  const onStaleComposition = (idx: number) => {
-    slotView.unpinBlock?.(idx, 'composition');
-    if (idx >= 0) repair(idx);
-    sync(undefined, true);
-  };
+  const onStaleComposition = () => endComp([lease.blockIndex]);
 
   const isStructuralDeleteBoundary = (sel: TextSelection, forward: boolean) => {
     if (!isCollapsedSelection(sel)) return true;
@@ -1655,14 +1632,9 @@ export function attachInputController(
     const event = raw as InputEvent;
     const type = event.inputType;
     if (event.defaultPrevented || isForeignEvent(event)) return;
-    clearStaleComposition(event, lease, onStaleComposition);
-    if (
-      rejectedComposition &&
-      !event.isComposing &&
-      type &&
-      !type.includes('Composition')
-    ) {
-      finishRejectedComposition();
+    if (!event.isComposing && type && !type.includes('Composition')) {
+      if (lease.active) onStaleComposition();
+      if (rejectedComposition) finishRejectedComposition();
     }
     if (type === 'insertFromPaste' && transfer) {
       prevent(event);
@@ -1673,16 +1645,11 @@ export function attachInputController(
     const terminal = terminalText;
     terminalText = null;
     if (!lease.active && current?.kind !== 'node') peers?.claim();
-    if (readOnly) {
-      prevent(event);
-      return;
-    }
-    if (current?.kind === 'node' && type.includes('Composition')) {
-      noteRejectedComposition(event);
-      prevent(event);
-      return;
-    }
     if (
+      readOnly ||
+      (current?.kind === 'node' &&
+        type.includes('Composition') &&
+        (noteRejectedComposition(event), true)) ||
       (current?.kind === 'text' && locked(current)) ||
       (!lease.active &&
         (type === 'insertFromComposition' ||
@@ -1697,7 +1664,7 @@ export function attachInputController(
       return;
     }
     if (!lease.active) {
-      const active = getActiveElement(doc) === editable;
+      const active = isFocused();
       const nonVoid = current?.kind === 'text' && !voidAt(current.focus);
       if (
         !slotView.isVirtualized &&
@@ -1718,12 +1685,9 @@ export function attachInputController(
       }
     }
     const sel = activeSel();
-    if (
-      handleBeforeInputIme(event, lease, {
-        getActiveTextPoint: () => sel?.focus ?? null,
-        slotView,
-      })
-    ) {
+    if (type === 'insertCompositionText' || type === 'deleteCompositionText') {
+      if (!lease.active) setLease(true, sel?.focus ?? null);
+      lease.bufferedData = type.startsWith('d') ? '' : (event.data ?? '');
       return;
     }
     if (lease.active) {
@@ -1760,18 +1724,17 @@ export function attachInputController(
         collapsed && !unidentified && /^delete(?:Content|Word)|Line/.test(type)
           ? targetPoints(event)
           : null;
-      const target =
+      const r =
         tp &&
-        !isLocked(tp[0]) &&
-        !isLocked(tp[1]) &&
         comparePoints(tp[0], tp[1]) &&
         !(
           tp[0].path.length !== tp[1].path.length &&
           type.startsWith('deleteContent')
         ) &&
         sameBlock(tp, true)
-          ? deletionTarget(range(tp[0], tp[1]), type, atNode)
+          ? range(tp[0], tp[1])
           : null;
+      const target = r && !locked(r) ? deletionTarget(r, type, atNode) : null;
       prevent(event);
       if (target) {
         if (event.cancelable) remove(target, type);
@@ -1814,7 +1777,7 @@ export function attachInputController(
           ? (event.data ?? event.dataTransfer?.getData('text/plain') ?? '')
           : event.data;
         if (!rep && !data) return;
-        const text = data ?? '';
+        const text = data as string;
         const tp = targetPoints(event);
         const replace =
           tp &&
@@ -1873,6 +1836,7 @@ export function attachInputController(
   const keydown = (raw: Event) => {
     const event = raw as KeyboardEvent;
     const { altKey, ctrlKey, isTrusted, key, metaKey, shiftKey } = event;
+    const keyLower = key?.toLowerCase() ?? '';
     const foreign = isForeignEvent(event);
     const apple = usesAppleDOMHotkeys(event);
     plainPasteShortcut =
@@ -1880,26 +1844,27 @@ export function attachInputController(
       shiftKey &&
       metaKey === apple &&
       ctrlKey === !apple &&
-      !(
-        ctrlKey &&
-        altKey &&
-        !metaKey &&
-        event.getModifierState?.('AltGraph')
-      ) &&
-      ((typeof key === 'string' && key.toLowerCase() === 'v') ||
-        (typeof event.code === 'string' &&
-          event.code.toLowerCase() === 'keyv'));
+      !(ctrlKey && altKey && event.getModifierState?.('AltGraph')) &&
+      (keyLower === 'v' || event.code?.toLowerCase() === 'keyv');
     const isNavKey = /^(Arrow|Home|End)/.test(key);
+    const plain = !altKey && !metaKey && !ctrlKey;
+    const charKey = typeof key === 'string' && key.length === 1;
+    const composingKey = isComposingKeyEvent(event);
     if (!foreign) {
-      // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
-      if (!event.isComposing && event.keyCode !== 229) {
-        clearStaleComposition(event, lease, onStaleComposition);
+      if (!composingKey) {
+        if (lease.active && isTrusted) onStaleComposition();
         finishRejectedComposition();
         if (canImportSelection() && observer.readSelection()) {
           importSelection(true);
         }
       }
-      if (isPostCompositionEnterGuard(event, lease, safari)) {
+      if (
+        safari &&
+        key === 'Enter' &&
+        plain &&
+        !shiftKey &&
+        Date.now() - lease.lastEndAt < 100
+      ) {
         lease.lastEndAt = 0;
         prevent(event);
         return;
@@ -1913,7 +1878,7 @@ export function attachInputController(
           readOnly,
           lease.active
         ) ||
-        isMobileAutocapitalizeShift(event, mobile)
+        (mobile && shiftKey && plain && charKey)
       ) {
         return;
       }
@@ -1935,7 +1900,6 @@ export function attachInputController(
       return;
     }
     if (foreign) return;
-    const keyLower = key?.toLowerCase() ?? '';
     const lineKey =
       ctrlKey &&
       !metaKey &&
@@ -1966,15 +1930,18 @@ export function attachInputController(
       return;
     }
     const current = curSel();
+    const horizArrow = key === 'ArrowRight' || key === 'ArrowLeft';
     const sel =
       isTrusted &&
       current?.kind === 'text' &&
-      (key === 'ArrowRight' || key === 'ArrowLeft') &&
+      horizArrow &&
       !projectedSelection()
         ? (readSelection() ?? selection())
         : activeSel();
     const back = key === 'Backspace';
     const del = key === 'Delete';
+    const delType = (fwd: boolean) =>
+      fwd ? 'deleteContentForward' : 'deleteContentBackward';
     const voidFocus = Boolean(sel && voidAt(sel.focus));
     const collapsed = Boolean(sel && isCollapsedSelection(sel));
     if (back || del) {
@@ -1983,14 +1950,7 @@ export function attachInputController(
         return;
       }
       if (current?.kind === 'node' || (collapsed && voidFocus)) {
-        handleSpecialEdit(
-          event,
-          current,
-          sel,
-          back ? 'deleteContentBackward' : 'deleteContentForward',
-          '',
-          true
-        );
+        handleSpecialEdit(event, current, sel, delType(del), '', true);
         return;
       }
     }
@@ -1998,14 +1958,9 @@ export function attachInputController(
       !readOnly &&
       current?.kind === 'node' &&
       !setRoot &&
-      !altKey &&
-      !metaKey &&
-      !ctrlKey &&
-      !event.isComposing &&
-      // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
-      event.keyCode !== 229 &&
-      typeof key === 'string' &&
-      key.length === 1
+      plain &&
+      !composingKey &&
+      charKey
     ) {
       if (sel && locked(sel)) {
         prevent(event);
@@ -2020,7 +1975,6 @@ export function attachInputController(
       objArrow();
       return;
     }
-    const plain = !altKey && !metaKey && !ctrlKey;
     if (!readOnly && !metaKey && !altKey) {
       if (
         key === 'Enter' &&
@@ -2061,8 +2015,7 @@ export function attachInputController(
         true,
         'input:navigation'
       );
-    const navDir =
-      plain && (key === 'ArrowLeft' || key === 'ArrowRight') ? key : null;
+    const navDir = plain && horizArrow ? key : null;
     if (navDir !== lastNavDir) {
       lastNavDir = navDir;
       prevNavPoint = null;
@@ -2072,7 +2025,7 @@ export function attachInputController(
       if (
         !lease.active &&
         !event.isComposing &&
-        getActiveElement(doc) === editable &&
+        isFocused() &&
         !domSel()?.rangeCount &&
         !projectedSelection()
       ) {
@@ -2085,9 +2038,9 @@ export function attachInputController(
         adjacent,
         root,
         slotView.navigateVertical,
-        (x, y) => posAtCoords(editable, getBlock, x, y),
-        slotView.getBlockElement,
-        (pt) => toDOMPoint(slotView, pt, null, getBlock)
+        hitCoords,
+        blockEl,
+        toDom
       );
       if (next && navDir) {
         next = resolveBounceFreeMotion(sel.focus, next, prevPrevNavPoint, () =>
@@ -2120,13 +2073,14 @@ export function attachInputController(
       (key === 'ArrowDown' || key === 'ArrowUp')
     ) {
       const [start, end] = orderedSelectionPoints(sel);
+      const down = key === 'ArrowDown';
       (
         editable as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks }
       ).__edWidgetHooks?.syncStaticWidgetNav?.(
         editable,
-        slotView.getBlockElement,
-        key === 'ArrowDown' ? end.path[0] : start.path[0],
-        key === 'ArrowDown' ? 1 : -1
+        blockEl,
+        (down ? end : start).path[0],
+        down ? 1 : -1
       );
     }
     if (metaKey && !readOnly && (del || back)) {
@@ -2153,7 +2107,7 @@ export function attachInputController(
         editor,
         domSel(),
         sel.focus,
-        slotView.getBlockElement(sel.focus.path[0]),
+        blockEl(sel.focus.path[0]),
         shiftKey,
         key === 'End' || keyLower === 'e',
         adjacent,
@@ -2165,7 +2119,7 @@ export function attachInputController(
       return;
     }
     if (!readOnly && plain) {
-      const desktop = !mobile && !lease.active && !isComposingKeyEvent(event);
+      const desktop = !mobile && !lease.active && !composingKey;
       if (
         key === 'Enter' &&
         (desktop ? shiftKey || !voidFocus : !isTrusted && !voidFocus)
@@ -2177,7 +2131,7 @@ export function attachInputController(
           (!isTrusted && !voidFocus))
       ) {
         prevent(event);
-        remove(sel, del ? 'deleteContentForward' : 'deleteContentBackward');
+        remove(sel, delType(del));
       }
     }
   };
@@ -2274,7 +2228,7 @@ export function attachInputController(
 
   const index = (ev: Event) => {
     const t = getComposedEventTarget(ev);
-    return t instanceof Node
+    return isNode(t)
       ? findEnclosingBlockEl(editable, t)?.__edBlockIdx
       : undefined;
   };
@@ -2286,23 +2240,22 @@ export function attachInputController(
         '[data-editor-content-root-key],[data-editor-root-structure="set"]'
       ) !== null
         ? null
-        : posAtCoords(editable, getBlock, e.clientX, e.clientY),
+        : hitEvent(e),
     (a, b) => commitSelection(range(a, b), true)
   );
 
   const onWinPointer = (ev: Event) => {
     const t = getComposedEventTarget(ev);
-    const hit = t instanceof Node && inEditable(t);
+    const hit = isNode(t) && inEditable(t);
     const touch = (ev as PointerEvent).pointerType === 'touch';
     if (ev.type === 'pointerdown') {
       if (hit) pinnedEdge = null;
-      pointerFocus = hit ? (touch ? 'touch-down' : 'ready') : 'none';
+      pointerFocus = hit ? (touch ? 2 : 1) : 0;
       return;
     }
     desktopDrag.clear();
     const activeHit = ev.type !== 'pointercancel' && hit;
-    pointerFocus =
-      activeHit && touch && pointerFocus === 'touch-down' ? 'ready' : 'none';
+    pointerFocus = activeHit && touch && pointerFocus === 2 ? 1 : 0;
     if (
       activeHit &&
       ev.isTrusted &&
@@ -2318,9 +2271,7 @@ export function attachInputController(
         isCollapsedSelection(s) &&
         voidAt(s.focus) &&
         isInline(atNode(parentOf(s.focus.path))) &&
-        !(t.nodeType === 3 ? t.parentElement : (t as Element))?.closest?.(
-          '[data-editor-void]'
-        )
+        !elOf(t)?.closest?.('[data-editor-void]')
       ) {
         const after = adjacent(s.focus, true);
         if (after?.path[0] === s.focus.path[0]) {
@@ -2335,7 +2286,7 @@ export function attachInputController(
       editable,
       'blur',
       () => {
-        pointerFocus = 'none';
+        pointerFocus = 0;
         tripleClickPt = null;
         restoreUnlockedInlineVoids(editable);
         finishRejectedComposition();
@@ -2345,52 +2296,43 @@ export function attachInputController(
       editable,
       'click',
       (ev) => {
-        pointerFocus = 'none';
+        pointerFocus = 0;
         const target = getComposedEventTarget(ev);
         if (isForeign(target)) return;
-        if (
-          ev.isTrusted &&
-          !ev.defaultPrevented &&
-          feats().requireModelInput?.(editor)
-        ) {
-          importSelection();
+        if (ev.isTrusted && !ev.defaultPrevented) {
+          if (feats().requireModelInput?.(editor)) importSelection();
+          if (
+            !readOnly &&
+            !lease.active &&
+            isFocused() &&
+            !domSel()?.rangeCount &&
+            !curSel()
+          ) {
+            const b0 = getBlock(0);
+            const pt =
+              hitEvent(ev as MouseEvent) ??
+              (isElementNode(b0) ? firstLeaf(b0.children, [0]) : null);
+            if (pt) commitSelection(range(pt), true);
+          }
         }
         if (
           curSel()?.kind === 'node' &&
           !ev.defaultPrevented &&
-          !(target as Element | null)?.closest?.(
+          !elOf(target)?.closest?.(
             'button,[contenteditable="false"],[data-editor-void]'
           )
         ) {
           const next = readSelection();
           if (next && !voidAt(next.focus)) commitSelection(next);
-        } else if (
-          ev.isTrusted &&
-          !ev.defaultPrevented &&
-          !readOnly &&
-          !lease.active &&
-          getActiveElement(doc) === editable &&
-          !domSel()?.rangeCount &&
-          !curSel()
-        ) {
-          const b0 = getBlock(0);
-          const pt =
-            posAtCoords(
-              editable,
-              getBlock,
-              (ev as MouseEvent).clientX,
-              (ev as MouseEvent).clientY
-            ) ?? (isElementNode(b0) ? firstLeaf(b0.children, [0]) : null);
-          if (pt) commitSelection(range(pt), true);
         }
         if (!liveOpts.onSemanticClick) return;
         for (
-          let el = target as HTMLElement | null;
+          let el = elOf(target);
           el && el !== editable;
           el = el.parentElement
         ) {
           for (const attrName of SEMANTIC_ATTRS) {
-            const attrValue = el.getAttribute?.(attrName);
+            const attrValue = getAttr(el, attrName);
             if (attrValue != null) {
               liveOpts.onSemanticClick({
                 attrName,
@@ -2489,7 +2431,7 @@ export function attachInputController(
       () => {
         observer.noteFocus();
         const pressed = isPointerPressed();
-        pointerFocus = 'none';
+        pointerFocus = 0;
         if (pressed) return;
         const shown = readSelection();
         if (shown && !isCollapsedSelection(shown)) importSelection();
@@ -2509,7 +2451,7 @@ export function attachInputController(
           const dom = domSel();
           const tn = dom?.anchorNode;
           if (
-            tn?.nodeType === 3 &&
+            isTextDOM(tn) &&
             dom?.isCollapsed &&
             lease.bufferedData &&
             inEditable(tn)
@@ -2540,13 +2482,13 @@ export function attachInputController(
         }
         const pending = nativeInsert;
         nativeInsert = null;
-        const input = ev as InputEvent;
+        const { data, inputType, isComposing, isTrusted } = ev as InputEvent;
         if (pending) {
           committingNativeInsert = true;
           try {
             if (
-              !input.data ||
-              !insert(pending, input.data) ||
+              !data ||
+              !insert(pending, data) ||
               feats().requireModelInput?.(editor)
             ) {
               repair(pending.focus.path[0]);
@@ -2558,55 +2500,50 @@ export function attachInputController(
         }
         const sel = selection();
         const blockCount = editor.read.blockCount(root);
-        const fb = sel && slotView.getBlockElement(sel.focus.path[0]);
-        const b0 = blockCount > 0 && slotView.getBlockElement(0);
+        const detached = (el: HTMLElement | null | false) =>
+          Boolean(el && !editable.contains(el));
         if (
           blockCount > 0 &&
-          ((fb && !editable.contains(fb)) ||
-            (b0 && !editable.contains(b0)) ||
+          (detached(sel && blockEl(sel.focus.path[0])) ||
+            detached(blockEl(0)) ||
             (slotView.getMountedCount() > 0 && !editable.childElementCount))
         ) {
           observer.ignore(() =>
             slotView.mountAll(
               editor.read.children(root),
-              (n) => editor.read.key(n, root) ?? (0 as unknown as NodeKey),
+              keyOf,
               editor.read.chunks(root)
             )
           );
-          if (!readOnly && sel && !input.isComposing) {
-            if (input.inputType.startsWith('delete')) {
-              remove(sel, input.inputType);
-            } else if (input.inputType === 'insertText' && input.data) {
-              edit(sel, input.data, 'input:insertText');
+          if (!readOnly && sel && !isComposing) {
+            if (inputType.startsWith('delete')) {
+              remove(sel, inputType);
+            } else if (inputType === 'insertText' && data) {
+              edit(sel, data, 'input:insertText');
             }
           }
           sync(undefined, true);
           return;
         }
-        if (
-          !sel ||
-          input.isComposing ||
-          input.inputType !== 'insertText' ||
-          !input.data
-        ) {
+        if (!sel || isComposing || inputType !== 'insertText' || !data) {
           return;
         }
         const dom = domSel();
         const leaf = atNode(sel.focus.path);
-        const i = (dom?.focusOffset ?? 0) - input.data.length;
+        const i = (dom?.focusOffset ?? 0) - data.length;
         if (
-          input.isTrusted ||
+          isTrusted ||
           (isTextNode(leaf) &&
             i >= 0 &&
             dom?.focusNode?.nodeValue ===
-              leaf.text.slice(0, i) + input.data + leaf.text.slice(i))
+              leaf.text.slice(0, i) + data + leaf.text.slice(i))
         ) {
           const applied = edit(
-            input.isTrusted ? sel : range({ ...sel.focus, offset: i }),
-            input.data,
+            isTrusted ? sel : range({ ...sel.focus, offset: i }),
+            data,
             'input:insertText'
           );
-          if (!applied || !input.isTrusted) {
+          if (!applied || !isTrusted) {
             repair(sel.focus.path[0]);
             sync();
           }
@@ -2656,31 +2593,16 @@ export function attachInputController(
             ev as MouseEvent
           );
           const me = ev as MouseEvent;
-          const target = getComposedEventTarget(ev);
-          const targetEl =
-            target instanceof HTMLElement
-              ? target
-              : target instanceof Node
-                ? target.parentElement
-                : null;
+          const targetEl = elOf(getComposedEventTarget(ev));
           if (
             !ev.defaultPrevented &&
             me.button === 0 &&
             me.detail >= 3 &&
-            !me.shiftKey &&
-            !me.ctrlKey &&
-            !me.metaKey &&
-            !me.altKey &&
-            targetEl &&
-            inEditable(targetEl) &&
-            targetEl.isContentEditable
+            !(me.shiftKey || me.ctrlKey || me.metaKey || me.altKey) &&
+            targetEl?.isContentEditable &&
+            inEditable(targetEl)
           ) {
-            tripleClickPt = posAtCoords(
-              editable,
-              getBlock,
-              me.clientX,
-              me.clientY
-            );
+            tripleClickPt = hitEvent(me);
           }
         }
       },
@@ -2691,16 +2613,53 @@ export function attachInputController(
       (ev) => {
         const pt = tripleClickPt;
         tripleClickPt = null;
-        if (!pt || ev.defaultPrevented || lease.active) return;
         const me = ev as MouseEvent;
-        if (me.button !== 0 || me.detail < 3) return;
-        if (!readOnly && getActiveElement(doc) !== editable) return;
         const dom = domSel();
-        if (dom && !dom.isCollapsed) return;
-        const sel = tripleClickSelection(pt);
-        if (sel && !isCollapsedSelection(sel)) {
-          commitSelection(sel, true);
+        if (
+          !pt ||
+          ev.defaultPrevented ||
+          lease.active ||
+          me.button !== 0 ||
+          me.detail < 3 ||
+          (!readOnly && !isFocused()) ||
+          (dom && !dom.isCollapsed)
+        ) {
+          return;
         }
+        const leaf = atNode(pt.path);
+        let sel: TextSelection | null = null;
+        if (isTextNode(leaf) && leaf.text.includes('\n')) {
+          const { text } = leaf;
+          const off = clampOffset(pt.offset, text.length);
+          const nextNl = text.indexOf('\n', off);
+          sel = range(
+            {
+              offset: off ? text.lastIndexOf('\n', off - 1) + 1 : 0,
+              path: pt.path,
+            },
+            { offset: nextNl === -1 ? text.length : nextNl, path: pt.path }
+          );
+        } else {
+          const bp = blockPath(pt.path);
+          const block = atNode(bp);
+          if (isElementNode(block) && !isVoid(block)) {
+            const nextBp = nextSiblingPath(bp);
+            const nextBlock = atNode(nextBp);
+            const nextStart =
+              isElementNode(nextBlock) &&
+              !isVoid(nextBlock) &&
+              !schema().element(nextBlock.type)?.isolating
+                ? firstLeaf(nextBlock.children, nextBp)
+                : null;
+            sel = range(
+              firstLeaf(block.children, bp),
+              nextStart && pathEquals(blockPath(nextStart.path), nextBp)
+                ? nextStart
+                : findLastLeafPoint(block, bp)
+            );
+          }
+        }
+        if (sel && !isCollapsedSelection(sel)) commitSelection(sel, true);
       },
     ],
     [editable, 'paste', paste],
@@ -2751,7 +2710,7 @@ export function attachInputController(
           return;
         }
         const t = getComposedEventTarget(ev);
-        if (t instanceof Node && !inEditable(t)) return;
+        if (isNode(t) && !inEditable(t)) return;
         desktopDrag.onMove(ev as PointerEvent);
       },
     ],
@@ -2760,7 +2719,7 @@ export function attachInputController(
       doc,
       'keydown',
       (ev) => {
-        pointerFocus = 'none';
+        pointerFocus = 0;
         if (
           readOnly &&
           (ev.target === doc || isIdle(ev.target)) &&
@@ -2794,13 +2753,28 @@ export function attachInputController(
 
   return {
     afterCommit(commit, track, structureChanged, isLocal, focused) {
+      if (lease.active) {
+        const target = lease.startPoint ? lease.blockIndex : -1;
+        lease.blockIndex = target;
+        deferredComp.delete(target);
+        const stale = [...deferredComp];
+        deferredComp.clear();
+        if (
+          target < 0 ||
+          !slotView.isPinned?.(target, 'composition') ||
+          stale.length
+        ) {
+          setCompPin(target);
+        }
+        stale.forEach(repair);
+      }
       const origin = commit.meta.origin ?? '';
       if (origin !== 'dom:selection') pinEdge(selection());
       const baseShouldSync =
         (commit.selectionChanged || structureChanged) &&
         origin !== 'dom:selection' &&
         origin !== 'footnote:focus-definition' &&
-        (isLocal || !isVirtualHideSuppressed());
+        (isLocal || structureChanged || !isVirtualHideSuppressed());
       const nativeNoSync =
         committingNativeInsert &&
         !commit.sessionSwapped &&
@@ -2845,8 +2819,8 @@ export function attachInputController(
       forgetDOMSelectionRecordWithin(getTreeForEditable(editable), editable);
     },
     isComposing: () => lease.active,
-    markDeferredCompositionBlock(i) {
-      if (lease.active && lease.blockIndex === i) lease.deferredResync = true;
+    deferComp(i) {
+      if (lease.active) deferredComp.add(i);
     },
     observer,
     onFocusIn() {

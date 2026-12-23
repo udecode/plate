@@ -6,6 +6,7 @@ import {
   type Point,
   type TextSelection,
 } from '../core';
+import { elOf } from './dom-tree';
 import { collectShadowRoots } from './foreign-surface';
 import { findFirstLeafPath, findLastLeafPoint } from './input-helpers';
 import { fromDOMPoint } from './input/points';
@@ -131,8 +132,7 @@ export function createDesktopDragTracker(
   return {
     clear,
     onDown(e: PointerEvent) {
-      const n = e.target as Node | null;
-      const t = n?.nodeType === 1 ? (n as HTMLElement) : n?.parentElement;
+      const t = elOf(e.target);
       const ed = e.currentTarget instanceof Node ? e.currentTarget : null;
       const chrome = t?.closest(
         'button,[data-editor-drag-handle],[draggable="true"]'

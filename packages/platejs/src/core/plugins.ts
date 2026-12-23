@@ -28,10 +28,13 @@ import {
   asArr,
   asObject,
   asString,
+  failErr,
+  failType,
   flattenPlugins,
   getOrInit,
   isFunction,
   isObj,
+  isPromiseLike,
   isString,
 } from './plugin-utils';
 import { createRichKitSession, mergeSiblingHandles } from './plugins-rich';
@@ -44,6 +47,7 @@ import {
   HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
 } from './ports';
+import { words as wordSet } from './render-values';
 import {
   type CompiledSchema,
   compileSchema,
@@ -697,8 +701,7 @@ const pluginHandleOf = (p: AnyPlugin): AnyPluginHandle =>
   isConfiguredPlugin(p) ? p.handle : (p as AnyPluginHandle);
 const pluginKeyOf = (p: AnyPlugin): string => pluginHandleOf(p).key;
 
-const words = (s: string) => s.split(' ');
-const wordSet = (s: string) => new Set(words(s));
+const splitWords = (s: string) => s.split(' ');
 const VALID_PLUGIN_SPEC_KEYS =
   /*#__PURE__*/
   wordSet(
@@ -721,7 +724,7 @@ const SHORTCUT_MODIFIERS: Readonly<Record<string, string>> = {
 };
 const SHORTCUT_MODIFIER_ORDER =
   /*#__PURE__*/
-  words('Mod Meta Ctrl Alt Shift');
+  splitWords('Mod Meta Ctrl Alt Shift');
 const SHORTCUT_KEY_ALIASES: Readonly<Record<string, string>> = {
   del: 'delete',
   down: 'arrowdown',
@@ -731,13 +734,6 @@ const SHORTCUT_KEY_ALIASES: Readonly<Record<string, string>> = {
   right: 'arrowright',
   up: 'arrowup',
 };
-
-function failType(msg: string): never {
-  throw new TypeError(msg);
-}
-function failErr(msg: string): never {
-  throw new Error(msg);
-}
 
 /** Normalizes a shortcut combo to canonical Mod+Alt+Shift+<key> form. */
 export function normalizeShortcutCombo(
@@ -1035,7 +1031,7 @@ function mergePluginSpecs(
     if (a !== undefined && b !== undefined) merged[k] = combine(a, b);
     else if (a !== undefined || b !== undefined) merged[k] = b ?? a;
   };
-  for (const k of words(
+  for (const k of splitWords(
     'surfaces contributions corrections dataTransferFormats dependencies inputRules invariants'
   )) {
     mergeKey(k, (a: readonly unknown[], b: readonly unknown[]) =>
@@ -1051,26 +1047,23 @@ function mergePluginSpecs(
         : [...a, ...b]
     );
   }
-  for (const k of words('dom inject node slots')) {
+  for (const k of splitWords('dom inject node slots')) {
     mergeKey(k, (a, b) => ({ ...a, ...b }));
   }
-  for (const k of words('api read stateFields update')) {
+  for (const k of splitWords('api read stateFields update')) {
     mergeKey(k, (a, b) => (...args: unknown[]) => {
       const first = asObject(a(...args));
       if (first && (k === 'api' || k === 'update') && isObj(args[0])) {
         args[0] = { ...args[0], [k]: { ...asObject(args[0][k]), ...first } };
       }
       const second = asObject(b(...args));
-      if (
-        k === 'api' &&
-        [first, second].some((r) => r && 'then' in r && isFunction(r.then))
-      ) {
+      if (k === 'api' && [first, second].some(isPromiseLike)) {
         failType('Plugin API factories must be synchronous.');
       }
       return { ...first, ...second };
     });
   }
-  for (const k of words('initialState initialViewState viewState')) {
+  for (const k of splitWords('initialState initialViewState viewState')) {
     mergeKey(k, (a, b) => () => ({
       ...(isFunction(a) ? a() : a),
       ...(isFunction(b) ? b() : b),

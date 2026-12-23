@@ -141,6 +141,14 @@ export interface ChunkDiffRange {
   readonly start: number;
 }
 
+/** Exact disjoint changed index span between two ChunkedList versions. */
+export interface ChunkDiffSpan {
+  readonly nextEnd: number;
+  readonly nextStart: number;
+  readonly prevEnd: number;
+  readonly prevStart: number;
+}
+
 function buildOffsets<T>(chunks: ReadonlyArray<readonly T[]>): number[] {
   const offsets = new Array<number>(chunks.length);
   let acc = 0;
@@ -267,15 +275,11 @@ export function chunkedSplice<T>(
     return chunkedFromArray(insert);
   }
 
+  const lastCi = list.chunks.length - 1;
   const endIdx = index + deleteCount;
-  const startCi =
-    index >= list.length ? list.chunks.length - 1 : locateChunk(list, index);
+  const startCi = index >= list.length ? lastCi : locateChunk(list, index);
   const endCi =
-    endIdx >= list.length
-      ? list.chunks.length - 1
-      : endIdx === 0
-        ? 0
-        : locateChunk(list, Math.max(0, endIdx - 1));
+    endIdx >= list.length ? lastCi : endIdx ? locateChunk(list, endIdx - 1) : 0;
 
   const startLocal = index - list.offsets[startCi];
   const endLocal = endIdx - list.offsets[endCi];
@@ -353,32 +357,28 @@ export function readChunkedRoot(
   if (list.chunks.length <= 1) return chunkedToArray(list);
   const target: Descendant[] = [];
   target.length = list.length;
-  const isIndex = (key: PropertyKey) =>
-    typeof key === 'string' &&
-    Number.isInteger(+key) &&
-    +key >= 0 &&
-    +key < list.length &&
-    String(+key) === key;
+  const idx = (k: PropertyKey) =>
+    typeof k === 'string' && +k >= 0 && +k < list.length && String(+k | 0) === k
+      ? +k
+      : -1;
   const nodes = new Proxy(target, {
-    get: (a, key, receiver) =>
-      isIndex(key)
-        ? chunkedGet(list, Number(key))
-        : Reflect.get(a, key, receiver),
-    has: (a, key) => isIndex(key) || Reflect.has(a, key),
-    ownKeys: () => [
-      ...Array.from({ length: list.length }, (_, i) => String(i)),
-      'length',
-    ],
-    getOwnPropertyDescriptor: (a, key) =>
-      isIndex(key)
-        ? {
-            configurable: true,
-            enumerable: true,
-            value: chunkedGet(list, Number(key)),
-          }
-        : Reflect.getOwnPropertyDescriptor(a, key),
-    set: () => false,
     deleteProperty: () => false,
+    get: (a, k, r) => {
+      const i = idx(k);
+      return i >= 0 ? chunkedGet(list, i) : Reflect.get(a, k, r);
+    },
+    getOwnPropertyDescriptor: (a, k) => {
+      const i = idx(k);
+      return i >= 0
+        ? { configurable: true, enumerable: true, value: chunkedGet(list, i) }
+        : Reflect.getOwnPropertyDescriptor(a, k);
+    },
+    has: (a, k) => idx(k) >= 0 || Reflect.has(a, k),
+    ownKeys: () =>
+      Array.from({ length: list.length + 1 }, (_, i) =>
+        i < list.length ? String(i) : 'length'
+      ),
+    set: () => false,
   });
   rootChunks.set(nodes, list);
   return nodes;
@@ -415,35 +415,156 @@ export function snapshotDocument(value: DocumentValue): DocumentValue {
   return doc;
 }
 
+function scanAnchored<K>(
+  p0: number,
+  p1: number,
+  n0: number,
+  n1: number,
+  getP: (i: number) => K,
+  getN: (j: number) => K,
+  out: ChunkDiffSpan[],
+  prefer?: K
+): void {
+  let ps = p0;
+  let pe = p1;
+  let ns = n0;
+  let ne = n1;
+  while (ps < pe && ns < ne && getP(ps) === getN(ns)) {
+    ps += 1;
+    ns += 1;
+  }
+  while (pe > ps && ne > ns && getP(pe - 1) === getN(ne - 1)) {
+    pe -= 1;
+    ne -= 1;
+  }
+  const emit = (
+    prevStart: number,
+    prevEnd: number,
+    nextStart: number,
+    nextEnd: number
+  ) => {
+    if (prevStart < prevEnd || nextStart < nextEnd) {
+      out.push({ nextEnd, nextStart, prevEnd, prevStart });
+    }
+  };
+  if (ps === pe || ns === ne || (pe - ps <= 1 && ne - ns <= 1)) {
+    emit(ps, pe, ns, ne);
+    return;
+  }
+  const pos = new Map<K, number>();
+  for (let j = ns; j < ne; j += 1) {
+    const k = getN(j);
+    pos.set(k, pos.has(k) ? -1 : j);
+  }
+  const mi: number[] = [];
+  const mj: number[] = [];
+  let pIdx = -1;
+  for (let i = ps; i < pe; i += 1) {
+    const k = getP(i);
+    const j = pos.get(k) ?? -1;
+    if (j >= 0) {
+      if (k === prefer) pIdx = mi.length;
+      mi.push(i);
+      mj.push(j);
+    }
+  }
+  if (!mi.length) {
+    emit(ps, pe, ns, ne);
+    return;
+  }
+  const lis = (a: number, b: number, loJ: number, hiJ: number) => {
+    const tails: number[] = [];
+    const prev: number[] = [];
+    for (let idx = a; idx < b; idx += 1) {
+      const j = mj[idx];
+      if (j <= loJ || j >= hiJ) continue;
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const m = (lo + hi) >>> 1;
+        if (mj[tails[m]] < j) lo = m + 1;
+        else hi = m;
+      }
+      prev[idx] = lo ? tails[lo - 1] : -1;
+      tails[lo] = idx;
+    }
+    const res: number[] = [];
+    for (let k = tails.at(-1) ?? -1; k >= 0; k = prev[k]) res.push(k);
+    return res.reverse();
+  };
+  const seq =
+    pIdx >= 0
+      ? [
+          ...lis(0, pIdx, -1, mj[pIdx]),
+          pIdx,
+          ...lis(pIdx + 1, mi.length, mj[pIdx], ne),
+        ]
+      : lis(0, mi.length, -1, ne);
+  let sp = ps;
+  let sn = ns;
+  for (const k of seq) {
+    emit(sp, mi[k], sn, mj[k]);
+    sp = mi[k] + 1;
+    sn = mj[k] + 1;
+  }
+  emit(sp, pe, sn, ne);
+}
+
+/** Finds exact disjoint changed spans between two flat arrays by pointer identity. */
+export function diffArraySpans<T>(
+  prev: readonly T[],
+  next: readonly T[],
+  prefer?: T
+): readonly ChunkDiffSpan[] {
+  if (prev === next) return EMPTY_ARRAY;
+  const spans: ChunkDiffSpan[] = [];
+  scanAnchored(
+    0,
+    prev.length,
+    0,
+    next.length,
+    (i) => prev[i],
+    (i) => next[i],
+    spans,
+    prefer
+  );
+  return spans;
+}
+
+/** Finds exact disjoint changed spans between two ChunkedLists by chunk and item pointer identity. */
+export function diffChunkedListSpans<T>(
+  prev: ChunkedList<T>,
+  next: ChunkedList<T>,
+  prefer?: T
+): readonly ChunkDiffSpan[] {
+  if (prev === next) return EMPTY_ARRAY;
+  const spans: ChunkDiffSpan[] = [];
+  const getP = (i: number) => chunkedGet(prev, i);
+  const getN = (i: number) => chunkedGet(next, i);
+  for (const s of diffArraySpans(prev.chunks, next.chunks)) {
+    scanAnchored(
+      prev.offsets[s.prevStart] ?? prev.length,
+      prev.offsets[s.prevEnd] ?? prev.length,
+      next.offsets[s.nextStart] ?? next.length,
+      next.offsets[s.nextEnd] ?? next.length,
+      getP,
+      getN,
+      spans,
+      prefer
+    );
+  }
+  return spans;
+}
+
 /** Finds the tightest changed index range between two ChunkedLists by structural sharing. */
 export function diffChunkedLists<T>(
   prev: ChunkedList<T>,
   next: ChunkedList<T>
 ): ChunkDiffRange | null {
-  if (prev === next) return null;
-  const pc = prev.chunks;
-  const nc = next.chunks;
-  let prefixChunks = 0;
-  const minChunks = Math.min(pc.length, nc.length);
-  while (prefixChunks < minChunks && pc[prefixChunks] === nc[prefixChunks]) {
-    prefixChunks += 1;
-  }
-  if (prefixChunks === pc.length && prefixChunks === nc.length) return null;
-
-  let suffixChunks = 0;
-  const maxSuffix = minChunks - prefixChunks;
-  while (
-    suffixChunks < maxSuffix &&
-    pc[pc.length - 1 - suffixChunks] === nc[nc.length - 1 - suffixChunks]
-  ) {
-    suffixChunks += 1;
-  }
-
-  let start = prev.offsets[prefixChunks] ?? prev.length;
-  let prevEnd = prev.offsets[pc.length - suffixChunks] ?? prev.length;
-  let nextEnd = next.offsets[nc.length - suffixChunks] ?? next.length;
-
-  // Narrow inside the boundary chunks by element reference equality
+  const spans = diffChunkedListSpans(prev, next);
+  if (!spans.length) return null;
+  let start = spans[0].prevStart;
+  let { nextEnd, prevEnd } = spans.at(-1) ?? spans[0];
   while (
     start < prevEnd &&
     start < nextEnd &&
@@ -459,9 +580,9 @@ export function diffChunkedLists<T>(
     prevEnd -= 1;
     nextEnd -= 1;
   }
-
-  if (start === prevEnd && start === nextEnd) return null;
-  return { nextEnd, prevEnd, start };
+  return start === prevEnd && start === nextEnd
+    ? null
+    : { nextEnd, prevEnd, start };
 }
 
 const DOC_MAIN_CHUNKS =

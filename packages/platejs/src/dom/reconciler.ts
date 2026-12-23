@@ -1,4 +1,5 @@
 import {
+  type ChunkDiffSpan,
   type ChunkedList,
   type Commit,
   type CompiledKit,
@@ -6,7 +7,8 @@ import {
   chunkedGet,
   chunkedToArray,
   type Descendant,
-  diffChunkedLists,
+  diffArraySpans,
+  diffChunkedListSpans,
   type Editor,
   type ElementNode,
   isElementNode,
@@ -48,6 +50,7 @@ import {
   isDecorationChrome,
   isEditorElementHost,
   isElDom,
+  isIdleEl,
   isOutsideContent,
   isReparentedCellContent,
   isTextDOM,
@@ -81,7 +84,8 @@ const KIT_INJECT_FLAGS =
   /*#__PURE__*/
   new WeakMap<CompiledKit, number>();
 
-function kitInjectFlags(kit: CompiledKit | undefined): number {
+/** Returns cached bitmask flags indicating whether kit injects depend on node path or sibling order. */
+export function kitInjectFlags(kit: CompiledKit | undefined): number {
   if (!kit?.injects.length) return 0;
   let flags = KIT_INJECT_FLAGS.get(kit);
   if (flags === undefined) {
@@ -112,9 +116,8 @@ export function safeRemoveNode(node: ChildNode | null | undefined): void {
   const active = doc?.activeElement;
   if (
     doc &&
+    !isIdleEl(active, doc) &&
     active instanceof HTMLElement &&
-    active !== doc.body &&
-    active !== doc.documentElement &&
     node.contains(active) &&
     !active.closest('[data-editor-external-text]')
   ) {
@@ -168,9 +171,15 @@ const getChildAt = (
 /** Registry tracking block indices pinned from virtualization eviction by reason. */
 export interface SlotPinRegistry {
   readonly clearPins: (reason: SlotPinReason) => void;
+  readonly firstPin: (reason: SlotPinReason) => number;
   readonly isPinned: (index: number, reason: SlotPinReason) => boolean;
   readonly masks: Map<number, number>;
   readonly pinBlock: (index: number, reason: SlotPinReason) => void;
+  readonly shiftPins: (
+    index: number,
+    deleteCount: number,
+    insertCount: number
+  ) => void;
   readonly unpinBlock: (index: number, reason: SlotPinReason) => void;
 }
 
@@ -179,20 +188,76 @@ export function createSlotPinRegistry(): SlotPinRegistry {
   const masks = new Map<number, number>();
   const bit = (r: SlotPinReason) =>
     r === 'composition' ? 1 : r === 'selection' ? 2 : 4;
-  const set = (i: number, m: number) => {
-    if (m) masks.set(i, m);
-    else masks.delete(i);
-  };
+  const get = (i: number) => masks.get(i) ?? 0;
+  const set = (i: number, m: number) => (m ? masks.set(i, m) : masks.delete(i));
   return {
     clearPins: (r) => {
       const keep = ~bit(r);
       for (const [i, m] of masks) set(i, m & keep);
     },
-    isPinned: (i, r) => Boolean((masks.get(i) ?? 0) & bit(r)),
+    firstPin: (r) => {
+      const b = bit(r);
+      for (const [i, m] of masks) if (m & b) return i;
+      return -1;
+    },
+    isPinned: (i, r) => Boolean(get(i) & bit(r)),
     masks,
-    pinBlock: (i, r) => set(i, (masks.get(i) ?? 0) | bit(r)),
-    unpinBlock: (i, r) => set(i, (masks.get(i) ?? 0) & ~bit(r)),
+    pinBlock: (i, r) => set(i, get(i) | bit(r)),
+    shiftPins: (index, deleteCount, insertCount) => {
+      const d = insertCount - deleteCount;
+      const end = index + deleteCount;
+      const prev = [...masks];
+      masks.clear();
+      for (const [i, m] of prev) {
+        if (i < index || i >= end) masks.set(i < index ? i : i + d, m);
+      }
+    },
+    unpinBlock: (i, r) => set(i, get(i) & ~bit(r)),
   };
+}
+
+/** Resolves each composition-pinned block's surviving index in the next snapshot by NodeKey. */
+export function resolvePinnedKeys(
+  pins: SlotPinRegistry,
+  spans: readonly ChunkDiffSpan[],
+  getOldKey: (oldIndex: number) => NodeKey | undefined,
+  getNextNode: (nextIndex: number) => Descendant | undefined,
+  resolveKey: (node: Descendant) => NodeKey
+): Map<NodeKey, { readonly nextIdx: number; readonly oldIdx: number }> | null {
+  let out: Map<
+    NodeKey,
+    { readonly nextIdx: number; readonly oldIdx: number }
+  > | null = null;
+  for (const [oldIdx, mask] of pins.masks) {
+    const key = mask & 1 ? getOldKey(oldIdx) : undefined;
+    if (key === undefined) continue;
+    out ??= new Map();
+    const map = out;
+    let cand = oldIdx;
+    for (const s of spans) {
+      if (oldIdx < s.prevStart) break;
+      if (oldIdx < s.prevEnd) {
+        cand = -1;
+        break;
+      }
+      cand += s.nextEnd - s.nextStart - (s.prevEnd - s.prevStart);
+    }
+    const match = (j: number) => {
+      const n = getNextNode(j);
+      return Boolean(
+        n && resolveKey(n) === key && map.set(key, { nextIdx: j, oldIdx })
+      );
+    };
+    if (cand < 0 || !match(cand)) {
+      spans.some((s) => {
+        for (let j = s.nextStart; j < s.nextEnd; j += 1) {
+          if (match(j)) return true;
+        }
+        return false;
+      });
+    }
+  }
+  return out;
 }
 
 function sameBlockProps(a: ElementNode, b: ElementNode): boolean {
@@ -275,12 +340,18 @@ export function findWidgetParts(el: EditorDomElement): {
   };
 }
 
+const NOOP_PATCH: ChildPatch = {
+  finish() {},
+  place() {},
+  take: () => undefined,
+};
+
 const isIgnoredWrapperSibling = (el: Element): boolean =>
   el.tagName === 'COLGROUP' ||
+  isRootChrome(el) ||
   hasAttr(el, 'data-table-overlay') ||
   hasAttr(el, 'data-table-floating-toolbar') ||
-  hasAttr(el, 'data-editor-ignore') ||
-  isRootChrome(el);
+  hasAttr(el, 'data-editor-ignore');
 
 const findContent = (parent: HTMLElement, wrapped: boolean) =>
   findDescendantEl(
@@ -358,11 +429,10 @@ function scanDirectChildren(
         if (nested) return nested;
       } else if (typeof target !== 'number') {
         target.push(child);
-      } else if (seen === target) {
-        seen += 1;
-        return child;
       } else {
+        const hit = seen === target;
         seen += 1;
+        if (hit) return child;
       }
     }
     return null;
@@ -620,7 +690,9 @@ const PRESERVED_TEXT_HOST_ATTRS =
 
 const VIRTUAL_STYLE_PROPS =
   /*#__PURE__*/
-  'left right position top transform inset-inline'.split(' ');
+  'position left right top margin-top margin-bottom transform inset-inline'.split(
+    ' '
+  );
 
 function getWrappedPlainTextNode(host: HTMLElement): globalThis.Text | null {
   let el = host;
@@ -715,6 +787,7 @@ function createChildPatcher(
   end: ChildNode | null = null,
   skip?: (node: ChildNode) => boolean,
   onDetach?: (child: ChildNode) => void,
+  keep?: (child: ChildNode) => boolean,
   markHosts?: Set<HTMLElement>
 ): ChildPatch {
   let child = first;
@@ -723,19 +796,27 @@ function createChildPatcher(
     if (!skip) return;
     while (child && child !== end && skip(child)) child = child.nextSibling;
   };
+  const move = (n: Node, ref: ChildNode | null) => {
+    if (n.parentNode === parent && parent.moveBefore) {
+      parent.moveBefore(n, ref);
+    } else if (ref) ref.before(n);
+    else parent.append(n);
+  };
   return {
     finish() {
       advance();
       while (child && child !== end) {
         const next = child.nextSibling;
-        onDetach?.(child);
-        markTrack(track, child);
-        safeRemoveNode(child);
+        if (!keep?.(child)) {
+          onDetach?.(child);
+          markTrack(track, child);
+          safeRemoveNode(child);
+        }
         child = next;
         advance();
       }
     },
-    place(part) {
+    place(part, stationary) {
       advance();
       if (
         child === part ||
@@ -744,28 +825,26 @@ function createChildPatcher(
         child = part.nextSibling;
         return;
       }
-      if (
-        child &&
-        child !== end &&
-        child.nodeType === 1 &&
-        isTextDOM(part) &&
-        patchWrappedText(child as HTMLElement, part, track)
-      ) {
-        child = child.nextSibling;
-        return;
-      }
-      if (
-        child &&
-        child !== end &&
-        child.nodeName === part.nodeName &&
-        (child.nodeType === 3 ||
-          (!isEditorElementHost(child as Element) &&
-            !isEditorElementHost(part as Element)))
-      ) {
-        const sibling = child.nextSibling;
-        patchLeaf(child, part, track, markHosts);
-        child = sibling;
-        return;
+      if (child && child !== end) {
+        if (
+          child.nodeType === 1 &&
+          isTextDOM(part) &&
+          patchWrappedText(child as HTMLElement, part, track)
+        ) {
+          child = child.nextSibling;
+          return;
+        }
+        if (
+          child.nodeName === part.nodeName &&
+          (child.nodeType === 3 ||
+            (!isEditorElementHost(child as Element) &&
+              !isEditorElementHost(part as Element)))
+        ) {
+          const sibling = child.nextSibling;
+          patchLeaf(child, part, track, markHosts);
+          child = sibling;
+          return;
+        }
       }
       markTrack(track, part);
       const doc = parent.ownerDocument;
@@ -774,28 +853,24 @@ function createChildPatcher(
         active && active !== parent && part.contains(active)
       );
       if (
-        focusedInside &&
+        (focusedInside || stationary) &&
         part.parentNode === parent &&
         child?.parentNode === parent
       ) {
         let cur: ChildNode | null = child;
-        while (cur && cur !== part) cur = cur.nextSibling;
+        while (cur && cur !== end && cur !== part) cur = cur.nextSibling;
         if (cur === part) {
           const ref = part.nextSibling;
           for (let n: ChildNode | null = child; n && n !== part;) {
             const next: ChildNode | null = n.nextSibling;
-            if (parent.moveBefore) parent.moveBefore(n, ref);
-            else if (ref) ref.before(n);
-            else parent.append(n);
+            if (!skip?.(n)) move(n, ref);
             n = next;
           }
+          child = part.nextSibling;
           return;
         }
       }
-      if (part.parentNode === parent && parent.moveBefore) {
-        parent.moveBefore(part, child);
-      } else if (child) child.before(part);
-      else parent.append(part);
+      move(part, child);
       if (
         focusedInside &&
         active?.isConnected &&
@@ -824,6 +899,8 @@ function createChildPatcher(
   };
 }
 
+const SYNC_REASON = 'data-editor-dom-sync-reason';
+
 function patchLeaf(
   current: ChildNode,
   next: Node,
@@ -836,13 +913,13 @@ function patchLeaf(
   }
   const host = current as HTMLElement;
   const fresh = next as HTMLElement;
-  if (hasAttr(host, 'data-editor-dom-sync-reason')) {
+  if (hasAttr(host, SYNC_REASON)) {
     const leaf = host.querySelector('[data-editor-leaf]');
     const updated = fresh.firstElementChild;
     if (
       leaf &&
       updated?.hasAttribute('data-editor-leaf') &&
-      hasAttr(fresh, 'data-editor-dom-sync-reason')
+      hasAttr(fresh, SYNC_REASON)
     ) {
       patchAttrs(host, fresh);
       patchLeaf(leaf, updated, track, markHosts);
@@ -866,14 +943,13 @@ function patchLeaf(
     }
   }
   patchAttrs(host, fresh);
-  if (markHosts && hasAttr(host, 'data-editor-dom-sync-reason')) {
-    markHosts.add(host);
-  }
+  if (markHosts && hasAttr(host, SYNC_REASON)) markHosts.add(host);
   const children = createChildPatcher(
     host,
     track,
     host.firstChild,
     null,
+    undefined,
     undefined,
     undefined,
     markHosts
@@ -941,8 +1017,10 @@ export interface DomReconcilerCore extends WidgetHoleTracker {
     parent: HTMLElement,
     track?: DOMSyncTrack,
     first?: ChildNode | null,
-    end?: ChildNode | null
+    end?: ChildNode | null,
+    keep?: (child: ChildNode) => boolean
   ) => ChildPatch;
+  readonly detach: (child: ChildNode, track?: DOMSyncTrack) => void;
   readonly hasActiveWidgets: () => boolean;
   readonly patchElementInPlace: (
     domEl: EditorDomElement,
@@ -997,16 +1075,18 @@ export function createDomReconcilerCore(
   const cursor: DomReconcilerCore['cursor'] = (
     parent,
     track,
-    first = parent.firstChild,
-    end = null
+    first,
+    end,
+    keep
   ) =>
     createChildPatcher(
       parent,
       track,
-      first,
-      end,
+      first === undefined ? parent.firstChild : first,
+      end ?? null,
       isSkippableChrome,
       removeHoles,
+      keep,
       markHosts
     );
 
@@ -1091,13 +1171,14 @@ export function createDomReconcilerCore(
         }
         const widget = hasAttr(el, ATTR_WIDGET_KEY);
         const decorated = hasAttr(el, ATTR_DECORATED_BLOCK);
+        const wrapped = hasAttr(el, ATTR_WRAPPERS);
         if (
           el.nodeName !== shell.nodeName ||
           el.__edKey !== resolveKey(model) ||
           getAttr(el, ATTR_WIDGET_KEY) !== getAttr(shell, ATTR_WIDGET_KEY) ||
           hasAttr(el, 'data-editor-void') !==
             hasAttr(shell, 'data-editor-void') ||
-          hasAttr(el, ATTR_WRAPPERS) !== hasAttr(shell, ATTR_WRAPPERS) ||
+          wrapped !== hasAttr(shell, ATTR_WRAPPERS) ||
           (decorated && (!widget || model !== oldNode)) ||
           el.tagName === 'FIGURE' ||
           (!decorated &&
@@ -1107,10 +1188,8 @@ export function createDomReconcilerCore(
         ) {
           return undefined;
         }
-        if (decorated) {
-          return { finish: () => {}, place: () => {}, take: () => undefined };
-        }
-        if (hasAttr(shell, ATTR_WRAPPERS)) {
+        if (decorated) return NOOP_PATCH;
+        if (wrapped) {
           let from: HTMLElement | null = content;
           let to: HTMLElement | null = target;
           for (; from && from !== shell && to && to !== el;) {
@@ -1124,9 +1203,7 @@ export function createDomReconcilerCore(
           if (from !== shell || to !== el) return undefined;
         }
         patchAttrs(el, shell);
-        if (widget && !shell.contains(content)) {
-          return { finish: () => {}, place: () => {}, take: () => undefined };
-        }
+        if (widget && !shell.contains(content)) return NOOP_PATCH;
         return (
           widgetHooks?.openSliceCursor?.(target, (old) => detach(old, track)) ??
           cursor(target, track)
@@ -1146,6 +1223,7 @@ export function createDomReconcilerCore(
     ...tracker,
     buildBlock,
     cursor,
+    detach,
     hasActiveWidgets,
     patchElementInPlace,
   };
@@ -1172,6 +1250,7 @@ export function createLinearSlotView(
     buildBlock,
     clearHoles,
     cursor,
+    detach,
     emitHolesSynced,
     hasActiveWidgets,
     patchElementInPlace,
@@ -1186,12 +1265,14 @@ export function createLinearSlotView(
     editor
   );
   const pins = createSlotPinRegistry();
+  const kids = editable.children;
   let mountedCount = 0;
   let prevChildren: readonly Descendant[] = [];
   let prevChunks: ChunkedList<Descendant> | null = null;
   let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
-  const doc = editable.ownerDocument;
-  const spacer = options?.virtualize ? doc.createElement('div') : null;
+  const spacer = options?.virtualize
+    ? editable.ownerDocument.createElement('div')
+    : null;
   spacer?.setAttribute('data-virtual-spacer', 'true');
   const step = Math.max(1, options?.estimatedBlockSize ?? 32);
   const mounted = spacer ? new Map<number, EditorDomElement>() : null;
@@ -1215,22 +1296,22 @@ export function createLinearSlotView(
   const getBlockElement = (i: number): EditorDomElement | null => {
     if (i < 0 || i >= mountedCount) return null;
     if (mounted) return mounted.get(i) ?? null;
-    const kids = editable.children;
-    const list =
+    const el = (
       kids.length === mountedCount && tracked(kids[i])
-        ? kids
-        : Array.from(kids).filter(tracked);
-    const el = (list.length ? list : kids)[i] as EditorDomElement | undefined;
+        ? kids[i]
+        : (Array.from(kids).filter(tracked)[i] ?? kids[i])
+    ) as EditorDomElement | undefined;
     return el ? ((el.__edBlockIdx = i), el) : null;
   };
   const draw = (
     rawStart = 0,
-    prevEnd = mountedCount,
     rawNextEnd = mountedCount,
-    track?: DOMSyncTrack
+    track?: DOMSyncTrack,
+    firstNode: ChildNode | null = editable.firstChild,
+    endNode: ChildNode | null = null,
+    pool?: Map<NodeKey, EditorDomElement>,
+    syncHoles = true
   ) => {
-    const resolveKey = lastResolveKey;
-    const isVirt = Boolean(mounted);
     let start = rawStart;
     let nextEnd = rawNextEnd;
     if (mounted) {
@@ -1244,35 +1325,40 @@ export function createLinearSlotView(
     const range = cursor(
       editable,
       track,
-      spacer
-        ? spacer.nextSibling
-        : start
-          ? (editable.children[start] ?? null)
-          : editable.firstChild,
-      isVirt ? null : (editable.children[prevEnd] ?? null)
+      spacer ? spacer.nextSibling : firstNode,
+      spacer ? null : endNode,
+      pool
+        ? (c) => pool.get((c as EditorDomElement).__edKey as NodeKey) === c
+        : undefined
     );
     let y = start * step;
+    let mutated = false;
     for (let i = start; i < nextEnd; i++) {
       const node = at(i);
       if (!node) continue;
-      const old = resolveKey && range.take(resolveKey(node));
+      const key = lastResolveKey?.(node);
+      const old =
+        key !== undefined ? (range.take(key) ?? pool?.get(key)) : undefined;
+      if (old && key !== undefined) pool?.delete(key);
+      const pinned = old && pins.isPinned(i, 'composition') ? old : null;
+      if (pinned) pinned.__edBlockIdx = i;
+      else mutated = true;
       const el =
-        old && resolveKey
-          ? pins.isPinned(i, 'composition')
-            ? old
-            : patchElementInPlace(
-                old,
-                old.__edNode,
-                node,
-                [i],
-                resolveKey,
-                track,
-                false,
-                true
-              )
-          : buildBlock(node, [i], resolveKey, true);
-      range.place(el);
-      if (!old && resolveKey) syncHolesInSubtree(el, node, resolveKey);
+        pinned ??
+        (old && lastResolveKey
+          ? patchElementInPlace(
+              old,
+              old.__edNode,
+              node,
+              [i],
+              lastResolveKey,
+              track,
+              false,
+              true
+            )
+          : buildBlock(node, [i], lastResolveKey, true));
+      range.place(el, Boolean(pinned));
+      if (!old && lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
       if (mounted) {
         el.style.cssText = `position:absolute;inset-inline:0;top:0;transform:translateY(${y}px)`;
         y += step * Math.max(1, (el.textContent ?? '').split('\n').length);
@@ -1281,7 +1367,8 @@ export function createLinearSlotView(
       }
     }
     range.finish();
-    emitHolesSynced();
+    if (syncHoles && mutated) emitHolesSynced();
+    return mutated;
   };
   const mountAll: MountedBlockSlotView['mountAll'] = (
     children,
@@ -1360,10 +1447,8 @@ export function createLinearSlotView(
       return idx === elements.length;
     };
     if (
-      editable.children.length !== children.length ||
-      !children.every((n, i) =>
-        adopt(editable.children[i] as EditorDomElement, n, [i])
-      )
+      kids.length !== children.length ||
+      !children.every((n, i) => adopt(kids[i] as EditorDomElement, n, [i]))
     ) {
       mountAll(children, resolveKey, chunks);
       return;
@@ -1373,12 +1458,105 @@ export function createLinearSlotView(
     setSnapshot(children, chunks);
     if (widgets) {
       children.forEach((n, i) =>
-        syncHolesInSubtree(editable.children[i] as HTMLElement, n, widgets)
+        syncHolesInSubtree(kids[i] as HTMLElement, n, widgets)
       );
     }
     emitHolesSynced(hadHoles || activeHoles.size > 0);
   };
   const onScroll = () => draw();
+  const reconcileSpans: NonNullable<MountedBlockSlotView['reconcileSpans']> = (
+    spans,
+    nodes,
+    list,
+    resolveKey,
+    track,
+    deferComposingBlock
+  ) => {
+    lastResolveKey = resolveKey;
+    const oldCount = mountedCount;
+    const resized = (s: ChunkDiffSpan) =>
+      s.prevEnd - s.prevStart !== s.nextEnd - s.nextStart;
+    if (pins.masks.size) {
+      const compResolved = resolvePinnedKeys(
+        pins,
+        spans,
+        (i) => {
+          const n = at(i);
+          return getBlockElement(i)?.__edKey ?? (n ? resolveKey(n) : undefined);
+        },
+        (i) => getChildAt(list, nodes, i),
+        resolveKey
+      );
+      for (const s of spans) {
+        if (resized(s)) {
+          pins.shiftPins(
+            s.nextStart,
+            s.prevEnd - s.prevStart,
+            s.nextEnd - s.nextStart
+          );
+        }
+      }
+      if (compResolved) {
+        pins.clearPins('composition');
+        for (const { nextIdx } of compResolved.values()) {
+          pins.pinBlock(nextIdx, 'composition');
+          deferComposingBlock?.(nextIdx);
+        }
+      }
+    }
+    setSnapshot(nodes, list);
+    const bulkStart =
+      kids.length !== oldCount
+        ? 0
+        : kitInjectFlags(getKit?.()) & KIT_INJECT_PATH && spans.some(resized)
+          ? spans[0].prevStart
+          : -1;
+    if (spacer || bulkStart >= 0) {
+      const from = Math.max(bulkStart, 0);
+      draw(
+        from,
+        mountedCount,
+        track,
+        from ? (kids[from] ?? null) : editable.firstChild
+      );
+      return true;
+    }
+    const pool =
+      spans.length > 1 ? new Map<NodeKey, EditorDomElement>() : undefined;
+    const anchors = spans.map((s) => {
+      if (pool) {
+        for (let i = s.prevStart; i < s.prevEnd; i += 1) {
+          const el = kids[i] as EditorDomElement | undefined;
+          if (el?.__edKey !== undefined) pool.set(el.__edKey, el);
+        }
+      }
+      return [
+        s,
+        s.prevStart ? (kids[s.prevStart - 1] ?? null) : null,
+        kids[s.prevEnd] ?? null,
+      ] as const;
+    });
+    let changed = false;
+    for (const [s, before, after] of anchors) {
+      if (
+        draw(
+          s.nextStart,
+          s.nextEnd,
+          track,
+          before ? before.nextSibling : editable.firstChild,
+          after,
+          pool,
+          false
+        ) ||
+        resized(s)
+      ) {
+        changed = true;
+      }
+    }
+    pool?.forEach((el) => detach(el, track));
+    if (changed) emitHolesSynced();
+    return changed;
+  };
   return {
     adoptAll,
     attach: spacer
@@ -1397,6 +1575,7 @@ export function createLinearSlotView(
       prevChildren = [];
       prevChunks = null;
     },
+    firstPin: pins.firstPin,
     getActiveHoles: () => activeHoles,
     getBlockElement,
     getMountedCount: () => mounted?.size ?? mountedCount,
@@ -1408,7 +1587,6 @@ export function createLinearSlotView(
     isVirtualized: Boolean(spacer),
     mountAll,
     patchBlock: (index, node, dirtyFlags, resolveKey) => {
-      const flags = dirtyFlags ?? SLOT_DIRTY_ALL;
       const el = getBlockElement(index);
       if (!el || pins.isPinned(index, 'composition')) return;
       patchElementInPlace(
@@ -1418,42 +1596,14 @@ export function createLinearSlotView(
         [index],
         resolveKey ?? lastResolveKey ?? (() => 0 as unknown as NodeKey),
         undefined,
-        (flags & SLOT_DIRTY_ALL) !== 0,
-        true,
-        false
+        dirtyFlags !== 0,
+        true
       );
       if (spacer) draw();
       else emitHolesSynced();
     },
     pinBlock: pins.pinBlock,
-    reconcileRange: (
-      start,
-      prevEnd,
-      nextEnd,
-      nodes,
-      list,
-      resolveKey,
-      track
-    ) => {
-      lastResolveKey = resolveKey;
-      const oldCount = mountedCount;
-      setSnapshot(nodes, list);
-      if (spacer) draw(0, 0, 0, track);
-      else if (editable.children.length !== oldCount) {
-        draw(0, editable.children.length, mountedCount, track);
-      } else {
-        const shift =
-          nextEnd !== prevEnd &&
-          Boolean(kitInjectFlags(getKit?.()) & KIT_INJECT_PATH);
-        draw(
-          start,
-          shift ? oldCount : prevEnd,
-          shift ? mountedCount : nextEnd,
-          track
-        );
-      }
-      return true;
-    },
+    reconcileSpans,
     scrollTo: spacer
       ? (top) => {
           if (scroller) scroller.scrollTop = top;
@@ -1463,30 +1613,6 @@ export function createLinearSlotView(
     setPrevSnapshot: setSnapshot,
     unpinBlock: pins.unpinBlock,
   };
-}
-
-function diffArraysRange(
-  prev: readonly Descendant[],
-  next: readonly Descendant[]
-) {
-  if (prev === next) return null;
-  let start = 0;
-  let prevEnd = prev.length;
-  let nextEnd = next.length;
-  while (start < prevEnd && start < nextEnd && prev[start] === next[start]) {
-    start += 1;
-  }
-  while (
-    prevEnd > start &&
-    nextEnd > start &&
-    prev[prevEnd - 1] === next[nextEnd - 1]
-  ) {
-    prevEnd -= 1;
-    nextEnd -= 1;
-  }
-  return start === prevEnd && start === nextEnd
-    ? null
-    : { nextEnd, prevEnd, start };
 }
 
 /**
@@ -1518,7 +1644,7 @@ export function reconcileCommitToDOM(
       ? SLOT_DIRTY_ALL
       : SLOT_DIRTY_ALL & ~SLOT_DIRTY_MARKS;
     let patched = false;
-    const len = nextChunks ? nextChunks.length : (nextChildren?.length ?? 0);
+    const len = (nextChunks ?? nextChildren)?.length ?? 0;
     const patchIfAffected = (i: number) => {
       const block = blockAt(i);
       if (
@@ -1537,40 +1663,34 @@ export function reconcileCommitToDOM(
     return patched;
   }
   const prevChunks = slotView.getPrevChunks?.() ?? null;
-  const diff =
-    prevChunks && nextChunks
-      ? diffChunkedLists(prevChunks, nextChunks)
-      : diffArraysRange(slotView.getPrevChildren?.() ?? [], allNext());
-  if (!diff) return false;
-  const { nextEnd, prevEnd, start } = diff;
-  const oldSpan = prevEnd - start;
-  const newSpan = nextEnd - start;
-  if (
-    oldSpan === 1 &&
-    newSpan === 1 &&
-    slotView.isPinned?.(start, 'composition')
-  ) {
-    slotView.setPrevSnapshot?.(nextChildren, nextChunks);
-    deferComposingBlock?.(start);
-    return false;
+  const pinIdx = slotView.firstPin?.('composition') ?? -1;
+  let spans: readonly ChunkDiffSpan[];
+  if (prevChunks && nextChunks) {
+    spans = diffChunkedListSpans(
+      prevChunks,
+      nextChunks,
+      chunkedGet(prevChunks, pinIdx)
+    );
+  } else {
+    const prev = slotView.getPrevChildren?.() ?? [];
+    spans = diffArraySpans(prev, allNext(), prev[pinIdx]);
   }
+  if (!spans.length) return false;
   const changed =
-    slotView.reconcileRange?.(
-      start,
-      prevEnd,
-      nextEnd,
+    slotView.reconcileSpans?.(
+      spans,
       nextChildren,
       nextChunks,
       resolveKey,
-      track
+      track,
+      deferComposingBlock
     ) ?? false;
   if (kitInjectFlags(editor.kit) & KIT_INJECT_SIBLINGS) {
-    for (const index of [start - 1, nextEnd]) {
-      const block =
-        index >= 0 && !slotView.isPinned?.(index, 'composition')
-          ? blockAt(index)
-          : undefined;
-      if (block) slotView.patchBlock(index, block, SLOT_DIRTY_ALL, resolveKey);
+    for (const i of new Set(
+      spans.flatMap((s) => [s.nextStart - 1, s.nextEnd])
+    )) {
+      const b = i >= 0 && !slotView.isPinned?.(i, 'composition') && blockAt(i);
+      if (b) slotView.patchBlock(i, b, SLOT_DIRTY_ALL, resolveKey);
     }
   }
   return changed;

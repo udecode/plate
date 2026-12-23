@@ -14,6 +14,7 @@ import {
   childIndex,
   clampOffset,
   collectTextNodesInSubtree,
+  elOf,
   getAttr,
   hasAttr,
   isDecorationChrome,
@@ -261,9 +262,7 @@ export function fromDOMPoint(
         : firstLeaf(m, p);
   };
 
-  const boundary = (
-    node.nodeType === 1 ? (node as HTMLElement) : node.parentElement
-  )?.closest<HTMLElement>(`[${COV_ATTR}]`);
+  const boundary = elOf(node)?.closest<HTMLElement>(`[${COV_ATTR}]`);
   if (boundary && editable.contains(boundary)) {
     const edge = getAttr(boundary, 'data-editor-dom-coverage-edge');
     const owner = resolveChain(

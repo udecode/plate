@@ -20,6 +20,8 @@ import {
   createDomReconcilerCore,
   createSlotPinRegistry,
   ensureMixedEmptyTextSpacers,
+  kitInjectFlags,
+  resolvePinnedKeys,
 } from '../../../dom/reconciler';
 import { createDomScheduler } from '../../../dom/scheduler';
 import {
@@ -121,9 +123,8 @@ export function createToroidalSlotView(
   const viewportListeners = new Set<() => void>();
 
   const estimateNodeHeight = (node: Descendant): number => {
-    if (defaultEst !== undefined) return defaultEst;
-    const est = estimateBlockHeight(node);
-    return est <= 40 && isElementNode(node)
+    const est = defaultEst ?? estimateBlockHeight(node);
+    return (defaultEst !== undefined || est <= 40) && isElementNode(node)
       ? (measuredHeightByType.get(node.type) ?? est)
       : est;
   };
@@ -274,8 +275,12 @@ export function createToroidalSlotView(
 
   const setSlotY = (slot: ToroidalSlot, y: number) => {
     if (slot.lastY !== y) {
+      const hadY = slot.lastY >= 0;
       slot.lastY = y;
-      if (slot.blockEl) applySlotPosition(slot.blockEl, y);
+      if (slot.blockEl) {
+        if (hadY) slot.blockEl.style.transform = `translate3d(0, ${y}px, 0)`;
+        else applySlotPosition(slot.blockEl, y);
+      }
     }
   };
 
@@ -763,12 +768,13 @@ export function createToroidalSlotView(
     const orderedWanted = [...wanted].sort((a, b) => a - b);
     for (const idx of orderedWanted) {
       const existing = blockToSlot.get(idx);
-      if (existing) setSlotY(existing, heights.offsetOf(idx));
-      else {
+      if (existing?.blockEl && existing.blockEl.parentNode === editable) {
+        setSlotY(existing, heights.offsetOf(idx));
+      } else {
         const block = getBlockAt(idx);
         if (block) {
           pendingInserts.push({
-            blockEl: prepareSlot(acquireSlot(), idx, block),
+            blockEl: prepareSlot(existing ?? acquireSlot(), idx, block),
             blockIndex: idx,
             node: block,
           });
@@ -803,9 +809,59 @@ export function createToroidalSlotView(
     }
 
     syncViewportBoundaries(first, last, total);
+    repairSlotDomOrder();
     setMinHeight(heights.totalHeight());
     emitHolesSynced(true);
     for (const l of viewportListeners) l();
+  };
+
+  let batching = false;
+  let batchMinHeightChanged = Number.POSITIVE_INFINITY;
+  let activeCompSlots: Map<
+    NodeKey,
+    { readonly key: NodeKey; readonly nextIdx: number; slot?: ToroidalSlot }
+  > | null = null;
+  let activeCompSlotSet: Set<ToroidalSlot> | null = null;
+  let needsOrderRepair = false;
+
+  const repairSlotDomOrder = (checkDetached = false) => {
+    if (pins.firstPin('composition') >= 0) return;
+    let hasDetached = false;
+    if (checkDetached) {
+      for (const s of blockToSlot.values()) {
+        if (!s.hidden && (!s.blockEl || s.blockEl.parentNode !== editable)) {
+          hasDetached = true;
+          break;
+        }
+      }
+    }
+    if (!needsOrderRepair && !hasDetached) return;
+    needsOrderRepair = false;
+    const ordered = [...blockToSlot.entries()].sort((a, b) => a[0] - b[0]);
+    let nextEl: Node | null =
+      bottomBoundaryEl?.parentNode === editable
+        ? bottomBoundaryEl
+        : spacerEl?.parentNode === editable
+          ? spacerEl
+          : null;
+    let rebuilt = false;
+    for (let i = ordered.length - 1; i >= 0; i -= 1) {
+      const [idx, slot] = ordered[i];
+      let el = slot.blockEl;
+      if (!el || el.parentNode !== editable) {
+        const node = getBlockAt(idx);
+        if (!node) continue;
+        el = prepareSlot(slot, idx, node);
+        insertBeforeOrAppend(el, nextEl);
+        resizeObserver?.observe(el, { box: 'border-box' });
+        if (lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
+        rebuilt = true;
+      } else if (el.nextSibling !== nextEl) {
+        insertBeforeOrAppend(el, nextEl);
+      }
+      nextEl = el;
+    }
+    if (rebuilt) emitHolesSynced();
   };
 
   const view: MountedBlockSlotView & {
@@ -885,6 +941,7 @@ export function createToroidalSlotView(
     clearPins: (reason) => {
       if (reason === 'selection') externalSelectionPins.clear();
       pins.clearPins(reason);
+      if (reason === 'composition') repairSlotDomOrder(true);
     },
     destroy: () => {
       if (virtualHideSuppressTimer !== null) {
@@ -922,7 +979,9 @@ export function createToroidalSlotView(
       pinMasks.clear();
       measuredBlocks.clear();
       slots.length = 0;
+      needsOrderRepair = false;
     },
+    firstPin: pins.firstPin,
     getActiveHoles: () => activeHoles,
     getBlockElement: (index) => blockToSlot.get(index)?.blockEl ?? null,
     getBlockOffset: (index) => ({
@@ -1011,6 +1070,7 @@ export function createToroidalSlotView(
       selectionDragActive = false;
       measuredBlocks.clear();
       pendingResize = false;
+      needsOrderRepair = false;
       for (const s of slots) hideSlot(s);
       editable.replaceChildren();
       spacerEl = null;
@@ -1059,7 +1119,7 @@ export function createToroidalSlotView(
           heightChanged = true;
         }
       }
-      if (slot?.blockEl) {
+      if (slot?.blockEl && slot.blockEl.parentNode === editable) {
         patchSlotInPlace(
           slot,
           index,
@@ -1073,8 +1133,14 @@ export function createToroidalSlotView(
         resizeObserver?.observe(el, { box: 'border-box' });
         if (lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
       }
-      if (heightChanged) repositionSlotsFrom(index + 1);
-      emitHolesSynced();
+      if (batching) {
+        if (heightChanged && index + 1 < batchMinHeightChanged) {
+          batchMinHeightChanged = index + 1;
+        }
+      } else {
+        if (heightChanged) repositionSlotsFrom(index + 1);
+        emitHolesSynced();
+      }
     },
     pinBlock: (index, reason) => {
       if (reason === 'selection') externalSelectionPins.add(index);
@@ -1091,24 +1157,203 @@ export function createToroidalSlotView(
       nextChunks,
       resolveKey,
       track
+    ) =>
+      view.reconcileSpans?.(
+        [{ nextEnd, nextStart: start, prevEnd, prevStart: start }],
+        nextChildren,
+        nextChunks,
+        resolveKey,
+        track
+      ) ?? false,
+    reconcileSpans: (
+      spans,
+      nextChildren,
+      nextChunks,
+      resolveKey,
+      track,
+      deferComposingBlock
     ) => {
-      const oldSpan = prevEnd - start;
-      const newSpan = nextEnd - start;
       const at = (i: number) =>
         nextChunks ? chunkedGet(nextChunks, i) : nextChildren?.[i];
-      const single = oldSpan === 1 && newSpan === 1 ? at(start) : undefined;
-      if (single) view.patchBlock(start, single, 0, resolveKey);
-      else {
-        const inserted: Descendant[] = [];
-        for (let i = start; i < nextEnd; i += 1) {
-          const b = at(i);
-          if (b) inserted.push(b);
+      const prevAt = (i: number) =>
+        prevChunks ? chunkedGet(prevChunks, i) : prevChildren[i];
+      const compResolved = resolvePinnedKeys(
+        pins,
+        spans,
+        (i) => {
+          const el = blockToSlot.get(i)?.blockEl;
+          if (el?.__edKey !== undefined) return el.__edKey;
+          const n = prevAt(i);
+          return n ? resolveKey(n) : undefined;
+        },
+        at,
+        resolveKey
+      );
+      const compEntries = compResolved?.size
+        ? new Map(
+            [...compResolved].map(([key, { nextIdx, oldIdx }]) => [
+              key,
+              { key, nextIdx, slot: blockToSlot.get(oldIdx) },
+            ])
+          )
+        : null;
+      const compSlotSet = compEntries
+        ? new Set(
+            [...compEntries.values()]
+              .map((e) => e.slot)
+              .filter((s): s is ToroidalSlot => Boolean(s && !s.hidden))
+          )
+        : null;
+      const compByNextIdx = compEntries
+        ? new Map([...compEntries.values()].map((e) => [e.nextIdx, e]))
+        : null;
+
+      let changed = false;
+      let needsSync = false;
+      batching = true;
+      batchMinHeightChanged = Number.POSITIVE_INFINITY;
+      activeCompSlots = compEntries;
+      activeCompSlotSet = compSlotSet;
+      try {
+        for (const span of spans) {
+          const oldSpan = span.prevEnd - span.prevStart;
+          const newSpan = span.nextEnd - span.nextStart;
+          const curStart = span.nextStart;
+          let canPatchEqual = oldSpan === newSpan;
+          if (canPatchEqual && (compByNextIdx || compSlotSet)) {
+            for (let i = span.nextStart; i < span.nextEnd; i += 1) {
+              const e = compByNextIdx?.get(i);
+              const existing = blockToSlot.get(i);
+              if (
+                (e?.slot && e.slot.blockIndex !== i) ||
+                (existing && compSlotSet?.has(existing) && e?.slot !== existing)
+              ) {
+                canPatchEqual = false;
+                break;
+              }
+            }
+          }
+          if (canPatchEqual) {
+            for (let i = span.nextStart; i < span.nextEnd; i += 1) {
+              if (compByNextIdx?.has(i)) continue;
+              const single = at(i);
+              if (single) {
+                view.patchBlock(i, single, 0, resolveKey);
+                changed = true;
+              }
+            }
+          } else {
+            const inserted: Descendant[] = [];
+            for (let i = span.nextStart; i < span.nextEnd; i += 1) {
+              const b = at(i);
+              if (b) inserted.push(b);
+            }
+            view.spliceBlocks?.(curStart, oldSpan, inserted, resolveKey);
+            if (track) track.structural = true;
+            needsSync = true;
+            changed = true;
+          }
         }
-        view.spliceBlocks?.(start, oldSpan, inserted, resolveKey);
-        if (track) track.structural = true;
+      } finally {
+        batching = false;
+        activeCompSlots = null;
+        activeCompSlotSet = null;
+      }
+      if (compResolved) {
+        pins.clearPins('composition');
+        if (compEntries) {
+          for (const e of compEntries.values()) {
+            pins.pinBlock(e.nextIdx, 'composition');
+            deferComposingBlock?.(e.nextIdx);
+            const s = e.slot;
+            if (s && !s.hidden && blockToSlot.get(e.nextIdx) !== s) {
+              const prevOccupant = blockToSlot.get(e.nextIdx);
+              if (prevOccupant && prevOccupant !== s) {
+                hideSlot(prevOccupant, true);
+              }
+              const wasParked = s.blockIndex < 0;
+              s.blockIndex = e.nextIdx;
+              if (s.blockEl) {
+                s.blockEl.__edBlockIdx = e.nextIdx;
+                if (wasParked) {
+                  const anchor = findNextSlotSibling(e.nextIdx);
+                  if (s.blockEl.nextSibling !== anchor) {
+                    if (editable.moveBefore) {
+                      editable.moveBefore(s.blockEl, anchor);
+                    } else {
+                      needsOrderRepair = true;
+                    }
+                  }
+                }
+              }
+              blockToSlot.set(e.nextIdx, s);
+              needsSync = true;
+            }
+          }
+        } else {
+          repairSlotDomOrder(true);
+        }
       }
       view.setPrevSnapshot?.(nextChildren, nextChunks);
-      return true;
+      if (needsSync) syncViewport();
+      else {
+        if (batchMinHeightChanged < Number.POSITIVE_INFINITY) {
+          repositionSlotsFrom(batchMinHeightChanged);
+        }
+        if (changed) emitHolesSynced();
+      }
+      if (compEntries && !editable.moveBefore) {
+        for (const e of compEntries.values()) {
+          const el = e.slot?.blockEl;
+          if (el && el.nextSibling !== findNextSlotSibling(e.nextIdx)) {
+            needsOrderRepair = true;
+            break;
+          }
+        }
+      }
+      const firstShift = spans.find(
+        (s) => s.prevEnd - s.prevStart !== s.nextEnd - s.nextStart
+      );
+      if (firstShift && kitInjectFlags(options?.kit?.()) & 1) {
+        const minShift = firstShift.nextEnd;
+        for (const [idx, slot] of blockToSlot) {
+          if (
+            idx < minShift ||
+            !slot.blockEl ||
+            slot.blockEl.parentNode !== editable ||
+            pins.isPinned(idx, 'composition')
+          ) {
+            continue;
+          }
+          const node = at(idx);
+          if (!node) continue;
+          const prevEl = slot.blockEl;
+          const nextEl = patchElementInPlace(
+            prevEl,
+            prevEl.__edNode,
+            node,
+            [idx],
+            resolveKey,
+            undefined,
+            true,
+            true
+          );
+          if (nextEl !== prevEl) {
+            resizeObserver?.unobserve(prevEl);
+            wrapperToSlot.delete(prevEl);
+            applySlotPosition(
+              nextEl,
+              slot.lastY >= 0 ? slot.lastY : heights.offsetOf(idx)
+            );
+            wrapperToSlot.set(nextEl, slot);
+            resizeObserver?.observe(nextEl, { box: 'border-box' });
+            syncSlotElementAttrs(nextEl, idx);
+            slot.blockEl = nextEl;
+          }
+          nextEl.__edBlockIdx = idx;
+        }
+      }
+      return changed;
     },
     runUpdate: (fn) => scheduler.runUpdate(fn),
     scrollTo: (scrollTop) => {
@@ -1148,9 +1393,17 @@ export function createToroidalSlotView(
         deleteCount >= 1 && inserted.length >= 1
           ? blockToSlot.get(index)
           : undefined;
+      const headInsertedKey =
+        inserted.length >= 1 && resolveKey
+          ? resolveKey(inserted[0])
+          : undefined;
       const canPatchHead = Boolean(
         headSlot &&
         !headSlot.hidden &&
+        !activeCompSlotSet?.has(headSlot) &&
+        !(
+          headInsertedKey !== undefined && activeCompSlots?.has(headInsertedKey)
+        ) &&
         headSlot.blockEl?.__edNode &&
         isElementNode(headSlot.blockEl.__edNode) &&
         isElementNode(inserted[0]) &&
@@ -1169,21 +1422,19 @@ export function createToroidalSlotView(
         inserted
       );
 
-      const shiftedPins = [...pinMasks].flatMap(([idx, mask]) =>
-        idx < index
-          ? [[idx, mask] as const]
-          : idx >= index + deleteCount
-            ? [[idx + delta, mask] as const]
-            : []
-      );
-      pinMasks.clear();
-      for (const [idx, mask] of shiftedPins) pinMasks.set(idx, mask);
+      pins.shiftPins(index, deleteCount, inserted.length);
 
-      const shiftedExternal = [...externalSelectionPins].flatMap((idx) =>
-        idx < index ? [idx] : idx >= index + deleteCount ? [idx + delta] : []
-      );
-      externalSelectionPins.clear();
-      for (const idx of shiftedExternal) externalSelectionPins.add(idx);
+      const shiftSet = (set: Set<number>, keepIndex: boolean) => {
+        if (set.size === 0) return;
+        const next: number[] = [];
+        for (const idx of set) {
+          if (idx < index || (keepIndex && idx === index)) next.push(idx);
+          else if (idx >= index + deleteCount) next.push(idx + delta);
+        }
+        set.clear();
+        for (const idx of next) set.add(idx);
+      };
+      shiftSet(externalSelectionPins, false);
       if (pinnedSelectionAnchor !== null) {
         if (
           pinnedSelectionAnchor >= index &&
@@ -1194,20 +1445,11 @@ export function createToroidalSlotView(
           pinnedSelectionAnchor += delta;
         }
       }
-
-      const shiftedMeasured = [...measuredBlocks].flatMap((idx) =>
-        idx < index || (idx === index && canPatchHead)
-          ? [idx]
-          : idx >= index + deleteCount
-            ? [idx + delta]
-            : []
-      );
-      measuredBlocks.clear();
-      for (const idx of shiftedMeasured) measuredBlocks.add(idx);
+      shiftSet(measuredBlocks, canPatchHead);
 
       const toKeep: ToroidalSlot[] = [];
       for (const s of slots) {
-        if (s.hidden) continue;
+        if (s.hidden || s.blockIndex < 0) continue;
         if (s.blockIndex < index) {
           toKeep.push(s);
         } else if (s === headSlot && canPatchHead && s.blockEl) {
@@ -1219,18 +1461,34 @@ export function createToroidalSlotView(
             s.blockEl.__edBlockIdx = s.blockIndex;
           }
           toKeep.push(s);
+        } else if (activeCompSlotSet?.has(s)) {
+          const key = s.blockEl?.__edKey;
+          let placed = false;
+          if (key !== undefined && resolveKey) {
+            for (let k = 0; k < inserted.length; k += 1) {
+              if (resolveKey(inserted[k]) === key) {
+                s.blockIndex = index + k;
+                if (s.blockEl) s.blockEl.__edBlockIdx = s.blockIndex;
+                toKeep.push(s);
+                placed = true;
+                break;
+              }
+            }
+          }
+          if (!placed) s.blockIndex = -1;
         } else {
           hideSlot(s, true);
         }
       }
       blockToSlot.clear();
       for (const s of toKeep) blockToSlot.set(s.blockIndex, s);
-      syncViewport();
+      if (!batching) syncViewport();
     },
     unpinBlock: (index, reason) => {
       if (reason === 'selection') externalSelectionPins.delete(index);
       const wasPinned = (pinMasks.get(index) ?? 0) !== 0;
       pins.unpinBlock(index, reason);
+      if (reason === 'composition') repairSlotDomOrder(true);
       if (wasPinned && !pinMasks.get(index) && blockToSlot.has(index)) {
         syncViewport();
       }

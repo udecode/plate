@@ -68,9 +68,8 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
         return path;
       }
       const parentLen = step.path.length - 1;
-      if (parentLen < 0 || path.length <= parentLen) return path;
-      for (let i = 0; i < parentLen; i += 1) {
-        if (path[i] !== step.path[i]) return path;
+      if (parentLen < 0 || !pathIsAncestor(step.path.slice(0, -1), path)) {
+        return path;
       }
       const split = step.kind === 'splitNode';
       const index = step.path[parentLen];
@@ -232,8 +231,7 @@ export function mapSelection(
     );
     const anchor = mapPoint(selection.anchor, step, selection.root, assoc);
     const focus = mapPoint(selection.focus, step, selection.root, assoc);
-    if (!anchor || !focus) return null;
-    if (anchorMovedCross !== focusMovedCross) return null;
+    if (!anchor || !focus || anchorMovedCross !== focusMovedCross) return null;
     const nextRoot = normalizeMappedRoot(
       anchorMovedCross && step.kind === 'moveNode'
         ? step.toRoot

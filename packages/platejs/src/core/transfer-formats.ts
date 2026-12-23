@@ -1,6 +1,6 @@
 import { getEditorPluginRuntime } from './editor-plugins';
 import type { Editor } from './editor-types';
-import { isFunction, isObj } from './plugin-utils';
+import { failType, isFunction, isObj, isString } from './plugin-utils';
 import {
   type CompiledKit,
   type CompiledPluginEntry,
@@ -74,7 +74,7 @@ export function markPlainTextPaste(data: object): void {
 }
 
 export function isPlainTextPaste(data: unknown): boolean {
-  return typeof data === 'object' && data !== null && plainTextPastes.has(data);
+  return isObj(data) && plainTextPastes.has(data);
 }
 
 export const editorHtmlTransfers =
@@ -156,47 +156,42 @@ export function compileTransferFormats(
   }>
 ) {
   const entries: Registration[] = [];
-  const bad = (msg: string): never => {
-    throw new TypeError(msg);
-  };
   for (const { formats, owner } of rows) {
     const label = `Plate format owner "${owner.key}"`;
     const declared = new Set<string>();
     for (const format of formats) {
       const { mimeType, priority = 0, scope } = format;
-      if (
-        typeof mimeType !== 'string' ||
-        !/^[^\s/]+\/[^\s/]+$/.test(mimeType)
-      ) {
-        bad(`${label} must use a MIME type.`);
+      if (!isString(mimeType) || !/^[^\s/]+\/[^\s/]+$/.test(mimeType)) {
+        failType(`${label} must use a MIME type.`);
       }
       if (declared.has(mimeType)) {
-        bad(
+        failType(
           `${label} must declare "${mimeType}" once with decode and encode in the same object.`
         );
       }
       declared.add(mimeType);
       const id = `Plate format "${owner.key}/${mimeType}"`;
       for (const field of Object.keys(format)) {
-        if (!allowed.has(field)) bad(`${id} has unknown field "${field}".`);
+        if (!allowed.has(field)) {
+          failType(`${id} has unknown field "${field}".`);
+        }
       }
       for (const field of ['accept', 'decode', 'encode'] as const) {
-        if (
-          format[field] !== undefined &&
-          typeof format[field] !== 'function'
-        ) {
-          bad(`${id} field "${field}" must be a function.`);
+        if (format[field] !== undefined && !isFunction(format[field])) {
+          failType(`${id} field "${field}" must be a function.`);
         }
       }
       if (!format.decode && !format.encode) {
-        bad(`${id} must define decode or encode.`);
+        failType(`${id} must define decode or encode.`);
       }
-      if (!Number.isFinite(priority)) bad(`${id} priority must be finite.`);
+      if (!Number.isFinite(priority)) {
+        failType(`${id} priority must be finite.`);
+      }
       if (scope !== undefined && scope !== 'document') {
-        bad(`${label} has unknown scope "${String(scope)}".`);
+        failType(`${label} has unknown scope "${String(scope)}".`);
       }
       if (!scope && !owner.handle.spec.schema && !owner.handle.spec.node) {
-        bad(
+        failType(
           `${label} must declare an element or property schema binding, or use document scope.`
         );
       }
@@ -220,7 +215,7 @@ export function compileTransferFormats(
         prev &&
         (entry.format.scope === 'document' || prev.format.scope === 'document')
       ) {
-        bad(
+        failType(
           `Plate formats "${prev.owner.key}/${mime}" and "${entry.owner.key}/${mime}" have equal priority and competing ${dir} claims.`
         );
       }
@@ -236,8 +231,8 @@ export function snapshotTransferFormats(
 ) {
   const { kit } = editor;
   const get = (target: unknown) => {
-    if (typeof target === 'string') return kit.pluginsByKey.get(target);
-    if (!isObj(target) || typeof target.key !== 'string') return undefined;
+    if (isString(target)) return kit.pluginsByKey.get(target);
+    if (!isObj(target) || !isString(target.key)) return undefined;
     const entry = kit.pluginsByKey.get(target.key);
     const handle = 'handle' in target ? target.handle : target;
     return entry &&
@@ -311,7 +306,7 @@ export function decodePluginTransferFormats(
       const decoded = format.decode(ctx);
       if (decoded == null) continue;
       if (!isContentSlice(decoded)) {
-        throw new TypeError(`Expected a content slice from ${format.mimeType}`);
+        failType(`Expected a content slice from ${format.mimeType}`);
       }
       return contentSliceFromJSON(decoded);
     } catch (error) {

@@ -1,6 +1,7 @@
 import {
   type Descendant,
   type Editor,
+  type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
@@ -11,6 +12,7 @@ import {
   type Transaction,
 } from '../core';
 import { bidiLineBoundaryOffset } from './bidi';
+import { elOf } from './dom-tree';
 import {
   codePointStep,
   findFirstLeafPath,
@@ -20,7 +22,7 @@ import {
   orderedSelectionPoints,
   sameTextLeafMarks,
 } from './input-helpers';
-import { getCaretViewportRect } from './selection-writes';
+import { collapsedRangeRect, getCaretViewportRect } from './selection-writes';
 import type { MountedBlockSlotView, WidgetHoleHooks } from './types';
 
 export function textBlockPath(
@@ -201,9 +203,8 @@ export function lineEdge(
   };
   if (!aStart) scan(false);
   if (nl === -1) scan(true);
-  const focus = dom?.focusNode;
   const dir = block?.ownerDocument.defaultView?.getComputedStyle(
-    (focus?.nodeType === 1 ? (focus as Element) : focus?.parentElement) ?? block
+    elOf(dom?.focusNode) ?? block
   ).direction;
   if (block && (dir === 'rtl' || segs.some((s) => RTL_RE.test(s.text)))) {
     const { assoc, offset } = bidiLineBoundaryOffset(
@@ -226,6 +227,11 @@ export function lineEdge(
     path: edge.path,
   };
 }
+
+const blockEdge = (node: ElementNode, idx: number, end: boolean): Point =>
+  end
+    ? findLastLeafPoint(node, [idx])
+    : { offset: 0, path: findFirstLeafPath(node.children, [idx]) };
 
 function verticalDecoratedBlockEntry(
   editor: Editor,
@@ -250,32 +256,17 @@ function verticalDecoratedBlockEntry(
   ) {
     return null;
   }
-  const path = forward
-    ? findFirstLeafPath(nextBlock.children, [nextIdx])
-    : findLastLeafPoint(nextBlock, [nextIdx]).path;
+  const { path } = blockEdge(nextBlock, nextIdx, !forward);
   const leaf = editor.read.node(path, root);
   if (!isTextNode(leaf) || !leaf.text.includes('\n')) return null;
 
   const doc = editable.ownerDocument;
   const rect = (p: Point) => {
     const pt = toDOM(p);
-    if (!pt) return null;
-    try {
-      const r = doc.createRange();
-      r.setStart(pt[0], pt[1]);
-      r.collapse(true);
-      const h = r.getClientRects?.()[0] ?? r.getBoundingClientRect?.();
-      return h && (h.height > 0 || h.width > 0) ? h : null;
-    } catch {
-      return null;
-    }
+    return pt && collapsedRangeRect(doc, pt[0], pt[1]);
   };
   const caret = getCaretViewportRect(editable) ?? rect(point);
-  const edge = rect(
-    forward
-      ? findLastLeafPoint(curBlock, [curIdx])
-      : { offset: 0, path: findFirstLeafPath(curBlock.children, [curIdx]) }
-  );
+  const edge = rect(blockEdge(curBlock, curIdx, forward));
   if (
     !caret ||
     (edge &&
@@ -319,17 +310,17 @@ export function navigationPoint(
       ? (target as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks })
       : null;
   const k = key.key;
+  const isArrow = k.startsWith('Arrow');
   const verticalArrow = k === 'ArrowDown' || k === 'ArrowUp';
   const hooks = el?.__edWidgetHooks;
   const wm =
-    el &&
-    (verticalArrow || (hooks?.syncStaticWidgetNav && k.startsWith('Arrow')))
+    el && (verticalArrow || (hooks?.syncStaticWidgetNav && isArrow))
       ? el.ownerDocument.defaultView?.getComputedStyle(el).writingMode
       : undefined;
   const verticalText = verticalArrow && Boolean(wm?.startsWith('vertical'));
   const horizontal = verticalText || k === 'ArrowRight' || k === 'ArrowLeft';
   const forward = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
-  if (el && getBlockEl && k.startsWith('Arrow')) {
+  if (el && getBlockEl && isArrow) {
     hooks?.syncStaticWidgetNav?.(
       el,
       getBlockEl,
@@ -345,21 +336,17 @@ export function navigationPoint(
   }
   const edge = (i: number): Point | null => {
     const node = editor.read.blockAt(i, root);
-    return isElementNode(node)
-      ? forward
-        ? findLastLeafPoint(node, [i])
-        : { offset: 0, path: findFirstLeafPath(node.children, [i]) }
-      : null;
+    return isElementNode(node) ? blockEdge(node, i, forward) : null;
   };
 
   if (!horizontal) {
     if (
-      (key.metaKey && k.startsWith('Arrow')) ||
+      (key.metaKey && isArrow) ||
       (key.ctrlKey && (k === 'Home' || k === 'End'))
     ) {
       return edge(forward ? editor.read.blockCount(root) - 1 : 0);
     }
-    if (key.altKey && key.shiftKey && k.startsWith('Arrow')) {
+    if (key.altKey && key.shiftKey && isArrow) {
       return edge(p.path[0]);
     }
     if (!key.metaKey && !key.ctrlKey && !key.altKey && verticalArrow) {

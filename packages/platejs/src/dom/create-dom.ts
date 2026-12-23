@@ -39,6 +39,7 @@ import {
   ATTR_WRAPPERS,
   getSingleTextChild,
   syncAttr,
+  withClass,
 } from './dom-tree';
 import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
@@ -76,16 +77,9 @@ export function resolveTile(
       schema,
     });
   let spec = applyKitInjectsToSpec(base, node, path, kit, editor, readOnly);
-  if (
-    (type === 'paragraph' || type === 'p') &&
-    !spec.className?.split(/\s+/).includes('editor-paragraph')
-  ) {
-    spec = {
-      ...spec,
-      className: spec.className
-        ? `editor-paragraph ${spec.className}`
-        : 'editor-paragraph',
-    };
+  if (type === 'paragraph' || type === 'p') {
+    const className = withClass('editor-paragraph', spec.className);
+    if (className !== spec.className) spec = { ...spec, className };
   }
   const tag = sanitizeTag(spec.tag, fallback);
   const widget =
@@ -190,7 +184,7 @@ function slot(
 
 export interface ChildPatch {
   finish: () => void;
-  place: (child: Node) => void;
+  place: (child: Node, stationary?: boolean) => void;
   take: (key: NodeKey) => EditorDomElement | undefined;
 }
 
@@ -254,6 +248,7 @@ export function createBlockElement(
       resolveKey
     );
   }
+  const mk = (t: string) => doc.createElement(t);
   const plainDom = canRenderPlainText(domSpec, kit);
   const ios = isIOSBrowser(doc);
   const build = (
@@ -285,7 +280,7 @@ export function createBlockElement(
       hostTag === 'img' &&
       !isVoid &&
       kids.some((k) => !isTextNode(k) || k.text);
-    const el = doc.createElement(figure ? 'figure' : hostTag);
+    const el = mk(figure ? 'figure' : hostTag);
     const key = resolveKey?.(node);
     const set = (k: string, v: string) => el.setAttribute(k, v);
     if (!component && !figure) applyAttrs(el, spec);
@@ -316,7 +311,7 @@ export function createBlockElement(
         !ios || keepsIOSWidgetContents(node.type, 'content');
       portal = slot(el, slotTag, ATTR_WIDGET_PORTAL, keepPortalContents);
       if (isVoid) portal.setAttribute(ATTR_CE, 'false');
-      if (isVoid || !kids.length) container = doc.createElement('div');
+      if (isVoid || !kids.length) container = mk('div');
       else {
         container =
           (spec.tag === 'table' || node.type === 'table') &&
@@ -329,15 +324,15 @@ export function createBlockElement(
         if (readOnly) container.setAttribute(ATTR_CE, 'false');
       }
     } else if (figure) {
-      const image = doc.createElement('img');
+      const image = mk('img');
       applyAttrs(image, spec);
-      container = doc.createElement('figcaption');
+      container = mk('figcaption');
       el.append(image, container);
     } else if (!VOID_TAGS.has(hostTag) && spec.wrappers) {
       for (const wrapper of spec.wrappers) {
         const tag = sanitizeTag(wrapper.tag);
         if (VOID_TAGS.has(tag)) continue;
-        const child = doc.createElement(tag);
+        const child = mk(tag);
         applyAttrs(child, wrapper);
         container.append(child);
         container = child;
@@ -390,13 +385,13 @@ export function createBlockElement(
           part = doc.createTextNode(child.text);
           for (const [mark, tag] of nativeMarks) {
             if (child[mark]) {
-              const wrap = doc.createElement(tag);
+              const wrap = mk(tag);
               wrap.append(part);
               part = wrap;
             }
           }
           if (bare && part.nodeType === 3) {
-            const span = doc.createElement('span');
+            const span = mk('span');
             span.setAttribute('data-editor-leaf', 'true');
             span.append(part);
             part = span;
@@ -419,7 +414,7 @@ export function createBlockElement(
         if (cursor) cursor.place(part);
         else {
           if (container.tagName === 'TABLE' && part.nodeName === 'TR') {
-            container = container.appendChild(doc.createElement('tbody'));
+            container = container.appendChild(mk('tbody'));
           }
           container.append(part);
         }

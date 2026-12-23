@@ -1,3 +1,4 @@
+import { pathEquals, pathStartsWith } from '../core/clone';
 import { definePlugin } from '../core/define-plugin';
 import type { Editor } from '../core/editor-types';
 import {
@@ -36,23 +37,13 @@ function sameTarget(
   a: { readonly path: readonly number[]; readonly root?: string },
   b: { readonly path: readonly number[]; readonly root?: string }
 ) {
-  return a.root === b.root && a.path.join(',') === b.path.join(',');
+  return a.root === b.root && pathEquals(a.path, b.path);
 }
 
-function samePath(a: readonly number[], b: readonly number[]) {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
-
-function isStrictDescendant(
+const isStrictDescendant = (
   path: readonly number[],
   ancestor: readonly number[]
-) {
-  if (path.length <= ancestor.length) return false;
-  for (let i = 0; i < ancestor.length; i += 1) {
-    if (path[i] !== ancestor[i]) return false;
-  }
-  return true;
-}
+) => path.length > ancestor.length && pathStartsWith(path, ancestor);
 
 function stepConflictsWithSplice(
   step: Step,
@@ -62,18 +53,11 @@ function stepConflictsWithSplice(
   switch (step.kind) {
     case 'spliceChildren':
     case 'splitNode': {
-      return (
-        step.root === skipRoot &&
-        (samePath(step.path, skipPath) ||
-          isStrictDescendant(step.path, skipPath))
-      );
+      return step.root === skipRoot && pathStartsWith(step.path, skipPath);
     }
     case 'joinNodes': {
       if (step.root !== skipRoot) return false;
-      if (
-        samePath(step.path, skipPath) ||
-        isStrictDescendant(step.path, skipPath)
-      ) {
+      if (pathStartsWith(step.path, skipPath)) {
         return true;
       }
       if (!step.path.length) return false;
@@ -81,10 +65,7 @@ function stepConflictsWithSplice(
         ...step.path.slice(0, -1),
         (step.path.at(-1) ?? 0) - 1,
       ];
-      return (
-        samePath(prevSibling, skipPath) ||
-        isStrictDescendant(prevSibling, skipPath)
-      );
+      return pathStartsWith(prevSibling, skipPath);
     }
     case 'spliceText':
     case 'setProps':
@@ -183,8 +164,7 @@ function applySkippedTarget(
       const nextRoot =
         replayStep.kind === 'moveNode' &&
         replayStep.fromRoot === curRoot &&
-        (samePath(curPath, replayStep.from) ||
-          isStrictDescendant(curPath, replayStep.from))
+        pathStartsWith(curPath, replayStep.from)
           ? replayStep.toRoot
           : curRoot;
       curPath = nextPath;
@@ -195,27 +175,11 @@ function applySkippedTarget(
       return;
     }
     if (isSplice) {
-      if (undo) {
-        entry.selectionAfter = mapSelection(
-          entry.selectionAfter,
-          stepAt(startPath, startRoot)
-        );
-        if (absorbed) return;
-        entry.selectionBefore = mapSelection(
-          entry.selectionBefore,
-          stepAt(curPath, curRoot)
-        );
-      } else {
-        entry.selectionBefore = mapSelection(
-          entry.selectionBefore,
-          stepAt(startPath, startRoot)
-        );
-        if (absorbed) return;
-        entry.selectionAfter = mapSelection(
-          entry.selectionAfter,
-          stepAt(curPath, curRoot)
-        );
-      }
+      const first = undo ? 'selectionAfter' : 'selectionBefore';
+      const second = undo ? 'selectionBefore' : 'selectionAfter';
+      entry[first] = mapSelection(entry[first], stepAt(startPath, startRoot));
+      if (absorbed) return;
+      entry[second] = mapSelection(entry[second], stepAt(curPath, curRoot));
     } else if (absorbed) {
       return;
     }
@@ -349,13 +313,13 @@ function linearHistory(
         }
       };
       const notify = () => listeners.forEach(invoke);
-      const discardEffects = () => {
+      const resetStacks = () => {
         effects.length = 0;
-      };
-      const clear = () => {
-        discardEffects();
         undoStack.length = 0;
         redoStack.length = 0;
+      };
+      const clear = () => {
+        resetStacks();
         notify();
       };
       const can = (stack: LinearEntry[]) =>
@@ -409,6 +373,8 @@ function linearHistory(
           readonly view: HistoryEntryView;
         }
       >();
+      const mapEffects = (efs: LinearEffect[]) =>
+        efs.map(({ label }) => ({ label }));
       const view = (entry: LinearEntry): HistoryEntryView => {
         const cached = viewCache.get(entry);
         if (
@@ -420,7 +386,7 @@ function linearHistory(
         }
         const next: HistoryEntryView = {
           ...entry.view,
-          effects: entry.effects.map(({ label }) => ({ label })),
+          effects: mapEffects(entry.effects),
         };
         viewCache.set(entry, {
           effectsCount: entry.effects.length,
@@ -439,7 +405,7 @@ function linearHistory(
         }: LinearEntry,
         invert: boolean
       ) => ({
-        effects: efs.map(({ label }) => ({ label })),
+        effects: mapEffects(efs),
         ...(v.origin !== undefined && { origin: v.origin }),
         selectionAfter,
         selectionBefore,
@@ -501,9 +467,7 @@ function linearHistory(
               },
             };
           };
-          discardEffects();
-          undoStack.length = 0;
-          redoStack.length = 0;
+          resetStacks();
           if (limit > 0) {
             undoStack.push(
               ...snap.undos.slice(-limit).map((e) => toEntry(e, true))
@@ -567,7 +531,9 @@ function linearHistory(
       const instance = {
         api,
         state: { undoStack, redoStack },
-        onAbort: discardEffects,
+        onAbort: () => {
+          effects.length = 0;
+        },
         onDestroy() {
           listeners.clear();
           clear();
@@ -603,20 +569,30 @@ function linearHistory(
             tags.includes('history-skip')
           ) {
             separate = true;
+            const runBoth = <T>(
+              fn: (
+                s: LinearEntry[],
+                u: boolean,
+                c: T,
+                steps: SessionHost['steps']
+              ) => void,
+              c: T
+            ) => {
+              fn(undoStack, true, c, host.steps);
+              fn(redoStack, false, c, host.steps);
+            };
             for (const change of steps) {
               if (
                 change.kind === 'spliceChildren' ||
                 change.kind === 'setProps' ||
                 change.kind === 'setLeafMarks'
               ) {
-                applySkippedTarget(undoStack, true, change, host.steps);
-                applySkippedTarget(redoStack, false, change, host.steps);
+                runBoth(applySkippedTarget, change);
               } else if (structural(change)) {
                 clear();
                 return;
               } else if (change.kind === 'spliceText') {
-                mapSkippedText(undoStack, true, change, host.steps);
-                mapSkippedText(redoStack, false, change, host.steps);
+                runBoth(mapSkippedText, change);
               }
             }
             notify();

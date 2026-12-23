@@ -9,7 +9,7 @@ import {
 } from './commit-pipeline';
 import type { EditorRead, EditorReadView } from './editor-types';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
-import { isString } from './plugin-utils';
+import { failErr, isString } from './plugin-utils';
 import { resolveSelectionRoot } from './selection-root';
 import { getNodeAtDoc } from './steps';
 import type { RecordCollectionRef } from './tx-types';
@@ -213,7 +213,7 @@ export function createKernelRead(
         const source = rt.getEditor();
         const controls = EDITOR_INTERNALS.get(source);
         if (!controls || rt.isDestroyed()) {
-          throw new Error('Cannot read a destroyed editor');
+          failErr('Cannot read a destroyed editor');
         }
         return controls.runReadTransaction(source, fn);
       },
