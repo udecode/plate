@@ -12,7 +12,7 @@ import {
 } from './ui/collapsible';
 
 const COLLAPSED_CODE_OVERLAY_CLASSNAME =
-  'absolute inset-x-0 flex h-20 items-center justify-center bg-gradient-to-b from-code/70 to-code text-sm text-muted-foreground';
+  'absolute inset-x-0 bottom-0 flex h-24 cursor-pointer items-end justify-center bg-gradient-to-b from-transparent via-code/80 to-code pb-3 text-sm font-medium text-muted-foreground transition-colors hover:text-code-foreground';
 
 const COLLAPSIBLE_BUTTON_CLASSNAME =
   'h-7 rounded-md bg-code/90 px-2 text-muted-foreground hover:bg-muted hover:text-code-foreground';
@@ -55,7 +55,6 @@ export function CodeBlockWrapper({
   const { isOpened, setOpen } = useCollapsibleCodeState({ onOpenChange, open });
   const contentRef = React.useRef<HTMLDivElement>(null);
   const [isOverflowing, setIsOverflowing] = React.useState(true);
-  const triggerTitle = isOpened ? 'Collapse' : expandButtonTitle;
 
   React.useLayoutEffect(() => {
     const el = contentRef.current;
@@ -80,7 +79,7 @@ export function CodeBlockWrapper({
       className={cn('group/collapsible relative', className)}
       {...props}
     >
-      {isOverflowing && (
+      {isOverflowing && isOpened && (
         <CollapsibleTrigger asChild>
           <Button
             size="sm"
@@ -90,7 +89,7 @@ export function CodeBlockWrapper({
               COLLAPSIBLE_BUTTON_CLASSNAME
             )}
           >
-            {triggerTitle}
+            Collapse
           </Button>
         </CollapsibleTrigger>
       )}
@@ -104,12 +103,9 @@ export function CodeBlockWrapper({
       >
         {children}
       </CollapsibleContent>
-      {isOverflowing && (
+      {isOverflowing && !isOpened && (
         <CollapsibleTrigger
-          className={cn(
-            'bottom-0 rounded-b-md group-data-[state=open]/collapsible:hidden',
-            COLLAPSED_CODE_OVERLAY_CLASSNAME
-          )}
+          className={cn('rounded-b-md', COLLAPSED_CODE_OVERLAY_CLASSNAME)}
         >
           {expandButtonTitle}
         </CollapsibleTrigger>
@@ -138,21 +134,25 @@ export function CodeCollapsiblePre({
     >
       <span aria-hidden className="float-right h-6 w-20" />
       {children}
-      <Button
-        aria-controls={id}
-        aria-expanded={isOpened}
-        className={cn('absolute top-3 right-10', COLLAPSIBLE_BUTTON_CLASSNAME)}
-        size="sm"
-        variant="ghost"
-        onClick={() => setOpen(!isOpened)}
-      >
-        {isOpened ? 'Collapse' : 'Expand'}
-      </Button>
-      {!isOpened && (
+      {isOpened ? (
+        <Button
+          aria-controls={id}
+          aria-expanded
+          className={cn(
+            'absolute top-3 right-10',
+            COLLAPSIBLE_BUTTON_CLASSNAME
+          )}
+          size="sm"
+          variant="ghost"
+          onClick={() => setOpen(false)}
+        >
+          Collapse
+        </Button>
+      ) : (
         <button
-          aria-hidden
-          className={cn('bottom-0', COLLAPSED_CODE_OVERLAY_CLASSNAME)}
-          tabIndex={-1}
+          aria-controls={id}
+          aria-expanded={false}
+          className={COLLAPSED_CODE_OVERLAY_CLASSNAME}
           type="button"
           onClick={() => setOpen(true)}
         >
