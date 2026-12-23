@@ -341,7 +341,7 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
   return (
     <div className="flex w-full items-center gap-2 pl-2 md:pr-6">
       <Tabs
-        className="hidden sm:flex"
+        className="hidden shrink-0 sm:flex"
         value={view}
         onValueChange={(value) => {
           setView(value as 'code' | 'preview');
@@ -376,7 +376,7 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
         </Link>
       )}
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         {!block && view === 'preview' && (
           <Button
             className="h-8 gap-1.5 px-2 text-xs text-muted-foreground shadow-none"
@@ -460,15 +460,21 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
               <Button
                 size="sm"
                 variant="outline"
-                className="w-fit gap-1 px-2 shadow-none"
+                className="max-w-full min-w-0 gap-1 px-2 shadow-none"
                 onClick={() => {
                   copyToClipboard(clipboardInstallCommand);
                 }}
               >
-                {isCopied ? <Check /> : <Terminal />}
+                {isCopied ? (
+                  <Check className="shrink-0" />
+                ) : (
+                  <Terminal className="shrink-0" />
+                )}
 
                 {block && (
-                  <span className="hidden lg:inline">{installCommand}</span>
+                  <span className="hidden truncate lg:inline">
+                    {installCommand}
+                  </span>
                 )}
               </Button>
             </>

@@ -28,8 +28,6 @@ import { useMounted } from '@/registry/hooks/use-mounted';
 
 import { Icons } from './icons';
 
-const BlockExamples = new Set(['markdown-streaming-demo']);
-
 function LoadingPreview({ hasExplicitHeight }: { hasExplicitHeight: boolean }) {
   return (
     <div
@@ -195,7 +193,7 @@ function ComponentPreviewInner({
   const content = (
     <>
       <BlockViewer
-        block={BlockExamples.has(item.name)}
+        block={false}
         dependencies={
           props.dependencies ??
           parseGeneratedProp(

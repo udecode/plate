@@ -830,7 +830,7 @@ export function CollaborativeRoom({ editor }: { editor: AppEditor }) {
 - **Locked blocks and remote media:** Pass `lockedBlocks` from `serializeAIEditContext(editor, { lens })` so `<Locked ref="lN" />` placeholders resolve at the Markdown AST stage with `parsePlaceholders` and refuse tampered outputs. Remote media URLs in streamed output are stripped by default unless `allowRemoteMediaUrl` returns `true`.
 - **Copilot suppression:** While `AIPlugin` is installed with `open === true` or `status` equal to `'streaming'` or `'reviewing'`, `CopilotPlugin` suppresses ghost-text triggers.
 
-<ComponentPreview name="markdown-streaming-demo" caption="Click Stream to watch incremental Markdown tokens parse and render into a live Plate document." />
+<ComponentPreview name="markdown-streaming-demo" caption="Click Replay to watch incremental Markdown tokens parse and render into a live Plate document." />
 
 ## Refreshable AI blocks and page AI menu
 

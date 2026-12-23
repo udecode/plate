@@ -137,11 +137,11 @@ export default function MarkdownStreamingDemo() {
 
   return (
     <div
-      className="@container mx-auto w-full max-w-4xl p-3 sm:p-4"
+      className="@container mx-auto w-full max-w-4xl p-3 in-data-[inline-preview]:max-w-none in-data-[inline-preview]:p-0 sm:p-4 in-data-[inline-preview]:sm:p-0"
       data-slot="markdown-streaming-demo"
     >
       <Collapsible
-        className="overflow-hidden rounded-xl border bg-background shadow-xs"
+        className="overflow-hidden rounded-xl border bg-background shadow-xs in-data-[inline-preview]:rounded-none in-data-[inline-preview]:border-0 in-data-[inline-preview]:shadow-none"
         open={inspectorOpen}
         onOpenChange={setInspectorOpen}
       >
