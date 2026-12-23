@@ -21,11 +21,14 @@ export type WarmPageEntry = {
   currentUserAgent: string | null;
   defaultUserAgent: string | null;
   defaultViewport: { height: number; width: number } | null;
+  hasDocumentPageRoutes: boolean;
   hasPageRoutes: boolean;
   heldKeys: Set<string>;
   heldMouseButtons: Set<'left' | 'middle' | 'right'>;
   key: string;
+  mediaEmulated: boolean;
   openedCdpSessions: Set<CDPSession>;
+  origEmulateMedia: Page['emulateMedia'];
   origGoto: Page['goto'];
   page: Page;
   pageListeners: Map<string | symbol, Set<ListenerCallback>>;
@@ -41,6 +44,14 @@ const warmEntriesByPage = new WeakMap<Page, WarmPageEntry>();
 
 export const isWarmPageTainted = (page: Page): boolean =>
   Boolean(warmEntriesByPage.get(page)?.tainted);
+
+export const hasWarmDocumentRoutes = (page: Page): boolean =>
+  Boolean(warmEntriesByPage.get(page)?.hasDocumentPageRoutes);
+
+export const clearWarmResetPending = (page: Page): void => {
+  const entry = warmEntriesByPage.get(page);
+  if (entry) entry.resetPending = false;
+};
 
 export const getWarmCdpSession = (page: Page): CDPSession | null =>
   warmEntriesByPage.get(page)?.cdpSession ?? null;
@@ -179,7 +190,6 @@ const PAGE_TAINT_METHODS: ReadonlyArray<keyof Page> = [
   'addLocatorHandler',
   'addScriptTag',
   'addStyleTag',
-  'emulateMedia',
   'exposeBinding',
   'exposeFunction',
   'routeFromHAR',
@@ -282,6 +292,35 @@ export const canReuseWarmPage = ({
         a.description === 'context-heavy')
   );
 
+const isNonDocumentRoutePattern = (
+  pattern: unknown,
+  currentUrl: string
+): boolean => {
+  if (typeof pattern === 'function') {
+    const pageOrigin = readHttpOrigin(currentUrl);
+    if (!pageOrigin) return false;
+    try {
+      const matcher = pattern as (url: URL) => boolean;
+      return (
+        !matcher(new URL(currentUrl)) &&
+        !matcher(new URL('/_next/static/chunk.js', pageOrigin))
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (typeof pattern !== 'string') return false;
+  if (pattern.startsWith('**/api/')) return true;
+  if (pattern.startsWith('http://') || pattern.startsWith('https://')) {
+    const patternOrigin = readHttpOrigin(pattern);
+    const pageOrigin = readHttpOrigin(currentUrl);
+    if (patternOrigin && (!pageOrigin || patternOrigin !== pageOrigin)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const instrumentWarmEntry = (entry: WarmPageEntry) => {
   const taint = () => {
     entry.tainted = true;
@@ -295,12 +334,20 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
   );
   markOnCall(entry.page, PAGE_TAINT_METHODS, taint);
   markOnCall(entry.page.clock, CLOCK_TAINT_METHODS, taint);
+  markOnCall(entry.page, ['emulateMedia'], () => {
+    entry.mediaEmulated = true;
+  });
   markOnCall(entry.page, ['setViewportSize'], () => {
     entry.viewportDirty = true;
   });
-  markOnCall(entry.page, ['route'], () => {
+  const origRoute = entry.page.route.bind(entry.page);
+  entry.page.route = ((...args: Parameters<Page['route']>) => {
     entry.hasPageRoutes = true;
-  });
+    if (!isNonDocumentRoutePattern(args[0], entry.page.url())) {
+      entry.hasDocumentPageRoutes = true;
+    }
+    return origRoute(...args);
+  }) as Page['route'];
 
   const { origGoto } = entry;
   entry.page.goto = async (
@@ -310,7 +357,7 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
     if (
       entry.resetPending &&
       !entry.tainted &&
-      !entry.hasPageRoutes &&
+      !entry.hasDocumentPageRoutes &&
       !options?.referer &&
       entry.context.pages().length === 1
     ) {
@@ -654,11 +701,14 @@ export const acquireWarmPageEntry = async ({
       currentUserAgent: defaultUserAgent,
       defaultUserAgent,
       defaultViewport: resolvedViewport,
+      hasDocumentPageRoutes: false,
       hasPageRoutes: false,
       heldKeys: new Set(),
       heldMouseButtons: new Set(),
       key,
+      mediaEmulated: false,
       openedCdpSessions: new Set(),
+      origEmulateMedia: page.emulateMedia.bind(page),
       origGoto: page.goto.bind(page),
       page,
       pageListeners: new Map(),
@@ -782,9 +832,11 @@ export const acquireWarmPageEntry = async ({
     await entry.resetViewportSize(targetViewport);
     entry.defaultViewport = targetViewport;
   }
+  entry.hasDocumentPageRoutes = false;
   entry.hasPageRoutes = false;
   entry.heldKeys.clear();
   entry.heldMouseButtons.clear();
+  entry.mediaEmulated = false;
   entry.tainted = false;
   entry.viewportDirty = false;
   entry.visitedOrigins.clear();
@@ -952,10 +1004,20 @@ export const releaseWarmPageEntry = async ({
       entry.viewportDirty && entry.defaultViewport
         ? entry.resetViewportSize(entry.defaultViewport)
         : Promise.resolve(),
+      entry.mediaEmulated
+        ? entry.origEmulateMedia({
+            colorScheme: null,
+            contrast: null,
+            forcedColors: null,
+            media: null,
+            reducedMotion: null,
+          })
+        : Promise.resolve(),
       entry.hasPageRoutes
         ? entry.page.unrouteAll({ behavior: 'ignoreErrors' })
         : Promise.resolve(),
     ]);
+    entry.mediaEmulated = false;
     const needsMouseReset = clearResult?.pointerDirty !== false;
     if (clearResult?.reset) {
       entry.resetPending = true;

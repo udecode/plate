@@ -9,7 +9,11 @@ import type {
   ReadyOptions,
   BrowserEditorHarness,
 } from './types';
-import { isWarmPageTainted } from './warm-pool';
+import {
+  clearWarmResetPending,
+  hasWarmDocumentRoutes,
+  isWarmPageTainted,
+} from './warm-pool';
 
 export {
   attachPageScreenshot,
@@ -262,6 +266,7 @@ export const openExample = async (
   );
   if (
     !isWarmPageTainted(page) &&
+    !hasWarmDocumentRoutes(page) &&
     (sameExampleDirectory || (!query && currentPath === examplePath))
   ) {
     const exampleSlug = examplePath.slice(exampleDir.length);
@@ -305,8 +310,10 @@ export const openExample = async (
           }
           const supportsTarget =
             typeof controller.supportsExample === 'function'
-              ? controller.supportsExample(slug)
-              : !hasQuery && controller.exampleId === slug;
+              ? controller.supportsExample(url) ||
+                controller.supportsExample(slug)
+              : controller.exampleId === url ||
+                (!hasQuery && controller.exampleId === slug);
           if (!supportsTarget) {
             return { ready: false, remounted: false };
           }
@@ -400,6 +407,9 @@ export const openExample = async (
       .catch(() => ({ ready: false, remounted: false }));
     remountedInPage = remountResult.remounted;
     readyVerifiedInline = remountResult.ready;
+    if (remountedInPage) {
+      clearWarmResetPending(page);
+    }
   }
 
   if (!remountedInPage) {

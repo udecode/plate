@@ -15,8 +15,8 @@ export const SHARED_BROWSER_ENGINES = Object.freeze([
   'webkit',
 ]);
 const WS_PRESSURE_MAX_AGE_MS = 10 * 60_000;
-const HIGH_WORKER_SHARD_THRESHOLD = 10;
-const DEFAULT_HIGH_WORKER_SHARDS = 3;
+const AUTO_SHARD_MIN_WORKERS = 4;
+const TARGET_WORKERS_PER_SHARD = 2;
 const MAX_SHARED_BROWSER_SHARDS = 8;
 
 export const readWindowServerPressure = ({
@@ -79,9 +79,12 @@ export const resolveSharedBrowserShardCount = (
   }
   if (
     typeof requestedWorkers === 'number' &&
-    requestedWorkers >= HIGH_WORKER_SHARD_THRESHOLD
+    requestedWorkers >= AUTO_SHARD_MIN_WORKERS
   ) {
-    return DEFAULT_HIGH_WORKER_SHARDS;
+    return Math.min(
+      MAX_SHARED_BROWSER_SHARDS,
+      Math.ceil(requestedWorkers / TARGET_WORKERS_PER_SHARD)
+    );
   }
   return 1;
 };

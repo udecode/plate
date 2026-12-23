@@ -1,6 +1,8 @@
 'use client';
 
 import * as React from 'react';
+// oxlint-disable-next-line react-doctor/no-flush-sync -- Test-only route reset boundary flushes unmount and remount synchronously without waiting for compositor frames.
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 
 type RouteResetController = {
@@ -15,11 +17,9 @@ type RouteResetController = {
 const currentRouteKey = () =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-const nextFrame = () =>
+const nextMacrotask = () =>
   new Promise<void>((resolve) => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => resolve());
-    });
+    setTimeout(resolve, 0);
   });
 
 export function BrowserRouteResetBoundary({
@@ -41,14 +41,21 @@ export function BrowserRouteResetBoundary({
       isMounted: () => mountedRef.current,
       mount: async () => {
         mountedRef.current = true;
-        setState((prev) => ({ key: prev.key + 1, mounted: true }));
-        await nextFrame();
+        flushSync(() => {
+          setState((prev) => ({ key: prev.key + 1, mounted: true }));
+        });
+        await nextMacrotask();
       },
       supportsExample: (id: string) => id === currentRouteKey(),
       unmount: async () => {
         mountedRef.current = false;
-        setState((prev) => ({ ...prev, mounted: false }));
-        toast.dismiss();
+        flushSync(() => {
+          setState((prev) => ({ ...prev, mounted: false }));
+        });
+        const hadToast = Boolean(document.querySelector('[data-sonner-toast]'));
+        if (hadToast) {
+          toast.dismiss();
+        }
         for (const style of document.querySelectorAll(
           'style[data-browser-test-style]'
         )) {
@@ -64,7 +71,13 @@ export function BrowserRouteResetBoundary({
           document.activeElement.blur();
         }
         window.scrollTo(0, 0);
-        await nextFrame();
+        if (hadToast) {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => resolve());
+            });
+          });
+        }
       },
     };
 
