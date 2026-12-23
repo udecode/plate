@@ -4,18 +4,18 @@ import {
   type Point,
   type TextSelection,
   nodeNodes,
-} from '../../../core';
+} from '../core';
 import {
   isCollapsedSelection,
   orderedSelectionPoints,
-} from '../../../dom/input-helpers';
-import { wordDeleteOffset } from '../../../dom/motion';
+} from '../dom/input-helpers';
+import { wordDeleteOffset } from '../dom/motion';
 import {
   clearRootSelection,
   comparePoints,
   getDocumentSelection,
   isEventOwnedByEditable,
-} from '../../../react/plate-view-lazy-shared';
+} from './plate-view-lazy-shared';
 import {
   resolveCoordsToPoint,
   stepVertical,

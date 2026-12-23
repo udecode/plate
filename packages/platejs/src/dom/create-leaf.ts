@@ -224,8 +224,12 @@ export function createLeafDomNode(
     }
   }
   const managed = custom || Boolean(placement);
-  if (placement) host.setAttribute('data-editor-dom-sync-reason', placement);
-  else if (custom) host.setAttribute('data-editor-dom-sync', 'true');
+  if (placement) {
+    host.setAttribute('data-editor-dom-sync-reason', placement);
+    (
+      domSpec as { __edMarkHosts?: Set<HTMLElement> } | undefined
+    )?.__edMarkHosts?.add(host);
+  } else if (custom) host.setAttribute('data-editor-dom-sync', 'true');
   const hostAuthored =
     !placement &&
     Boolean(authored['data-editor-authored-change']) &&

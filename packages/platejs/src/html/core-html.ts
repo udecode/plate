@@ -1098,20 +1098,73 @@ export function renderNodeToHtml(
       /^\s*<(?:tr|tbody|thead|tfoot|colgroup|caption)(?:[\s>/]|$)/i.test(
         childrenHtml
       );
-    const contentHtml =
-      !isVoid && el.children.length
-        ? useTableBodySlot
-          ? `<table style="display:contents"><tbody data-widget-content="true"${ceAttr} style="display:contents">${childrenHtml}</tbody></table>`
-          : `<${slotTag} data-widget-content="true"${ceAttr}${slotStyle}>${childrenHtml}</${slotTag}>`
-        : '';
-    const rawWidgetStatic = options.renderWidgetStatic?.(el, childrenHtml);
     const label = options.externalTextLabels?.[el.type];
-    const widgetStaticHtml =
-      typeof label === 'string'
-        ? `<span aria-label="${escapeHtmlAttr(label)}" contenteditable="false" data-editor-external-text="" data-editor-external-text-path="${path.join(',')}" data-foreign-surface="external-text" role="group" style="display:block"></span>`
-        : rawWidgetStatic !== undefined
-          ? sanitizeCustom(rawWidgetStatic, options)
-          : '';
+    const hasEditableContent = !isVoid && el.children.length > 0;
+    const wrapContent = (extra: string) =>
+      useTableBodySlot
+        ? `<table style="display:contents"><tbody data-widget-content="true"${ceAttr}${extra}>${childrenHtml}</tbody></table>`
+        : `<${slotTag} data-widget-content="true"${ceAttr}${extra}>${childrenHtml}</${slotTag}>`;
+    let widgetStaticHtml = '';
+    let contentEmbedded = false;
+    if (typeof label === 'string') {
+      widgetStaticHtml = `<span aria-label="${escapeHtmlAttr(label)}" contenteditable="false" data-editor-external-text="" data-editor-external-text-path="${path.join(',')}" data-foreign-surface="external-text" role="group" style="display:block"></span>`;
+    } else if (options.renderWidgetStatic) {
+      const raw = options.renderWidgetStatic(
+        el,
+        hasEditableContent ? childrenHtml : ''
+      );
+      if (raw !== undefined) {
+        const sanitized = sanitizeCustom(raw, options);
+        widgetStaticHtml = sanitized;
+        const sanitizedChildren =
+          hasEditableContent && childrenHtml
+            ? sanitizeCustom(childrenHtml, options)
+            : '';
+        const firstIdx = sanitizedChildren
+          ? sanitized.indexOf(sanitizedChildren)
+          : -1;
+        if (firstIdx !== -1) {
+          const outTag = (h: string, i: number) =>
+            i === 0 || h.lastIndexOf('<', i - 1) <= h.lastIndexOf('>', i - 1);
+          let slotIdx =
+            firstIdx === sanitized.lastIndexOf(sanitizedChildren) &&
+            outTag(sanitized, firstIdx)
+              ? firstIdx
+              : -1;
+          if (slotIdx === -1) {
+            const probe = `${childrenHtml}<span data-static-content-slot="true"></span>`;
+            const sanitizedProbe = sanitizeCustom(probe, options);
+            const rp = options.renderWidgetStatic(el, probe);
+            const sp = rp !== undefined ? sanitizeCustom(rp, options) : '';
+            const hit = sanitizedProbe ? sp.indexOf(sanitizedProbe) : -1;
+            if (hit !== -1 && outTag(sp, hit)) slotIdx = hit;
+          }
+          if (
+            slotIdx !== -1 &&
+            sanitized.slice(slotIdx, slotIdx + sanitizedChildren.length) ===
+              sanitizedChildren
+          ) {
+            widgetStaticHtml = `${sanitized.slice(0, slotIdx)}${wrapContent(useTableBodySlot ? ' style="display:contents"' : slotStyle)}${sanitized.slice(slotIdx + sanitizedChildren.length)}`;
+            contentEmbedded = true;
+          }
+        }
+      }
+    }
+    const hideStaticContent =
+      typeof label !== 'string' &&
+      Boolean(widgetStaticHtml) &&
+      !contentEmbedded;
+    const hiddenAttrs = ` data-widget-static-hidden="true"${useSpanSlot ? '' : ' data-widget-static-prev-display="contents"'} hidden="" style="display:none"`;
+    const contentHtml =
+      hasEditableContent && !contentEmbedded
+        ? wrapContent(
+            hideStaticContent
+              ? hiddenAttrs
+              : useTableBodySlot
+                ? ' style="display:contents"'
+                : slotStyle
+          )
+        : '';
     return `<${hostTag}${attrs}><${slotTag} data-widget-portal="true"${widgetStaticHtml ? ' data-widget-static="true"' : ''}${isVoid ? ' contenteditable="false"' : ''}${slotStyle}>${widgetStaticHtml}</${slotTag}>${contentHtml}</${hostTag}>`;
   }
 

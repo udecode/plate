@@ -1618,7 +1618,7 @@ export function createCoreEditorView(
 
   VIEW_REVIVERS.set(view, () => {
     if (parentEditor !== view) reviveEditorView(parentEditor);
-    if (!destroyed || parentDead()) return false;
+    if ((!destroyed && !retired) || parentDead()) return false;
     destroyed = false;
     retired = false;
     cachedReadView = null;

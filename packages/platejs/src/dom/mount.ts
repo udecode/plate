@@ -202,6 +202,13 @@ export function mountEditor(
           renderDecoratedLeaf:
             baseDomSpec?.renderDecoratedLeaf ?? decoOps?.renderLeaf,
         };
+  if (options.widgetHooks) {
+    (
+      editable as HTMLElement & {
+        __edWidgetHooks?: MountOptions['widgetHooks'];
+      }
+    ).__edWidgetHooks = options.widgetHooks;
+  }
   const foreignSurfaces =
     options.foreignSurfaces ?? createForeignSurfaceRegistry();
 
@@ -211,9 +218,10 @@ export function mountEditor(
   const resolveDomPoint = (pt: Point, preferAfter = false) =>
     toDOMPoint(slotView, pt, null, blockAt, preferAfter);
 
+  const slotViewFactory = options.slotView ?? options.toroidal;
   const slotView =
-    options.virtualize && options.toroidal
-      ? options.toroidal(editable, domSpec, options.widgetHooks, {
+    options.virtualize && slotViewFactory
+      ? slotViewFactory(editable, domSpec, options.widgetHooks, {
           editor,
           estimatedBlockSize: options.estimatedBlockSize,
           isReadOnly: getRo,
@@ -994,6 +1002,11 @@ export function mountEditor(
       if (destroyed) return;
       destroyed = true;
       if (revealFrame) doc.defaultView?.cancelAnimationFrame(revealFrame);
+      delete (
+        editable as HTMLElement & {
+          __edWidgetHooks?: MountOptions['widgetHooks'];
+        }
+      ).__edWidgetHooks;
       editable.removeEventListener('focusin', onFocus);
       editable.removeEventListener('focusout', onFocusOut);
       bindPort(boundSession, false);
@@ -1069,6 +1082,7 @@ export function mountEditor(
         syncDecorations();
       }
       if ('viewport' in patch) liveViewport = patch.viewport;
+      slotView.updateViewportOptions?.(patch);
     },
   };
 

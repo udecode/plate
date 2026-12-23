@@ -21,7 +21,7 @@ import {
   sameTextLeafMarks,
 } from './input-helpers';
 import { getCaretViewportRect } from './selection-writes';
-import type { MountedBlockSlotView } from './types';
+import type { MountedBlockSlotView, WidgetHoleHooks } from './types';
 
 export function textBlockPath(
   path: Path,
@@ -309,21 +309,40 @@ export function navigationPoint(
   navigateVertical?: MountedBlockSlotView['navigateVertical'],
   hitPoint?: (x: number, y: number) => Point | null,
   getBlockEl?: (i: number) => HTMLElement | null,
-  toDOM?: (p: Point) => readonly [Node, number] | null
+  toDOM?: (p: Point) => readonly [Node, number] | null,
+  canCrossWidget?: (cur: Point, next: Point) => boolean
 ): Point | null {
   if (typeof key.key !== 'string') return null;
-  const el = key.currentTarget instanceof Element ? key.currentTarget : null;
+  const target = key.currentTarget as Node | null;
+  const el =
+    target?.nodeType === 1
+      ? (target as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks })
+      : null;
   const k = key.key;
   const verticalArrow = k === 'ArrowDown' || k === 'ArrowUp';
-  const verticalText =
-    verticalArrow &&
-    Boolean(
-      el?.ownerDocument.defaultView
-        ?.getComputedStyle(el)
-        .writingMode.startsWith('vertical')
-    );
+  const hooks = el?.__edWidgetHooks;
+  const wm =
+    el &&
+    (verticalArrow || (hooks?.syncStaticWidgetNav && k.startsWith('Arrow')))
+      ? el.ownerDocument.defaultView?.getComputedStyle(el).writingMode
+      : undefined;
+  const verticalText = verticalArrow && Boolean(wm?.startsWith('vertical'));
   const horizontal = verticalText || k === 'ArrowRight' || k === 'ArrowLeft';
   const forward = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
+  if (el && getBlockEl && k.startsWith('Arrow')) {
+    hooks?.syncStaticWidgetNav?.(
+      el,
+      getBlockEl,
+      p.path[0],
+      !verticalArrow && wm === 'vertical-rl'
+        ? k === 'ArrowLeft'
+          ? 1
+          : -1
+        : forward
+          ? 1
+          : -1
+    );
+  }
   const edge = (i: number): Point | null => {
     const node = editor.read.blockAt(i, root);
     return isElementNode(node)
@@ -346,7 +365,7 @@ export function navigationPoint(
     if (!key.metaKey && !key.ctrlKey && !key.altKey && verticalArrow) {
       const next =
         acrossInlineVoid(editor, p, forward, adjacent, root) ??
-        (getBlockEl && toDOM && hitPoint && el instanceof HTMLElement
+        (getBlockEl && toDOM && hitPoint && el
           ? verticalDecoratedBlockEntry(
               editor,
               el,
@@ -359,7 +378,7 @@ export function navigationPoint(
             )
           : null);
       if (next && next.path[0] !== p.path[0]) return next;
-      if (navigateVertical && hitPoint && el instanceof HTMLElement) {
+      if (navigateVertical && hitPoint && el) {
         return navigateVertical(editor, el, p, forward, root, hitPoint);
       }
     }
@@ -399,7 +418,19 @@ export function navigationPoint(
       return { offset: 0, path: p.path };
     }
   }
-  return acrossInlineVoid(editor, p, forward, adjacent, root, leaf);
+  const hook = hooks?.canCrossStaticWidget;
+  return acrossInlineVoid(
+    editor,
+    p,
+    forward,
+    adjacent,
+    root,
+    leaf,
+    canCrossWidget ??
+      (hook && getBlockEl && toDOM
+        ? (cur, next) => hook(el as HTMLElement, getBlockEl, toDOM, cur, next)
+        : undefined)
+  );
 }
 
 function acrossInlineVoid(
@@ -408,7 +439,8 @@ function acrossInlineVoid(
   forward: boolean,
   adjacent: (p: Point, forward: boolean) => Point | null,
   root?: string,
-  leaf = editor.read.node(point.path, root)
+  leaf = editor.read.node(point.path, root),
+  canCrossWidget?: (cur: Point, next: Point) => boolean
 ): Point | null {
   if (!isTextNode(leaf) || point.offset !== (forward ? leaf.text.length : 0)) {
     return null;
@@ -434,5 +466,12 @@ function acrossInlineVoid(
     }
   }
   const isVoid = (n: Descendant | null) => isElementNode(n) && schema.isVoid(n);
-  return isVoid(parentOf(point)) || isVoid(nextParent) ? next : null;
+  if (isVoid(parentOf(point)) || isVoid(nextParent)) return next;
+  const nextLeaf = editor.read.node(next.path, root);
+  return next.path[0] !== point.path[0] &&
+    !RTL_RE.test(leaf.text) &&
+    !(isTextNode(nextLeaf) && RTL_RE.test(nextLeaf.text)) &&
+    canCrossWidget?.(point, next)
+    ? next
+    : null;
 }

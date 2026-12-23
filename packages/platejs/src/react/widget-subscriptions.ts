@@ -48,6 +48,7 @@ export function useLiveNodePath(
 
   // React compares snapshots by identity. Keep the path stable across unrelated edits.
   const lastPath = useRef(fallbackPath);
+  const serverFallbackRef = useRef<Path>(fallbackPath ?? DEFAULT_NODE_PATH);
   const subscribe = useCallback(
     (onChange: () => void) => {
       const notify = () => (!isPathObserved || isPathObserved()) && onChange();
@@ -64,11 +65,12 @@ export function useLiveNodePath(
       const known = lastPath.current;
       if (known && editor.read.key(known, root) === nodeKey) return known;
       const path = resolveNodePath(editor, node, nodeKey, root) ?? fallback;
-      return known && pathEquals(known, path)
-        ? known
-        : (lastPath.current = path.slice());
+      if (known && pathEquals(known, path)) return known;
+      const copy = path.slice();
+      lastPath.current = copy;
+      return copy;
     },
-    () => fallback
+    () => serverFallbackRef.current
   );
 }
 

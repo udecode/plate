@@ -559,6 +559,11 @@
       "import": "./dist/upload/index.js",
       "default": "./dist/upload/index.js"
     },
+    "./virtualized": {
+      "types": "./dist/virtualized/index.d.ts",
+      "import": "./dist/virtualized/index.js",
+      "default": "./dist/virtualized/index.js"
+    },
     "./workspace": {
       "types": "./dist/workspace/index.d.ts",
       "import": "./dist/workspace/index.js",

@@ -12,6 +12,14 @@ export {
   readDropIndicator,
   subscribeDropIndicator,
 } from './drag-registry';
+export {
+  invertNonEditableAncestor,
+  invertWidgetChromeEditable,
+  isEditableFocusedElement,
+  isNativeTextControlElement,
+  syncContentDOMEditable,
+  syncWidgetContentReadOnly,
+} from './editing-host';
 export * from './foreign-surface';
 export { default as createHighlightDecorationDriver } from './highlight-driver';
 export * from './hotkeys';

@@ -37,6 +37,7 @@ import {
   getContentContainer,
   isSelfHostWrapper,
 } from '../reconciler';
+import type { WidgetHoleHooks } from '../types';
 
 export const decoratedPoints =
   /*#__PURE__*/
@@ -125,6 +126,11 @@ export function fromDOMPoint(
   if (decorated) return decorated;
   const blockNode = getBlock(blockIdx);
   if (!blockNode) return null;
+
+  const widgetHooks = (
+    editable as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks }
+  ).__edWidgetHooks;
+  if (widgetHooks?.isStaticNodeHidden?.(node, editable)) return null;
 
   if (node === blockEl.__edTextNode) {
     const first = isElementNode(blockNode) ? blockNode.children[0] : null;
@@ -235,6 +241,25 @@ export function fromDOMPoint(
     offset: 0,
     path: findFirstLeafPath(m.children, p),
   });
+  const visibleEdge = (
+    domEl: HTMLElement,
+    m: ElementNode,
+    p: Path,
+    fromEnd = false
+  ): Point | null => {
+    const hit = widgetHooks?.resolveVisibleStaticPoint?.(
+      editable,
+      domEl,
+      m,
+      p,
+      fromEnd
+    );
+    return hit !== undefined
+      ? hit
+      : fromEnd
+        ? findLastLeafPoint(m, p)
+        : firstLeaf(m, p);
+  };
 
   const boundary = (
     node.nodeType === 1 ? (node as HTMLElement) : node.parentElement
@@ -269,6 +294,15 @@ export function fromDOMPoint(
           path: [...owner.path, g.indices[i]],
         };
       }
+      const staticHit = widgetHooks?.resolveStaticTextPoint?.(
+        owner.domEl,
+        owner.model,
+        owner.path,
+        node,
+        offset
+      );
+      if (staticHit) return staticHit;
+      return visibleEdge(owner.domEl, owner.model, owner.path);
     }
   }
 
@@ -303,10 +337,15 @@ export function fromDOMPoint(
           }
           const resolvedLast = resolveChain(lastEl);
           if (resolvedLast) {
-            return findLastLeafPoint(resolvedLast.model, resolvedLast.path);
+            return visibleEdge(
+              resolvedLast.domEl,
+              resolvedLast.model,
+              resolvedLast.path,
+              true
+            );
           }
           if (isElementNode(blockNode)) {
-            return findLastLeafPoint(blockNode, [blockIdx]);
+            return visibleEdge(blockEl, blockNode, [blockIdx], true);
           }
         }
       } else {
@@ -341,18 +380,19 @@ export function fromDOMPoint(
         const point = direct
           ? trailingText(resolved, inlineCount(root, childIndex(root, direct)))
           : null;
-        return point ?? firstLeaf(resolved.model, resolved.path);
+        return (
+          point ?? visibleEdge(resolved.domEl, resolved.model, resolved.path)
+        );
       }
     }
   }
 
-  return {
-    offset: 0,
-    path: findFirstLeafPath(
-      isElementNode(blockNode) ? blockNode.children : [blockNode],
-      [blockIdx]
-    ),
-  };
+  return isElementNode(blockNode)
+    ? visibleEdge(blockEl, blockNode, [blockIdx])
+    : {
+        offset: 0,
+        path: findFirstLeafPath([blockNode], [blockIdx]),
+      };
 }
 
 const textLength = (n: Text | number) => {

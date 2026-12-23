@@ -23,18 +23,11 @@ import { isValidReactComponent, subscribeSet } from './plate-view-shared';
 export const EditorContext =
   /*#__PURE__*/
   createContext<Editor | null>(null);
-const EditableRefContext =
+export const EditableRefContext =
   /*#__PURE__*/
   createContext<React.RefObject<HTMLDivElement | null> | null>(null);
 
 export const usePlateEditableRef = () => useContext(EditableRefContext);
-
-/** Props for the root `Plate` React context provider component. */
-export interface PlateProps {
-  readonly children?: React.ReactNode;
-  readonly editableRef?: React.RefObject<HTMLDivElement | null>;
-  readonly editor: Editor;
-}
 
 export interface EditorPresentationAreasSnapshot {
   readonly isPrimaryForRoot: boolean;
@@ -98,6 +91,9 @@ export function createEditorPresentationStore(
   const notify = () => {
     for (const fn of [...listeners]) fn();
   };
+  const drop = (m: Map<string, Editor>, k: string, ed: Editor) => {
+    if (m.get(k) === ed) m.delete(k);
+  };
   const pickPrimary = (key: string, tie = false) => {
     let best: EditorPresentationStandaloneEntry | undefined;
     for (const e of standalone) {
@@ -113,7 +109,7 @@ export function createEditorPresentationStore(
     return best;
   };
 
-  const store: EditorPresentationStore = {
+  return {
     getNestedView(root) {
       let latest: Editor | null = null;
       for (const e of nestedByRoot.get(normRoot(root)) ?? []) latest = e.editor;
@@ -169,8 +165,8 @@ export function createEditorPresentationStore(
       return () => {
         if (!active) return;
         active = false;
-        if (interacted.get(k) === editor) interacted.delete(k);
-        if (caret.get(k) === editor) caret.delete(k);
+        drop(interacted, k, editor);
+        drop(caret, k, editor);
         const rem = (NESTED_EDITORS.get(editor) ?? 0) - 1;
         if (rem <= 0) NESTED_EDITORS.delete(editor);
         else NESTED_EDITORS.set(editor, rem);
@@ -182,16 +178,17 @@ export function createEditorPresentationStore(
       };
     },
     registerStandalone(editor, root) {
+      const k = normRoot(root);
       orderSeq += 1;
       const entry: EditorPresentationStandaloneEntry = {
         editor,
         lastUsed: lastUse.get(editor) ?? 0,
         order: orderSeq,
-        root: normRoot(root),
+        root: k,
       };
-      if (![...standalone].some((o) => o.root === entry.root)) {
-        const owner = viewStateByRoot.get(entry.root) ?? {};
-        viewStateByRoot.set(entry.root, owner);
+      if (!pickPrimary(k)) {
+        const owner = viewStateByRoot.get(k) ?? {};
+        viewStateByRoot.set(k, owner);
         bindPluginViewState(editor, owner);
       }
       standalone.add(entry);
@@ -200,9 +197,7 @@ export function createEditorPresentationStore(
         entry,
         unregister: () => {
           if (!standalone.delete(entry)) return;
-          if (interacted.get(entry.root) === editor) {
-            interacted.delete(entry.root);
-          }
+          drop(interacted, k, editor);
           notify();
         },
       };
@@ -238,7 +233,6 @@ export function createEditorPresentationStore(
     },
     subscribe: (listener) => subscribeSet(listeners, listener),
   };
-  return store;
 }
 
 export const EditorPresentationContext =
@@ -298,8 +292,8 @@ export function collectPluginSlotComponents(
     out.push({ component: comp, key });
   };
   const fromKit = kit.slots?.get(slotName) ?? [];
-  const handled = rtReplacesKit ? new Set<string>() : null;
-  if (handled) {
+  if (rtReplacesKit) {
+    const handled = new Set<string>();
     for (const e of kit.pluginsOrdered) {
       handled.add(e.key);
       const rt = getEditorRuntimePluginSlots(editor, e);
@@ -315,19 +309,21 @@ export function collectPluginSlotComponents(
         }
       }
     }
+    fromKit.forEach((it, i) => {
+      if (!handled.has(it.pluginKey)) {
+        push(it.component, `slot-${slotName}-${it.pluginKey}-${i}`);
+      }
+    });
+    return out;
   }
-  fromKit.forEach((it, i) => {
-    if (!handled?.has(it.pluginKey)) {
-      push(it.component, `slot-${slotName}-${it.pluginKey}-${i}`);
-    }
-  });
-  if (!handled) {
-    for (const e of kit.pluginsOrdered) {
-      push(
-        getEditorRuntimePluginSlots(editor, e)?.[slotName],
-        `slot-rt-${slotName}-${e.key}`
-      );
-    }
+  fromKit.forEach((it, i) =>
+    push(it.component, `slot-${slotName}-${it.pluginKey}-${i}`)
+  );
+  for (const e of kit.pluginsOrdered) {
+    push(
+      getEditorRuntimePluginSlots(editor, e)?.[slotName],
+      `slot-rt-${slotName}-${e.key}`
+    );
   }
   return out;
 }
@@ -382,33 +378,7 @@ export function useEditorKit(editor: Editor | null | undefined) {
   return useSyncExternalStore(subscribe, snap, snap);
 }
 
-/** Root React provider binding an editor instance and plugin root wrappers. */
-export function Plate({
-  children,
-  editableRef: providedEditableRef,
-  editor,
-}: PlateProps): React.ReactElement {
-  const internalRef = useRef<HTMLDivElement | null>(null);
-  const editableRef = providedEditableRef ?? internalRef;
-  const kit = useEditorKit(editor);
-  let content: React.ReactNode = children;
-  if (kit) {
-    const wrappers = collectPluginSlotComponents(editor, 'wrapRoot');
-    for (let i = wrappers.length - 1; i >= 0; i -= 1) {
-      const { component: Wrapper, key } = wrappers[i];
-      content = React.createElement(Wrapper, { editableRef, key }, content);
-    }
-  }
-  return React.createElement(
-    EditorContext.Provider,
-    { value: editor },
-    React.createElement(
-      EditableRefContext.Provider,
-      { value: editableRef },
-      content
-    )
-  );
-}
+export { Plate, type PlateProps } from './plate';
 
 export function useEditor(): Editor {
   const editor = useContext(EditorContext);
@@ -452,12 +422,9 @@ export function usePluginState<
     );
   }
   const plugin = useMemo(() => editor.use(handle), [editor, handle]);
-  const cacheRef = useRef<readonly [boolean, unknown, unknown, TSelected]>([
-    false,
-    plugin.state,
-    selector ?? null,
-    undefined as TSelected,
-  ]);
+  const cacheRef = useRef<
+    readonly [boolean, unknown, unknown, unknown, TSelected]
+  >([false, plugin.state, null, selector ?? null, undefined as TSelected]);
   const subscribe = useCallback(
     (fn: () => void) => {
       // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- useSyncExternalStore subscribe callback returns cleanup unsubscribing both listeners
@@ -478,17 +445,20 @@ export function usePluginState<
   );
   const getSnapshot = () => {
     const snap = plugin.state.snapshot() as HandleSnap<THandle>;
-    const next = (selector ? selector(snap) : snap) as TSelected;
-    const [has, key, sel, val] = cacheRef.current;
+    const [has, key, prevSnap, sel, val] = cacheRef.current;
     if (
       has &&
       key === plugin.state &&
-      sel === (selector ?? null) &&
-      isEqual(val, next)
+      prevSnap === snap &&
+      sel === (selector ?? null)
     ) {
       return val;
     }
-    cacheRef.current = [true, plugin.state, selector ?? null, next];
+    const next = (selector ? selector(snap) : snap) as TSelected;
+    if (has && key === plugin.state && isEqual(val, next)) {
+      return val;
+    }
+    cacheRef.current = [true, plugin.state, snap, selector ?? null, next];
     return next;
   };
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

@@ -473,9 +473,9 @@ export const platejsEntrypointDag = {
           'dom',
           'external-text-host',
           'react-core',
-          'react/virtualized',
           'root',
           'static',
+          'virtualized',
         ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
@@ -486,10 +486,15 @@ export const platejsEntrypointDag = {
         peerDependencies: ['react', 'react-dom'],
       })
     ),
-    'react/virtualized': client(
-      privateDirectory('subpaths/virtualized/react', ['core', 'dom'], [], {
-        peerDependencies: ['react'],
-      })
+    virtualized: client(
+      directory(
+        'subpaths/virtualized/react',
+        ['core', 'dom', 'react-core'],
+        [],
+        {
+          peerDependencies: ['react'],
+        }
+      )
     ),
     reference: headless(
       directory('features/reference', ['core', 'interchange'], [], {
@@ -733,11 +738,7 @@ export const platejsEntrypointDag = {
     'subpaths/overlays/react/managed-slot-host': 'react',
     'subpaths/overlays/react/overlay-layer': 'react',
     'subpaths/overlays/react/view-overlays': 'react',
-    'subpaths/pagination/react/unmounted-boundary-events': 'react',
-    'subpaths/pagination/react/unmounted-boundary-geometry': 'react',
-    'subpaths/pagination/react/unmounted-boundary-projection': 'react',
     'subpaths/pagination/react/unmounted-boundary-runtime': 'react',
-    'subpaths/pagination/react/unmounted-boundary-types': 'react',
     'subpaths/preview/react/index': 'react',
     'subpaths/resizable/react/index': 'react',
     'subpaths/roots/react/coordinator': 'react',
@@ -862,7 +863,6 @@ export const platejsEntrypointDag = {
     'prompt-editor',
     'react',
     'react-core',
-    'react/virtualized',
     'reference',
     'root',
     'search',
@@ -885,6 +885,7 @@ export const platejsEntrypointDag = {
     'toc',
     'toc/react',
     'upload',
+    'virtualized',
     'workspace',
     'workspace-core',
     'workspace/blobs',

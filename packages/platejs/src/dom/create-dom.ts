@@ -424,9 +424,24 @@ export function createBlockElement(
           container.append(part);
         }
       }
-      if (!cursor && portal && widgetHooks?.renderWidgetStatic) {
-        const html = widgetHooks.renderWidgetStatic(node, container.innerHTML);
-        if (html) widgetHooks.applyStaticContent?.(portal, html);
+      if (
+        !cursor &&
+        portal &&
+        widgetHooks?.renderWidgetStatic &&
+        widgetHooks.applyStaticFallback
+      ) {
+        widgetHooks.applyStaticFallback(
+          portal,
+          el,
+          container !== el &&
+            container.getAttribute(ATTR_WIDGET_CONTENT) === 'true'
+            ? container
+            : null,
+          node,
+          Boolean(isVoid),
+          readOnly,
+          widgetHooks.renderWidgetStatic
+        );
       }
     }
     cursor?.finish();

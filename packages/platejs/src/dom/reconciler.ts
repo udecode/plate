@@ -37,7 +37,6 @@ import {
   ATTR_NODE,
   ATTR_NODE_KEY,
   ATTR_TYPE,
-  ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
@@ -271,10 +270,7 @@ export function findWidgetParts(el: EditorDomElement): {
 } {
   const { contentDOM, portalEl } = extractWidgetParts(el);
   return {
-    contentDOM:
-      contentDOM ??
-      el.__edWidgetContent ??
-      portalEl.querySelector<HTMLElement>(`[${ATTR_WIDGET_CONTENT}="true"]`),
+    contentDOM: contentDOM ?? el.__edWidgetContent ?? null,
     portalEl,
   };
 }
@@ -718,7 +714,8 @@ function createChildPatcher(
   first: ChildNode | null = parent.firstChild,
   end: ChildNode | null = null,
   skip?: (node: ChildNode) => boolean,
-  onDetach?: (child: ChildNode) => void
+  onDetach?: (child: ChildNode) => void,
+  markHosts?: Set<HTMLElement>
 ): ChildPatch {
   let child = first;
   let keyed: Map<NodeKey, EditorDomElement> | undefined;
@@ -766,7 +763,7 @@ function createChildPatcher(
             !isEditorElementHost(part as Element)))
       ) {
         const sibling = child.nextSibling;
-        patchLeaf(child, part, track);
+        patchLeaf(child, part, track, markHosts);
         child = sibling;
         return;
       }
@@ -827,7 +824,12 @@ function createChildPatcher(
   };
 }
 
-function patchLeaf(current: ChildNode, next: Node, track?: DOMSyncTrack): void {
+function patchLeaf(
+  current: ChildNode,
+  next: Node,
+  track?: DOMSyncTrack,
+  markHosts?: Set<HTMLElement>
+): void {
   if (isTextDOM(current)) {
     patchTextNodeMinimal(current, next.nodeValue ?? '', track);
     return;
@@ -843,7 +845,7 @@ function patchLeaf(current: ChildNode, next: Node, track?: DOMSyncTrack): void {
       hasAttr(fresh, 'data-editor-dom-sync-reason')
     ) {
       patchAttrs(host, fresh);
-      patchLeaf(leaf, updated, track);
+      patchLeaf(leaf, updated, track, markHosts);
     } else {
       host.replaceWith(fresh);
       if (track) track.structural = true;
@@ -864,7 +866,18 @@ function patchLeaf(current: ChildNode, next: Node, track?: DOMSyncTrack): void {
     }
   }
   patchAttrs(host, fresh);
-  const children = createChildPatcher(host, track);
+  if (markHosts && hasAttr(host, 'data-editor-dom-sync-reason')) {
+    markHosts.add(host);
+  }
+  const children = createChildPatcher(
+    host,
+    track,
+    host.firstChild,
+    null,
+    undefined,
+    undefined,
+    markHosts
+  );
   for (const part of [...next.childNodes]) children.place(part);
   children.finish();
 }
@@ -978,6 +991,9 @@ export function createDomReconcilerCore(
   const isSkippableChrome = (child: ChildNode) =>
     !(child as EditorDomElement).__edNode &&
     isNonLeafChromeNode(child, widgetHooks?.isFrameworkNode);
+  const markHosts = (
+    domSpec as { readonly __edMarkHosts?: Set<HTMLElement> } | undefined
+  )?.__edMarkHosts;
   const cursor: DomReconcilerCore['cursor'] = (
     parent,
     track,
@@ -990,7 +1006,8 @@ export function createDomReconcilerCore(
       first,
       end,
       isSkippableChrome,
-      removeHoles
+      removeHoles,
+      markHosts
     );
 
   const buildBlock: DomReconcilerCore['buildBlock'] = (

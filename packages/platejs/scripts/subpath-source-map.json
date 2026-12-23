@@ -90,6 +90,7 @@
   "./toc": "features/toc/index.ts",
   "./toc/react": "subpaths/toc/react/index.ts",
   "./upload": "features/upload/index.ts",
+  "./virtualized": "subpaths/virtualized/react/index.ts",
   "./workspace": "subpaths/workspace/index.ts",
   "./workspace/branch-inbox": "workspace/branch-inbox/index.ts",
   "./workspace/document-tabs": "workspace/document-tabs/index.ts",

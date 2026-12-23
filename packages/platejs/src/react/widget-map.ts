@@ -37,15 +37,23 @@ export function compileWidgetMap(
   kit: CompiledKit,
   registry: ResolvedViewProps['registry'],
   widgets: PlateViewProps['widgets'],
-  components: ResolvedViewProps['components']
+  components: ResolvedViewProps['components'],
+  widgetConfigs?: ResolvedViewProps['widgetConfigs']
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
   const kitMap = getBoundWidgetMap(kit);
   const entries = widgets ? Object.entries(widgets) : [];
-  if (!entries.length && !(registry && (kit.components?.size || components))) {
+  if (
+    !entries.length &&
+    !widgetConfigs?.size &&
+    !(registry && (kit.components?.size || components))
+  ) {
     return kitMap;
   }
   const merged = new Map(kitMap);
   registry?.mergeComponentsIntoWidgetMap(kit, merged, components);
+  if (widgetConfigs) {
+    for (const [type, cfg] of widgetConfigs) merged.set(type, cfg);
+  }
   for (const [type, component] of entries) {
     const prev = merged.get(type);
     merged.set(type, {
@@ -98,7 +106,8 @@ export const buildSharedWidgetHookPreds = (
     hasUnk && isUnknownPreservedElement(editor, el);
   return {
     hasWidgetComponent: (el: ElementNode) => {
-      const has = getMap().has(el.type);
+      const cfg = getMap().get(el.type);
+      const has = Boolean(cfg && cfg.eager !== false);
       if (isFast?.()) return has;
       const o = getOpts();
       return Boolean(

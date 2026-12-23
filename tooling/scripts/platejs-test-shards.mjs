@@ -26,7 +26,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'outline',
       'react',
       'react-core',
-      'react-virtualized',
+      'virtualized',
       'search',
       'spatial',
       'tabbable-react',

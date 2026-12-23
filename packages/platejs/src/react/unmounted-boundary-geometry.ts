@@ -1,6 +1,6 @@
-import { isTextNode, type Point } from '../../../core';
-import { fromDOMPoint } from '../../../dom';
-import { caretPointFromCoords } from '../../../dom/pointer';
+import { isTextNode, type Point } from '../core';
+import { fromDOMPoint } from '../dom';
+import { caretPointFromCoords } from '../dom/pointer';
 import {
   collectBlockTextClientRects,
   comparePoints,
@@ -9,7 +9,7 @@ import {
   getRootFirstPoint,
   getRootLastPoint,
   isEventOwnedByEditable,
-} from '../../../react/plate-view-lazy-shared';
+} from './plate-view-lazy-shared';
 import {
   measureCaretRect,
   type UnmountedBoundaryEnv,

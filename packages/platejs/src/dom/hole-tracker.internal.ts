@@ -44,6 +44,20 @@ export const extractWidgetParts = (el: EditorDomElement) => {
             : null;
     }
   }
+  if (!contentDOM && portalEl) {
+    const linked = el.__edWidgetContent;
+    if (linked && el.contains(linked)) contentDOM = linked;
+    else {
+      for (const c of portalEl.querySelectorAll<HTMLElement>(
+        `[${ATTR_WIDGET_CONTENT}="true"]`
+      )) {
+        if (c.closest(`[${ATTR_WIDGET_KEY}]`) === el) {
+          contentDOM = c;
+          break;
+        }
+      }
+    }
+  }
   return { contentDOM, portalEl: portalEl ?? el };
 };
 

@@ -88,7 +88,40 @@ export interface WidgetHoleHooks {
     readonly resolveKey?: (node: Descendant) => NodeKey;
     readonly widget: boolean;
   }) => void;
-  readonly applyStaticContent?: (portal: HTMLElement, html: string) => void;
+  readonly applyStaticFallback?: (
+    portal: HTMLElement,
+    host: HTMLElement,
+    contentDOM: HTMLElement | null,
+    node: ElementNode,
+    isVoid: boolean,
+    readOnly: boolean,
+    renderStatic: (
+      node: ElementNode,
+      childrenHtml: string
+    ) => string | undefined
+  ) => void;
+  readonly canCrossStaticWidget?: (
+    editable: HTMLElement,
+    getBlockEl: (index: number) => HTMLElement | null,
+    toDOM: (point: Point) => readonly [Node, number] | null,
+    cur: Point,
+    next: Point
+  ) => boolean;
+  readonly isStaticNodeHidden?: (node: Node, editable: HTMLElement) => boolean;
+  readonly resolveStaticTextPoint?: (
+    ownerDomEl: HTMLElement,
+    ownerModel: ElementNode,
+    ownerPath: Path,
+    node: Text,
+    offset: number
+  ) => Point | null;
+  readonly resolveVisibleStaticPoint?: (
+    editable: HTMLElement,
+    ownerDomEl: HTMLElement,
+    ownerModel: ElementNode,
+    ownerPath: Path,
+    fromEnd?: boolean
+  ) => Point | null | undefined;
   readonly createHoleTracker?: (ctx: {
     readonly getSchema: () => import('../core').CompiledSchema | undefined;
     readonly hooks: WidgetHoleHooks;
@@ -140,6 +173,12 @@ export interface WidgetHoleHooks {
     ro: boolean,
     activeHoles?: ReadonlyMap<NodeKey, WidgetHoleInfo>,
     initialMount?: boolean
+  ) => void;
+  readonly syncStaticWidgetNav?: (
+    editable: HTMLElement,
+    getBlockEl: (index: number) => HTMLElement | null,
+    blockIndex: number,
+    step: -1 | 1
   ) => void;
   readonly widgetTypes?: () => ReadonlySet<string> | undefined;
 }
@@ -301,6 +340,11 @@ export interface MountedBlockSlotView {
   readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;
   readonly runUpdate?: <T>(fn: () => T) => T;
   readonly updateBlockHeight?: (index: number, node: Descendant) => void;
+  readonly updateViewportOptions?: (patch: {
+    readonly estimatedBlockSize?: number;
+    readonly overscan?: number;
+    readonly viewportHeightPx?: number;
+  }) => void;
 }
 
 /** Access to the editable surface for the lifetime of a single mount. */
@@ -333,6 +377,22 @@ export interface MountOptions {
     readonly setSuppressProjectedSelChange?: (next: boolean) => void;
   }) => () => void;
   readonly stages?: ReadonlyArray<import('./stages').InputStage>;
+  /** Custom block slot-view factory (for example, viewport virtualization). */
+  readonly slotView?: (
+    editable: HTMLElement,
+    domSpec?: DOMSpec,
+    widgetHooks?: WidgetHoleHooks,
+    options?: {
+      readonly editor?: Editor;
+      readonly estimatedBlockSize?: number;
+      readonly isReadOnly?: () => boolean;
+      readonly kit?: () => import('../core').CompiledKit;
+      readonly overscan?: number;
+      readonly schema?: import('../core').CompiledSchema;
+      readonly viewportHeightPx?: number;
+    }
+  ) => MountedBlockSlotView;
+  /** Legacy alias for `slotView`. */
   readonly toroidal?: (
     editable: HTMLElement,
     domSpec?: DOMSpec,
@@ -450,14 +510,17 @@ export interface MountedEditorHandle {
         | 'attributes'
         | 'className'
         | 'decorations'
+        | 'estimatedBlockSize'
         | 'nodeSelectionFocus'
         | 'onPasteResult'
         | 'onSemanticClick'
+        | 'overscan'
         | 'placeholder'
         | 'readOnly'
         | 'spellCheck'
         | 'stages'
         | 'viewport'
+        | 'viewportHeightPx'
       >
     >
   ) => void;

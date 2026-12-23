@@ -121,6 +121,9 @@
       "platejs/toc": ["../platejs/src/features/toc/index.ts"],
       "platejs/toc/react": ["../platejs/src/subpaths/toc/react/index.ts"],
       "platejs/upload": ["../platejs/src/features/upload/index.ts"],
+      "platejs/virtualized": [
+        "../platejs/src/subpaths/virtualized/react/index.ts"
+      ],
       "platejs/workspace": ["../platejs/src/subpaths/workspace/index.ts"],
       "platejs/workspace/branch-inbox": [
         "../platejs/src/workspace/branch-inbox/index.ts"

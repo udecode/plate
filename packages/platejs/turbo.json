@@ -1321,11 +1321,7 @@
       ],
       "inputs": [
         "src/subpaths/pagination/**",
-        "!src/subpaths/pagination/react/unmounted-boundary-events.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-projection.*",
         "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-types.*",
         "!src/subpaths/pagination/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -1358,11 +1354,7 @@
       ],
       "inputs": [
         "src/subpaths/pagination/react/**",
-        "!src/subpaths/pagination/react/unmounted-boundary-events.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-projection.*",
         "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-types.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1401,9 +1393,9 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:external-text-host",
-        "source-hash:partition:react-virtualized",
         "source-hash:partition:root",
         "source-hash:partition:static",
+        "source-hash:partition:virtualized",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1424,11 +1416,7 @@
         "src/subpaths/overlays/react/managed-slot-host.*",
         "src/subpaths/overlays/react/overlay-layer.*",
         "src/subpaths/overlays/react/view-overlays.*",
-        "src/subpaths/pagination/react/unmounted-boundary-events.*",
-        "src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-        "src/subpaths/pagination/react/unmounted-boundary-projection.*",
         "src/subpaths/pagination/react/unmounted-boundary-runtime.*",
-        "src/subpaths/pagination/react/unmounted-boundary-types.*",
         "src/subpaths/preview/react/index.*",
         "src/subpaths/resizable/react/index.*",
         "src/subpaths/roots/react/coordinator.*",
@@ -1470,19 +1458,6 @@
       "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/react/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:react-virtualized": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
-      "inputs": [
-        "src/subpaths/virtualized/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1544,11 +1519,7 @@
         "!src/subpaths/overlays/react/managed-slot-host.*",
         "!src/subpaths/overlays/react/overlay-layer.*",
         "!src/subpaths/overlays/react/view-overlays.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-events.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-projection.*",
         "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-types.*",
         "!src/subpaths/preview/react/index.*",
         "!src/subpaths/resizable/react/index.*",
         "!src/subpaths/roots/react/coordinator.*",
@@ -2008,6 +1979,19 @@
       "dependsOn": ["source-hash:partition:dnd", "source-hash:tsconfig"],
       "inputs": [
         "src/features/upload/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:virtualized": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/subpaths/virtualized/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2485,6 +2469,7 @@
         "$TURBO_ROOT$/packages/platejs/src/subpaths/table/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/testing/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/toc/react/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/subpaths/virtualized/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/workspace/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/workspace/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/sync/index.ts",
@@ -4719,11 +4704,7 @@
         "!src/subpaths/overlays/react/managed-slot-host.*",
         "!src/subpaths/overlays/react/overlay-layer.*",
         "!src/subpaths/overlays/react/view-overlays.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-events.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-projection.*",
         "!src/subpaths/pagination/react/unmounted-boundary-runtime.*",
-        "!src/subpaths/pagination/react/unmounted-boundary-types.*",
         "!src/subpaths/preview/react/index.*",
         "!src/subpaths/resizable/react/index.*",
         "!src/subpaths/roots/react/coordinator.*",

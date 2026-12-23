@@ -36,11 +36,7 @@
     "../src/subpaths/overlays/react/managed-slot-host.*",
     "../src/subpaths/overlays/react/overlay-layer.*",
     "../src/subpaths/overlays/react/view-overlays.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-events.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-projection.*",
     "../src/subpaths/pagination/react/unmounted-boundary-runtime.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-types.*",
     "../src/subpaths/preview/react/index.*",
     "../src/subpaths/resizable/react/index.*",
     "../src/subpaths/roots/react/coordinator.*",
@@ -84,13 +80,13 @@
       "path": "./react-core.json"
     },
     {
-      "path": "./react-virtualized.json"
-    },
-    {
       "path": "./root.json"
     },
     {
       "path": "./static.json"
+    },
+    {
+      "path": "./virtualized.json"
     }
   ]
 }

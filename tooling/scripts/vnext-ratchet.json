@@ -10,7 +10,7 @@
     "domMin": 108,
     "reactMinPeer": 122,
     "publicDom": 165,
-    "publicReactPeer": 195
+    "publicReactPeer": 198
   },
   "maxLazyChunks": {
     "coreMin": 0,

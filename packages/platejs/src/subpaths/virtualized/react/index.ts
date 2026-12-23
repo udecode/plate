@@ -10,7 +10,12 @@ import React, {
 } from 'react';
 
 import type { Editor, NodeKey as CoreNodeKey, Path } from '../../../core';
+import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
+import { attachLazyUnmountedBoundaryController } from '../../../react/unmounted-boundary-controller';
+import type { ViewFeature } from '../../../react/view-features';
+import { attachViewInteractions } from '../../../react/view-interactions';
 import { HeightMap } from './height-map';
+import { createToroidalSlotView, toroidal } from './toroidal';
 
 /** Track key accepted by 2D virtualized grids (core numeric NodeKey or stable string key). */
 export type GridTrackKey = CoreNodeKey | string;
@@ -1505,4 +1510,43 @@ export function useSparseHeightMapViewport(
   );
 }
 
-export { toroidal } from './toroidal';
+const NOOP_UNMOUNT = () => {};
+const NOOP_MOUNT = () => NOOP_UNMOUNT;
+
+/** Configuration for the automatic `virtualized()` viewport residency `ViewFeature`. */
+export interface VirtualizedFeatureOptions {
+  readonly estimatedBlockSize?: number;
+  readonly overscan?: number;
+  readonly viewportHeightPx?: number;
+}
+
+/**
+ * Opt-in `ViewFeature` enabling viewport virtualization and unmounted-boundary coordination.
+ * Bundles its internal slot-view engine so callers opt in with `<PlateView features={[virtualized()]} />`
+ * and non-virtualized apps pay 0 B.
+ */
+export function virtualized(options?: VirtualizedFeatureOptions): ViewFeature {
+  return {
+    createHiddenBoundaryRegistry,
+    mount: NOOP_MOUNT,
+    mountOptions: {
+      boundaryController: attachLazyUnmountedBoundaryController,
+      ...(options?.estimatedBlockSize !== undefined
+        ? { estimatedBlockSize: options.estimatedBlockSize }
+        : {}),
+      interactions: attachViewInteractions,
+      ...(options?.overscan !== undefined
+        ? { overscan: options.overscan }
+        : {}),
+      slotView: createToroidalSlotView,
+      ...(options?.viewportHeightPx !== undefined
+        ? { viewportHeightPx: options.viewportHeightPx }
+        : {}),
+      virtualize: true,
+    },
+    name: 'virtualized',
+    optionsKey: 'default',
+  };
+}
+
+export { toroidal };

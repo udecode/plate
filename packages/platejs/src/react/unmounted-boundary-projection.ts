@@ -8,18 +8,18 @@ import {
   type Point,
   type TextSelection,
   nodeTexts,
-} from '../../../core';
-import type { MountedBlockSlotView } from '../../../dom';
+} from '../core';
+import type { MountedBlockSlotView } from '../dom';
 import {
   isCollapsedSelection,
   orderedSelectionPoints,
-} from '../../../dom/input-helpers';
-import { toDOMPoint } from '../../../dom/reconciler';
+} from '../dom/input-helpers';
+import { toDOMPoint } from '../dom/reconciler';
 import {
   readDOMSelectionPoints,
   sameDOMSelectionPoints,
   writeDOMSelectionPoints,
-} from '../../../dom/selection-writes';
+} from '../dom/selection-writes';
 import {
   clearRootSelection,
   comparePoints,
@@ -30,8 +30,7 @@ import {
   normalizeRoot,
   readProjectedViewSelection,
   writeProjectedViewSelection,
-} from '../../../react/plate-view-lazy-shared';
-import { mainOwnerBlockIndex } from '../../roots/react/view-interactions';
+} from './plate-view-lazy-shared';
 import {
   HIDDEN_EDGE_SEL,
   SKIP_OMITTED,
@@ -40,6 +39,7 @@ import {
   type UnmountedBoundaryProjection,
   type UnmountedBoundarySharedState,
 } from './unmounted-boundary-types';
+import { mainOwnerBlockIndex } from './view-interactions';
 
 export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
   const { ctx } = env;

@@ -72,15 +72,16 @@ export function createToroidalSlotView(
 ): MountedBlockSlotView {
   const doc = editable.ownerDocument;
   const heights = new HeightMap(256);
-  const overscan = Math.max(0, options?.overscan ?? 8);
-  const defaultEst =
+  let overscan = Math.max(0, options?.overscan ?? 8);
+  let defaultEst =
     typeof options?.estimatedBlockSize === 'number' &&
     options.estimatedBlockSize > 0
       ? options.estimatedBlockSize
       : undefined;
   const estimateHeight = (node: Descendant | null): number =>
     defaultEst ?? (node ? estimateBlockHeight(node) : 32);
-  const viewportHeightPx = options?.viewportHeightPx ?? 600;
+  let hasExplicitViewportHeight = options?.viewportHeightPx !== undefined;
+  let viewportHeightPx = options?.viewportHeightPx ?? 600;
   const isReadOnly = options?.isReadOnly ?? (() => false);
   const {
     activeHoles,
@@ -120,6 +121,7 @@ export function createToroidalSlotView(
   const viewportListeners = new Set<() => void>();
 
   const estimateNodeHeight = (node: Descendant): number => {
+    if (defaultEst !== undefined) return defaultEst;
     const est = estimateBlockHeight(node);
     return est <= 40 && isElementNode(node)
       ? (measuredHeightByType.get(node.type) ?? est)
@@ -303,8 +305,7 @@ export function createToroidalSlotView(
       };
     }
     const rawVh = scrollEl?.clientHeight ?? 0;
-    const maxVh =
-      options?.viewportHeightPx !== undefined ? viewportHeightPx : winH;
+    const maxVh = hasExplicitViewportHeight ? viewportHeightPx : winH;
     return {
       scrollTop: scrollEl?.scrollTop ?? 0,
       viewportHeight: rawVh > 0 ? Math.min(rawVh, maxVh) : maxVh,
@@ -1236,8 +1237,52 @@ export function createToroidalSlotView(
     },
     updateBlockHeight: (index, node) => {
       if (!measuredBlocks.has(index)) {
-        heights.setHeight(index, estimateBlockHeight(node));
+        heights.setHeight(index, estimateHeight(node));
       }
+    },
+    updateViewportOptions: (patch) => {
+      let changed = false;
+      if ('estimatedBlockSize' in patch) {
+        const nextEst =
+          typeof patch.estimatedBlockSize === 'number' &&
+          patch.estimatedBlockSize > 0
+            ? patch.estimatedBlockSize
+            : undefined;
+        if (nextEst !== defaultEst) {
+          defaultEst = nextEst;
+          const total = getTotalCount();
+          if (total > 0) {
+            heights.reset(
+              Array.from({ length: total }, (_, i) =>
+                measuredBlocks.has(i)
+                  ? heights.getHeight(i)
+                  : estimateHeight(getBlockAt(i))
+              )
+            );
+          }
+          changed = true;
+        }
+      }
+      if (patch.overscan !== undefined) {
+        const nextOverscan = Math.max(0, patch.overscan);
+        if (nextOverscan !== overscan) {
+          overscan = nextOverscan;
+          changed = true;
+        }
+      }
+      if ('viewportHeightPx' in patch) {
+        const nextExplicit = patch.viewportHeightPx !== undefined;
+        const nextVh = patch.viewportHeightPx ?? 600;
+        if (
+          nextExplicit !== hasExplicitViewportHeight ||
+          nextVh !== viewportHeightPx
+        ) {
+          hasExplicitViewportHeight = nextExplicit;
+          viewportHeightPx = nextVh;
+          changed = true;
+        }
+      }
+      if (changed) syncViewport();
     },
   };
   return view;

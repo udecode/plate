@@ -6,10 +6,10 @@
     "emitDeclarationOnly": true,
     "incremental": true,
     "noEmit": false,
-    "outDir": "../.turbo/entrypoint-types/react-virtualized",
+    "outDir": "../.turbo/entrypoint-types/virtualized",
     "rootDir": "../src",
     "sourceMap": false,
-    "tsBuildInfoFile": "../.turbo/entrypoint-types/react-virtualized.tsbuildinfo"
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/virtualized.tsbuildinfo"
   },
   "exclude": [
     "../src/**/*.spec.*",
@@ -25,6 +25,9 @@
     },
     {
       "path": "./dom.json"
+    },
+    {
+      "path": "./react-core.json"
     }
   ]
 }

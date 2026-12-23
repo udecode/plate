@@ -7,22 +7,22 @@ import {
   type Path,
   type Point,
   type TextSelection,
-} from '../../../core';
-import type { MountedEditorHandle } from '../../../dom';
-import type { DOMSelectionPoints } from '../../../dom/selection-writes';
-import type { PaginationViewportBridge } from '../../../react/pagination-bridge';
+} from '../core';
+import type { MountedEditorHandle } from '../dom';
+import type { DOMSelectionPoints } from '../dom/selection-writes';
+import type { PaginationViewportBridge } from './pagination-bridge';
 import {
   type CompiledStructuralDecorations,
   findHiddenBoundaryInRegistry,
   type HiddenBoundaryEntry,
   type HiddenBoundaryRegistry,
   normalizeRoot,
-} from '../../../react/plate-view-lazy-shared';
+} from './plate-view-lazy-shared';
 import type {
   ExternalTextBridgeLike,
   ResolvedViewProps,
-} from '../../../react/plate-view-shared';
-import type { BoundWidgetConfig } from '../../../react/widgets';
+} from './plate-view-shared';
+import type { BoundWidgetConfig } from './widgets';
 
 export interface UnmountedBoundaryControllerContext {
   readonly compiledDecorationsRef: React.RefObject<CompiledStructuralDecorations | null>;

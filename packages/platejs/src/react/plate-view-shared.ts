@@ -7,6 +7,7 @@ import {
   type ElementNode,
   isElementNode,
   type NodeKey,
+  nodesPath,
   type Path,
   type Point,
 } from '../core';
@@ -30,7 +31,12 @@ import {
 } from '../dom/roots/state';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
 import type { InputStage } from '../dom/stages';
-import type { NodeViewSpec, WidgetComponentProps } from './widgets';
+import type { ViewFeature } from './view-features';
+import type {
+  BoundWidgetConfig,
+  NodeViewSpec,
+  WidgetComponentProps,
+} from './widgets';
 
 export * from '../dom/roots/state';
 export { normalizeRoot } from '../core/step-validate';
@@ -87,6 +93,8 @@ export interface OverlayStateLike {
 export interface ViewOverlaysHostStateLike {
   hadOwnFocus: boolean;
   handle: MountedEditorHandle | null;
+  origPortReveal?: AnyFn;
+  origPortScrollIntoView?: AnyFn;
   resolvedScrollContainer?: HTMLElement | null;
 }
 
@@ -167,6 +175,7 @@ interface ViewProviders extends RegistryWidgetAdapterOptions {
   readonly peerViews?: PlateViewProps['peerViews'];
   readonly registry?: RegistryHostModuleLike;
   readonly rootComponent?: AnyComp;
+  readonly slotView?: import('../dom/types').MountOptions['slotView'];
   readonly toroidal?: import('../dom/types').MountOptions['toroidal'];
 }
 
@@ -174,8 +183,10 @@ interface ViewProviders extends RegistryWidgetAdapterOptions {
 export type PlateViewStage = InputStage | { readonly view: ViewProviders };
 
 export interface ResolvedViewProps extends PlateViewProps, ViewProviders {
+  readonly applyWidgetStaticContent?: import('../dom/types').WidgetHoleHooks['applyStaticFallback'];
   readonly stages?: readonly InputStage[];
   readonly viewStages?: readonly PlateViewStage[];
+  readonly widgetConfigs?: ReadonlyMap<string, BoundWidgetConfig<any>>;
 }
 
 export function resolveViewStages(input: PlateViewProps['stages']) {
@@ -329,7 +340,12 @@ export type EditableChromeAdapter = readonly [
 /** Props configuring the mounted `PlateView` editable surface component. */
 export interface PlateViewProps extends Pick<
   MountOptions,
-  'dragRuntime' | 'highlights' | 'localReadOnly' | 'peerViews' | 'toroidal'
+  | 'dragRuntime'
+  | 'highlights'
+  | 'localReadOnly'
+  | 'peerViews'
+  | 'slotView'
+  | 'toroidal'
 > {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
@@ -342,6 +358,7 @@ export interface PlateViewProps extends Pick<
   readonly editableChrome?: EditableChromeAdapter;
   readonly editableRef?: React.Ref<HTMLDivElement>;
   readonly estimatedBlockSize?: number;
+  readonly features?: readonly ViewFeature[];
   readonly inspect?: MountOptions['inspect'];
   readonly isNestedContentRoot?: boolean;
   readonly maxActivePortals?: number;
@@ -436,7 +453,7 @@ export const resolveNodePath = (
   nodeKey: NodeKey,
   root: string | undefined
 ): Path | null =>
-  editor.read.nodes.path(node, root) ?? editor.read.nodes.path(nodeKey, root);
+  nodesPath(editor, node, root) ?? nodesPath(editor, nodeKey, root);
 
 export const isBlockElementNode = (
   editor: Editor,
@@ -579,9 +596,85 @@ export const isStruckAuthoredNode = (
   Array.isArray(n.authored) &&
   n.authored.some((m) => isObj(m) && m.kind === 'delete');
 
+export const VIEW_FACET_KIND =
+  /*#__PURE__*/
+  Symbol('platejs.react.viewFacetKind');
+
+export interface MarkHostSnapshot {
+  readonly hosts: readonly HTMLElement[];
+  readonly version: number;
+}
+
+export interface MarkHostStoreLike {
+  readonly getSnapshot: () => MarkHostSnapshot;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+export interface NativeHydrationControllerLike {
+  readonly destroy: () => void;
+  readonly getSnapshot: () => number;
+  readonly isHydrated: (hole: WidgetHoleInfo) => boolean;
+  readonly onPortalMount: (container: HTMLElement) => void;
+  readonly onPortalUnmount: (container: HTMLElement) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly syncHoles: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
+  readonly updateEntries: (entries: ReadonlyMap<string, any>) => void;
+}
+
+export interface NativeViewFacetCtx {
+  applyStatic?: import('../dom/types').WidgetHoleHooks['applyStaticFallback'];
+  createHiddenBoundaryRegistry?: () => HiddenBoundaryRegistry;
+  readonly dom: Record<string, (n: any, p: Path) => any>;
+  readonly features: Array<{
+    readonly createHiddenBoundaryRegistry?: () => HiddenBoundaryRegistry;
+    readonly mount: (view: any) => () => void;
+    readonly mountOptions?: Record<string, unknown>;
+    readonly name?: string;
+    readonly optionsKey?: string;
+    readonly wrap?: React.ComponentType<{
+      readonly children?: React.ReactNode;
+    }>;
+  }>;
+  hooks?: Partial<import('../dom').WidgetHoleHooks>;
+  hydration?: {
+    readonly createController: (ctx: {
+      readonly editable: HTMLElement;
+      readonly editor: Editor;
+      readonly entries: ReadonlyMap<string, any>;
+      readonly isComposing: () => boolean;
+      readonly root?: string;
+      readonly scrollContainer?: HTMLElement | null;
+    }) => NativeHydrationControllerLike | null;
+    readonly entries: ReadonlyMap<string, any>;
+    readonly isHoleHydrated: (
+      ctrl: NativeHydrationControllerLike | null,
+      entries: ReadonlyMap<string, any>,
+      hole: WidgetHoleInfo
+    ) => boolean;
+  };
+  leaf?: DOMSpec['leaf'];
+  readonly nodeTypes: Set<string>;
+  readonly overlays: Array<{
+    readonly mount: (renderer: any, view: any) => () => void;
+    readonly renderer: any;
+  }>;
+  readonly portals: Array<
+    (ctx: {
+      readonly editable: HTMLElement;
+      readonly editor: Editor;
+      readonly markHostStore: MarkHostStoreLike;
+      readonly readOnly: boolean;
+    }) => React.ReactNode
+  >;
+  readonly widgets: Map<string, BoundWidgetConfig<any>>;
+}
+
 export const PortalReadOnlyContext =
   /*#__PURE__*/
   createContext(false);
+export const EditorReadOnlyContext =
+  /*#__PURE__*/
+  createContext<boolean | undefined>(undefined);
 export const PortalContainerContext =
   /*#__PURE__*/
   createContext<HTMLElement | null>(null);

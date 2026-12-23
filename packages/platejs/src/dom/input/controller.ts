@@ -37,7 +37,6 @@ import {
 } from '../../core/transfer-formats';
 import { isComposingKeyEvent } from '../composing-key';
 import { runEditableKeyDownHandler } from '../editable-keydown.internal';
-import { isHotkey } from '../hotkeys';
 import {
   beginComposition,
   clearStaleComposition,
@@ -98,6 +97,7 @@ import type {
   ForeignSurfaceRegistry,
   MountedBlockSlotView,
   MountOptions,
+  WidgetHoleHooks,
 } from '../types';
 import { historyKey, replayHistory, watchKeyboard } from './android';
 import { inputFeatures } from './features';
@@ -1874,7 +1874,21 @@ export function attachInputController(
     const event = raw as KeyboardEvent;
     const { altKey, ctrlKey, isTrusted, key, metaKey, shiftKey } = event;
     const foreign = isForeignEvent(event);
-    plainPasteShortcut = !foreign && isHotkey('mod+opt?+shift+v', event);
+    const apple = usesAppleDOMHotkeys(event);
+    plainPasteShortcut =
+      !foreign &&
+      shiftKey &&
+      metaKey === apple &&
+      ctrlKey === !apple &&
+      !(
+        ctrlKey &&
+        altKey &&
+        !metaKey &&
+        event.getModifierState?.('AltGraph')
+      ) &&
+      ((typeof key === 'string' && key.toLowerCase() === 'v') ||
+        (typeof event.code === 'string' &&
+          event.code.toLowerCase() === 'keyv'));
     const isNavKey = /^(Arrow|Home|End)/.test(key);
     if (!foreign) {
       // oxlint-disable-next-line typescript/no-deprecated -- keyCode 229 is the cross-browser IME sentinel.
@@ -2072,7 +2086,7 @@ export function attachInputController(
         root,
         slotView.navigateVertical,
         (x, y) => posAtCoords(editable, getBlock, x, y),
-        (i) => slotView.getBlockElement(i),
+        slotView.getBlockElement,
         (pt) => toDOMPoint(slotView, pt, null, getBlock)
       );
       if (next && navDir) {
@@ -2100,6 +2114,20 @@ export function attachInputController(
         navCommit(next);
         return;
       }
+    } else if (
+      !setRoot &&
+      plain &&
+      (key === 'ArrowDown' || key === 'ArrowUp')
+    ) {
+      const [start, end] = orderedSelectionPoints(sel);
+      (
+        editable as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks }
+      ).__edWidgetHooks?.syncStaticWidgetNav?.(
+        editable,
+        slotView.getBlockElement,
+        key === 'ArrowDown' ? end.path[0] : start.path[0],
+        key === 'ArrowDown' ? 1 : -1
+      );
     }
     if (metaKey && !readOnly && (del || back)) {
       prevent(event);

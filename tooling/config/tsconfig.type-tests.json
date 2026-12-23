@@ -194,6 +194,9 @@
         "../../packages/platejs/src/subpaths/toc/react/index.ts"
       ],
       "platejs/upload": ["../../packages/platejs/src/features/upload/index.ts"],
+      "platejs/virtualized": [
+        "../../packages/platejs/src/subpaths/virtualized/react/index.ts"
+      ],
       "platejs/workspace": [
         "../../packages/platejs/src/subpaths/workspace/index.ts"
       ],
