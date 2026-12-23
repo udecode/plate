@@ -40,6 +40,54 @@ const UI_SDK_FLOATING_POPUP_MARKERS = [
 const UI_SDK_SELECT_RELATIVE_PATTERN =
   /\brelative (?=max-h-\(--available-height\))/g;
 
+const UI_SDK_RING_ALPHA_PATTERN = /\bfocus-visible:ring-ring\/50\b/g;
+
+const UI_SDK_ICON_TOUCH_EXTEND =
+  'relative pointer-coarse:touch-manipulation pointer-coarse:after:absolute pointer-coarse:after:-inset-2';
+
+const applyUiSdkStyleTokens = (
+  styleMap: Record<string, string>
+): Record<string, string> => {
+  const next: Record<string, string> = {};
+
+  for (const [marker, classes] of Object.entries(styleMap)) {
+    let value = classes.replaceAll(
+      UI_SDK_RING_ALPHA_PATTERN,
+      'focus-visible:ring-ring'
+    );
+
+    if (marker === 'cn-button-size-default') {
+      value = value.replace(/\bh-8\b/, 'h-(--control-h-default,2rem)');
+    } else if (marker === 'cn-button-size-sm') {
+      value = value.replace(/\bh-7\b/, 'h-(--control-h-sm,1.75rem)');
+    } else if (marker === 'cn-button-size-lg') {
+      value = value.replace(/\bh-9\b/, 'h-(--control-h-lg,2.25rem)');
+    } else if (
+      marker === 'cn-button-size-icon' ||
+      marker === 'cn-button-size-icon-sm' ||
+      marker === 'cn-button-size-icon-xs'
+    ) {
+      value = `${UI_SDK_ICON_TOUCH_EXTEND} ${value}`;
+    } else if (marker === 'cn-input') {
+      value = value.replace(/\bh-8\b/, 'h-(--control-h-default,2rem)');
+    } else if (marker === 'cn-select-trigger') {
+      value = value
+        .replace(
+          /\bdata-\[size=default\]:h-8\b/,
+          'data-[size=default]:h-(--control-h-default,2rem)'
+        )
+        .replace(
+          /\bdata-\[size=sm\]:h-7\b/,
+          'data-[size=sm]:h-(--control-h-sm,1.75rem)'
+        );
+    }
+
+    next[marker] = value;
+  }
+
+  return next;
+};
+
 const STYLE_MARKER_PATTERN = /\bcn-[\w-]+\b/g;
 
 function hasMappedStyleMarker(
@@ -152,7 +200,7 @@ export async function compileBaseUi(
   // never caches an inflated preferred width on `shrink-0` ancestors.
   const styleMap =
     base === 'ui-sdk'
-      ? {
+      ? applyUiSdkStyleTokens({
           ...baseStyleMap,
           ...(baseStyleMap['cn-command-empty']
             ? {
@@ -166,7 +214,7 @@ export async function compileBaseUi(
                 : []
             )
           ),
-        }
+        })
       : baseStyleMap;
 
   const files = await loadBaseUiSources(base, uiDir);
@@ -189,9 +237,17 @@ export async function compileBaseUi(
       styled = next;
     }
 
+    const normalized =
+      base === 'ui-sdk'
+        ? styled.replaceAll(
+            UI_SDK_RING_ALPHA_PATTERN,
+            'focus-visible:ring-ring'
+          )
+        : styled;
+
     compiled[fileName] = replaceTransitionAllWithGpuTransition(
       fileName,
-      stripUnmappedMarkers(styled)
+      stripUnmappedMarkers(normalized)
     );
   }
 
