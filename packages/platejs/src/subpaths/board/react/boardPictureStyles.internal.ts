@@ -256,6 +256,55 @@ const lifted = (name: string, value: string) => {
     : value;
 };
 
+type PropertyMeta = Readonly<{
+  color: number;
+  dependsOn: ReadonlyArray<readonly number[] | undefined>;
+  display: number;
+  inherited: readonly boolean[];
+  logical: readonly boolean[];
+  names: readonly string[];
+  sideOf: ReadonlyArray<
+    readonly [number | undefined, number | undefined] | null
+  >;
+}>;
+
+let cachedPropertyMeta: PropertyMeta | null = null;
+
+const getPropertyMeta = (initial: CSSStyleDeclaration): PropertyMeta => {
+  if (
+    cachedPropertyMeta &&
+    cachedPropertyMeta.names.length === initial.length
+  ) {
+    return cachedPropertyMeta;
+  }
+  const names = Array.from({ length: initial.length }, (_, at) =>
+    initial.item(at)
+  );
+  const indexOf = new Map(names.map((name, at) => [name, at]));
+  const meta: PropertyMeta = {
+    color: indexOf.get('color') ?? -1,
+    dependsOn: names.map((name) =>
+      DEPENDS.get(name)?.flatMap((other) => indexOf.get(other) ?? [])
+    ),
+    display: indexOf.get('display') ?? -1,
+    inherited: names.map((name) => INHERITED.has(name)),
+    logical: names.map((name) => LOGICAL.test(name)),
+    names,
+    sideOf: names.map((name) => {
+      const side = SIDE.exec(name)?.[1];
+
+      return side === undefined
+        ? null
+        : ([
+            indexOf.get(`${side}-width`),
+            indexOf.get(`${side}-style`),
+          ] as const);
+    }),
+  };
+  cachedPropertyMeta = meta;
+  return meta;
+};
+
 /**
  * Reads, while the drawings and `frame` sit in `host`, the styles that each
  * element under `roots` needs in a saved SVG under the sheet's reset, and each
@@ -302,12 +351,18 @@ export const readPictureStyles = (
   inner.body.append(start, shapes);
 
   const initial = view.getComputedStyle(start);
-  const names = Array.from({ length: initial.length }, (_, at) =>
-    initial.item(at)
-  );
-  const indexOf = new Map(names.map((name, at) => [name, at]));
-  const valuesOf = (style: CSSStyleDeclaration) =>
-    names.map((name) => style.getPropertyValue(name));
+  const { color, dependsOn, display, inherited, logical, names, sideOf } =
+    getPropertyMeta(initial);
+  const propCount = names.length;
+  const valuesOf = (style: CSSStyleDeclaration) => {
+    const out = new Array<string>(propCount);
+
+    for (let at = 0; at < propCount; at += 1) {
+      out[at] = style.getPropertyValue(names[at]);
+    }
+
+    return out;
+  };
   const startValues = valuesOf(initial);
   const reference = new Map(
     [...copies.values()].map((copy) => [
@@ -317,21 +372,10 @@ export const readPictureStyles = (
   );
   const hostValues = valuesOf(getComputedStyle(host));
   const aboveValues = valuesOf(getComputedStyle(host.parentElement ?? host));
-  const fromHost = names.map((_, at) => hostValues[at] !== aboveValues[at]);
-  const logical = names.map((name) => LOGICAL.test(name));
-  const inherited = names.map((name) => INHERITED.has(name));
-  const sideOf = names.map((name) => {
-    const side = SIDE.exec(name)?.[1];
-
-    return side === undefined
-      ? null
-      : ([indexOf.get(`${side}-width`), indexOf.get(`${side}-style`)] as const);
-  });
-  const dependsOn = names.map((name) =>
-    DEPENDS.get(name)?.flatMap((other) => indexOf.get(other) ?? [])
-  );
-  const color = indexOf.get('color') ?? -1;
-  const display = indexOf.get('display') ?? -1;
+  const fromHost = new Array<boolean>(propCount);
+  for (let at = 0; at < propCount; at += 1) {
+    fromHost[at] = hostValues[at] !== aboveValues[at];
+  }
   const samples = new Map<number, string>();
   const unsure: Array<[Declaration[], number, string]> = [];
   const styles: Array<[Painted, Declaration[], boolean]> = [];

@@ -96,18 +96,24 @@ const readFrameBefore = (
     })),
   ]);
 
-const readBrowser = async (context: BrowserContext) => {
+const readBrowser = async (
+  activeContext: BrowserContext | null,
+  fallbackContexts: readonly BrowserContext[] = []
+) => {
   const reading = deadlineAfter(READ_DEADLINE_MS);
-  const owners = [
-    context,
-    ...(context.browser()?.contexts() ?? []).filter(
-      (owner) => owner !== context
-    ),
-  ];
+  const owners = activeContext
+    ? [
+        activeContext,
+        ...(activeContext.browser()?.contexts() ?? []).filter(
+          (owner) => owner !== activeContext
+        ),
+      ]
+    : [...fallbackContexts];
+  const primary = activeContext ?? owners[0] ?? null;
   const contexts = await Promise.all(
     owners.map(async (owner, contextIndex) => ({
       context: contextIndex,
-      testContext: owner === context,
+      testContext: owner === primary,
       pages: await Promise.all(
         owner.pages().map(async (page, pageIndex) => {
           const frames = page.frames();
@@ -344,7 +350,15 @@ const saveWithin = async (text: string, testInfo: TestInfo) => {
   }
 };
 
-const saveEditorState = async (context: BrowserContext, testInfo: TestInfo) => {
+const shouldCaptureEditorState = (testInfo: TestInfo) =>
+  testInfo.status !== testInfo.expectedStatus &&
+  (testInfo.status === 'failed' || testInfo.status === 'timedOut');
+
+const saveEditorState = async (
+  activeContext: BrowserContext | null,
+  fallbackContexts: readonly BrowserContext[],
+  testInfo: TestInfo
+) => {
   const started = Date.now();
   const errors = testInfo.errors.map((error) =>
     clip(
@@ -353,7 +367,10 @@ const saveEditorState = async (context: BrowserContext, testInfo: TestInfo) => {
     )
   );
   const timeoutRecorded = testInfo.status === 'timedOut';
-  const { complete, contexts } = await readBrowser(context);
+  const { complete, contexts } = await readBrowser(
+    activeContext,
+    fallbackContexts
+  );
   const text = serializeWithin({
     version: 1,
     test: {
@@ -430,9 +447,16 @@ export const test: TestType<
   PlaywrightTestArgs & PlaywrightTestOptions,
   PlaywrightWorkerArgs & PlaywrightWorkerOptions
 > = baseWithInternals.extend<
-  { _editorState: void; _warmContextLease: WarmPageEntry | null },
+  {
+    _activeContextRef: { captured: boolean };
+    _editorState: void;
+    _warmContextLease: WarmPageEntry | null;
+  },
   { _warmPagePool: WarmPagePool }
 >({
+  _activeContextRef: async ({ browserName: _browserName }, provide) => {
+    await provide({ captured: false });
+  },
   _warmPagePool: [
     async ({ browserName: _browserName }, provide) => {
       const pool = createWarmPagePool();
@@ -516,12 +540,30 @@ export const test: TestType<
     }
   },
   context: async (
-    { _contextFactory, _reuseContext, _warmContextLease, browser },
+    {
+      _activeContextRef,
+      _contextFactory,
+      _reuseContext,
+      _warmContextLease,
+      browser,
+    },
     provide,
     testInfo
   ) => {
+    const captureOnFailure = async (activeContext: BrowserContext) => {
+      if (_activeContextRef.captured || !shouldCaptureEditorState(testInfo)) {
+        return;
+      }
+      _activeContextRef.captured = true;
+      await saveEditorState(activeContext, [], testInfo).catch(notSaved);
+    };
+
     if (_warmContextLease) {
-      await provide(_warmContextLease.context);
+      try {
+        await provide(_warmContextLease.context);
+      } finally {
+        await captureOnFailure(_warmContextLease.context);
+      }
       return;
     }
     const reusableBrowser = browser as unknown as ReusableBrowser;
@@ -534,6 +576,7 @@ export const test: TestType<
       try {
         await provide(context);
       } finally {
+        await captureOnFailure(context);
         const reason =
           testInfo.status === 'timedOut'
             ? `Test timeout of ${testInfo.timeout}ms exceeded.`
@@ -553,6 +596,7 @@ export const test: TestType<
     try {
       await provide(context);
     } finally {
+      await captureOnFailure(context);
       await close();
     }
   },
@@ -569,14 +613,14 @@ export const test: TestType<
     await provide(await context.newPage());
   },
   _editorState: [
-    async ({ context }, provide, testInfo) => {
+    async ({ _activeContextRef, browser }, provide, testInfo) => {
       await provide();
 
-      if (
-        testInfo.status !== testInfo.expectedStatus &&
-        (testInfo.status === 'failed' || testInfo.status === 'timedOut')
-      ) {
-        await saveEditorState(context, testInfo).catch(notSaved);
+      if (!_activeContextRef.captured && shouldCaptureEditorState(testInfo)) {
+        _activeContextRef.captured = true;
+        await saveEditorState(null, browser.contexts(), testInfo).catch(
+          notSaved
+        );
       }
     },
     // Its own time, so a slow capture never spends the time Playwright gives

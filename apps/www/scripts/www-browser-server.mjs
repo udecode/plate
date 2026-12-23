@@ -814,6 +814,7 @@ export const startSharedWwwBrowserServer = async ({
       env: {
         PLATE_WWW_PREWARMED: '1',
         PLATE_WWW_SERVER_MODE: 'prod',
+        PLATE_WWW_SERVER_VERIFIED: '1',
         PLATE_WWW_SHARED_SERVER: '1',
         PLAYWRIGHT_BASE_URL: server.baseURL,
       },

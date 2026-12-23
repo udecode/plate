@@ -262,7 +262,7 @@ export const steps = [
       name: 'www-focus-browser',
       cores: 8,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs firefox,chromium --fully-parallel --workers=8 ${WWW_FOCUS_SPECS.join(' ')}`,
+      run: `node apps/www/scripts/run-www-browser.mjs firefox,chromium --fully-parallel --workers=8 ${WWW_FOCUS_SPECS.join(' ')}`,
       fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
       invariant:
         'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel), inactive selection paths, and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
@@ -272,7 +272,7 @@ export const steps = [
       name: 'www-mobile-browser',
       cores: 8,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_MOBILE_SPECS.join(' ')}`,
+      run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_MOBILE_SPECS.join(' ')}`,
       fix: 'Fix horizontal overflow, control clipping, or mobile keyboard toolbar menu/gesture regressions at 390px/411px and rerun pnpm check www-mobile-browser',
       invariant:
         'Guarded mobile surfaces keep zero horizontal page overflow, unclipped controls, readable previews, >= 24px export margins, upward visualViewport-safe keyboard menus, and touch/IME invariants at 390px/411px.',
@@ -320,9 +320,9 @@ export const steps = [
       name: 'www-clipboard-browser',
       cores: 8,
       private: true,
-      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_CLIPBOARD_SPECS.join(' ')}`,
+      run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_CLIPBOARD_SPECS.join(' ')}`,
       scopedRun:
-        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=8',
+        'node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8',
       fix: 'Fix the failing clipboard, upload paste, link URL policy, or non-printing copy/paste UI behavior and rerun pnpm check www-clipboard-browser',
       invariant:
         'Clipboard-sensitive Plate UI assembly specs stay green in parallel in real Chromium with cross-worker OS clipboard locking.',

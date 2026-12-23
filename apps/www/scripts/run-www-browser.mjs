@@ -135,8 +135,8 @@ const defaultWorkerArgs =
 const chromiumShardCount = resolveSharedBrowserShardCount('chromium', {
   env: process.env,
   requestedWorkers:
-    projects.length === 1 && projects[0] === 'chromium'
-      ? requestedWorkers
+    projects.includes('chromium') && requestedWorkers !== null
+      ? Math.ceil(requestedWorkers / projects.length)
       : null,
 });
 const sharedShardEnv =
@@ -176,10 +176,20 @@ const runPlaywright = (env, extraArgs = playwrightArgs) => {
 
 const isListMode = passthroughArgs.includes('--list');
 const needsManagedServer = !process.env.PLAYWRIGHT_BASE_URL && !isListMode;
-const prewarmTargetRoutes = isListMode
-  ? []
-  : pruneRedundantPrewarmRoutes(resolvePrewarmRoutes(appRoot, passthroughArgs));
-const wavePlan = isListMode ? null : resolveWavePlan(appRoot, passthroughArgs);
+const isSharedProdEnv =
+  !needsManagedServer &&
+  process.env.PLATE_WWW_SHARED_SERVER === '1' &&
+  process.env.PLATE_WWW_SERVER_MODE === 'prod';
+const prewarmTargetRoutes =
+  isListMode || isSharedProdEnv
+    ? []
+    : pruneRedundantPrewarmRoutes(
+        resolvePrewarmRoutes(appRoot, passthroughArgs)
+      );
+const wavePlan =
+  isListMode || isSharedProdEnv
+    ? null
+    : resolveWavePlan(appRoot, passthroughArgs);
 
 const runWavePipeline = async ({
   baseEnv,

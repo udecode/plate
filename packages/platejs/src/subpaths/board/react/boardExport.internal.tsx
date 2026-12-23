@@ -118,29 +118,30 @@ const stripEditor = (drawing: Element) => {
   }
 };
 
+const srgbCache = new Map<string, string>();
+
 const srgbOf = (document: Document) => {
-  const cache = new Map<string, string>();
   let paint: CanvasRenderingContext2D | null | undefined;
 
   const converted = (color: string) => {
+    let srgb = srgbCache.get(color);
+
+    if (srgb !== undefined) return srgb;
+
     paint ??= document
       .createElement('canvas')
       .getContext('2d', { willReadFrequently: true });
 
     if (!paint || typeof paint.clearRect !== 'function') return color;
 
-    let srgb = cache.get(color);
+    paint.clearRect(0, 0, 1, 1);
+    paint.fillStyle = color;
+    paint.fillRect(0, 0, 1, 1);
 
-    if (srgb === undefined) {
-      paint.clearRect(0, 0, 1, 1);
-      paint.fillStyle = color;
-      paint.fillRect(0, 0, 1, 1);
+    const [r, g, b, a = 0] = paint.getImageData(0, 0, 1, 1).data;
 
-      const [r, g, b, a = 0] = paint.getImageData(0, 0, 1, 1).data;
-
-      srgb = `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
-      cache.set(color, srgb);
-    }
+    srgb = `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
+    srgbCache.set(color, srgb);
 
     return srgb;
   };
@@ -535,10 +536,34 @@ const pngSizeOf = (width: number, height: number) => {
   };
 };
 
+const isWebKit = (document: Document) => {
+  const ua = document.defaultView?.navigator?.userAgent ?? '';
+
+  return (
+    /AppleWebKit/iu.test(ua) && !/Chrome|Chromium|Edg|CriOS|FxiOS/iu.test(ua)
+  );
+};
+
+const pngBlobFromDataUrl = (dataUrl: string) => {
+  const prefix = 'data:image/png;base64,';
+
+  if (!dataUrl.startsWith(prefix)) return null;
+
+  const binary = atob(dataUrl.slice(prefix.length));
+  const bytes = new Uint8Array(binary.length);
+
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  return new Blob([bytes], { type: 'image/png' });
+};
+
 const pngOf = async (
   document: Document,
   svg: string,
-  { height, width }: Readonly<{ height: number; width: number }>
+  { height, width }: Readonly<{ height: number; width: number }>,
+  { waitForFonts }: Readonly<{ waitForFonts: boolean }>
 ) => {
   const image = document.createElement('img');
   let fallback: string | undefined;
@@ -553,11 +578,13 @@ const pngOf = async (
 
       return image.decode();
     });
-    // WebKit applies an SVG image's embedded fonts some time after decode()
-    // resolves, so the canvas waits before it draws.
-    await new Promise((resolve) => {
-      setTimeout(resolve, FONT_WAIT_MS);
-    });
+    if (waitForFonts && isWebKit(document)) {
+      // WebKit applies an SVG image's embedded fonts some time after decode()
+      // resolves, so the canvas waits before it draws.
+      await new Promise((resolve) => {
+        setTimeout(resolve, FONT_WAIT_MS);
+      });
+    }
 
     const canvas = document.createElement('canvas');
 
@@ -569,6 +596,15 @@ const pngOf = async (
     if (!paint) throw new Error('The browser gave no 2D canvas for the PNG.');
 
     paint.drawImage(image, 0, 0, width, height);
+
+    // Blink's canvas.toBlob() queues large PNG encodes onto main-thread idle
+    // tasks, stalling ~6.7s when a tab lacks BeginMainFrame idle periods.
+    const encoded =
+      typeof canvas.toDataURL === 'function'
+        ? pngBlobFromDataUrl(canvas.toDataURL('image/png'))
+        : null;
+
+    if (encoded) return encoded;
 
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
@@ -1209,7 +1245,9 @@ export const drawBoardPicture = async (
   if (png && png.scale < PNG_SCALE) warnings.push({ code: 'downscaled' });
 
   const blob = png
-    ? await pngOf(document, text, png)
+    ? await pngOf(document, text, png, {
+        waitForFonts: css.some(Boolean),
+      })
     : new Blob([text], { type: 'image/svg+xml' });
 
   if (host.isConnected) {
