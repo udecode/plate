@@ -30,6 +30,15 @@ export {
   templateSharedPathsFor,
 } from './targets-templates.mjs';
 
+export const ENSURE_PLATEJS_DIST_INPUTS = [
+  'tooling/scripts/check-package-build-artifacts.mjs',
+  'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/consumer-bundle-parsers.mjs',
+  'tooling/scripts/ensure-platejs-dist.mjs',
+  'tooling/scripts/plite-internal-symbols.mjs',
+  'tooling/scripts/template-layout.mjs',
+];
+
 const isPackageAuxDir = (pkg, file) =>
   file.startsWith(`packages/${pkg}/scripts/`) ||
   file.startsWith(`packages/${pkg}/type-tests/`);

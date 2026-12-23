@@ -10,6 +10,7 @@ import {
 import { steps as governanceSteps } from './steps-repo-governance.mjs';
 import { steps as packageSteps } from './steps-repo-packages.mjs';
 import {
+  ENSURE_PLATEJS_DIST_INPUTS,
   privateTemplateConsumersAffected,
   templateOwnedAffected,
   templateSchemaCompatAffected,
@@ -269,7 +270,17 @@ export const steps = [
       'api/',
       'business/',
       'plate-verify/',
+      'packages/cli/package.json',
+      'packages/platejs/package.json',
+      'private-apps/agent/components.json',
+      'private-apps/agent/package.json',
+      'private-apps/agent/wrangler.jsonc',
+      'private-apps/paper/components.json',
+      'private-apps/paper/package.json',
       'private-apps/pro-workbench/README.md',
+      'private-apps/space/apps/web/components.json',
+      'private-apps/space/apps/web/package.json',
+      'private-apps/space/package.json',
       'apps/www/src/app/(app)/account/account-catalog.ts',
       'apps/www/src/app/(app)/account/account-catalog-pro.ts',
       'apps/www/src/app/(app)/account/account-catalog-business.ts',
@@ -277,10 +288,10 @@ export const steps = [
       'apps/www/src/lib/pricing.ts',
       'content/docs/',
       'skills/plate/references/',
-      'tooling/scripts/ensure-platejs-dist.mjs'
+      ...ENSURE_PLATEJS_DIST_INPUTS
     ),
     key: [],
-    filesOnly: true,
+    ignoredReads: ['packages/platejs/dist/', 'packages/cli/dist/'],
     standaloneLockfiles: true,
   },
   {

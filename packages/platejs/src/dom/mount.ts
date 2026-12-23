@@ -715,9 +715,7 @@ export function mountEditor(
       r ? (findViewForRoot(r)?.editable ?? null) : editable,
     findEventRange,
     focus: (o) => {
-      editable.focus(
-        o === undefined && slotView.isVirtualized ? { preventScroll: true } : o
-      );
+      editable.focus({ preventScroll: o?.preventScroll !== false });
       const f = isFocused();
       if (f || isReadOnlyState) syncSelectionToDOM(undefined, true);
       return f;

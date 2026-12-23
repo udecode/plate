@@ -1,5 +1,5 @@
 import { TEST, touches } from './affected.mjs';
-import { wwwBuildAffected } from './targets.mjs';
+import { ENSURE_PLATEJS_DIST_INPUTS, wwwBuildAffected } from './targets.mjs';
 
 export const steps = [
   {
@@ -83,6 +83,8 @@ export const steps = [
         '.github/workflows/preview.yml',
         'apps/www/docs-redirects.json',
         'apps/www/package.json',
+        'apps/www/scripts/build-api-reference.mts',
+        'apps/www/scripts/build-component-props.mts',
         'apps/www/scripts/check-docs-color-reads.mts',
         'apps/www/scripts/check-docs-source-parity.mts',
         'apps/www/scripts/css-reads.mts',
@@ -107,7 +109,8 @@ export const steps = [
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',
-        'tooling/scripts/private-files.mjs'
+        'tooling/scripts/private-files.mjs',
+        ...ENSURE_PLATEJS_DIST_INPUTS
       )(files) ||
       files.some(
         (file) =>

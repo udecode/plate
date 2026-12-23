@@ -81,7 +81,9 @@ export function computeAppBuildInputHash(root, appName) {
       }
       if (!entry.isFile()) continue;
       const rel = path.relative(appRoot, full).replaceAll('\\', '/');
-      if (TEST_FILE_RE.test(rel)) continue;
+      if (TEST_FILE_RE.test(rel) || entry.name.endsWith('.tsbuildinfo')) {
+        continue;
+      }
       hash.update(`${rel}\0`);
       hash.update(readFileSync(full));
       hash.update('\0');
@@ -197,7 +199,9 @@ function findNewestSourceFile(dir, baseRoot) {
       }
       if (!entry.isFile() || !SOURCE_FILE_RE.test(entry.name)) continue;
       const rel = path.relative(baseRoot, full).replaceAll('\\', '/');
-      if (TEST_FILE_RE.test(rel)) continue;
+      if (TEST_FILE_RE.test(rel) || entry.name.endsWith('.tsbuildinfo')) {
+        continue;
+      }
       const { mtimeMs } = statSync(full);
       if (!newest || mtimeMs > newest.mtimeMs) {
         newest = { file: rel, mtimeMs };

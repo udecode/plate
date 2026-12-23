@@ -65,6 +65,21 @@ export function EditorContainer({
   );
 
   useEffect(() => {
+    if (!node) return undefined;
+    const onFocus = (ev: FocusEvent) => {
+      if (ev.target !== node) return;
+      const from = ev.relatedTarget;
+      if (from instanceof Node && node.contains(from)) return;
+      const editable = node.querySelector<HTMLElement>(
+        '[data-editor="true"][contenteditable="true"]'
+      );
+      editable?.focus({ preventScroll: true });
+    };
+    node.addEventListener('focus', onFocus);
+    return () => node.removeEventListener('focus', onFocus);
+  }, [node]);
+
+  useEffect(() => {
     if (!node || !editor?.kit.pluginsByKey.has('trailingBlock')) {
       return undefined;
     }

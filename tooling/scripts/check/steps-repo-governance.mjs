@@ -1,4 +1,5 @@
 import { TEST, touches } from './affected.mjs';
+import { ENSURE_PLATEJS_DIST_INPUTS } from './targets.mjs';
 
 const UI_SLOP_ROOTS = [
   'apps/www/src/',
@@ -159,6 +160,7 @@ export const steps = [
       'apps/www/src/app/(app)/blocks/',
       'apps/www/src/app/(app)/terms/',
       'apps/www/src/app/(app)/privacy/',
+      'apps/www/src/app/(app)/security/',
       'apps/www/src/app/(view)/create-preview/',
       'apps/www/src/app/cn/page.tsx',
       'apps/www/src/app/cn/pricing',
@@ -287,6 +289,8 @@ export const steps = [
         '.claude/settings.json',
         '.codex/hooks.json',
         'api/wrangler.jsonc',
+        'apps/plite/package.json',
+        'apps/www/package.json',
         'apps/www/scripts/',
         'apps/www/source.config.ts',
         'apps/www/src/app/(app)/account/account-catalog.ts',
@@ -295,6 +299,7 @@ export const steps = [
         'apps/www/src/app/api/',
         'apps/www/src/components/',
         'apps/www/src/lib/pricing.ts',
+        'apps/www/tests/browser/',
         'content/docs/',
         'docs/development/agent-skills.md',
         'docs/development/enforcement.md',
@@ -306,10 +311,12 @@ export const steps = [
         'docs/editor-test-harvester/',
         'docs/plans/topics/ceo-queue.json',
         'docs/plans/topics/product-radar.map.json',
+        'docs/research/review-scopes/',
         'docs/sync/shadcn/deltas.json',
         'docs/sync/shadcn/status.json',
         'docs/vision/',
         'packages/cli/README.md',
+        'packages/cli/package.json',
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check/steps',
@@ -399,13 +406,16 @@ export const steps = [
     affected: touches(
       'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
       'apps/www/scripts/registry-cache.mjs',
+      'apps/www/scripts/www-browser-prod.mjs',
       'apps/www/src/app/(app)/account/',
       'apps/www/src/generated/release-index.json',
       'apps/www/src/lib/',
       'apps/www/src/registry/registry-examples.ts',
+      'apps/www/tests/browser/',
       'content/docs/',
       'docs/editor-behavior/scenarios/',
       'docs/plans/topics/',
+      'docs/research/review-scopes/',
       'docs/team/tour-map.json',
       'tooling/scripts/ceo/tour-map-demos.mjs',
       'tooling/scripts/ceo/tour-map-worlds.mjs',
@@ -414,7 +424,8 @@ export const steps = [
       'tooling/scripts/ceo/verification-index.test.mjs',
       'tooling/scripts/page-health.mjs',
       'tooling/scripts/playtest.mjs',
-      'tooling/scripts/scenario-coverage-allowlist.json'
+      'tooling/scripts/scenario-coverage-allowlist.json',
+      ...ENSURE_PLATEJS_DIST_INPUTS
     ),
     ignoredReads: ['apps/www/src/__registry__'],
     key: [],
