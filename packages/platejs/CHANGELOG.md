@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.143
+
+### Patch Changes
+
+- [`08ca791`](https://github.com/udecode/plate/commit/08ca791960c0679ddafb28c0cd65e5d612145c1b) by [@zbeyens](https://github.com/zbeyens) – Fix ink hold-to-snap so snapped closed shapes and arrows stay intact across trailing pointer moves and curved arcs do not collapse into straight lines mid-stroke
+
 ## 54.0.0-beta.142
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.143
+
+### Patch Changes
+
+- [`43c5e99`](https://github.com/udecode/plate/commit/43c5e99a1a20bf1a35ab8584177efb10da63a008) by [@zbeyens](https://github.com/zbeyens) – Preserve Playwright warm-pool same-route remount across non-document `page.route` stubs, reset `page.emulateMedia` without tainting the warm context, and match full route keys in `openExample` in-page remount checks.
+
 ## 54.0.0-beta.142
 
 ## 54.0.0-beta.141
