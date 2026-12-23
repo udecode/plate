@@ -84,6 +84,7 @@
     "comments-resilient-anchors",
     "compiler-plate-runtime-parity",
     "conversion-boundary-laws",
+    "copilot-accept-next-word-anchor",
     "copilot-cancel-stale-debounce",
     "copilot-in-process-complete",
     "cut-excalidraw-replace-with-board",
