@@ -508,7 +508,7 @@ type Group = SlashMenuGroup;
 
 /**
  * A slash menu item an app adds through `SlashPlugin`'s `items` state. It joins
- * the group with the same name, starts a new group after the built-in ones, or
+ * the group with the same name, starts a new group at the top of the menu, or
  * replaces a built-in item that shares its `label`.
  */
 export type SlashItem = Omit<Item, 'icon'> & {
@@ -1809,12 +1809,15 @@ const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
   }
 
   const placed = new Set<string>();
-  const groupNames = [
-    ...new Set([
-      ...groups.map(({ group }) => group),
-      ...[...appByLabel.values()].map(({ group }) => group),
-    ]),
+  const builtInGroupNames = new Set(groups.map(({ group }) => group));
+  const customGroupNames = [
+    ...new Set(
+      [...appByLabel.values()]
+        .map(({ group }) => group)
+        .filter((group) => !builtInGroupNames.has(group))
+    ),
   ];
+  const groupNames = [...customGroupNames, ...groups.map(({ group }) => group)];
 
   return groupNames.map((group) => {
     const builtIn = groups.find((each) => each.group === group)?.items ?? [];
