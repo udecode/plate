@@ -320,8 +320,9 @@ export const BaseListPlugin =
           priority: 100,
         },
         'Shift+Tab': ({ editor }: { editor: Editor }) =>
-          handleIndentKey(editor, true),
-        Tab: ({ editor }: { editor: Editor }) => handleIndentKey(editor, false),
+          handleIndentKey(editor, true, { listOnly: true }),
+        Tab: ({ editor }: { editor: Editor }) =>
+          handleIndentKey(editor, false, { listOnly: true }),
       }),
       override(Delete, ({ input, next, tx }) => {
         if (input?.at !== undefined || input?.direction === 'forward') {

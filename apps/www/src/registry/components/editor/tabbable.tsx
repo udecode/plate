@@ -8,8 +8,8 @@ export const TabbableKit = [
   keymap(
     PLUGINS.indent,
     {
-      tab: null,
-      untab: null,
+      'Shift+Tab': null,
+      Tab: null,
     },
     { precedence: 'lowest' }
   ),

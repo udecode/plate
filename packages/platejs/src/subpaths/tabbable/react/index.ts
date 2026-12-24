@@ -333,7 +333,7 @@ function findTabDestination(
 
   const selection = selectionGet(editor);
   const selectedNodes = selectionNodeEntries(editor);
-  const selectionPath: Path =
+  const rawSelectionPath: Path =
     (direction === 'forward'
       ? selectedNodes.at(-1)?.[1]
       : selectedNodes[0]?.[1]) ??
@@ -345,6 +345,10 @@ function findTabDestination(
             ? selection.paths.at(-1)
             : selection.paths[0]) ?? [])
         : []);
+  const selectionPath: Path =
+    (rawSelectionPath.length > 0
+      ? findEnclosingVoid(editor, { offset: 0, path: rawSelectionPath })?.[1]
+      : undefined) ?? rawSelectionPath;
   const nextEntry =
     direction === 'forward'
       ? tabbableEntries.find(
@@ -607,8 +611,9 @@ function TabbableEffects(): null {
         return true;
       }
 
-      for (const entry of defaultTabbableEntries) {
-        tabIndexRestorationQueue.defer(entry.domNode);
+      for (const domNode of tabbableDOMNodes) {
+        if (domNode === activeElement) continue;
+        tabIndexRestorationQueue.defer(domNode);
       }
 
       return false;

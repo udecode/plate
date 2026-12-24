@@ -1297,6 +1297,76 @@
         }
       ]
     },
+    "docx": {
+      "count": 10,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DOCX-02",
+              "text": "A Word file imports and exports through the toolbar"
+            },
+            {
+              "id": "DOCX-07",
+              "text": "An invalid Word file leaves the editor unchanged"
+            },
+            {
+              "id": "DOCX-04",
+              "text": "The import popover projects native Word tracked changes on insert and keeps lossy Replace warnings after remount"
+            }
+          ],
+          "title": "Docx"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-06",
+              "text": "Names no author, last editor or keywords in the file properties"
+            }
+          ],
+          "title": "ExportDocx"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-01",
+              "text": "Round-trips marks, inline code/kbd, multi-paragraph quote, heading, linked table header, split numbered list, and restores previous doc on undo"
+            },
+            {
+              "id": "DOCX-02",
+              "text": "Round-trips w:tblHeader strictly with stickyHeader on safe leading header rows"
+            }
+          ],
+          "title": "ExportDocx table grid"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-04",
+              "text": "Closes all seven Vision import honesty laws"
+            },
+            {
+              "id": "DOCX-03",
+              "text": "Imports styled content, links, equations, comments, and revisions with DOMParser and HTMLElement undefined"
+            },
+            {
+              "id": "DOCX-05",
+              "text": "Warns under each policy when a mapping drops an attribute"
+            }
+          ],
+          "title": "ImportDocx"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-04",
+              "text": "Keeps the text of a Word text box and reports the box once"
+            }
+          ],
+          "title": "ImportDocx package parts"
+        }
+      ]
+    },
     "field": {
       "count": 26,
       "groups": [
@@ -1492,7 +1562,7 @@
       ]
     },
     "footnote": {
-      "count": 4,
+      "count": 10,
       "groups": [
         {
           "items": [
@@ -1510,6 +1580,10 @@
               "text": "An editable reference opens its preview on click and on Enter, and Go to footnote lands the caret in the definition"
             },
             {
+              "id": "FTN-02",
+              "text": "Mod+Alt+F inserts and focuses a footnote, Escape returns to the body, and popover Edit updates the note in place"
+            },
+            {
               "id": "EDIT-FOOTNOTE-NAV-001",
               "text": "Read-only footnotes scroll, flash and focus jump controls without moving the selection"
             }
@@ -1518,6 +1592,31 @@
         },
         {
           "items": [
+            {
+              "id": "FTN-08",
+              "text": "A GitHub comment copied in the browser pastes as footnotes with GitHub numbers"
+            },
+            {
+              "id": "FTN-08",
+              "text": "A GitHub comment pasted into a table cell lands its note at the end of the document"
+            }
+          ],
+          "title": "Footnote-paste"
+        },
+        {
+          "items": [
+            {
+              "id": "FTN-06",
+              "text": "Can renumber a later duplicate definition without touching the canonical first definition"
+            },
+            {
+              "id": "FTN-01",
+              "text": "Configures footnote reference as an inline void element"
+            },
+            {
+              "id": "FTN-07",
+              "text": "DeleteBackward removes the adjacent footnote atom and undo restores it"
+            },
             {
               "id": "EDIT-FOOTNOTE-INSERT-001",
               "text": "Uses selected content as the initial definition body"
@@ -2488,6 +2587,41 @@
             {
               "id": "SUG-09",
               "text": "Records bold toggle cancel, heading input rule, nested second-author edits, accept-all/reject-all, and select-all empty page typing"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "tabbable": {
+      "count": 5,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "TAB-02",
+              "text": "Tabbable kit: clicking inside a void wrapper then Tab focuses its Button 1, and expanded selection Tab/Shift+Tab targets boundary void buttons"
+            },
+            {
+              "id": "TAB-02",
+              "text": "Tabbable kit: Tab from a void button moves past the void even when the caret sits in a list"
+            },
+            {
+              "id": "TAB-04",
+              "text": "Tabbable kit: Tab nests a list item and Shift+Tab un-nests it, keeping the caret"
+            },
+            {
+              "id": "TAB-01",
+              "text": "Tabbable kit: Tab visits all void buttons in forward and reverse document order without repeats"
+            }
+          ],
+          "title": "Tabbable"
+        },
+        {
+          "items": [
+            {
+              "id": "TAB-04",
+              "text": "Yields plain-paragraph Tab and Shift+Tab when indent keymap is unbound while keeping BaseListPlugin list indentation"
             }
           ],
           "title": "Verified behavior"

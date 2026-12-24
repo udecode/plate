@@ -317,13 +317,23 @@ export const BaseIndentPlugin =
     },
   });
 
-export const handleIndentKey = (editor: Editor, backwards: boolean) => {
+export const handleIndentKey = (
+  editor: Editor,
+  backwards: boolean,
+  options?: { readonly listOnly?: boolean }
+) => {
   const sel = selectionGet(editor);
   if (!sel || sel.kind !== 'text') return false;
   const root = getSelectionRoot(sel);
   const blocks = nodesBlocks(editor, { at: sel, mode: 'lowest', root });
   if (
     blocks.some(([node]) => isElementNode(node) && node.type === 'codeBlock')
+  ) {
+    return false;
+  }
+  if (
+    options?.listOnly &&
+    !blocks.some(([node]) => isElementNode(node) && isIndentListBlock(node))
   ) {
     return false;
   }
