@@ -1,6 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
 
+import ts from '@typescript/typescript6';
 import type { EditorDocumentValue } from 'platejs';
 
 import {
@@ -22,6 +24,9 @@ const EDITOR_DIR = resolve(
   import.meta.dir,
   '../src/registry/components/editor'
 );
+const REPO_ROOT = resolve(import.meta.dir, '../../..');
+const AGENT_APP_DIR = resolve(REPO_ROOT, 'private-apps/agent');
+const AGENT_SRC_DIR = resolve(AGENT_APP_DIR, 'src');
 
 type Violation = Readonly<{
   caseId: string;
@@ -423,16 +428,391 @@ for (let seed = 1; seed <= seedCount; seed += 1) {
   );
 }
 
+const collectTsFiles = (
+  dir: string,
+  opts: Readonly<{ includeTests?: boolean }> = {}
+): readonly string[] => {
+  if (!existsSync(dir)) return [];
+  const results: string[] = [];
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const abs = resolve(current, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name === 'registry') {
+          continue;
+        }
+        walk(abs);
+        continue;
+      }
+      if (!/\.[cm]?[jt]sx?$/u.test(entry.name)) continue;
+      if (
+        !opts.includeTests &&
+        /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(entry.name)
+      ) {
+        continue;
+      }
+      results.push(abs);
+    }
+  };
+  walk(dir);
+  return results.sort();
+};
+
+const WEB_STORAGE_NAMES = new Set(['localStorage', 'sessionStorage']);
+const BANNED_EVENT_BUS_RE =
+  /\b(?:plate-agent-modality-updated|artifact-room-edit)\b/u;
+const BESPOKE_COARSE_SIZING_RE =
+  /(?:^|[\s"'`:])(?:[a-z0-9-:[\]]*?)pointer-coarse:(?:min-h|h|min-w|w|size)-/u;
+const SEMANTIC_ALPHA_RE =
+  /(?:^|[\s"'`:])(?:[a-z0-9-:[\]]*?)(?:text-(?:muted-foreground|foreground|subtle-foreground)|ring-ring)\/\d+\b/u;
+const FOCUS_RING_KILL_RE = /\b(?:focus(?:-visible)?:ring-0|no-focus-ring)\b/u;
+const GUEST_STORE_SPEC_RE =
+  /^(?:@\/lib\/guest-store(?:\/.*)?|\.\.?\/(?:.*\/)?guest-store(?:\/.*)?)$/u;
+
+const isNonValueStorageIdentifier = (node: ts.Identifier): boolean => {
+  const { parent } = node;
+  if (!parent) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+    return true;
+  }
+  if (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodSignature(parent)) &&
+    parent.name === node
+  ) {
+    return true;
+  }
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    parent.name === node
+  ) {
+    return true;
+  }
+  if (
+    ts.isImportSpecifier(parent) ||
+    ts.isExportSpecifier(parent) ||
+    ts.isTypeReferenceNode(parent)
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
+  const scriptKind = filename.endsWith('.tsx')
+    ? ts.ScriptKind.TSX
+    : filename.endsWith('.jsx')
+      ? ts.ScriptKind.JSX
+      : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(
+    filename,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind
+  );
+  const hits = {
+    bespokeCoarseSizing: false,
+    customEventBus: false,
+    focusRingKill: false,
+    guestStoreImport: false,
+    rawWebStorage: false,
+    semanticAlpha: false,
+  };
+
+  const checkStringText = (text: string) => {
+    if (BANNED_EVENT_BUS_RE.test(text)) {
+      hits.customEventBus = true;
+    }
+    if (BESPOKE_COARSE_SIZING_RE.test(text)) hits.bespokeCoarseSizing = true;
+    if (SEMANTIC_ALPHA_RE.test(text)) hits.semanticAlpha = true;
+    if (FOCUS_RING_KILL_RE.test(text)) hits.focusRingKill = true;
+  };
+
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      GUEST_STORE_SPEC_RE.test(node.moduleSpecifier.text)
+    ) {
+      hits.guestStoreImport = true;
+    }
+
+    if (ts.isCallExpression(node)) {
+      const isDynamicImport =
+        node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire =
+        ts.isIdentifier(node.expression) && node.expression.text === 'require';
+      const firstArg = node.arguments[0];
+      if (
+        (isDynamicImport || isRequire) &&
+        firstArg &&
+        (ts.isStringLiteral(firstArg) ||
+          ts.isNoSubstitutionTemplateLiteral(firstArg)) &&
+        GUEST_STORE_SPEC_RE.test(firstArg.text)
+      ) {
+        hits.guestStoreImport = true;
+      }
+    }
+
+    if (ts.isNewExpression(node)) {
+      const expr = node.expression;
+      const isCustomEvent =
+        (ts.isIdentifier(expr) && expr.text === 'CustomEvent') ||
+        (ts.isPropertyAccessExpression(expr) &&
+          expr.name.text === 'CustomEvent');
+      if (isCustomEvent) hits.customEventBus = true;
+    }
+
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      WEB_STORAGE_NAMES.has(node.name.text)
+    ) {
+      hits.rawWebStorage = true;
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      (ts.isStringLiteral(node.argumentExpression) ||
+        ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) &&
+      WEB_STORAGE_NAMES.has(node.argumentExpression.text)
+    ) {
+      hits.rawWebStorage = true;
+    } else if (
+      ts.isIdentifier(node) &&
+      WEB_STORAGE_NAMES.has(node.text) &&
+      !isNonValueStorageIdentifier(node)
+    ) {
+      hits.rawWebStorage = true;
+    }
+
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      checkStringText(node.text);
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+  return hits;
+};
+
+// Calibration: prove syntax-aware AST detectors catch static/side-effect/dynamic imports and ignore comments & plain strings.
+{
+  const syntheticBad = scanAgentSourceViolations(`
+    import '@/lib/guest-store/threads';
+    const cls = 'pointer-coarse:min-h-9 text-foreground/75 focus-visible:ring-0';
+    window.localStorage.setItem('a', 'b');
+    window.dispatchEvent(new CustomEvent('plate-agent-modality-updated'));
+  `);
+  const syntheticDynamic = scanAgentSourceViolations(`
+    export const load = () => import('@/lib/guest-store/modalities');
+  `);
+  const syntheticRequire = scanAgentSourceViolations(`
+    export const load = () => require('./guest-store/storage');
+  `);
+  const syntheticClean = scanAgentSourceViolations(`
+    // localStorage CustomEvent pointer-coarse:min-h-9 text-foreground/75 focus-visible:ring-0
+    /* import '@/lib/guest-store/threads'; */
+    import { getAgentWorkspaceSession } from '@/lib/session/agent-workspace-session';
+    const label = 'Do not use localStorage directly';
+    const cls = 'h-(--control-h-default) text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring';
+    export { getAgentWorkspaceSession, label, cls };
+  `);
+  check(
+    'calibration-agent-app-shell-detectors',
+    'calibration:agent-app-shell',
+    syntheticBad.rawWebStorage &&
+      syntheticBad.customEventBus &&
+      syntheticBad.bespokeCoarseSizing &&
+      syntheticBad.semanticAlpha &&
+      syntheticBad.focusRingKill &&
+      syntheticBad.guestStoreImport &&
+      syntheticDynamic.guestStoreImport &&
+      syntheticRequire.guestStoreImport &&
+      !syntheticClean.rawWebStorage &&
+      !syntheticClean.customEventBus &&
+      !syntheticClean.bespokeCoarseSizing &&
+      !syntheticClean.semanticAlpha &&
+      !syntheticClean.focusRingKill &&
+      !syntheticClean.guestStoreImport,
+    `Agent app-shell AST detector calibration failed: bad=${JSON.stringify(syntheticBad)}, dynamic=${JSON.stringify(syntheticDynamic)}, require=${JSON.stringify(syntheticRequire)}, clean=${JSON.stringify(syntheticClean)}`,
+    'Fix syntax-aware AST detectors in agent-workspace-invariants.ts.'
+  );
+}
+
+const HAS_AGENT_APP = existsSync(AGENT_SRC_DIR);
+
+if (HAS_AGENT_APP) {
+  const relFromAgent = (abs: string) =>
+    relative(AGENT_SRC_DIR, abs).replaceAll('\\', '/');
+
+  const guardedFiles = collectTsFiles(AGENT_SRC_DIR);
+
+  const storageViolations: string[] = [];
+  const eventBusViolations: string[] = [];
+  const guestStoreViolations: string[] = [];
+  const chromeViolations: string[] = [];
+
+  for (const abs of guardedFiles) {
+    const rel = relFromAgent(abs);
+    const hits = scanAgentSourceViolations(readFileSync(abs, 'utf-8'), abs);
+
+    const allowedWebStorage =
+      rel.startsWith('lib/session/') ||
+      rel === 'lib/guest-store/import-prune.ts' ||
+      rel === 'components/theme-provider.tsx';
+    if (!allowedWebStorage && hits.rawWebStorage) {
+      storageViolations.push(rel);
+    }
+
+    if (hits.customEventBus) {
+      eventBusViolations.push(rel);
+    }
+
+    const allowedGuestStore =
+      rel.startsWith('lib/session/') ||
+      rel.startsWith('lib/transport/') ||
+      rel.startsWith('lib/guest-store/');
+    if (!allowedGuestStore && hits.guestStoreImport) {
+      guestStoreViolations.push(rel);
+    }
+
+    if (rel.startsWith('components/') || rel.startsWith('app/')) {
+      const problems: string[] = [];
+      if (hits.bespokeCoarseSizing) problems.push('pointer-coarse sizing');
+      if (hits.semanticAlpha) problems.push('semantic alpha dilution');
+      if (hits.focusRingKill) problems.push('focus-ring kill');
+      if (problems.length > 0) {
+        chromeViolations.push(`${rel} (${problems.join(', ')})`);
+      }
+    }
+  }
+
+  check(
+    'agent-shell-no-raw-web-storage',
+    'agent-app:raw-web-storage',
+    storageViolations.length === 0,
+    `Raw localStorage/sessionStorage found outside session/theme boundary: ${storageViolations.join(', ')}`,
+    'Route all browser storage through AgentWorkspaceSession (or components/theme-provider.tsx for device theme).'
+  );
+
+  check(
+    'agent-shell-no-custom-event-bus',
+    'agent-app:custom-event-bus',
+    eventBusViolations.length === 0,
+    `Legacy CustomEvent bus found in Agent app: ${eventBusViolations.join(', ')}`,
+    'Use typed subscriptions on AgentWorkspaceSession instead of window CustomEvent buses.'
+  );
+
+  check(
+    'agent-shell-single-guest-store-boundary',
+    'agent-app:guest-store-boundary',
+    guestStoreViolations.length === 0,
+    `Direct guest-store imports outside session/transport boundary: ${guestStoreViolations.join(', ')}`,
+    'Import guest persistence only through src/lib/session or src/lib/transport.'
+  );
+
+  const globalsCss = readFileSync(
+    resolve(AGENT_SRC_DIR, 'app/globals.css'),
+    'utf-8'
+  );
+  const coarseBlockMatch = globalsCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*\{\s*:root\s*\{([\s\S]*?)\}\s*\}/u
+  );
+  const coarseBlock = coarseBlockMatch?.[1] ?? '';
+  const has40pxTokens =
+    /--control-h-sm:\s*2\.5rem;/u.test(coarseBlock) &&
+    /--control-h-default:\s*2\.5rem;/u.test(coarseBlock) &&
+    /--control-h-lg:\s*2\.75rem;/u.test(coarseBlock);
+
+  check(
+    'agent-shell-touch-tokens-and-contrast',
+    'agent-app:touch-tokens-and-contrast',
+    has40pxTokens && chromeViolations.length === 0,
+    !has40pxTokens
+      ? 'private-apps/agent/src/app/globals.css is missing 40px (2.5rem) --control-h-* coarse pointer tokens.'
+      : `Chrome guardrail violations in Agent components: ${chromeViolations.join('; ')}`,
+    'Keep --control-h-* coarse tokens at >=2.5rem in globals.css and fix all chrome sizing/alpha/focus violations.'
+  );
+
+  const runAgentBehaviorSuite = (files: readonly string[]) => {
+    const proc = spawnSync(
+      'bun',
+      ['test', '--conditions=production', ...files],
+      {
+        cwd: AGENT_APP_DIR,
+        encoding: 'utf-8',
+      }
+    );
+    const output = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`.trim();
+    return {
+      ok: proc.status === 0,
+      summary: output.split('\n').slice(-6).join(' | '),
+    };
+  };
+
+  const signoutProof = runAgentBehaviorSuite([
+    'src/components/workspace/workspace-settings-dialog.test.ts',
+    'src/lib/session/agent-workspace-session.test.ts',
+  ]);
+  check(
+    'agent-shell-atomic-signout',
+    'agent-app:behavioral-atomic-signout',
+    signoutProof.ok,
+    `Behavioral atomic sign-out & session reset suite failed: ${signoutProof.summary}`,
+    'Run `cd private-apps/agent && bun test --conditions=production src/components/workspace/workspace-settings-dialog.test.ts src/lib/session/agent-workspace-session.test.ts` and fix failing assertions.'
+  );
+
+  const syncProof = runAgentBehaviorSuite([
+    'src/server/sync/sync-cut1-unification.test.ts',
+  ]);
+  check(
+    'agent-sync-fail-closed-ws-auth',
+    'agent-app:behavioral-fail-closed-ws-auth',
+    syncProof.ok,
+    `Behavioral fail-closed /rooms/* WS auth & sync suite failed: ${syncProof.summary}`,
+    'Run `cd private-apps/agent && bun test --conditions=production src/server/sync/sync-cut1-unification.test.ts` and fix failing assertions.'
+  );
+  check(
+    'agent-sync-single-kernel-auth',
+    'agent-app:behavioral-single-kernel-auth',
+    syncProof.ok,
+    `Behavioral single kernel.authorizeWorkspaceTurn() & structured write suite failed: ${syncProof.summary}`,
+    'Run `cd private-apps/agent && bun test --conditions=production src/server/sync/sync-cut1-unification.test.ts` and fix failing assertions.'
+  );
+}
+
+const AGENT_APP_SHELL_LAWS = [
+  'agent-shell-no-raw-web-storage',
+  'agent-shell-no-custom-event-bus',
+  'agent-shell-single-guest-store-boundary',
+  'agent-shell-touch-tokens-and-contrast',
+  'agent-shell-atomic-signout',
+  'agent-sync-fail-closed-ws-auth',
+  'agent-sync-single-kernel-auth',
+] as const;
+
 const REQUIRED_LAWS = [
   'light-chrome-transitive-boundary',
   'calibration-transitive-import-walker',
   'calibration-hydration-oracle',
+  'calibration-agent-app-shell-detectors',
   'cached-preview-never-confirmed',
   'monotonic-confirmed-version',
   'dirty-flag-monotonic',
   'dirty-document-never-overwritten',
   'lower-version-triggers-stale-write',
   'persist-queue-fifo-after-error',
+  ...(HAS_AGENT_APP ? AGENT_APP_SHELL_LAWS : []),
 ] as const;
 
 if (!caseFilter) {

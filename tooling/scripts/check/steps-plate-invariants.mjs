@@ -399,10 +399,11 @@ export const steps = [
     cores: 1,
     private: false,
     land: false,
+    light: true,
     run: 'pnpm check:agent-workspace-invariants',
     invariant:
-      'Artifact workspace light chrome entries stay transitively free of platejs/react and platejs/sync/react, ArtifactHydrationState enforces monotonic server-confirmed versions and dirty-doc preservation across fuzz sequences, and createSerializedPersistQueue preserves FIFO ordering across errors.',
-    fix: "Fix apps/www/src/registry/components/editor/{agent-artifact-workspace,agent-workspace-*,artifact-*}.ts(x); debug with pnpm check:agent-workspace-invariants --case='<id>'",
+      'Artifact workspace light chrome stays free of platejs/react, ArtifactHydrationState enforces monotonic server versions and dirty-doc preservation, createSerializedPersistQueue preserves FIFO ordering, and private-apps/agent enforces atomic sign-out reset, single session/guest-store boundaries, zero CustomEvent buses, 40px coarse touch tokens without alpha dilution or focus-ring kills, fail-closed /rooms/* WS auth, and single kernel.authorizeWorkspaceTurn() per structured MCP write.',
+    fix: "Fix apps/www/src/registry/components/editor/{agent-artifact-workspace,agent-workspace-*,artifact-*}.ts(x) or private-apps/agent/src/{components,lib,server/sync}/**; debug with pnpm check:agent-workspace-invariants --case='<id>'",
     affected: runsScript(
       'apps/www/scripts/agent-workspace-invariants.ts',
       'apps/www/src/registry/components/editor/agent-artifact-workspace.tsx',
@@ -421,7 +422,10 @@ export const steps = [
       'apps/www/src/registry/components/editor/artifact-storage-cache.ts',
       'apps/www/src/registry/components/editor/artifact-ux.tsx',
       'apps/www/src/registry/components/editor/artifact-whiteboard.tsx',
-      'apps/www/src/registry/components/editor/artifact-workspace-store.ts'
+      'apps/www/src/registry/components/editor/artifact-workspace-store.ts',
+      'private-apps/agent/oxlint.config.ts',
+      'private-apps/agent/tooling/oxlint-ui-guardrails.mjs',
+      'private-apps/agent/src/'
     ),
   },
   {
