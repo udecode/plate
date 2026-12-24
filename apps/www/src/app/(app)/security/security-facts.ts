@@ -25,6 +25,18 @@ const invoiceChannel = PRICING_CHECKOUT_FLAGS.businessStripeHandoff
   ? 'via Stripe'
   : 'issued via email checkout';
 
+const cardCheckoutEnabled =
+  PRICING_CHECKOUT_FLAGS.proStripeHandoff ||
+  PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
+
+export const BUYER_RECORDS_DETAIL = cardCheckoutEnabled
+  ? 'Cloudflare Workers, D1, and R2. Stripe (PCI DSS Level 1) handles cards.'
+  : 'Cloudflare Workers, D1, and R2. Email checkout and prepaid POs today; Stripe (PCI DSS Level 1) handles cards when card checkout is enabled.';
+
+export const STRIPE_SUBPROCESSOR_SCOPE = cardCheckoutEnabled
+  ? 'Card payments, PCI DSS Level 1'
+  : 'Card payments when enabled, PCI DSS Level 1';
+
 export const INVOICE_DELIVERY_COPY = `Peppol e-invoices for Belgian domestic B2B. VAT-compliant invoices ${invoiceChannel} for EU and non-EU buyers.`;
 
 export const CHECKOUT_COPY = `${checkoutChannel} or prepaid annual invoice & Purchase Order (PO) at ${BUSINESS_PRICE} under standard click-through Terms (async default, optional 15-min diligence call; access provisions once payment clears).`;

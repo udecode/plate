@@ -31,7 +31,7 @@ import {
 import { HAIRLINE_GRID, SECURITY_SECTIONS } from './security-sections';
 
 const title = 'Security & Procurement Sheet';
-const lastUpdated = 'December 22, 2026';
+const lastUpdated = 'December 24, 2026';
 const ogImage = createOgImageUrl(title, PAGE_DESCRIPTION);
 
 export const metadata: Metadata = {

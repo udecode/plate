@@ -126,7 +126,7 @@ export function TierCard({
         'relative row-span-6 min-w-0 scroll-mt-24 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 bg-card p-5 md:grid',
         selected ? 'grid' : 'hidden',
         isPro &&
-          'bg-linear-to-b from-muted/50 to-muted/50 before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:bg-foreground min-[75rem]:before:inset-x-0 dark:from-muted/35 dark:to-muted/35'
+          'bg-linear-to-b from-muted/50 to-muted/50 before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-foreground dark:from-muted/35 dark:to-muted/35'
       )}
       data-pricing-tier={tier.id}
       id={tier.id}

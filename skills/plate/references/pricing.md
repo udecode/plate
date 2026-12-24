@@ -19,7 +19,7 @@ Canonical: https://beta.platejs.org/pricing.md (HTML: https://beta.platejs.org/p
 
 **Security proof:** Printable sheet: https://beta.platejs.org/security. 37-check table: https://beta.platejs.org/docs/business/verify#complete-37-check-coverage-table. Live Red PR #1: https://github.com/udecode/plate-verify-demo/pull/1. Supports internal controls; does not certify compliance.
 
-**Account & Founding Plus:** Google-only managers can complete email checkout and manage API keys, billing, and GitHub developer invites at https://beta.platejs.org/account. Founding Plus keeps lifetime Pro and 20% off Business.
+**Account & Founding Plus:** Google-only managers complete email checkout and manage API keys, billing, and GitHub invites at https://beta.platejs.org/account. Founding Plus: Personal (€299, 1 seat + $299 Yr-1 Pro credit) and Teams (€799, unlimited org devs) keep lifetime Pro, legacy client rights, and 20% off Business.
 
 ## CLI (`PLATE_API_KEY`)
 
