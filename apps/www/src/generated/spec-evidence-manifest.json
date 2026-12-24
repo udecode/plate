@@ -159,6 +159,197 @@
         }
       ]
     },
+    "board": {
+      "count": 34,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "BRD-18",
+              "text": "A read-only board exports its shapes"
+            },
+            {
+              "id": "BRD-17",
+              "text": "A same-origin image draws its pixels and embeds as a data URL, a cross-origin image without CORS is a gray box in the PNG and a link in the SVG, and an uploading image and a revoked blob image are gray boxes in both"
+            },
+            {
+              "id": "BRD-16",
+              "text": "A selection exports only the selected shapes, and a selected frame exports with its members"
+            },
+            {
+              "id": "BRD-17",
+              "text": "An empty board says there is nothing to export and saves nothing"
+            },
+            {
+              "id": "BRD-16",
+              "text": "In the dark theme, the PNG paints each note in its on-screen color with its text, on the board's on-screen background"
+            },
+            {
+              "id": "BRD-18",
+              "text": "Typing into a note while an export waits on a stalled image keeps the typed text, and the export then saves"
+            },
+            {
+              "id": "BRD-16",
+              "text": "With a shape panned off screen, the SVG holds one drawing per shape, the notes text, inlined colors and an embedded font, and the PNG is twice its size"
+            }
+          ],
+          "title": "Exporting the board as a picture"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-14",
+              "text": "Lands no shape for a picture file pasted into a note's text, and leaves the paste to the document, where upload reports that the file does not fit"
+            },
+            {
+              "id": "BRD-14",
+              "text": "Lands the picture of a paste that holds a PDF before it, and reports the PDF as a file type the board does not take"
+            }
+          ],
+          "title": "Files"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-12",
+              "text": "A corner handle dragged with a mouse, then again with Shift held, draws and stores the box at the image shape ratio"
+            },
+            {
+              "id": "BRD-15",
+              "text": "A link pasted with the pointer over empty board lands one selected note holding that link"
+            },
+            {
+              "id": "BRD-13",
+              "text": "A PNG file pasted on the focused board lands one image shape centered on the pointer with its longest side at 480 units, drawing the uploaded picture, which one Mod+Z removes, a redo restores and a corner drag resizes at the picture ratio"
+            },
+            {
+              "id": "BRD-13",
+              "text": "A PNG file picked through the toolbar image button lands one image shape centered on the view, drawing the uploaded picture, which one Mod+Z removes, a redo restores and a corner drag resizes at the picture ratio"
+            },
+            {
+              "id": "BRD-12",
+              "text": "An image link pasted with the pointer over empty board lands one image shape centered on the pointer at the picture ratio, 480 units on its longest side and selected, and the value outside the board stays as it was"
+            },
+            {
+              "id": "BRD-12",
+              "text": "Arrow keys pressed past both edges of the text of a note between two image shapes, then Enter and a double-click on a selected image shape, never put the caret in an image shape child"
+            },
+            {
+              "id": "BRD-10",
+              "text": "Narrow Styles popover closes to its trigger on Escape, resets on widen, and navigates 4-column swatches vertically with Home/End"
+            },
+            {
+              "id": "BRD-15",
+              "text": "Text pasted with the pointer over empty board lands one note of the note size centered on the pointer, holding the text and selected, which one Mod+Z removes and a redo restores"
+            },
+            {
+              "id": "BRD-13",
+              "text": "Two PNG files dropped at a point of the board through a dispatched transfer land a row of two image shapes centered on that point in file order, each drawing its own uploaded picture, which one Mod+Z removes, a redo restores and a corner drag resizes at the picture ratio"
+            }
+          ],
+          "title": "Images on the board"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-07",
+              "text": "A note, a shape and their arrow pasted as on the selected frame of the same board and on a note of another board land as new shapes with the arrow bound to the copies"
+            }
+          ],
+          "title": "R12: copy and paste shapes through the native clipboard"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-08",
+              "text": "Backspace at the start of the paragraph after a board selects the board, the next Backspace removes it and its root, and one undo puts it back"
+            },
+            {
+              "id": "BRD-08",
+              "text": "The block menu's Turn into Heading 1 and Blockquote leave a selected board as it is"
+            },
+            {
+              "id": "BRD-01",
+              "text": "The note tool adds a note at a click, and Enter in a note adds a paragraph to it"
+            }
+          ],
+          "title": "R26: the board inside the www EditorKit"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-10",
+              "text": "A fill picked in the style panel while a note is edited restyles the note and keeps the caret, so typing goes on in the note"
+            },
+            {
+              "id": "BRD-11",
+              "text": "A mouse drag of a corner handle pulls the bottom edge onto the note it nears and shows that line, Control held drops the line and follows the pointer, and the release writes the snapped size"
+            },
+            {
+              "id": "BRD-11",
+              "text": "A mouse drag of a shape between the frame and a new note settles it halfway and marks the two equal gaps, and Control held drops them and follows the pointer"
+            },
+            {
+              "id": "BRD-11",
+              "text": "A mouse drag of a shape lines its top up with the note it nears and shows the line they share, Control held drops the line and follows the pointer, and the drop lands level with the note"
+            },
+            {
+              "id": "BRD-09",
+              "text": "Hand from the toolbar pans from a press on a note and leaves it in place, shows an open hand over its text, keeps the caret of the note being edited, and V after a drag picks Select"
+            }
+          ],
+          "title": "Selecting and moving around with a pointer"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-04",
+              "text": "A and Enter connect a placed note to the note beside it, and the arrow follows the note when Shift and an arrow move it"
+            }
+          ],
+          "title": "The board from the keyboard"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-06",
+              "text": "E picks the eraser, a drag fades the shape and pen line it crosses, release removes both, and Mod+Z brings both back"
+            }
+          ],
+          "title": "The eraser"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-02",
+              "text": "The shape tool draws an ellipse the size of a drag over empty board or a shape, previews its outline, and keeps it round with Shift"
+            },
+            {
+              "id": "BRD-09",
+              "text": "Zoom out, the zoom level and zoom in step the view, and the level follows a Mod+wheel zoom"
+            }
+          ],
+          "title": "The shape menu and fit"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-03",
+              "text": "Mod+D on two selected notes selects two copies 24 px down and right, and takes the key from the browser"
+            },
+            {
+              "id": "BRD-03",
+              "text": "Q on the focused board, or a second click, turns off the lock that the lock button turned on"
+            },
+            {
+              "id": "BRD-03",
+              "text": "The lock button keeps the shape tool picked, so two drags draw two rectangles"
+            }
+          ],
+          "title": "The tool lock and Mod+D"
+        }
+      ]
+    },
     "caption": {
       "count": 6,
       "groups": [
@@ -1106,6 +1297,155 @@
         }
       ]
     },
+    "field": {
+      "count": 26,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FLD-09",
+              "text": "A tenant who ticks I have a pet before the landlord submits gets a waiting refusal"
+            },
+            {
+              "id": "FLD-12",
+              "text": "Pet name's two rules skip it until the tenant ticks I have a pet, and Match any asks for it while I have a pet is unticked"
+            }
+          ],
+          "title": "Conditional rules: pet gating"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-07",
+              "text": "After switching to the tenant, typing the tenant's name key by key fills the other chip on each key, then one undo returns both to blank"
+            },
+            {
+              "id": "FLD-06",
+              "text": "Changes nothing as landlord or tenant and changes the document as the author"
+            },
+            {
+              "id": "FLD-02",
+              "text": "Fields of two roles keep their ids and conditions through a native copy and paste, a table fill, undo and a reload"
+            }
+          ],
+          "title": "Fill-mode gestures, role answers and submission gating"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-03",
+              "text": "Reports a condition whose target is deleted, and clears it when undo brings the target back"
+            }
+          ],
+          "title": "Problems"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-08",
+              "text": "After the author's edit and a switch to a role, undo takes back the role's own answer and leaves the author's edit, and redo restores the answer"
+            },
+            {
+              "id": "FLD-10",
+              "text": "Once the landlord allows pets, the tenant's Submit without a pet name is refused as missing, then passes with one and shows each answer in the filled document"
+            },
+            {
+              "id": "FLD-09",
+              "text": "Once the landlord says no pets, a pet name the tenant types anyway is refused as skipped until it is cleared"
+            },
+            {
+              "id": "FLD-07",
+              "text": "The landlord's fields take answers, keep a partial entry out of the document, and another role's chip opens nothing"
+            },
+            {
+              "id": "FLD-09",
+              "text": "The landlord's Submit with neither Yes nor No picked for pets is refused as missing"
+            }
+          ],
+          "title": "Role answers and submission gating"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-05",
+              "text": "The HTML panel writes the mention, the date and the field with no dropped diagnostics"
+            },
+            {
+              "id": "FLD-05",
+              "text": "The Markdown panel writes the mention, the date and the field"
+            },
+            {
+              "id": "FLD-05",
+              "text": "The Word panel reports the settings Word drops from every field"
+            }
+          ],
+          "title": "Serialization panels"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-04",
+              "text": "A caret right before or after inline field, date and mention chips paints in full above the chip"
+            },
+            {
+              "id": "FLD-11",
+              "text": "After filling from sample data and the landlord submitting, changing the tenant name key by key and submitting updates both mirrored chips and completes the lease"
+            },
+            {
+              "id": "FLD-07",
+              "text": "Fill mode supports clicking the required progress pill and stepping across own fillable fields with Enter, Tab, and Shift+Tab"
+            },
+            {
+              "id": "FLD-13",
+              "text": "Min and Max keep a two-option answer when raising Max to 12, keep a refused count open on Escape, clear badInput on blur, and save when the sibling bound widens"
+            },
+            {
+              "id": "FLD-11",
+              "text": "Prefilling sample data sets the tenant chips in one undo step, and one undo as tenant takes it back"
+            },
+            {
+              "id": "FLD-01",
+              "text": "Pressing Escape on a refused field name keeps the settings open with the draft and its error, then Escape on a valid name closes and writes it"
+            },
+            {
+              "id": "FLD-14",
+              "text": "Utilities takes at most two options, Gas among them asks for a gas meter number, and the answer shows in the filled document and Answers until the last option is unticked"
+            }
+          ],
+          "title": "Settings, sample data, bounds and caret"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-01",
+              "text": "Drops the value, min, max and options a new kind does not fit, and keeps the ones it fits"
+            }
+          ],
+          "title": "Update"
+        },
+        {
+          "items": [
+            {
+              "id": "FLD-04",
+              "text": "Brings back a deleted field under the same id on undo"
+            },
+            {
+              "id": "FLD-01",
+              "text": "Inserts a field at the caret and returns the id it holds"
+            },
+            {
+              "id": "FLD-14",
+              "text": "Writes and reads data-editor-html-field-min, data-editor-html-field-max and array values in HTML and Markdown, and drops legacy data-field-default-value and empty selection label fallback"
+            },
+            {
+              "id": "FLD-14",
+              "text": "Writes multiple-choice labels joined by a comma and empty label fallback to Word DOCX"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
     "find": {
       "count": 5,
       "groups": [
@@ -1813,6 +2153,60 @@
             }
           ],
           "title": "Verified behavior"
+        }
+      ]
+    },
+    "prompt-editor": {
+      "count": 11,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "PRM-05",
+              "text": "Prompt-editor: a composing Enter and a key code 229 Enter send nothing"
+            },
+            {
+              "id": "PRM-07",
+              "text": "Prompt-editor: a paste from a Plate document keeps plain lines and only a known chip"
+            },
+            {
+              "id": "PRM-06",
+              "text": "Prompt-editor: a pasted file and a dropped file reach the model as file parts"
+            },
+            {
+              "id": "PRM-08",
+              "text": "Prompt-editor: deletes chips atomically, joins lines, ignores Mod+B marks, and supports undo/redo"
+            },
+            {
+              "id": "PRM-03",
+              "text": "Prompt-editor: Enter queues while streaming, Alt+Up edits the last queued item, and Meta+Enter steers immediately"
+            },
+            {
+              "id": "PRM-04",
+              "text": "Prompt-editor: Enter sends the typed text when the @ menu finds nothing"
+            },
+            {
+              "id": "PRM-01",
+              "text": "Prompt-editor: Enter sends the typed text with each picked chip as its tag"
+            },
+            {
+              "id": "PRM-06",
+              "text": "Prompt-editor: Remove on an attachment leaves focus in the field"
+            },
+            {
+              "id": "PRM-02",
+              "text": "Prompt-editor: Shift+Enter breaks the line, Ctrl+Enter and Meta+Enter send"
+            },
+            {
+              "id": "PRM-04",
+              "text": "Prompt-editor: the @ menu takes Enter and Tab while it shows a match"
+            },
+            {
+              "id": "PRM-09",
+              "text": "Prompt-editor: the field keeps its height for the first line and grows with more inside the group"
+            }
+          ],
+          "title": "Prompt-editor"
         }
       ]
     },
