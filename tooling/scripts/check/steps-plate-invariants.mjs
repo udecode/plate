@@ -437,6 +437,23 @@ export const steps = [
     ),
   },
   {
+    name: 'space-shell-invariants',
+    cores: 1,
+    holds: ['private-apps/space'],
+    land: false,
+    light: true,
+    run: 'pnpm check:space-shell-invariants',
+    invariant:
+      'Space app shell keeps space.schema.json / SPACE_SCHEMA / SPACE_SCHEMA_FINGERPRINT synchronized, keeps the 7 deleted components/ui primitives absent, enforces combined (pointer: coarse), (max-width: 767.98px) 40px/44px touch tokens and unlayered iOS 16px anti-zoom, bans bespoke pointer-coarse sizing, semantic text alpha dilution, focus-ring kills, wireframe ring-input borders, <kbd> font-mono badges, raw <select> controls, and out-of-boundary guest-store imports, requires per-route titles on user routes, keeps Home grids on @container queries, and preserves editor-layout.ts as the sole editor column gutter owner.',
+    fix: "Fix the reported Space shell invariant in private-apps/space/apps/web/src/ and rerun pnpm check space-shell-invariants (or debug with pnpm check:space-shell-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/space-shell-invariants.ts',
+      'private-apps/space/oxlint.config.ts',
+      'private-apps/space/tooling/oxlint-ui-guardrails.mjs',
+      'private-apps/space/apps/web/src/'
+    ),
+  },
+  {
     name: 'editor-fsm-bfs',
     cores: 1,
     private: false,

@@ -54,6 +54,7 @@ const PRO_STEPS = new Set([
   'private-space',
   'private-template-consumers',
   'private-template-registry-reachability',
+  'space-shell-invariants',
 ]);
 
 const WWW_STEPS = new Set([
