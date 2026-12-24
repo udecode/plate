@@ -145,6 +145,18 @@ export const healMarkdownTail = (
     }
   }
 
+  // Suppress a lone `*` at the start of the trailing line (the first token of
+  // `**Bold**` or `*Italic*`) so CommonMark does not flash an empty bullet
+  // list item before the second `*` or a space arrives.
+  const trailingAfterNl =
+    lastNlIdx === -1 ? blockSource : blockSource.slice(lastNlIdx + 1);
+  if (
+    options.mode === 'blocks' &&
+    /^(?: {0,3}>[ \t]?)*[ \t]*\*$/.test(trailingAfterNl)
+  ) {
+    blockSource = blockSource.slice(0, -1);
+  }
+
   if (options.mode === 'inline') {
     const windowStart = Math.max(
       effectiveBlockStart,
