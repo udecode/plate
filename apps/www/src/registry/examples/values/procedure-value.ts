@@ -90,7 +90,7 @@ export const procedureValue: Value = [
     ],
     children: [
       paragraph(
-        'Cutover rolls prod-us-east-1 back from v2.18.4 to v2.18.3 once the Stop Step and Severity are recorded.'
+        'Cutover rolls prod-us-east-1 back from v2.18.4 to v2.18.3 once all checklist steps and required fields are complete.'
       ),
     ],
     id: 'callout-rollback',
@@ -134,9 +134,13 @@ export const procedureRules: ProcedureRules = {
       actionId: 'trigger-rollback',
       calloutId: 'callout-rollback',
       requireConfirm: true,
-      requiredFieldIds: ['severity'],
+      requiredFieldIds: ['severity', 'incident-ticket'],
       requiredRoles: ['oncall'],
-      requiredStepIds: [PROCEDURE_STOP_STEP_ID],
+      requiredStepIds: [
+        PROCEDURE_STOP_STEP_ID,
+        'step-capture-snapshot',
+        'step-drain-webhooks',
+      ],
     },
   ],
   branchRules: [

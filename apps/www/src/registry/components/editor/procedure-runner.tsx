@@ -37,6 +37,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
@@ -143,6 +144,8 @@ export type ProcedureAuditEvent = Readonly<{
     | 'run-started'
     | 'step-checked'
     | 'step-unchecked';
+  /** Names the event in History instead of the generic title for its kind. */
+  label?: string;
   targetId?: string;
 }>;
 
@@ -414,6 +417,12 @@ const AUDIT_EVENT_LABELS: Record<ProcedureAuditEvent['kind'], string> = {
   'step-checked': 'Step completed',
   'step-unchecked': 'Step reopened',
 };
+
+const auditTimeFormat = new Intl.DateTimeFormat('en-GB', {
+  hour: '2-digit',
+  hourCycle: 'h23',
+  minute: '2-digit',
+});
 
 const formatProcedureActor = (actor: string): string => {
   const stripped = actor.replace(/^agent:/, '');
@@ -723,6 +732,7 @@ export function recordProcedureAction(
     actionId: string;
     actor: string;
     calloutId: string;
+    label?: string;
     message?: string;
     nowMs?: number;
     status: ProcedureActionReceipt['status'];
@@ -760,6 +770,7 @@ export function recordProcedureAction(
         detail: input.message ?? `${input.calloutId}:${input.actionId}`,
         id: `evt-${now}-${run.events.length}`,
         kind: eventKind,
+        ...(input.label ? { label: input.label } : {}),
         targetId: key,
       },
     ],
@@ -770,9 +781,12 @@ type ProcedureRunViewContextValue = Readonly<{
   actor: string;
   actorRole?: string;
   fieldApplies: ReadonlyMap<string, boolean | null>;
+  fieldSuggestions?: Readonly<Record<string, readonly string[]>>;
+  highlightedStepId?: string;
   onFieldChange: (fieldId: string, value: FieldValue | undefined) => void;
   onStepToggle: (stepId: string, checked: boolean) => void;
   outline: ProcedureOutline;
+  renderStepCallout?: (step: ProcedureStepSummary) => React.ReactNode;
   rules?: ProcedureRules;
   run: ProcedureRunState;
 }>;
@@ -781,6 +795,27 @@ const ProcedureRunViewContext =
   React.createContext<ProcedureRunViewContextValue | null>(null);
 
 type ListWrapper = RenderNodeWrapper<typeof ListPlugin>;
+
+function ProcedureStepCallout({
+  at,
+  children,
+}: Readonly<{ at: unknown; children: React.ReactNode }>) {
+  const { attach, surfaceProps } = useForeignSurface({
+    at,
+    exitOnEscape: false,
+  });
+
+  return (
+    <div
+      {...surfaceProps}
+      ref={attach}
+      className="py-1.5 select-none"
+      data-slot="procedure-step-callout"
+    >
+      {children}
+    </div>
+  );
+}
 
 const ProcedureBlockList: ListWrapper = (props) => {
   const { listStyle, listType } = props.element;
@@ -818,24 +853,28 @@ const ProcedureBlockList: ListWrapper = (props) => {
     const gate = ctx
       ? getStepGateState(ctx.outline, ctx.run, ctx.rules, stepId)
       : { blocked: false };
+    const highlighted = isTask && ctx?.highlightedStepId === stepId;
+    const step = isTask
+      ? ctx?.outline.steps.find((entry) => entry.stepId === stepId)
+      : undefined;
+    const callout = step && ctx?.renderStepCallout?.(step);
 
     return (
       <InnerList
-        className="relative m-0 p-0"
+        className={cn(
+          'relative m-0 p-0',
+          highlighted &&
+            'isolate before:absolute before:-inset-y-1.5 before:-start-8 before:-end-2 before:-z-10 before:rounded-md before:border before:border-amber-500/50 before:bg-amber-500/10'
+        )}
         data-list-marker={marker?.label}
         start={isNumbered ? listStart : undefined}
         style={{ listStyleType: markerStyle }}
       >
         <li
           className={
-            isTask
-              ? cn(
-                  'list-none',
-                  checked && 'text-muted-foreground line-through',
-                  gate.blocked && 'opacity-60'
-                )
-              : undefined
+            isTask ? cn('list-none', gate.blocked && 'opacity-60') : undefined
           }
+          data-highlighted={highlighted || undefined}
           data-procedure-step-id={isTask ? stepId : undefined}
           data-state={
             isTask
@@ -862,6 +901,7 @@ const ProcedureBlockList: ListWrapper = (props) => {
                       : 'Mark step complete'
                 }
                 checked={checked}
+                className="border-foreground/35 disabled:opacity-100 data-[state=checked]:border-primary"
                 disabled={gate.blocked}
                 title={
                   gate.blocked
@@ -880,7 +920,12 @@ const ProcedureBlockList: ListWrapper = (props) => {
               />
             </div>
           )}
-          <div className="flex flex-wrap items-baseline gap-2">
+          <div
+            className={cn(
+              'flex flex-wrap items-baseline gap-2',
+              isTask && checked && 'text-muted-foreground line-through'
+            )}
+          >
             <div className="min-w-0 flex-1">{innerProps.children}</div>
             {isTask && isStop && !checked && (
               <span
@@ -893,6 +938,11 @@ const ProcedureBlockList: ListWrapper = (props) => {
               </span>
             )}
           </div>
+          {callout && (
+            <ProcedureStepCallout at={innerProps.element}>
+              {callout}
+            </ProcedureStepCallout>
+          )}
         </li>
       </InnerList>
     );
@@ -951,11 +1001,16 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     ctx?.onFieldChange(element.fieldId, raw);
   };
 
+  const suggestions =
+    element.kind === 'text' && !disabled && !draft
+      ? ctx?.fieldSuggestions?.[element.fieldId]
+      : undefined;
+
   return (
     <EditorElement
       {...props}
       as="span"
-      className="mx-0.5 inline-block align-baseline select-none"
+      className="m-0.5 inline-block max-w-full align-baseline select-none"
       attributes={{
         ...props.attributes,
         'data-procedure-field-id': element.fieldId,
@@ -966,7 +1021,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         {...fieldSurfaceProps}
         ref={attachFieldSurface}
         className={cn(
-          'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 align-baseline text-xs',
+          'inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border px-2 py-0.5 align-baseline text-xs',
           skipped
             ? 'border-dashed opacity-50'
             : 'border-primary/40 bg-primary/5 text-foreground'
@@ -977,7 +1032,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
           {element.label}
           {element.required && !skipped ? '*' : ''}:
         </span>
-        <span>
+        <span className="inline-flex max-w-full items-center">
           {element.kind === 'choice' ? (
             <Select
               disabled={disabled}
@@ -1060,7 +1115,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
           ) : (
             <input
               aria-label={element.label}
-              className="h-5 w-32 rounded border bg-background px-1.5 text-xs"
+              className="h-6 w-32 max-w-full rounded-md border border-input bg-background px-2 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
               disabled={disabled}
               placeholder={skipped ? 'Not applicable' : element.label}
               type={
@@ -1088,6 +1143,18 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
             />
           )}
         </span>
+        {suggestions?.map((suggestion) => (
+          <Button
+            key={suggestion}
+            className="bg-primary/10 text-primary hover:bg-primary/20"
+            size="xs"
+            type="button"
+            variant="secondary"
+            onClick={() => ctx?.onFieldChange(element.fieldId, suggestion)}
+          >
+            Use {suggestion}
+          </Button>
+        ))}
       </span>
       {props.children}
     </EditorElement>
@@ -1136,10 +1203,13 @@ export function ProcedureRunView({
   actorRole,
   className,
   defaultShowAudit = false,
+  fieldSuggestions,
   headerActions,
   headerStart,
+  highlightedStepId,
   onAction,
   onRunChange,
+  renderStepCallout,
   rules,
   run,
   template,
@@ -1148,8 +1218,12 @@ export function ProcedureRunView({
   actorRole?: string;
   className?: string;
   defaultShowAudit?: boolean;
+  /** One-click answers offered inside empty text fields, keyed by field ID. */
+  fieldSuggestions?: Readonly<Record<string, readonly string[]>>;
   headerActions?: React.ReactNode;
   headerStart?: React.ReactNode;
+  /** Checklist step to call attention to, such as one waiting on a person. */
+  highlightedStepId?: string;
   onAction?: (
     invocation: Readonly<{
       action: CalloutAction;
@@ -1158,6 +1232,8 @@ export function ProcedureRunView({
     }>
   ) => Promise<ProcedureActionResult> | ProcedureActionResult;
   onRunChange: (next: ProcedureRunState) => void;
+  /** Renders interactive content directly under a checklist step. */
+  renderStepCallout?: (step: ProcedureStepSummary) => React.ReactNode;
   rules?: ProcedureRules;
   run: ProcedureRunState;
   template: Value;
@@ -1394,9 +1470,12 @@ export function ProcedureRunView({
       actor,
       actorRole,
       fieldApplies,
+      fieldSuggestions,
+      highlightedStepId,
       onFieldChange: handleFieldChange,
       onStepToggle: handleStepToggle,
       outline,
+      renderStepCallout,
       rules,
       run,
     }),
@@ -1404,9 +1483,12 @@ export function ProcedureRunView({
       actor,
       actorRole,
       fieldApplies,
+      fieldSuggestions,
       handleFieldChange,
       handleStepToggle,
+      highlightedStepId,
       outline,
+      renderStepCallout,
       rules,
       run,
     ]
@@ -1433,7 +1515,7 @@ export function ProcedureRunView({
             {completedSteps}/{outline.steps.length} steps
           </span>
         </div>
-        <div className="ms-auto flex flex-wrap items-center gap-1.5">
+        <div className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:ms-auto sm:w-auto sm:justify-end">
           {headerActions}
           <button
             aria-expanded={showAudit}
@@ -1481,44 +1563,55 @@ export function ProcedureRunView({
         {showAudit && (
           <aside
             aria-label="Procedure audit trail"
-            className="flex max-h-[480px] flex-col gap-2 overflow-y-auto border-t bg-muted/20 p-3 lg:border-t-0 lg:border-l"
+            className="relative border-t bg-muted/20 lg:border-t-0 lg:border-l"
             data-slot="procedure-audit-trail"
           >
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <ListTodoIcon className="size-3.5" />
-                Run history
-              </span>
-              <button
-                aria-label="Close history"
-                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                type="button"
-                onClick={() => setShowAudit(false)}
-              >
-                <XIcon className="size-3.5" />
-              </button>
-            </div>
-            <ol className="flex flex-col gap-1.5 text-xs">
-              {[...run.events].reverse().map((event) => (
-                <li
-                  key={event.id}
-                  className="rounded-md border bg-background px-2.5 py-1.5"
-                  data-event-kind={event.kind}
+            <div className="flex max-h-[360px] flex-col gap-2 overflow-y-auto p-3 lg:absolute lg:inset-0 lg:max-h-none">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <ListTodoIcon className="size-3.5" />
+                  Run history
+                </span>
+                <button
+                  aria-label="Close history"
+                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  type="button"
+                  onClick={() => setShowAudit(false)}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <span className="font-medium text-foreground">
-                      {AUDIT_EVENT_LABELS[event.kind]}
-                    </span>
-                    <span>{formatProcedureActor(event.actor)}</span>
-                  </div>
-                  {event.detail && (
-                    <p className="mt-0.5 text-muted-foreground">
-                      {event.detail}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ol>
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
+              <ol className="flex flex-col gap-1.5 text-xs">
+                {[...run.events].reverse().map((event) => (
+                  <li
+                    key={event.id}
+                    className="rounded-md border bg-background px-2.5 py-1.5"
+                    data-event-kind={event.kind}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="font-medium text-foreground">
+                        {event.label ?? AUDIT_EVENT_LABELS[event.kind]}
+                      </span>
+                      <span className="shrink-0">
+                        {formatProcedureActor(event.actor)} ·{' '}
+                        <time
+                          className="tabular-nums"
+                          dateTime={new Date(event.at).toISOString()}
+                          suppressHydrationWarning
+                        >
+                          {auditTimeFormat.format(event.at)}
+                        </time>
+                      </span>
+                    </div>
+                    {event.detail && (
+                      <p className="mt-0.5 text-muted-foreground">
+                        {event.detail}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </div>
           </aside>
         )}
       </div>
