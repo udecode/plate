@@ -123,7 +123,7 @@ export const COPY = {
       },
       {
         answer:
-          'Pro（$1,490/年，折合 $124/月，不含税）与 Business（$4,990/年，折合 $416/月，不含税）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，正常取消后仍保留已安装代码的永久使用权。可整改的许可违约享有 30 天书面通知与整改期，善意账单争议不会撤销已付费生产版本的永久使用权。数字源码授权一经开通原则上不予退款，但提供 14 天文档支持技术栈保障（文档支持栈：platejs@54、React >=19.2、Tailwind v4、Node 22+、Next.js 16 或 TanStack Start、Cloudflare Workers/D1/DO 或 Vercel，及 Space 移动端 Expo SDK 58）与 7 天技术未交付退款保障。',
+          '由于模板和安全模块会直接作为源码安装到你的仓库中，Pro 与 Business 仅按年授权，用于持续支持升级技能、新模块、安全更新与 plate verify CI。不续费或正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载、plate-plus GitHub 访问权限与 plate verify CI。',
         question: '为什么仅按年计费？不续费会怎样？',
       },
       {
@@ -155,6 +155,7 @@ export const COPY = {
       { href: '/privacy', label: '隐私政策' },
     ],
     foundingAction: '在账户页管理终身访问',
+    renewalTermsAction: '查看完整服务条款与退款保障',
     freeNote: 'MIT 开源',
     guarantee: {
       description: '适用于 Pro 与 Business。按年计费，不含税。',
@@ -246,6 +247,7 @@ export const COPY = {
       { href: '/privacy', label: 'Privacy Policy' },
     ],
     foundingAction: 'Manage lifetime access in your account',
+    renewalTermsAction: 'Read full Terms & refund guarantee',
     freeNote: 'MIT open source',
     guarantee: {
       description: 'For Pro and Business. Billed annually, excl. VAT.',

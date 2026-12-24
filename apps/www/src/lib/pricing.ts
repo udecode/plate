@@ -982,7 +982,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv, excl. VAT) and Business ($4,990/yr, $416/mo equiv, excl. VAT) are annual licenses with no monthly plan. Templates and security modules install directly as source code in your repo, so annual billing funds upgrade skills, new modules, security updates, and plate verify CI. If you cancel normally, you keep perpetual fallback rights to installed code. Curable license breaches carry a 30-day written notice-and-cure period, and good-faith billing disputes do not revoke perpetual fallback rights on already-paid production builds. Digital source licenses are non-refundable once provisioned, except under our 14-day documented supported-stack guarantee (documented stack: platejs@54, React >=19.2, Tailwind v4, Node 22+, Next.js 16 or TanStack Start, Cloudflare Workers/D1/DO or Vercel, Expo SDK 58 for Space mobile) and 7-day non-delivery remedy.',
+      "Templates and security modules install directly as source code in your repo, so Pro and Business are annual-only to fund upgrade skills, new modules, security updates, and plate verify CI. If you don't renew or cancel normally, the code already in your repos stays licensed for production, for good. Only updates, new downloads, plate-plus GitHub access, and plate verify CI stop.",
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {

@@ -18,6 +18,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import { COPY } from './pricing-copy';
 import { formatAnnualPrice, type PricingLocale, TierCta } from './pricing-cta';
 
+const RENEWAL_FAQ_INDEX = 1;
 const FOUNDING_FAQ_INDEX = 4;
 
 export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
@@ -69,6 +70,15 @@ export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
             </AccordionTrigger>
             <AccordionContent className="leading-relaxed text-muted-foreground">
               {item.answer}
+              {index === RENEWAL_FAQ_INDEX && (
+                <Link
+                  className="mt-2 flex w-fit items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                  href={hrefWithLocale('/terms', locale)}
+                >
+                  {t.renewalTermsAction}
+                  <ArrowRightIcon aria-hidden className="size-3.5" />
+                </Link>
+              )}
               {index === FOUNDING_FAQ_INDEX && (
                 <Link
                   className="mt-2 flex w-fit items-center gap-1 font-medium text-foreground underline underline-offset-4"

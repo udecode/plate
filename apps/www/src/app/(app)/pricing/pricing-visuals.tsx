@@ -13,19 +13,10 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import {
-  BUSINESS_CANARY_COUNT,
-  BUSINESS_MODULE_COUNT,
-  BUSINESS_VERIFY_SUITE_COUNT,
-  PLATE_VERIFY_DEMO_PR_URL,
-} from '@/lib/pricing';
+import { BUSINESS_CANARY_COUNT, PLATE_VERIFY_DEMO_PR_URL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 type VisualLocale = 'cn' | 'en';
-
-const DEFAULT_EXECUTED_SUITES = 3;
-const DEFAULT_SKIPPED_SUITES =
-  BUSINESS_VERIFY_SUITE_COUNT - DEFAULT_EXECUTED_SUITES;
 
 const VISUAL_COPY = {
   cn: {
@@ -83,8 +74,8 @@ const VISUAL_COPY = {
       regression: '模拟回归',
       restore: '恢复修复',
       sarif: 'SARIF 2.1.0 → GitHub Code Scanning',
-      summaryBad: `${DEFAULT_EXECUTED_SUITES}/${BUSINESS_VERIFY_SUITE_COUNT} 套件执行（${DEFAULT_SKIPPED_SUITES} 跳过）· 1 条边界失守 · 最小反例已缩减 · exit 1`,
-      summaryOk: `${DEFAULT_EXECUTED_SUITES}/${BUSINESS_VERIFY_SUITE_COUNT} 套件执行（${DEFAULT_SKIPPED_SUITES} 跳过）· ${BUSINESS_CANARY_COUNT} 项可选检查中的已配置边界全部通过 · exit 0`,
+      summaryBad: '1 条边界失守 · exit 1',
+      summaryOk: '已配置检查全部通过 · exit 0',
     },
   },
   en: {
@@ -148,8 +139,8 @@ const VISUAL_COPY = {
       regression: 'Simulate regression',
       restore: 'Restore fix',
       sarif: 'SARIF 2.1.0 → GitHub Code Scanning',
-      summaryBad: `${DEFAULT_EXECUTED_SUITES}/${BUSINESS_VERIFY_SUITE_COUNT} suites executed (${DEFAULT_SKIPPED_SUITES} skipped) · 1 boundary broken · shrunk counterexample emitted · exit 1`,
-      summaryOk: `${DEFAULT_EXECUTED_SUITES}/${BUSINESS_VERIFY_SUITE_COUNT} suites executed (${DEFAULT_SKIPPED_SUITES} skipped) · configured checks passed (${BUSINESS_CANARY_COUNT} available across ${BUSINESS_MODULE_COUNT} packs) · exit 0`,
+      summaryBad: '1 boundary broken · exit 1',
+      summaryOk: 'Configured checks passed · exit 0',
     },
   },
 } as const;

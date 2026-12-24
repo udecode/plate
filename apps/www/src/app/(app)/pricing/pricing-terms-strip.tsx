@@ -13,7 +13,6 @@ import * as React from 'react';
 import {
   PLATE_RELEASE_LABEL,
   PlateReleaseLink,
-  REFERENCE_LINK,
 } from '@/components/plate-release-link';
 import {
   Popover,
@@ -40,9 +39,6 @@ import { QUIET_LINK } from './pricing-primitives';
 
 const STRIP_ACTION =
   'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-sm font-medium whitespace-nowrap text-foreground/80 underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:text-foreground';
-
-const STRIP_REFERENCE =
-  'hidden min-h-8 items-center text-muted-foreground md:inline-flex';
 
 const SHARE_ROW =
   'inline-grid h-9 w-full justify-start gap-2 px-2 text-[13px] font-medium shadow-none has-[>svg]:px-2';
@@ -206,15 +202,6 @@ export function PricingTermsStrip({
             </Link>
           </div>
         </StripPopover>
-
-        <Link
-          className={cn(REFERENCE_LINK, STRIP_REFERENCE)}
-          href="/pricing.md"
-          prefetch={false}
-        >
-          /pricing.md
-        </Link>
-        <PlateReleaseLink className={STRIP_REFERENCE} locale={locale} />
       </div>
 
       <div className="sr-only" data-agent-prompt="buy-vs-build">
