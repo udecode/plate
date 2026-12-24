@@ -5800,14 +5800,17 @@ export function DocumentDiff({
       <div
         className={cn(
           'flex shrink-0 flex-wrap items-center gap-2',
-          isFrameless ? 'min-h-9 border-b bg-muted/20 px-3 py-1.5' : 'min-h-8'
+          isFrameless ? 'min-h-11 border-b bg-muted/20 px-3 py-1.5' : 'min-h-8'
         )}
         data-slot="document-diff-header"
       >
         {headerPrefix}
         {!(
           compactHeader &&
+          !result?.error &&
+          comparison &&
           hunks &&
+          visibleChangeCount > 0 &&
           !(hideSingleHunkNav && hunks.count === 1)
         ) && (
           <span aria-live="polite" className="text-xs text-muted-foreground">
@@ -5824,7 +5827,7 @@ export function DocumentDiff({
           <div
             className={cn(
               'flex flex-wrap items-center gap-2',
-              compactHeader && isNarrow
+              compactHeader && isNarrow && !headerActions
                 ? 'ml-auto'
                 : 'order-last w-full sm:order-none sm:w-auto'
             )}

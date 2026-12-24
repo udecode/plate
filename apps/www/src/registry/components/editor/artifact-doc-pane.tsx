@@ -249,27 +249,28 @@ function TurnDiff({
         <span className="font-medium text-foreground">{activeBase.label}</span>
       )}
       <span aria-hidden>→</span>
-      <span className="font-medium text-foreground">{currentLabel}</span>
-      <span aria-hidden>·</span>
+      <span className="font-medium text-foreground">
+        {currentLabel.replace(/\s+Proposed$/u, '')}
+      </span>
     </div>
   ) : null;
 
   const headerActions =
     !streaming && pendingCount > 0 ? (
       <div
-        className="flex shrink-0 items-center gap-1.5"
+        className="flex shrink-0 items-center gap-1"
         data-slot="document-diff-review-actions"
       >
         <Button
           aria-label={
             pendingCount > 1 ? 'Accept all suggestions' : 'Accept suggestion'
           }
-          className="h-8 gap-1 px-2 text-xs md:h-7"
+          className="h-8 gap-1 px-2 text-xs hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 md:h-6 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
           disabled={!canDecide}
           onClick={() => decidePending('accept')}
           size="xs"
           type="button"
-          variant="default"
+          variant="outline"
         >
           <CheckIcon className="size-3.5" />
           <span>{pendingCount > 1 ? 'Accept all' : 'Accept'}</span>
@@ -278,7 +279,7 @@ function TurnDiff({
           aria-label={
             pendingCount > 1 ? 'Reject all suggestions' : 'Reject suggestion'
           }
-          className="h-8 gap-1 px-2 text-xs hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-7 dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
+          className="h-8 gap-1 px-2 text-xs hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-6 dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
           disabled={!canDecide}
           onClick={() => decidePending('reject')}
           size="xs"
@@ -298,6 +299,7 @@ function TurnDiff({
       afterLabel={currentLabel}
       before={effectiveBefore}
       beforeLabel={beforeLabel}
+      compactHeader
       contentClassName={ARTIFACT_TYPOGRAPHY}
       defaultView="unified"
       headerActions={headerActions}
@@ -650,6 +652,18 @@ export function scrollProposedChangeIntoView(
   if (diffRect.height <= 0) return false;
   if (container && container.scrollHeight > container.clientHeight) {
     const containerRect = container.getBoundingClientRect();
+    if (containerRect.height <= 0) return false;
+    const margin = 16;
+    const fitsTop = diffRect.top >= containerRect.top + margin;
+    const fitsBottom = diffRect.bottom <= containerRect.bottom - margin;
+    if (fitsTop && fitsBottom) return true;
+    if (
+      diffRect.height > containerRect.height - margin * 2 &&
+      fitsTop &&
+      diffRect.top <= containerRect.top + containerRect.height / 2
+    ) {
+      return true;
+    }
     const topInContainer =
       diffRect.top - containerRect.top + container.scrollTop;
     const targetTop = Math.max(
@@ -660,7 +674,7 @@ export function scrollProposedChangeIntoView(
     container.scrollTop = targetTop;
     return true;
   }
-  diffEl.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  diffEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   return true;
 }
 
