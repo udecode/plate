@@ -489,6 +489,29 @@ export const steps = [
     ),
   },
   {
+    name: 'pricing-launch-invariants',
+    cores: 1,
+    land: true,
+    light: true,
+    run: 'bun --cwd apps/www scripts/pricing-launch-invariants.ts',
+    invariant:
+      'Account seat, profile action, and primary CTA resolvers uphold exhaustive single-owner mutual-exclusion invariants across all plan/GitHub/invite/checkout states, BusinessInvoicePoSection stays purely controlled on runtime PLATE_API_URL with exact api/ validation and attribution parity, pricing terms strip keeps /pricing.md and beta links popover-only, CN catalog titles/descriptions stay 100% localized, and PRICING_CHECKOUT_FLAGS match api/wrangler.jsonc CHECKOUT_DISABLED.',
+    fix: "Fix the reported pricing/account state-owner, CN parity, or api/ contract drift and rerun pnpm check pricing-launch-invariants (or debug with bun --cwd apps/www scripts/pricing-launch-invariants.ts --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/pricing-launch-invariants.ts',
+      'apps/www/src/app/(app)/account/',
+      'apps/www/src/app/(app)/pricing/',
+      'apps/www/src/app/(app)/pricing.md/',
+      'apps/www/src/app/cn/account/',
+      'apps/www/src/app/cn/pricing/',
+      'apps/www/src/lib/pricing.ts',
+      'apps/www/src/lib/account-session.ts',
+      'api/src/domain/billing.ts',
+      'api/src/domain/invoice-request.ts',
+      'api/wrangler.jsonc'
+    ),
+  },
+  {
     name: 'book-studio-invariants',
     cores: 1,
     private: false,

@@ -15,11 +15,8 @@ import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import {
-  PLATE_API_URL,
-  PLATE_SALES_EMAIL,
-  PRICING_CHECKOUT_FLAGS,
-} from '@/lib/pricing';
+import { PLATE_API_URL } from '@/lib/account-session';
+import { PLATE_SALES_EMAIL, PRICING_CHECKOUT_FLAGS } from '@/lib/pricing';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import { COPY } from './business-invoice-po-copy';
@@ -38,63 +35,34 @@ export const EMPTY_INVOICE_PO_FORM: BusinessInvoicePoFormInput = {
   vatId: '',
 };
 
-const createLocalRequestKey = () =>
-  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
-
 export function BusinessInvoicePoSection({
   form,
-  getRequestKey: controlledGetRequestKey,
+  getRequestKey,
   locale,
   onFormChange,
   onReferenceCodeChange,
   onRenewRequestKey,
   onSubmittingChange,
-  referenceCode: controlledReferenceCode,
-  submitting: controlledSubmitting,
+  referenceCode,
+  submitting,
 }: {
   form: BusinessInvoicePoFormInput;
-  getRequestKey?: () => string;
+  getRequestKey: () => string;
   locale: PricingLocale;
   onFormChange: React.Dispatch<
     React.SetStateAction<BusinessInvoicePoFormInput>
   >;
-  onReferenceCodeChange?: React.Dispatch<React.SetStateAction<string | null>>;
-  onRenewRequestKey?: () => void;
-  onSubmittingChange?: React.Dispatch<React.SetStateAction<boolean>>;
-  referenceCode?: string | null;
-  submitting?: boolean;
+  onReferenceCodeChange: React.Dispatch<React.SetStateAction<string | null>>;
+  onRenewRequestKey: () => void;
+  onSubmittingChange: React.Dispatch<React.SetStateAction<boolean>>;
+  referenceCode: string | null;
+  submitting: boolean;
 }) {
   const t = COPY[locale];
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const { acceptTerms, billingEmail, companyLegalName, poNumber, vatId } = form;
   const [error, setError] = React.useState<string | null>(null);
   const [mailtoSentPo, setMailtoSentPo] = React.useState<string | null>(null);
-  const [localReferenceCode, setLocalReferenceCode] = React.useState<
-    string | null
-  >(null);
-  const localRequestKeyRef = React.useRef<string | null>(null);
-  const [localSubmitting, setLocalSubmitting] = React.useState(false);
-  const referenceCode =
-    controlledReferenceCode !== undefined
-      ? controlledReferenceCode
-      : localReferenceCode;
-  const setReferenceCode = onReferenceCodeChange ?? setLocalReferenceCode;
-  const getRequestKey =
-    controlledGetRequestKey ??
-    (() => {
-      localRequestKeyRef.current ??= createLocalRequestKey();
-      return localRequestKeyRef.current;
-    });
-  const renewRequestKey =
-    onRenewRequestKey ??
-    (() => {
-      localRequestKeyRef.current = createLocalRequestKey();
-    });
-  const submitting =
-    controlledSubmitting !== undefined ? controlledSubmitting : localSubmitting;
-  const setSubmitting = onSubmittingChange ?? setLocalSubmitting;
   const companyInputRef = React.useRef<HTMLInputElement>(null);
   const emailInputRef = React.useRef<HTMLInputElement>(null);
   const poInputRef = React.useRef<HTMLInputElement>(null);
@@ -104,8 +72,8 @@ export function BusinessInvoicePoSection({
   const updateForm = (patch: Partial<BusinessInvoicePoFormInput>) => {
     setError(null);
     setMailtoSentPo(null);
-    setReferenceCode(null);
-    renewRequestKey();
+    onReferenceCodeChange(null);
+    onRenewRequestKey();
     onFormChange((current) => ({ ...current, ...patch }));
   };
 
@@ -171,7 +139,7 @@ export function BusinessInvoicePoSection({
       return;
     }
 
-    setSubmitting(true);
+    onSubmittingChange(true);
     setError(null);
     try {
       const response = await fetch(`${PLATE_API_URL}/billing/invoice-request`, {
@@ -195,11 +163,11 @@ export function BusinessInvoicePoSection({
         setError(data.error ?? t.validationError);
         return;
       }
-      setReferenceCode(data.referenceCode);
+      onReferenceCodeChange(data.referenceCode);
     } catch {
       setError(t.validationError);
     } finally {
-      setSubmitting(false);
+      onSubmittingChange(false);
     }
   };
 

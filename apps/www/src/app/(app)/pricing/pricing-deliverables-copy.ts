@@ -18,7 +18,7 @@ export const COPY = {
       eyebrow: formatAnnualPrice('business', 'cn'),
       gate: {
         description:
-          '系统提示词挡不住被注入的智能体改写锁定章节，并发编辑也可能在审批后改动条款。SecurityKernel 只允许智能体提出建议，把每次审批锁定到具体修订版，并返回签名回执。',
+          '系统提示词挡不住被注入的智能体改写锁定章节，并发编辑也可能在审批后改动条款。Security Kernel 只允许智能体提出建议，把每次审批锁定到具体修订版，并返回签名回执。',
         title: '智能体提议，人来批准',
       },
       invoiceCta: '发票 / PO 付款',

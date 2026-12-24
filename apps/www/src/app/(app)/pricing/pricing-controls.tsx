@@ -52,12 +52,9 @@ export function formatPrice(
   };
 }
 
-const PRICING_TIER_IDS: ReadonlySet<string> = new Set<PricingTierId>([
-  'free',
-  'pro',
-  'business',
-  'enterprise',
-]);
+const PRICING_TIER_IDS: ReadonlySet<string> = new Set<PricingTierId>(
+  PRICING_TIERS.map((tier) => tier.id)
+);
 
 export function PricingAttributionSync({
   onChange,

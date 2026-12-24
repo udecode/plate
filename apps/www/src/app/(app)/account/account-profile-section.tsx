@@ -10,7 +10,12 @@ import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { AccountLocale } from './account-catalog';
-import { COPY, PLAN_LABELS } from './account-page-copy';
+import {
+  type AccountSeatState,
+  COPY,
+  PLAN_LABELS,
+  resolveAccountProfileActions,
+} from './account-page-copy';
 import { StatusDot, Tile } from './account-section-primitives';
 
 export function AccountProfileSection({
@@ -22,8 +27,7 @@ export function AccountProfileSection({
   onFocusKeyName,
   onLinkGitHub,
   onSignOut,
-  seatActive,
-  seatCap,
+  seatState,
   signOutError,
 }: {
   account: AccountResponse;
@@ -31,8 +35,7 @@ export function AccountProfileSection({
   isSigningOut: boolean;
   linkError: string | null;
   locale: AccountLocale;
-  seatActive: number;
-  seatCap: number;
+  seatState: AccountSeatState;
   signOutError: string | null;
   onFocusKeyName: () => void;
   onLinkGitHub: () => void;
@@ -40,26 +43,18 @@ export function AccountProfileSection({
 }) {
   const t = COPY[locale];
   const { entitlement } = account;
-  const showBusinessLoyalty = Boolean(
-    entitlement.isFoundingPlus &&
-    !entitlement.hasBusinessModules &&
-    entitlement.tier !== 'pro'
-  );
+  const {
+    businessActive,
+    isSoloPlan,
+    showBusinessLoyalty,
+    showBusinessTileUpgrade,
+    showHeaderLinkGitHub,
+    showProUpgrade,
+  } = resolveAccountProfileActions(account);
   const businessLoyaltyHref = showBusinessLoyalty
     ? getTierCheckoutHref('business')
     : null;
-  const showProUpgrade = Boolean(
-    entitlement.isFoundingPlus && !entitlement.unlimitedOrgDevs
-  );
-  const businessActive = Boolean(
-    entitlement.hasBusinessModules || entitlement.hasPlateVerifyCi
-  );
-  const isSoloPlan =
-    entitlement.hasProBlueprints && !entitlement.unlimitedOrgDevs;
-  const githubUsername = account.user.githubUsername ?? null;
-  const showHeaderLinkGitHub = Boolean(
-    !githubUsername && !entitlement.hasProBlueprints
-  );
+  const { githubUsername } = seatState;
   const hasActions =
     showBusinessLoyalty || showProUpgrade || showHeaderLinkGitHub;
   const displayName = account.user.name || account.user.email;
@@ -196,9 +191,7 @@ export function AccountProfileSection({
         </Tile>
         <Tile
           hint={
-            !businessActive &&
-            entitlement.hasProBlueprints &&
-            !showBusinessLoyalty && (
+            showBusinessTileUpgrade && (
               <Link
                 className="w-fit text-xs text-muted-foreground hover:text-foreground"
                 href={hrefWithLocale('/pricing#business-deliverables', locale)}
@@ -218,16 +211,10 @@ export function AccountProfileSection({
           <span
             className={cn(
               'tabular-nums',
-              !entitlement.unlimitedOrgDevs &&
-                !(isSoloPlan && githubUsername) &&
-                'text-muted-foreground'
+              seatState.seatTileMuted && 'text-muted-foreground'
             )}
           >
-            {isSoloPlan
-              ? `${githubUsername ? 1 : 0} / 1`
-              : entitlement.unlimitedOrgDevs
-                ? `${seatActive} / ${seatCap}`
-                : '0'}
+            {seatState.seatTileValue}
           </span>
         </Tile>
       </div>

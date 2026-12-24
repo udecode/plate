@@ -17,7 +17,7 @@ import {
 import {
   BUSINESS_MODULE_COPY_CN,
   BUSINESS_SKILL_COPY_CN,
-  PRO_SKILL_DESC_CN,
+  PRO_SKILL_COPY_CN,
   PRO_SLICE_COPY_CN,
 } from './account-catalog-cn';
 import { type CatalogItem, COPY } from './unlocked-catalog-copy';
@@ -56,14 +56,16 @@ export function getSkillItems(
   apiUrl: string,
   locale: AccountLocale
 ): CatalogItem[] {
-  return PRO_SKILLS.map((skill) => ({
-    command: getProSkillSyncCommand(apiUrl, skill.name),
-    description:
-      locale === 'cn' ? PRO_SKILL_DESC_CN[skill.name] : skill.description,
-    id: skill.name,
-    label: skill.name,
-    summary: skill.title,
-  }));
+  return PRO_SKILLS.map((skill) => {
+    const cnCopy = locale === 'cn' ? PRO_SKILL_COPY_CN[skill.name] : null;
+    return {
+      command: getProSkillSyncCommand(apiUrl, skill.name),
+      description: cnCopy?.description ?? skill.description,
+      id: skill.name,
+      label: skill.name,
+      summary: cnCopy?.title ?? skill.title,
+    };
+  });
 }
 
 export function getBusinessItems(

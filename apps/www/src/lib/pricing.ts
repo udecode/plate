@@ -40,7 +40,6 @@ export type PricingTierId = 'business' | 'enterprise' | 'free' | 'pro';
 export type PricingDeliverable = {
   availability: DeliverableAvailability;
   label: string;
-  note?: string;
 };
 
 export type PricingTier = {
@@ -59,8 +58,6 @@ export type PricingTier = {
   id: PricingTierId;
   name: string;
   priceLabel: string;
-  secondaryCtaHref?: string;
-  secondaryCtaLabel?: string;
 };
 
 type PricingLocalizedText = { cn: string; en: string };
@@ -70,7 +67,6 @@ export type PricingMatrixTone = 'custom' | 'no' | 'yes';
 export type PricingMatrixCell = {
   tone: PricingMatrixTone;
   label?: PricingLocalizedText;
-  note?: PricingLocalizedText;
 };
 
 export type PricingMatrixGroup = {
@@ -362,8 +358,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     id: 'free',
     name: 'Free',
     priceLabel: '$0',
-    secondaryCtaHref: '/create',
-    secondaryCtaLabel: 'Open builder',
   },
   {
     annualPriceUsd: 1490,

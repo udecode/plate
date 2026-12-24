@@ -50,13 +50,64 @@ export type AccountSeatState = Readonly<{
   githubUsername: string | null;
   hasOwnerGithubInvite: boolean;
   hasSelfSeat: boolean;
+  seatActive: number;
+  seatCap: number;
+  seatTileMuted: boolean;
+  seatTileValue: string;
   selfSeatLicense: AccountResponse['licenses'][number] | null;
+  showOwnerSeatRow: boolean;
   templateSeatStatus: TemplateSeatStatus;
 }>;
+
+export type AccountProfileActions = Readonly<{
+  businessActive: boolean;
+  isSoloPlan: boolean;
+  showBusinessLoyalty: boolean;
+  showBusinessTileUpgrade: boolean;
+  showHeaderLinkGitHub: boolean;
+  showProUpgrade: boolean;
+}>;
+
+export function resolveAccountProfileActions(
+  account: AccountResponse
+): AccountProfileActions {
+  const { entitlement } = account;
+  const githubUsername = account.user.githubUsername?.trim() || null;
+  const businessActive = Boolean(
+    entitlement.hasBusinessModules || entitlement.hasPlateVerifyCi
+  );
+  const isSoloPlan = Boolean(
+    entitlement.hasProBlueprints && !entitlement.unlimitedOrgDevs
+  );
+  const showBusinessLoyalty = Boolean(
+    entitlement.isFoundingPlus &&
+    !entitlement.hasBusinessModules &&
+    entitlement.tier !== 'pro'
+  );
+  const showBusinessTileUpgrade = Boolean(
+    !businessActive && entitlement.hasProBlueprints && !showBusinessLoyalty
+  );
+  const showProUpgrade = Boolean(
+    entitlement.isFoundingPlus && !entitlement.unlimitedOrgDevs
+  );
+  const showHeaderLinkGitHub = Boolean(
+    !githubUsername && !entitlement.hasProBlueprints
+  );
+
+  return {
+    businessActive,
+    isSoloPlan,
+    showBusinessLoyalty,
+    showBusinessTileUpgrade,
+    showHeaderLinkGitHub,
+    showProUpgrade,
+  };
+}
 
 export function resolveAccountSeatState(
   account: AccountResponse
 ): AccountSeatState {
+  const { entitlement } = account;
   const githubUsername = account.user.githubUsername?.trim() || null;
   const normalizedGithubUsername = githubUsername?.toLowerCase() ?? null;
   const selfSeatLicense = normalizedGithubUsername
@@ -70,11 +121,43 @@ export function resolveAccountSeatState(
   );
   const hasSelfSeat = Boolean(selfSeatLicense || hasOwnerGithubInvite);
   const canAddSelf = Boolean(
-    account.entitlement.unlimitedOrgDevs && githubUsername && !hasSelfSeat
+    entitlement.unlimitedOrgDevs && githubUsername && !hasSelfSeat
+  );
+  const showOwnerSeatRow = Boolean(
+    entitlement.unlimitedOrgDevs &&
+    hasOwnerGithubInvite &&
+    !selfSeatLicense &&
+    githubUsername
+  );
+  const isSoloPlan = Boolean(
+    entitlement.hasProBlueprints && !entitlement.unlimitedOrgDevs
+  );
+  const seatCap = entitlement.unlimitedOrgDevs
+    ? (account.orgSeats?.cap ?? 25)
+    : isSoloPlan
+      ? 1
+      : 0;
+  const seatActive = entitlement.unlimitedOrgDevs
+    ? Math.max(
+        account.orgSeats?.active ?? account.licenses.length,
+        account.licenses.length + (showOwnerSeatRow ? 1 : 0)
+      )
+    : isSoloPlan
+      ? githubUsername
+        ? 1
+        : 0
+      : 0;
+  const seatTileValue = isSoloPlan
+    ? `${seatActive} / 1`
+    : entitlement.unlimitedOrgDevs
+      ? `${seatActive} / ${seatCap}`
+      : '0';
+  const seatTileMuted = Boolean(
+    !entitlement.unlimitedOrgDevs && !(isSoloPlan && githubUsername)
   );
 
   let templateSeatStatus: TemplateSeatStatus;
-  if (!account.entitlement.unlimitedOrgDevs) {
+  if (!entitlement.unlimitedOrgDevs) {
     templateSeatStatus = !normalizedGithubUsername
       ? 'needs-github-link'
       : hasOwnerGithubInvite
@@ -99,7 +182,12 @@ export function resolveAccountSeatState(
     githubUsername,
     hasOwnerGithubInvite,
     hasSelfSeat,
+    seatActive,
+    seatCap,
+    seatTileMuted,
+    seatTileValue,
     selfSeatLicense,
+    showOwnerSeatRow,
     templateSeatStatus,
   };
 }

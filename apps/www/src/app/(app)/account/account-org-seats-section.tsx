@@ -103,7 +103,6 @@ export function AccountOrgSeatsSection({
   onLinkGitHub,
   onRevokeLicense,
   revokingLicenseId,
-  seatCap,
   seatState,
 }: {
   account: AccountResponse;
@@ -114,7 +113,6 @@ export function AccountOrgSeatsSection({
   linkError: string | null;
   locale: AccountLocale;
   revokingLicenseId: string | null;
-  seatCap: number;
   seatState: AccountSeatState;
   isPrimaryAction?: boolean;
   onInviteMember: (username: string) => void;
@@ -124,12 +122,15 @@ export function AccountOrgSeatsSection({
 }) {
   const t = COPY[locale];
   const { entitlement } = account;
+  const {
+    canAddSelf,
+    githubUsername,
+    hasOwnerGithubInvite,
+    seatCap,
+    selfSeatLicense,
+    showOwnerSeatRow,
+  } = seatState;
   const [capBefore, capAfter] = t.seatsCap(seatCap);
-  const { canAddSelf, githubUsername, hasOwnerGithubInvite, selfSeatLicense } =
-    seatState;
-  const showOwnerSeatRow = Boolean(
-    hasOwnerGithubInvite && !selfSeatLicense && githubUsername
-  );
   const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
     null
   );

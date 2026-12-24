@@ -10,7 +10,7 @@ import {
   type ProSliceName,
 } from '@/app/(app)/account/account-catalog';
 import {
-  PRO_SKILL_DESC_CN,
+  PRO_SKILL_COPY_CN,
   PRO_SLICE_COPY_CN,
 } from '@/app/(app)/account/account-catalog-cn';
 import { LabelPill } from '@/components/label-pill';
@@ -106,7 +106,7 @@ function PacksPanel({ locale }: { locale: PricingLocale }) {
               <span className="font-mono text-xs">{skill.name}</span>
               <span className="text-[13px] leading-relaxed text-pretty text-muted-foreground">
                 {locale === 'cn'
-                  ? PRO_SKILL_DESC_CN[skill.name]
+                  ? PRO_SKILL_COPY_CN[skill.name].description
                   : skill.description}
               </span>
             </li>

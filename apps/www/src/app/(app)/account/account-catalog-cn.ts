@@ -149,15 +149,29 @@ export const PRO_SLICE_COPY_CN: Readonly<Record<ProSliceName, ProSliceCopyCn>> =
     },
   };
 
-export const PRO_SKILL_DESC_CN: Readonly<Record<ProSkillName, string>> = {
-  'plate-deploy-cloudflare':
-    '提供 18 个与功能包一一对应的部署脚本，一键部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering 并运行在线冒烟验证。',
-  'plate-deploy-expo':
-    '将 @plate-pro/mobile-sync 无头离线同步 SDK 接入你的 Expo + react-native-webview 应用，校验原生桥接，并使用你自己的 EAS 凭据与签名配置构建流程。',
-  'plate-deploy-vercel':
-    '将 Next.js Plate 前端部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。',
-  'plate-upgrade':
-    '结合三方 plate sync、codemod、迁移脚本与 Playwright 验证，跨版本平滑升级定制后的 Plate 应用。',
+export const PRO_SKILL_COPY_CN: Readonly<
+  Record<ProSkillName, { description: string; title: string }>
+> = {
+  'plate-deploy-cloudflare': {
+    description:
+      '提供 18 个与功能包一一对应的部署脚本，一键部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering 并运行在线冒烟验证。',
+    title: 'Cloudflare Workers 一键部署技能',
+  },
+  'plate-deploy-expo': {
+    description:
+      '将 @plate-pro/mobile-sync 无头离线同步 SDK 接入你的 Expo + react-native-webview 应用，校验原生桥接，并使用你自己的 EAS 凭据与签名配置构建流程。',
+    title: 'Expo 移动端同步集成技能',
+  },
+  'plate-deploy-vercel': {
+    description:
+      '将 Next.js Plate 前端部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。',
+    title: 'Vercel + 同步旁路部署技能',
+  },
+  'plate-upgrade': {
+    description:
+      '结合三方 plate sync、codemod、迁移脚本与 Playwright 验证，跨版本平滑升级定制后的 Plate 应用。',
+    title: 'Plate 跨版本升级技能',
+  },
 };
 
 export const BUSINESS_MODULE_COPY_CN: Readonly<

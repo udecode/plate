@@ -643,22 +643,6 @@ function AccountPageContent({
   }, [refreshAccountInPlace]);
 
   const seatState = account ? resolveAccountSeatState(account) : null;
-  const hasExtraOwnerSeatRow = Boolean(
-    account &&
-    entitlement?.unlimitedOrgDevs &&
-    seatState?.hasOwnerGithubInvite &&
-    !seatState.selfSeatLicense &&
-    seatState.githubUsername
-  );
-  const seatActive =
-    state.status === 'signed-in'
-      ? Math.max(
-          state.data.orgSeats?.active ?? state.data.licenses.length,
-          state.data.licenses.length + (hasExtraOwnerSeatRow ? 1 : 0)
-        )
-      : 0;
-  const seatCap =
-    state.status === 'signed-in' ? (state.data.orgSeats?.cap ?? 25) : 0;
 
   const effectiveCheckoutProgress =
     checkoutProgress && account
@@ -688,7 +672,7 @@ function AccountPageContent({
         )}`
       : null;
   const isGoogleOrgManager = Boolean(
-    account && !account.user.githubUsername && entitlement?.unlimitedOrgDevs
+    account && !seatState?.githubUsername && entitlement?.unlimitedOrgDevs
   );
   const isPendingCheckoutBanner = Boolean(
     isWaitingForCheckoutActivation && !isConfirmingCheckout
@@ -813,8 +797,7 @@ function AccountPageContent({
               onFocusKeyName={() => goToSetupStep('key')}
               onLinkGitHub={() => void handleLinkGitHub()}
               onSignOut={() => void handleSignOut()}
-              seatActive={seatActive}
-              seatCap={seatCap}
+              seatState={seatState}
               signOutError={signOutError}
             />
 
@@ -858,7 +841,6 @@ function AccountPageContent({
                     onLinkGitHub={() => void handleLinkGitHub()}
                     onRevokeLicense={(id) => void handleRevokeLicense(id)}
                     revokingLicenseId={revokingLicenseId}
-                    seatCap={seatCap}
                     seatState={seatState}
                   />
                 </div>

@@ -25,7 +25,7 @@ const VISUAL_COPY = {
         body: '§4 付款期限：30\u00A0天\u00A0→\u00A045\u00A0天',
         title: 'AI 智能体修改锁定条款',
       },
-      { body: '直接写入被拒，降级为建议', title: 'SecurityKernel' },
+      { body: '直接写入被拒，降级为建议', title: 'Security Kernel' },
       {
         body: '发票须在收到后 30\u00A0→\u00A045\u00A0天内付清。',
         title: '可追踪的修改建议',
