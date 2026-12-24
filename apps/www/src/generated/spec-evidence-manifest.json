@@ -371,7 +371,7 @@
       ]
     },
     "code-block": {
-      "count": 10,
+      "count": 13,
       "groups": [
         {
           "items": [
@@ -381,6 +381,24 @@
             }
           ],
           "title": "Code-block contentMarks exclusion"
+        },
+        {
+          "items": [
+            {
+              "id": "CODE-05",
+              "text": "Code-block demos: default copies exact plain code and pastes multi-line indented code cleanly"
+            }
+          ],
+          "title": "Code-block-demos"
+        },
+        {
+          "items": [
+            {
+              "id": "CODE-04",
+              "text": "Preview hides source, preserves model copy, reopens Both on click, and preserves undo across view switches"
+            }
+          ],
+          "title": "Code-block-diagram"
         },
         {
           "items": [
@@ -442,6 +460,10 @@
         {
           "items": [
             {
+              "id": "CODE-01",
+              "text": "Captures fence languages on Space and Enter, normalizes aliases, reverts on Backspace/undo, and guards edge cases"
+            },
+            {
               "id": "EDIT-CB-JOIN-BEFORE-001",
               "text": "Joins only the first code line on forward Delete from the previous paragraph"
             }
@@ -451,7 +473,7 @@
       ]
     },
     "collaboration": {
-      "count": 2,
+      "count": 6,
       "groups": [
         {
           "items": [
@@ -467,9 +489,35 @@
             {
               "id": "COL-03",
               "text": "Attaches beforeunload warning only while unsent edits exist and detaches on reconnect for bfcache"
+            },
+            {
+              "id": "COL-01",
+              "text": "Converges identical text and block structure when two connected peers type at different positions in the same paragraph"
+            },
+            {
+              "id": "COL-04",
+              "text": "Undoes only peer A edits after peer B edits another paragraph"
             }
           ],
           "title": "Sync-demo"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-06",
+              "text": "Rebases local expanded selection and applies remote edits during Accepted and Proposed suggestion previews"
+            }
+          ],
+          "title": "SyncPlugin selection rebasing and preview reception"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-02",
+              "text": "Sync remote selection and caret geometry pass 5/5 including transform-trapped zoom portal"
+            }
+          ],
+          "title": "Transient-editor-geometry"
         }
       ]
     },
@@ -572,6 +620,38 @@
             }
           ],
           "title": "Verified behavior"
+        }
+      ]
+    },
+    "database": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DB-06",
+              "text": "Inherits matching filter defaults, respects active sort without silent disappearance, and assigns unique IDs when adding rows"
+            }
+          ],
+          "title": "DatabasePlugin React & SSR"
+        },
+        {
+          "items": [
+            {
+              "id": "DB-07",
+              "text": "Reads numbers, dates, and URLs from pasted spreadsheet/TSV cells and drops invalid values"
+            }
+          ],
+          "title": "PastePlan"
+        },
+        {
+          "items": [
+            {
+              "id": "DB-07",
+              "text": "Neutralizes CWE-1236/DDE across Unicode bidi/controls/newlines and enforces strict recursive-descent formula allowlist"
+            }
+          ],
+          "title": "XML & formula/DDE safety"
         }
       ]
     },
@@ -694,7 +774,7 @@
       ]
     },
     "diff": {
-      "count": 4,
+      "count": 6,
       "groups": [
         {
           "items": [
@@ -708,8 +788,16 @@
         {
           "items": [
             {
+              "id": "DIF-01",
+              "text": "Appends and deletes a paragraph across saved revisions in inline and structured diff"
+            },
+            {
               "id": "DIF-07",
               "text": "Opens on a highlighted revision diff and folds unchanged blocks in unified and split views"
+            },
+            {
+              "id": "DIF-04",
+              "text": "Pasting multiple paragraphs at document end highlights each inline and lists separate lines under Insertion"
             },
             {
               "id": "DIF-05",
@@ -725,7 +813,7 @@
       ]
     },
     "dnd": {
-      "count": 11,
+      "count": 13,
       "groups": [
         {
           "items": [
@@ -760,6 +848,10 @@
         },
         {
           "items": [
+            {
+              "id": "DND-09",
+              "text": "Multi-block selection duplicates and deletes all selected blocks together as one undoable unit"
+            },
             {
               "id": "DND-07",
               "text": "Returns focus to the editor after Escape closes the block handle menu"
@@ -805,6 +897,15 @@
         {
           "items": [
             {
+              "id": "DND-05",
+              "text": "A YouTube link dropped on an empty line embeds as a paste does and preserves empty-line undo"
+            }
+          ],
+          "title": "Media-embed-paste"
+        },
+        {
+          "items": [
+            {
               "id": "DND-11",
               "text": "Shows one trailing handle for the active block, keeps sibling indent on vertical drag, nests on rightward drag, and outdents on leftward drag"
             }
@@ -814,7 +915,7 @@
       ]
     },
     "find": {
-      "count": 3,
+      "count": 5,
       "groups": [
         {
           "items": [
@@ -833,6 +934,19 @@
             }
           ],
           "title": "Lint"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-05",
+              "text": "Non-printing: excludes all markers from clipboard copy/paste and keeps typing stable"
+            },
+            {
+              "id": "FND-05",
+              "text": "Non-printing: toggles all formatting glyphs with zero layout shift, zero model mutation, and clean toggle-off cleanup"
+            }
+          ],
+          "title": "Non-printing"
         },
         {
           "items": [
@@ -905,7 +1019,7 @@
       ]
     },
     "ink": {
-      "count": 7,
+      "count": 8,
       "groups": [
         {
           "items": [
@@ -932,6 +1046,10 @@
             {
               "id": "INK-06",
               "text": "Saves a stroke in Suggesting as ink and records no suggestion"
+            },
+            {
+              "id": "INK-05",
+              "text": "Turns the tool off when the view switches to Viewing, where Draw cannot turn it on"
             }
           ],
           "title": "Ink on Chromium and WebKit"
@@ -1449,7 +1567,7 @@
       ]
     },
     "table": {
-      "count": 20,
+      "count": 23,
       "groups": [
         {
           "items": [
@@ -1528,6 +1646,10 @@
         {
           "items": [
             {
+              "id": "TBL-09",
+              "text": "Table column handle selects, moves, and drags a column and row handle reorders rows in one undoable step preserving merged-cell invariants"
+            },
+            {
               "id": "TBL-05",
               "text": "Table resize previews, commits, and undoes at px"
             }
@@ -1539,6 +1661,10 @@
             {
               "id": "EDIT-TABLE-COL-INSERT-001",
               "text": "Insert column after and before preserve structure and selection"
+            },
+            {
+              "id": "TBL-06",
+              "text": "Merges a rectangular 2x2 cell range and unmerges it back into individual cells"
             }
           ],
           "title": "Table-selection"
@@ -1564,6 +1690,10 @@
             {
               "id": "EDIT-TABLE-STAB-001",
               "text": "Shift-tabs back to the end of the previous cell"
+            },
+            {
+              "id": "TBL-02",
+              "text": "Tabs across cells, inserts a new row from the last cell, and shift-tabs back"
             },
             {
               "id": "EDIT-TABLE-TAB-001",

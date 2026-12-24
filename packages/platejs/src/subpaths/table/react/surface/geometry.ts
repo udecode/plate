@@ -3,13 +3,12 @@ import {
   isElementNode,
   type Path,
   nodeKey as plateNodeKey,
-  nodesMove,
-  nodesSet,
 } from '../../../../core';
 import {
   measureDomColumnWidths,
   type TableElement,
   TableMap,
+  tableMoveColumn,
 } from '../../../../features/table';
 import { isRtlDomElement } from '../dom-utils';
 import type {
@@ -74,37 +73,7 @@ export function moveTableColumnInEditor(
   if (!editor || !loc || !canMoveTableColumn(loc.element, from, to)) {
     return false;
   }
-  editor.tx((tx) => {
-    for (let r = 0; r < loc.element.children.length; r += 1) {
-      const row = loc.element.children[r];
-      if (
-        !isElementNode(row) ||
-        from >= row.children.length ||
-        to >= row.children.length
-      ) {
-        continue;
-      }
-      nodesMove(tx, {
-        at: [...loc.tablePath, r, from],
-        to: [...loc.tablePath, r, to],
-      });
-    }
-    const stored = loc.element.columnWidths ?? loc.element.colSizes;
-    if (Array.isArray(stored) && stored.length > Math.max(from, to)) {
-      const next = [...stored];
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
-      nodesSet(
-        tx,
-        {
-          colSizes: next,
-          columnWidths: next,
-        },
-        { at: loc.tablePath }
-      );
-    }
-  });
-  return true;
+  return tableMoveColumn(editor, { at: loc.tablePath, from, to });
 }
 
 export function getContentTableRowsDom(

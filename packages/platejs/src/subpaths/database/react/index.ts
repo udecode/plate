@@ -8,6 +8,7 @@ import {
 
 import { historyRecord, historyRegister, nodesSet } from '../../../core';
 import {
+  applyViewQuery,
   BaseDatabasePlugin,
   type BaseDatabasePluginState,
   type BoardProperty,
@@ -29,6 +30,7 @@ import {
   type DatabaseViewPatch,
   type DatabaseWriteStep,
   databaseWriteEffect,
+  defaultRowValuesForFilters,
   type FilterOperator,
   type FilterRule,
   type GroupableProperty,
@@ -244,24 +246,6 @@ function defaultFilterRuleForProperty(
   };
 }
 
-function rowMatchesSearch(row: DatabaseRow, needle: string): boolean {
-  if (!needle) return true;
-  if (row.title && row.title.toLowerCase().includes(needle)) return true;
-  for (const val of Object.values(row.cells)) {
-    if (typeof val === 'string' && val.toLowerCase().includes(needle)) {
-      return true;
-    }
-    if (typeof val === 'number' && String(val).includes(needle)) return true;
-    if (
-      Array.isArray(val) &&
-      val.some((item) => item.toLowerCase().includes(needle))
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** Inputs for `useDatabaseView` binding a database snapshot, block node, and persistence callbacks. */
 export type UseDatabaseViewOptions = {
   data: DatabaseData;
@@ -429,29 +413,12 @@ export function useDatabaseView({
   const readyDatabase = data.status === 'ready' ? data.database : null;
   const viewRows = useMemo<readonly DatabaseRow[]>(() => {
     if (!readyDatabase || !effectiveView) return [];
-    const needle = searchQuery.trim().toLowerCase();
-    const filtered = needle
-      ? readyDatabase.rows.filter(
-          (row) => pinnedRowIds.has(row.id) || rowMatchesSearch(row, needle)
-        )
-      : [...readyDatabase.rows];
-    if (effectiveView.config.sorts.length === 0) return filtered;
-    const { sorts } = effectiveView.config;
-    return [...filtered].sort((a, b) => {
-      for (const sort of sorts) {
-        const av =
-          sort.propertyId === 'title'
-            ? (a.title ?? '')
-            : (a.cells[sort.propertyId] ?? '');
-        const bv =
-          sort.propertyId === 'title'
-            ? (b.title ?? '')
-            : (b.cells[sort.propertyId] ?? '');
-        const cmp = String(av).localeCompare(String(bv));
-        if (cmp !== 0) return sort.direction === 'asc' ? cmp : -cmp;
-      }
-      return 0;
-    });
+    return applyViewQuery(
+      readyDatabase.rows,
+      readyDatabase.properties,
+      effectiveView,
+      { pinnedRowIds, searchQuery }
+    );
   }, [effectiveView, pinnedRowIds, readyDatabase, searchQuery]);
 
   const hasActiveQuery = Boolean(
@@ -515,8 +482,17 @@ export function useDatabaseView({
   }) => {
     if (data.status !== 'ready' || !edit || !effectiveView) return;
 
-    const mergedCells: Record<string, Cell | null> = {};
-    if (effectiveView.layout === 'board' && groupBy && groupBy.options[0]) {
+    const defaults = defaultRowValuesForFilters(
+      data.database.properties,
+      effectiveView
+    );
+    const mergedCells: Record<string, Cell | null> = { ...defaults.cells };
+    if (
+      effectiveView.layout === 'board' &&
+      groupBy &&
+      groupBy.options[0] &&
+      mergedCells[groupBy.id] === undefined
+    ) {
       mergedCells[groupBy.id] = [groupBy.options[0].id];
     }
     if (options?.cells) {
@@ -524,6 +500,8 @@ export function useDatabaseView({
         mergedCells[key] = value;
       }
     }
+    const mergedTitle =
+      options?.title !== undefined ? options.title : defaults.title;
 
     const templateId =
       options?.templateId ??
@@ -533,7 +511,7 @@ export function useDatabaseView({
       void edit
         .createRowFromTemplate(templateId, {
           cells: mergedCells,
-          ...(options?.title !== undefined ? { title: options.title } : {}),
+          ...(mergedTitle !== undefined ? { title: mergedTitle } : {}),
         })
         .then((createdId) => {
           if (createdId) {
@@ -551,7 +529,7 @@ export function useDatabaseView({
     const addedRow: DatabaseRowValues = {
       cells: mergedCells,
       rowId,
-      ...(options?.title !== undefined ? { title: options.title } : {}),
+      ...(mergedTitle !== undefined ? { title: mergedTitle } : {}),
     };
 
     const wrote =
