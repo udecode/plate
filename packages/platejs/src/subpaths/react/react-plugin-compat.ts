@@ -231,7 +231,8 @@ function buildReactFacets(
   nodeType: string,
   opts: ReactPluginConfigOptions<any>,
   base: PluginHandle<any>,
-  runtime?: ContentRuntime
+  runtime?: ContentRuntime,
+  patch?: ReactPluginConfigOptions<any>
 ): Plugin[] {
   if (opts.enabled === false) {
     return [base.configure({ enabled: false } as any)];
@@ -240,13 +241,28 @@ function buildReactFacets(
   const out: Plugin[] = [
     Object.keys(baseOpts).length ? base.configure(baseOpts) : base,
   ];
-  const add = <T>(facetToken: Facet<T, any>, value: T) =>
-    out.push(provide(facetToken, value));
+  // Last-write-wins facets read `sortBucket` (`high` -> `default` -> `low`) in
+  // order, so `.configure()` overrides emit at `low` precedence to beat an
+  // unconfigured sibling handle regardless of plugin array order.
+  const add = <T>(facetToken: Facet<T, any>, value: T, overridden?: boolean) =>
+    out.push(
+      overridden
+        ? provide(facetToken, value, { precedence: 'low' })
+        : provide(facetToken, value)
+    );
   if (runtime) add(reactContentRuntimeFacet, runtime);
   const comp =
     opts.component ?? (isObj(opts.render) ? opts.render.node : undefined);
   if (comp != null) {
-    add(componentFacet, { component: comp, pluginKey: key, type: nodeType });
+    add(
+      componentFacet,
+      { component: comp, pluginKey: key, type: nodeType },
+      Boolean(
+        patch &&
+        ('component' in patch ||
+          (isObj(patch.render) && 'node' in patch.render))
+      )
+    );
   }
   if (isObj(opts.render)) {
     if ('domSpec' in opts.render && opts.render.domSpec === null) {
@@ -261,12 +277,20 @@ function buildReactFacets(
   if (isObj(opts.slots)) {
     for (const [name, component] of Object.entries(opts.slots)) {
       if (component != null) {
-        add(slotFacet, { component, name, pluginKey: key });
+        add(
+          slotFacet,
+          { component, name, pluginKey: key },
+          Boolean(isObj(patch?.slots) && name in patch.slots)
+        );
       }
     }
   }
   if (opts.decorate != null) {
-    add(decorationFacet, { decorate: opts.decorate, pluginKey: key });
+    add(
+      decorationFacet,
+      { decorate: opts.decorate, pluginKey: key },
+      Boolean(patch && 'decorate' in patch)
+    );
   }
   if (isObj(opts.inject)) {
     const targetPlugins = Array.isArray(opts.targetPlugins)
@@ -293,26 +317,34 @@ function buildReactFacets(
     add(editingRuleFacet, { ...opts.rules, pluginKey: key, type: nodeType });
   }
   if (isFn(opts.renderStatic)) {
-    add(renderStaticFacet, {
-      options: baseOpts,
-      render: opts.renderStatic,
-      type: nodeType,
-    });
+    add(
+      renderStaticFacet,
+      {
+        options: baseOpts,
+        render: opts.renderStatic,
+        type: nodeType,
+      },
+      Boolean(patch && 'renderStatic' in patch)
+    );
   }
   if (isFn(opts.lifecycle)) {
     add(lifecycleFacet, { key: `${key}:react`, mount: opts.lifecycle });
   }
   if (Array.isArray(opts.extra) && opts.extra.length) out.push(...opts.extra);
   if (opts.initialState !== undefined || opts.initialViewState !== undefined) {
-    add(pluginStoreFacet, {
-      ...(opts.initialState !== undefined && {
-        initialState: opts.initialState,
-      }),
-      ...(opts.initialViewState !== undefined && {
-        initialViewState: opts.initialViewState,
-      }),
-      key,
-    });
+    add(
+      pluginStoreFacet,
+      {
+        ...(opts.initialState !== undefined && {
+          initialState: opts.initialState,
+        }),
+        ...(opts.initialViewState !== undefined && {
+          initialViewState: opts.initialViewState,
+        }),
+        key,
+      },
+      Boolean(patch && ('initialState' in patch || 'initialViewState' in patch))
+    );
   }
   return out;
 }
@@ -368,33 +400,37 @@ function mergeConfigOpts(
 function makeReactHandle<O extends object, S = Rec, V = Rec>(
   base: PluginHandle<O, S, V>,
   defaults: Cfg<O, S, V>,
-  runtime?: ContentRuntime
+  runtime?: ContentRuntime,
+  patch?: Cfg<O, S, V>
 ): ReactPluginHandle<O, S, V> {
   const defaultType = (base.defaultOptions as { readonly type?: string })?.type;
   const nodeType =
     (base as { readonly type?: string }).type ??
     (isString(defaultType) ? defaultType : base.key);
-  const resolvedRuntime = mergeRuntime(runtime, defaults);
+  const merged = patch ? mergeConfigOpts(defaults, patch) : defaults;
+  const resolvedRuntime = mergeRuntime(runtime, merged);
   const out = buildReactFacets(
     base.key,
     nodeType,
-    defaults,
+    merged,
     base as PluginHandle<any>,
-    resolvedRuntime
+    resolvedRuntime,
+    patch
   ) as unknown as ReactPluginHandle<O, S, V>;
-  const derive = (patch: Cfg<O, S, V>) =>
+  const derive = (nextPatch: Cfg<O, S, V>) =>
     makeReactHandle(
       base,
-      mergeConfigOpts(defaults, patch),
-      mergeRuntime(resolvedRuntime, patch)
+      defaults,
+      runtime,
+      patch ? mergeConfigOpts(patch, nextPatch) : nextPatch
     );
   const prop = (value: unknown) => ({ enumerable: true, value });
   return Object.freeze(
     Object.defineProperties(out, {
       base: prop(base),
-      configure: prop((patch: Partial<O & Cfg<O, S, V>>) => {
-        assertValidReactConfig(base.key, patch, base.defaultOptions);
-        return derive(patch);
+      configure: prop((nextPatch: Partial<O & Cfg<O, S, V>>) => {
+        assertValidReactConfig(base.key, nextPatch, base.defaultOptions);
+        return derive(nextPatch);
       }),
       key: prop(base.key),
       type: prop(nodeType),

@@ -409,12 +409,13 @@ export function SuggestionDiscussionCard({
     relatedDenied: syncDecideDenied && !canRejectRelated,
   });
 
-  const avatarColorToken =
+  const avatarColorSlot =
     group.authorId === 'ai'
-      ? 'var(--editor-suggestion-7)'
+      ? 6
       : group.authorId.startsWith('agent:')
-        ? 'var(--editor-suggestion-1)'
-        : `var(--editor-suggestion-${suggestionColorOf(group.authorId, { userId: editor.userId }) + 1})`;
+        ? 0
+        : suggestionColorOf(group.authorId, { userId: editor.userId });
+  const avatarColorToken = `var(--editor-suggestion-${avatarColorSlot + 1})`;
 
   return (
     <article className="relative" data-suggestion-review={group.id}>
