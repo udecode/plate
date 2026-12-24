@@ -1385,6 +1385,23 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Live Markdown editing over plain text: syntax appears at the cursor, tasks toggle on click, and Live, Source, and Read modes switch per view.',
+    files: [
+      {
+        path: 'components/editor/live-markdown.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/live-markdown' }],
+      examples: ['live-markdown-demo'],
+    },
+    name: 'live-markdown',
+    title: 'Live Markdown',
+    type: 'registry:component',
+  },
+  {
     files: [
       {
         path: 'components/editor/link.tsx',

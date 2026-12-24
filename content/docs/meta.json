@@ -129,6 +129,7 @@
     "[Toolbar](/docs/toolbar)",
     "---Serializing---",
     "[Markdown](/docs/markdown)",
+    "[Live Markdown](/docs/live-markdown)",
     "[HTML](/docs/html)",
     "[DOCX](/docs/docx)",
     "---UI Primitives---",
@@ -354,6 +355,9 @@
       },
       "/docs/markdown": {
         "titleCn": "Markdown"
+      },
+      "/docs/live-markdown": {
+        "titleCn": "实时 Markdown 预览"
       },
       "/docs/form": {
         "titleCn": "表单"

@@ -1,0 +1,189 @@
+---
+title: Live Markdown
+description: Edit plain-text Markdown with cursor-revealed syntax delimiters and view-local Live, Source, and Read modes.
+---
+
+<ComponentPreview
+  name="live-markdown-demo"
+  caption="Click any formatted span to reveal its Markdown delimiters in place, click checkboxes to toggle tasks, or switch between Live, Source, and Read modes without mutating the document."
+/>
+
+<PackageInfo>
+
+## Features
+
+- Keeps plain-text `paragraph` nodes with untouched Markdown source while hiding syntax delimiters (`# `, `**`, `_`, `` ` ``, `~~`, `[label](url)`, `> `, `- [ ] `, `---`) when the caret leaves a token and revealing them on caret entry.
+- Switches between `Live`, `Source`, and `Read` per mounted view through `viewStore` (`useViewStore(LiveMarkdownPlugin, 'mode')`) so split panes show independent views over one document and `Read` mode enforces view read-only.
+- Uses a rolling-state block scanner and CommonMark-flanking inline scanner in pure TypeScript with zero `remark-*` runtime imports in `BaseLiveMarkdownPlugin`, updating at most two blocks on collapsed caret moves.
+- Supports headings, bold, italic, bold-italic, inline code, strikethrough, sanitized links and images, lists, interactive task checkboxes, nested blockquotes, horizontal rules, fenced code blocks, GFM pipe tables, soft breaks (`\n`), and optional `==highlight==`, `[[wikilink]]`, and `$math$` syntax.
+- Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, and renders clean Read output in `EditorStatic` and `serializeToHtml`.
+
+</PackageInfo>
+
+## Choosing a Markdown mode
+
+Plate ships three distinct Markdown approaches:
+
+| Approach | Document model | Best for |
+| --- | --- | --- |
+| `LiveMarkdownPlugin` (`platejs/markdown/react`) | Plain-text Markdown paragraphs | Bear 2 and Obsidian Live Preview editing with exact `.md` text and cursor-revealed delimiters |
+| [`MarkdownPlugin`](/docs/markdown) (`platejs/markdown`) | Rich Plate AST (`heading`, `table`, `codeBlock`, marks) | Notion-style WYSIWYG editing with lossless Markdown import and export |
+| [Custom `decorate.read`](/docs/decorations) (`/blocks/preview-markdown-demo`) | Plain-text paragraphs with always-visible styled markers | Custom syntax highlighting or minimal reader examples |
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+```bash
+npx shadcn@latest add @plate/live-markdown
+```
+
+### Add kit
+
+Register `LiveMarkdownKit` with `ParagraphPlugin` and render `<LiveMarkdownModeToolbarButton />` in your toolbar:
+
+```tsx
+import {
+  EditorContent,
+  EditorRoot,
+  ParagraphPlugin,
+  useCreateEditor,
+} from 'platejs/react';
+
+import {
+  LiveMarkdownKit,
+  LiveMarkdownModeToolbarButton,
+} from '@/components/editor/live-markdown';
+import { Toolbar } from '@/components/editor/toolbar';
+
+export function NotesEditor() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: '# Release 4.2' }], type: 'paragraph' },
+      {
+        children: [{ text: 'Ships **Thursday** behind `sync-v2`.' }],
+        type: 'paragraph',
+      },
+    ],
+    plugins: [ParagraphPlugin, ...LiveMarkdownKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <Toolbar>
+        <LiveMarkdownModeToolbarButton />
+      </Toolbar>
+      <EditorContent />
+    </EditorRoot>
+  );
+}
+```
+
+`LiveMarkdownKit` styles every `data-live-markdown*` attribute through `render.contentAttributes`, toggles `- [ ] ` checkboxes in one transaction on `pointerdown` (disabled in `read` mode), opens sanitized links on `Mod+Click`, and wraps selections with `Mod+B`, `Mod+I`, and `Mod+E`.
+
+<ComponentSource name="live-markdown" />
+
+</Steps>
+
+## Manual usage
+
+Mount `LiveMarkdownPlugin` from `platejs/markdown/react` directly on a bare `EditorRoot` without extra stages or application providers:
+
+```tsx
+import {
+  LiveMarkdownPlugin,
+  liveMarkdownSetMode,
+} from 'platejs/markdown/react';
+import {
+  EditorContent,
+  EditorRoot,
+  ParagraphPlugin,
+  useCreateEditor,
+  useViewStore,
+} from 'platejs/react';
+
+export function BareLiveMarkdown() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: 'Hello **world**' }], type: 'paragraph' },
+    ],
+    plugins: [ParagraphPlugin, LiveMarkdownPlugin],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <ModeControls />
+      <EditorContent />
+    </EditorRoot>
+  );
+}
+
+function ModeControls() {
+  const mode = useViewStore(LiveMarkdownPlugin, 'mode');
+
+  return <span>{mode}</span>;
+}
+```
+
+For headless, SSR, or `serializeToHtml` usage without React or DOM imports, import `BaseLiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` from `platejs/markdown`.
+
+### Options
+
+Configure reveal granularity, default view mode, and optional dialects with `.configure()`:
+
+```tsx
+LiveMarkdownPlugin.configure({
+  options: {
+    defaultMode: 'live',
+    reveal: 'token',
+    syntax: {
+      highlight: true,
+      math: true,
+      wikilink: true,
+    },
+  },
+});
+```
+
+- `defaultMode`: Initial view-local mode (`'live' | 'source' | 'read'`). Defaults to `'live'`.
+- `reveal`: Delimiter reveal granularity in `'live'` mode: `'token'` (Bear 2 / Obsidian, inclusive outer edges), `'line'` (active line), or `'always'` (always-visible muted markers). Defaults to `'token'`.
+- `syntax`: Toggles optional `==highlight==`, `$math$` / `$$math$$`, and `[[wikilink]]` parsing. All three default to `true`.
+
+### View scope and styling contract
+
+Mode lives in each view's `viewStore` (`LiveMarkdownViewState`). Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation (`setEditorViewing`) without affecting sibling views over the same document.
+
+`BaseLiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
+
+- Block attributes (`kind: 'node'`): `data-live-markdown-block` (`heading`, `blockquote`, `task`, `list-item`, `hr`, `code-fence`, `code-block`, `math-fence`, `math-block`, `table-header`, `table-delimiter`, `table-row`, `paragraph`), `data-live-markdown-level`, `data-live-markdown-quote-depth`, `data-live-markdown-checked`, `data-live-markdown-indent`, `data-live-markdown-lang`, `data-live-markdown-mode`, and `data-live-markdown-active`.
+- Inline marks (`kind: 'mark'`): `data-live-markdown="syntax"`, `data-live-markdown="list-number"`, `data-live-markdown-heading`, `data-live-markdown-bold`, `data-live-markdown-italic`, `data-live-markdown-strike`, `data-live-markdown-code`, `data-live-markdown-highlight`, `data-live-markdown-math`, `data-live-markdown-link`, `data-live-markdown-href` (sanitized via `sanitizeUrl`), `data-live-markdown-wikilink`, `data-live-markdown-target`, and `data-live-markdown-task-done`.
+- Inline hidden delimiters (`kind: 'replace'`, `atomic: false`): `data-live-markdown="hidden"`, `data-live-markdown="task-marker"` (with `data-checked` and `data-live-markdown-task-offset`), and `data-live-markdown="list-bullet"`.
+
+## Keyboard behavior
+
+| Key | Behavior |
+| --- | --- |
+| `Mod+B` | Wrap or unwrap the selection with `**` in `Live` and `Source` modes. |
+| `Mod+I` | Wrap or unwrap the selection with `_` in `Live` and `Source` modes. |
+| `Mod+E` | Wrap or unwrap the selection with `` ` `` in `Live` and `Source` modes. |
+| `Mod+Shift+E` | Cycle the current view between `Live`, `Source`, and `Read` modes. |
+| `Mod+Click` | Open a sanitized `[label](url)` link in a new tab. |
+
+## API Reference
+
+In the reference below, `liveMarkdown` is `editor.plugin(LiveMarkdownPlugin)` or `editor.plugin(BaseLiveMarkdownPlugin)`.
+
+| Method | Result | Purpose |
+| --- | --- | --- |
+| `liveMarkdownGetMode(editor)` | `LiveMarkdownMode` | Read the active view-local mode (`'live' \| 'source' \| 'read'`). |
+| `liveMarkdownSetMode(editor, mode)` | `LiveMarkdownMode` | Set the active view-local mode and synchronize view read-only state for `'read'`. |
+| `liveMarkdown.api.getMode()` | `LiveMarkdownMode` | Plugin API alias for `liveMarkdownGetMode`. |
+| `liveMarkdown.api.setMode(mode)` | `LiveMarkdownMode` | Plugin API alias for `liveMarkdownSetMode`. |
+
+## Exports
+
+<ApiReference entrypoint="platejs/markdown" runtimeOnly />
+
+<ApiReference entrypoint="platejs/markdown/react" runtimeOnly />

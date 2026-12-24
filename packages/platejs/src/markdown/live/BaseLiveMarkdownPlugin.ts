@@ -490,7 +490,9 @@ function advanceLineState(
   }
 
   if (HEADING_RE.test(line)) return ['heading', INITIAL_BLOCK_STATE];
-  if (HR_RE.test(line)) return ['hr', INITIAL_BLOCK_STATE];
+  if (HR_RE.test(line) && line.trim() !== '****') {
+    return ['hr', INITIAL_BLOCK_STATE];
+  }
   if (BLOCKQUOTE_RE.test(line)) return ['blockquote', INITIAL_BLOCK_STATE];
   if (TASK_RE.test(line)) return ['task', INITIAL_BLOCK_STATE];
   if (UNORDERED_LIST_RE.test(line)) {
@@ -1014,53 +1016,108 @@ function scanTablePipes(
   isDelimiterRow: boolean
 ): void {
   if (isDelimiterRow) {
-    tokens.push({
-      delimiters: [],
-      end: baseOffset + line.length,
-      marks: [
-        {
-          attrs: { 'data-live-markdown': 'syntax' },
-          end: baseOffset + line.length,
-          start: baseOffset,
-        },
-      ],
-      start: baseOffset,
-    });
+    if (line.length > 0) {
+      tokens.push({
+        delimiters: [
+          {
+            end: baseOffset + line.length,
+            kind: 'hide',
+            start: baseOffset,
+          },
+        ],
+        end: baseOffset + line.length,
+        marks: [],
+        start: baseOffset,
+      });
+    }
     return;
   }
-  let cellStart = 0;
+
+  // Locate unescaped `|` indices outside backtick code spans.
+  const pipes: number[] = [];
   let inCode = false;
-  for (let i = 0; i <= line.length; i += 1) {
-    const ch = i < line.length ? line[i] : '|';
-    if (i < line.length && ch === '\\' && !inCode) {
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '\\' && !inCode) {
       i += 1;
       continue;
     }
-    if (i < line.length && ch === '`') {
+    if (ch === '`') {
       inCode = !inCode;
       continue;
     }
-    if (ch === '|' && !inCode) {
-      if (i > cellStart) {
-        scanInline(line, cellStart, i, baseOffset, syntax, tokens);
-      }
-      if (i < line.length) {
-        tokens.push({
-          delimiters: [],
-          end: baseOffset + i + 1,
-          marks: [
-            {
-              attrs: { 'data-live-markdown': 'syntax' },
-              end: baseOffset + i + 1,
-              start: baseOffset + i,
-            },
-          ],
-          start: baseOffset + i,
-        });
-      }
-      cellStart = i + 1;
-    }
+    if (ch === '|' && !inCode) pipes.push(i);
   }
+  if (!pipes.length) return;
+
+  // Build cell segments between pipes, hiding each pipe + padding whitespace at rest.
+  const delimiters: DelimiterPiece[] = [];
+  const marks: MarkPiece[] = [];
+  const rawBounds: Array<readonly [number, number]> = [];
+  const firstPipe = pipes[0];
+  const lastPipe = pipes.at(-1);
+  if (firstPipe === undefined || lastPipe === undefined) return;
+  const hasLeadingPipe = line.slice(0, firstPipe).trim().length === 0;
+  const hasTrailingPipe = line.slice(lastPipe + 1).trim().length === 0;
+
+  let prev = hasLeadingPipe ? firstPipe + 1 : 0;
+  for (let pi = hasLeadingPipe ? 1 : 0; pi < pipes.length; pi += 1) {
+    const p = pipes[pi];
+    if (p === undefined) continue;
+    rawBounds.push([prev, p]);
+    prev = p + 1;
+  }
+  if (!hasTrailingPipe && prev <= line.length) {
+    rawBounds.push([prev, line.length]);
+  }
+
+  let cursor = 0;
+  for (const [segStart, segEnd] of rawBounds) {
+    let trimStart = segStart;
+    while (
+      trimStart < segEnd &&
+      (line[trimStart] === ' ' || line[trimStart] === '\t')
+    ) {
+      trimStart += 1;
+    }
+    let trimEnd = segEnd;
+    while (
+      trimEnd > trimStart &&
+      (line[trimEnd - 1] === ' ' || line[trimEnd - 1] === '\t')
+    ) {
+      trimEnd -= 1;
+    }
+    if (trimStart > cursor) {
+      delimiters.push({
+        end: baseOffset + trimStart,
+        kind: 'hide',
+        start: baseOffset + cursor,
+      });
+    }
+    if (trimEnd > trimStart) {
+      marks.push({
+        attrs: { 'data-live-markdown': 'table-cell' },
+        end: baseOffset + trimEnd,
+        start: baseOffset + trimStart,
+      });
+      scanInline(line, trimStart, trimEnd, baseOffset, syntax, tokens);
+    }
+    cursor = trimEnd;
+  }
+  if (cursor < line.length) {
+    delimiters.push({
+      end: baseOffset + line.length,
+      kind: 'hide',
+      start: baseOffset + cursor,
+    });
+  }
+
+  tokens.push({
+    delimiters,
+    end: baseOffset + line.length,
+    marks,
+    start: baseOffset,
+  });
 }
 
 function parseBlock(
@@ -1392,15 +1449,15 @@ function parseBlock(
       case 'math-fence-close': {
         if (line.end > line.start) {
           tokens.push({
-            delimiters: [],
-            end: line.end,
-            marks: [
+            delimiters: [
               {
-                attrs: { 'data-live-markdown': 'syntax' },
                 end: line.end,
+                kind: 'hide',
                 start: line.start,
               },
             ],
+            end: line.end,
+            marks: [],
             start: line.start,
           });
         }

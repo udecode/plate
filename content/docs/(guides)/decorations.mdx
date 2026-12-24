@@ -34,7 +34,7 @@ export function SearchEditor() {
 
 Plate collects decoration ranges from installed plugins. Keep paint on `plugin.decorate`; the editor root does not accept a separate application decoration source.
 
-The [Preview Markdown demo](/blocks/preview-markdown-demo) shows a custom reader that returns keyed ranges for syntax tokens. The [Linting plugin](/docs/lint) paints your rules' findings the same way and refreshes a block when a late server reply changes them.
+The [Live Markdown plugin](/docs/live-markdown) uses non-atomic inline `replace` decorations (`atomic: false`) and `mark` decorations to hide and reveal Markdown syntax delimiters as the caret moves. The [Preview Markdown demo](/blocks/preview-markdown-demo) shows a smaller custom reader that keeps markers visible. The [Linting plugin](/docs/lint) paints your rules' findings the same way and refreshes a block when a late server reply changes them.
 
 ## Custom sources
 

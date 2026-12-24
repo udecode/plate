@@ -9,8 +9,8 @@ Markdown conversion has three entry points:
 - Serialize a schema-valid Plate document into Markdown.
 - Convert a Plate document directly to and from a standard `mdast` `Root` tree (`encodeMdast` and `decodeMdast`) for custom dialects and AST-native pipelines.
 
-Use `MarkdownPlugin` for editor-bound conversion. Use the standalone functions
-from `platejs/markdown` for detached browser, server, worker, and CLI work.
+Use `MarkdownPlugin` for editor-bound conversion into a rich Plate AST. Use the standalone functions
+from `platejs/markdown` for detached browser, server, worker, and CLI work. For Bear 2 or Obsidian-style plain-text Markdown editing with cursor-revealed delimiters, use [Live Markdown](/docs/live-markdown) (`LiveMarkdownPlugin`).
 
 ## Parse Markdown
 

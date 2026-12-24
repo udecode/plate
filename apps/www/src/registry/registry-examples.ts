@@ -317,6 +317,26 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'A plain-text Markdown note that reveals its syntax at the cursor, with clickable tasks and Live, Source, and Read modes.',
+    files: [
+      {
+        path: 'examples/live-markdown-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/live-md-value.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/live-markdown', title: 'Live Markdown' }],
+    },
+    name: 'live-markdown-demo',
+    title: 'Live Markdown',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/markdown-streaming-demo.tsx',
