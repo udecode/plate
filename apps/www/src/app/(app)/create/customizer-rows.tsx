@@ -1,6 +1,11 @@
 'use client';
 
-import { ArrowRightIcon, LockIcon, LockOpenIcon } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  LockIcon,
+  LockOpenIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -252,33 +257,26 @@ export function getPickerRows({
 }
 
 const PRO_LINK =
-  'inline-flex h-6 items-center rounded-md px-1 font-medium text-neutral-300 transition-colors outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 motion-reduce:transition-none max-md:h-11 max-md:px-2.5';
+  'inline-flex items-center font-medium transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 motion-reduce:transition-none max-md:h-11 max-md:px-2.5';
 
 /** Links the rail and the phone sheet to the live Pro templates. */
 export function ProBridge() {
   return (
     <div
-      className="flex min-w-0 items-center gap-0.5 text-xs max-md:text-sm"
+      className="flex min-w-0 items-center gap-x-1.5 gap-y-2 text-xs max-md:text-sm md:flex-wrap md:pt-1"
       data-slot="create-pro-bridge"
     >
-      <span className="me-1 rounded-sm bg-white/10 px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-neutral-100 uppercase ring-1 ring-white/16">
+      <span className="shrink-0 rounded-sm bg-white/10 px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-neutral-100 uppercase ring-1 ring-white/16">
         Pro
       </span>
-      {PLATE_CREATE_PRO_TEMPLATES.map((item) => (
-        <a
-          key={item.name}
-          className={PRO_LINK}
-          href={item.href}
-          rel="noreferrer"
-          target="_blank"
-          title={item.description}
-        >
-          {item.title}
-          <span className="sr-only"> live demo (opens in new tab)</span>
-        </a>
-      ))}
+      <span className="font-medium text-neutral-400 max-md:hidden">
+        Templates
+      </span>
       <Link
-        className={cn(PRO_LINK, 'group/pricing -me-1 ms-auto gap-1')}
+        className={cn(
+          PRO_LINK,
+          'group/pricing ms-auto h-6 shrink-0 gap-1 rounded-md px-2 text-neutral-50 hover:bg-white/10 max-md:order-last'
+        )}
         href={PLATE_CREATE_PRO_TEMPLATES[0].pricingHref}
       >
         Pricing
@@ -287,6 +285,28 @@ export function ProBridge() {
           className="size-3 text-neutral-400 transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-white motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
         />
       </Link>
+      <div className="flex min-w-0 md:grid md:basis-full md:grid-cols-3 md:gap-1.5">
+        {PLATE_CREATE_PRO_TEMPLATES.map((item) => (
+          <a
+            key={item.name}
+            className={cn(
+              PRO_LINK,
+              'group/pro h-7 justify-center gap-1 rounded-lg text-neutral-300 hover:bg-white/[0.07] md:bg-white/[0.03] md:ring-1 md:ring-white/10'
+            )}
+            href={item.href}
+            rel="noreferrer"
+            target="_blank"
+            title={item.description}
+          >
+            {item.title}
+            <ArrowUpRightIcon
+              aria-hidden="true"
+              className="size-3 text-neutral-500 transition-colors group-hover/pro:text-neutral-300 max-md:hidden"
+            />
+            <span className="sr-only"> live demo (opens in new tab)</span>
+          </a>
+        ))}
+      </div>
     </div>
   );
 }
