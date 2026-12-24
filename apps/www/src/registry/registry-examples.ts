@@ -296,6 +296,7 @@ export const examples: Registry['items'] = [
         path: 'examples/merge-demo.tsx',
         type: 'registry:example',
       },
+      { path: 'examples/values/merge-value.ts', type: 'registry:example' },
     ],
     name: 'merge-demo',
     type: 'registry:example',

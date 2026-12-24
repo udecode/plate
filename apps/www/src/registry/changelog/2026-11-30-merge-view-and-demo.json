@@ -25,7 +25,10 @@
     },
     {
       "name": "merge-demo",
-      "files": ["apps/www/src/registry/examples/merge-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/merge-demo.tsx",
+        "apps/www/src/registry/examples/values/merge-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

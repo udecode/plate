@@ -1,297 +1,130 @@
 'use client';
 
-import type { EditorDocumentValue, InitialValue, Value } from 'platejs';
-import {
-  EditorContent,
-  EditorRoot,
-  overlays,
-  useCreateEditor,
-  useEditor,
-} from 'platejs/react';
+import type { EditorDocumentValue, InitialValue } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
-import { AlignKit } from '@/registry/components/editor/align';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { CalloutKit } from '@/registry/components/editor/callout';
+import { Editor } from '@/registry/components/editor/editor';
+import { LinkKit } from '@/registry/components/editor/link';
+import { ListKit } from '@/registry/components/editor/list';
 import { MergeView } from '@/registry/components/editor/merge-view';
 
-const demoPlugins = [...BasicMarksKit, ...AlignKit];
+import {
+  createDraft,
+  createFollowUpRound,
+  createPartialDraft,
+  editBlocks,
+  firstBaseEdits,
+  firstDraftEdits,
+  launchBriefValue,
+  untouchedEdits,
+} from './values/merge-value';
 
-const baseDocumentValue: Value = [
-  {
-    children: [{ text: 'Release checklist for the editor merge update.' }],
-    id: 'p-title',
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: 'Shipping status: review pending with the product team.' },
-    ],
-    id: 'p-status',
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: 'Performance notes: baseline latency stays under budget.' },
-    ],
-    id: 'p-perf',
-    type: 'paragraph',
-  },
-];
+const MergeDemoKit = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...ListKit,
+  ...LinkKit,
+  ...CalloutKit,
+] as const;
 
-// Live document starts with local human edits to paragraph 1 and paragraph 2
-// after the base snapshot was captured.
-const initialLiveValue: Value = [
-  {
-    children: [{ text: 'Release checklist for the Q4 editor merge update.' }],
-    id: 'p-title',
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: 'Shipping status: approved by design for staged rollout.' },
-    ],
-    id: 'p-status',
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: 'Performance notes: baseline latency stays under budget.' },
-    ],
-    id: 'p-perf',
-    type: 'paragraph',
-  },
-];
+const DRAFT_TICKS = 12;
+const DRAFT_TICK_MS = 70;
 
-// ID-less AI draft (like LLM or Markdown output) edits paragraph 2 (conflicting
-// with the live edit) and paragraph 3 (cleanly auto-merged with paragraph 1).
-const initialIncomingDraft: InitialValue = [
-  {
-    children: [{ text: 'Release checklist for the editor merge update.' }],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: 'Shipping status: ready for beta rollout this Friday.' },
-    ],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      {
-        text: 'Performance notes: baseline latency stays under 16ms across large docs.',
-      },
-    ],
-    type: 'paragraph',
-  },
-];
-
-const buildFreshAiDraft = (base: EditorDocumentValue): InitialValue => {
-  const blocks = base.children.map((block, index) => {
-    const rawChildren = Array.isArray(block.children) ? block.children : [];
-    const plainText = rawChildren
-      .map((child) =>
-        child && typeof child === 'object' && 'text' in child
-          ? String(child.text)
-          : ''
-      )
-      .join('');
-
-    if (index === 1) {
-      return {
-        children: [
-          {
-            text: `${plainText} (AI review: verified release notes.)`,
-          },
-        ],
-        type: typeof block.type === 'string' ? block.type : 'paragraph',
-      };
-    }
-
-    if (index === 2) {
-      return {
-        children: [
-          {
-            text: 'Performance notes: verified under 16ms across 200-block documents.',
-          },
-        ],
-        type: typeof block.type === 'string' ? block.type : 'paragraph',
-      };
-    }
-
-    return {
-      children: [{ text: plainText }],
-      type: typeof block.type === 'string' ? block.type : 'paragraph',
-    };
-  });
-
-  return blocks;
-};
-
-type MergeWorkspaceProps = Readonly<{
+type Draft = Readonly<{
   base: EditorDocumentValue;
-  current: EditorDocumentValue;
-  draftStatus: 'drafting' | 'ready';
   incoming: InitialValue | null;
-  onApplied: () => void;
-  onRefresh: () => void;
-  onReset: () => void;
-  onStartDraft: () => void;
+  status: 'drafting' | 'ready';
 }>;
 
-function MergeWorkspace({
-  base,
-  current,
-  draftStatus,
-  incoming,
-  onApplied,
-  onRefresh,
-  onReset,
-  onStartDraft,
-}: MergeWorkspaceProps) {
-  const editor = useEditor();
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Edit the live document at any time. Resolve conflicts below and merge
-          directly in one undoable step without suggestions.
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            disabled={draftStatus === 'drafting'}
-            onClick={onStartDraft}
-            size="sm"
-          >
-            {draftStatus === 'drafting' ? 'AI drafting…' : 'Start AI draft'}
-          </Button>
-          <Button onClick={onReset} size="sm" variant="outline">
-            Reset
-          </Button>
-        </div>
-      </div>
-
-      <EditorContent
-        stages={[overlays()]}
-        aria-label="Live document"
-        className="min-h-28 rounded-md border p-3 text-sm outline-none"
-      />
-
-      <MergeView
-        base={base}
-        current={current}
-        currentLabel="Live document"
-        editor={editor}
-        incoming={incoming}
-        incomingLabel="AI draft"
-        onApplied={(outcome) => {
-          if (outcome.kind === 'applied') onApplied();
-        }}
-        onRefresh={onRefresh}
-        plugins={demoPlugins}
-        status={draftStatus}
-      />
-    </div>
-  );
-}
-
 export default function MergeDemo() {
-  const baseEditor = useCreateEditor({
-    initialValue: baseDocumentValue,
-    plugins: demoPlugins,
-  });
   const editor = useCreateEditor({
-    initialValue: initialLiveValue,
-    plugins: demoPlugins,
+    initialValue: launchBriefValue,
+    plugins: MergeDemoKit,
   });
-
-  const [baseSnapshot, setBaseSnapshot] = React.useState<EditorDocumentValue>(
-    () => structuredClone(baseEditor.read.value())
+  const [current, setCurrent] = React.useState<EditorDocumentValue>(() =>
+    editor.read.value()
   );
-  const [currentSnapshot, setCurrentSnapshot] =
-    React.useState<EditorDocumentValue>(() =>
-      structuredClone(editor.read.value())
-    );
-  const [incomingDraft, setIncomingDraft] = React.useState<InitialValue | null>(
-    () => initialIncomingDraft
-  );
-  const [draftStatus, setDraftStatus] = React.useState<'drafting' | 'ready'>(
-    'ready'
-  );
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [draft, setDraft] = React.useState<Draft>(() => {
+    const base = editBlocks(editor.read.value(), firstBaseEdits);
 
-  React.useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    []
-  );
+    return {
+      base,
+      incoming: createDraft(base, firstDraftEdits),
+      status: 'ready',
+    };
+  });
+  const roundRef = React.useRef(0);
+  const timerRef = React.useRef<ReturnType<typeof setInterval>>(undefined);
 
-  const handleStartDraft = () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  React.useEffect(() => () => clearInterval(timerRef.current), []);
 
-    const capturedBase = structuredClone(editor.read.value());
+  const startDraft = () => {
+    const base = editor.read.value();
+    const round = createFollowUpRound(base, roundRef.current);
+    let tick = 0;
 
-    setBaseSnapshot(capturedBase);
-    setCurrentSnapshot(capturedBase);
-    setIncomingDraft(null);
-    setDraftStatus('drafting');
+    roundRef.current += 1;
+    setDraft({ base, incoming: null, status: 'drafting' });
+    clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => {
+      tick += 1;
 
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      setIncomingDraft(buildFreshAiDraft(capturedBase));
-      setCurrentSnapshot(structuredClone(editor.read.value()));
-      setDraftStatus('ready');
-    }, 450);
-  };
+      // Someone edits the live document while the draft is still being written.
+      if (tick === DRAFT_TICKS / 2) {
+        const edits = untouchedEdits(editor.read.value(), base, round.live);
 
-  const handleReset = () => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-
-    editor.update({ history: 'skip' }).value.replace({
-      children: initialLiveValue,
-    });
-    setBaseSnapshot(structuredClone(baseEditor.read.value()));
-    setCurrentSnapshot(structuredClone(editor.read.value()));
-    setIncomingDraft(initialIncomingDraft);
-    setDraftStatus('ready');
-  };
-
-  const handleRefresh = () => {
-    setCurrentSnapshot(structuredClone(editor.read.value()));
-  };
-
-  const handleApplied = () => {
-    const landed = structuredClone(editor.read.value());
-
-    setBaseSnapshot(landed);
-    setCurrentSnapshot(landed);
-    setIncomingDraft(landed);
-    setDraftStatus('ready');
+        editor.update((tx) => {
+          for (const { index, text } of edits) {
+            tx.nodes.replaceChildren([{ text }], { at: [index] });
+          }
+        });
+      }
+      if (tick < DRAFT_TICKS) {
+        setDraft({
+          base,
+          incoming: createPartialDraft(
+            base,
+            round.incoming,
+            tick / DRAFT_TICKS
+          ),
+          status: 'drafting',
+        });
+      } else {
+        clearInterval(timerRef.current);
+        setDraft({
+          base,
+          incoming: createDraft(base, round.incoming),
+          status: 'ready',
+        });
+      }
+    }, DRAFT_TICK_MS);
   };
 
   return (
-    <div className="p-3">
+    <div className="h-full min-h-[min(640px,100dvh)] w-full">
       <EditorRoot
         editor={editor}
-        onValueChange={({ value }) => {
-          setCurrentSnapshot(value);
-        }}
+        onValueChange={({ value }) => setCurrent(value)}
       >
-        <MergeWorkspace
-          base={baseSnapshot}
-          current={currentSnapshot}
-          draftStatus={draftStatus}
-          incoming={incomingDraft}
-          onApplied={handleApplied}
-          onRefresh={handleRefresh}
-          onReset={handleReset}
-          onStartDraft={handleStartDraft}
-        />
+        <MergeView
+          base={draft.base}
+          className="[&_h1]:mt-0 [&_h1]:text-2xl @3xl/merge:[&_h1]:text-3xl [&_h2]:text-lg"
+          current={current}
+          currentLabel="Live document"
+          editor={editor}
+          incoming={draft.incoming}
+          incomingLabel="AI draft"
+          onTryAnotherDraft={startDraft}
+          onUndo={() => editor.api.history.undo()}
+          plugins={MergeDemoKit}
+          status={draft.status}
+        >
+          <Editor aria-label="Live document" variant="none" />
+        </MergeView>
       </EditorRoot>
     </div>
   );

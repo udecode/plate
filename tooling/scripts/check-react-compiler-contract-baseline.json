@@ -86,10 +86,6 @@
     "apps/www/src/registry/components/editor/lazy-editor-kits.tsx": [
       "import('remark-emoji')"
     ],
-    "apps/www/src/registry/components/editor/merge-view.tsx": [
-      "try {",
-      "try {"
-    ],
     "apps/www/src/registry/components/editor/page-ruler.tsx": [
       "event.currentTarget.setPointerCapture?.(event.pointerId);",
       "event.currentTarget.setPointerCapture?.(event.pointerId);"

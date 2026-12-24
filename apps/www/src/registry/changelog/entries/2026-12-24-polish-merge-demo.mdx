@@ -1,0 +1,15 @@
+---
+id: 2026-12-24-polish-merge-demo
+date: 2026-12-24
+status: draft
+kind: fix
+summary: 'Redesign MergeView and merge-demo into a single-canvas three-way merge workspace'
+change: { 'type': 'source', 'date': '2026-12-24', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-24-merge-view-redesign-mergeview-demo-into-9daa0ebc","kind":"fix","migrationNotes":[]} -->
+
+- **`merge-view`**: Consolidate into a single-canvas three-way merge workspace with a `Preview`/`Edit live` toggle, a state-driven header (`Merge`, `Undo`, `Try another draft`), base-edit provenance notes, word-level resolved and auto-merged highlights with matching legend keys, and borderless active choice buttons without layout jumps.
+- **`merge-demo`**: Replace the three-line placeholder document with a lived-in `Field Sync v2.4 launch brief` using headings, callout, task list, links, and inline code, with streaming follow-up drafts that produce fresh conflicts and auto-merged edits.

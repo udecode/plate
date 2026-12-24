@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-polish-merge-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-polish-merge-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Redesign MergeView and merge-demo into a single-canvas three-way merge workspace",
+  "targets": [
+    {
+      "name": "merge-view",
+      "files": ["apps/www/src/registry/components/editor/merge-view.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "merge-demo",
+      "files": [
+        "apps/www/src/registry/examples/merge-demo.tsx",
+        "apps/www/src/registry/examples/values/merge-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-merge-view-redesign-mergeview-demo-into-9daa0ebc",
+      "kind": "fix",
+      "summary": "Consolidate into a single-canvas three-way merge workspace with a `Preview`/`Edit live` toggle, a state-driven header (`Merge`, `Undo`, `Try another draft`), base-edit provenance notes, word-level resolved and auto-merged highlights with matching legend keys, and borderless active choice buttons without layout jumps.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["merge-view"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-merge-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-polish-merge-demo-2",
+      "kind": "behavior",
+      "summary": "Replace the three-line placeholder document with a lived-in `Field Sync v2.4 launch brief` using headings, callout, task list, links, and inline code, with streaming follow-up drafts that produce fresh conflicts and auto-merged edits.",
+      "details": [],
+      "migrationNotes": [
+        "Replace the three-line placeholder document with a lived-in `Field Sync v2."
+      ],
+      "targets": ["merge-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-merge-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
