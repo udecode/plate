@@ -117,6 +117,7 @@ function ComponentPreviewInner({
   extractClassname,
   extractedClassNames,
   height,
+  mobileHeight,
   name,
   padding,
   type,
@@ -139,6 +140,7 @@ function ComponentPreviewInner({
   hideCode?: boolean;
   highlightedFiles?: BlockViewerContext['highlightedFiles'];
   item?: BlockViewerContext['item'];
+  mobileHeight?: string;
   padding?: 'md';
   tree?: BlockViewerContext['tree'];
   type?: 'block' | 'component' | 'example';
@@ -210,6 +212,7 @@ function ComponentPreviewInner({
           )
         }
         item={item}
+        mobileHeight={mobileHeight}
         onReset={exampleConsole?.clear}
         preview={({ iframeKey }) => (
           <PreviewSurface

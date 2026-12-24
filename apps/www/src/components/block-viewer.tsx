@@ -733,6 +733,7 @@ export const INLINE_PREVIEW_MAX_HEIGHT_PX = 780;
 
 function InlineBlockViewerView({
   height,
+  mobileHeight,
   preview,
 }: {
   preview:
@@ -742,6 +743,7 @@ function InlineBlockViewerView({
         item: BlockViewerContext['item'];
       }) => React.ReactNode);
   height?: string;
+  mobileHeight?: string;
 }) {
   const { iframeKey, item } = useBlockViewer();
   const previewNode =
@@ -750,23 +752,31 @@ function InlineBlockViewerView({
   const explicitHeight =
     height ??
     (item.meta?.iframeHeight ? `${item.meta.iframeHeight}px` : undefined);
+  const hasResponsiveHeight = Boolean(mobileHeight && explicitHeight);
 
   if (previewNode) {
     const maxHeight = explicitHeight ?? `${INLINE_PREVIEW_MAX_HEIGHT_PX}px`;
+    const previewStyle: Record<string, string> = {
+      '--inline-preview-max-height': maxHeight,
+    };
+
+    if (hasResponsiveHeight && mobileHeight && explicitHeight) {
+      previewStyle['--inline-preview-height'] = explicitHeight;
+      previewStyle['--inline-preview-mobile-height'] = mobileHeight;
+    } else if (explicitHeight) {
+      previewStyle.height = explicitHeight;
+    }
 
     return (
       <div
         className={cn(
           'flex w-full flex-col overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden [&_[data-slot=editor-frame]]:max-h-(--inline-preview-max-height)',
-          !explicitHeight && 'min-h-[350px] max-h-[780px] md:min-h-[460px]'
+          hasResponsiveHeight
+            ? 'h-(--inline-preview-mobile-height) md:h-(--inline-preview-height)'
+            : !explicitHeight && 'min-h-[350px] max-h-[780px] md:min-h-[460px]'
         )}
         data-inline-preview=""
-        style={
-          {
-            '--inline-preview-max-height': maxHeight,
-            ...(explicitHeight ? { height: explicitHeight } : undefined),
-          } as React.CSSProperties
-        }
+        style={previewStyle}
       >
         {previewNode}
       </div>
@@ -802,6 +812,7 @@ function InlineBlockViewerView({
 export function BlockViewer({
   block = true,
   height,
+  mobileHeight,
   onReset,
   preview,
   ...props
@@ -811,6 +822,7 @@ export function BlockViewer({
 > & {
   block?: boolean;
   height?: string;
+  mobileHeight?: string;
   onReset?: () => void;
   preview?:
     | React.ReactNode
@@ -824,7 +836,11 @@ export function BlockViewer({
       <BlockViewerProvider onReset={onReset} {...props}>
         <div className="overflow-hidden rounded-xl border bg-background">
           <InlineBlockViewerToolbar />
-          <InlineBlockViewerView height={height} preview={preview} />
+          <InlineBlockViewerView
+            height={height}
+            mobileHeight={mobileHeight}
+            preview={preview}
+          />
           <BlockViewerCodeSlot inline size="sm" />
         </div>
       </BlockViewerProvider>
