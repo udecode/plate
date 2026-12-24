@@ -17,7 +17,6 @@ import type {
 } from '../../../dom';
 import {
   ATTR_CE,
-  ATTR_DECORATED_CONTENT,
   ATTR_NODE,
   ATTR_NODE_KEY,
   ATTR_WIDGET_CONTENT,
@@ -109,7 +108,6 @@ function findReparentedContent(
     parent,
     (sub) =>
       isWidgetHost(sub) ||
-      getAttr(sub, ATTR_DECORATED_CONTENT) === 'true' ||
       hasAttr(sub, 'data-editor-root') ||
       getAttr(sub, 'data-editor') === 'true',
     (sub) => {

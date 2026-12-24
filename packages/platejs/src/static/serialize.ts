@@ -22,7 +22,10 @@ import {
   VOID_TAGS,
 } from '../html/core-html';
 import { sanitizeHtmlFragment } from '../html/static-html';
-import { createStaticDecorateTextLeaf } from './decorate';
+import {
+  createStaticDecorateTextLeaf,
+  renderStaticDecoratedHtml,
+} from './decorate';
 import { renderStaticReactNodeToHtml } from './html-nodes';
 import {
   collectPresentationComponents,
@@ -479,7 +482,10 @@ export function serializeToHtml(
     : sanitizeHtmlFragment;
   const staticDecorateTextLeaf = createStaticDecorateTextLeaf(editorRef, kit);
   const staticDomSpec: HtmlRenderSpec | undefined = staticDecorateTextLeaf
-    ? { decorateTextLeaf: staticDecorateTextLeaf }
+    ? {
+        decorateTextLeaf: staticDecorateTextLeaf,
+        renderText: renderStaticDecoratedHtml,
+      }
     : undefined;
 
   const staticKit = stripEditOnlyInjects(kit);

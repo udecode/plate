@@ -536,8 +536,9 @@ export function mountEditor(
   ) => {
     if (!domRange || typeof domRange !== 'object') return null;
     const ep = (n: Node | null, o: number) =>
-      fromDOMPoint(editable, blockAt, n, o) ??
-      (opts?.exactMatch ? null : resolvePoint(n, o));
+      opts?.exactMatch
+        ? fromDOMPoint(editable, blockAt, n, o)
+        : resolvePoint(n, o);
     const isSel = 'anchorNode' in domRange;
     const a = ep(
       isSel ? domRange.anchorNode : domRange.startContainer,
@@ -660,16 +661,15 @@ export function mountEditor(
     }
     const pred = opts?.filter;
     const rawIdx = opts?.blockIndices;
+    if (rawIdx && !rawIdx.length) return;
     if (!pred && syncedDocVersion !== editor.state.docVersion) {
-      if (!rawIdx) pendingRefresh = true;
-      else if (rawIdx.length && pendingRefresh !== true) {
-        pendingRefresh ??= [];
-        pendingRefresh.push(...rawIdx);
-      }
+      pendingRefresh =
+        !rawIdx || pendingRefresh === true
+          ? true
+          : [...(pendingRefresh ?? []), ...rawIdx];
       return;
     }
     const idxSet = rawIdx ? new Set(rawIdx) : null;
-    if (idxSet && !idxSet.size) return;
     let patched = false;
     const children = idxSet ? null : childrenGet(editor, root);
     const mounted =
@@ -714,19 +714,17 @@ export function mountEditor(
       }
     }
   };
+  const activeView = () =>
+    isSubView ? viewEntry : (getLastFocusedViewForEditor(editor) ?? viewEntry);
   const revealActive = (t?: unknown, o?: MountScrollIntoViewOptions) => {
-    const v = getLastFocusedViewForEditor(editor);
-    return !isSubView && v && v.root === root && v !== viewEntry && v.reveal
+    const v = activeView();
+    return v !== viewEntry && v.root === root && v.reveal
       ? v.reveal(t, o)
       : reveal(t, o);
   };
 
   domHostPort = {
-    blur: () =>
-      (isSubView
-        ? viewEntry
-        : (getLastFocusedViewForEditor(editor) ?? viewEntry)
-      ).editable.blur(),
+    blur: () => activeView().editable.blur(),
     get drag() {
       return dragHandle?.dragApi;
     },
@@ -935,7 +933,7 @@ export function mountEditor(
           autoForeign?.size))
     ) {
       syncAfterDom(isReadOnlyState, false, false, reset ? null : track.spans);
-    } else if (hasDeco && commit.docChanged) {
+    } else if (commit.docChanged) {
       runtimeNodeDecorators?.sync(track.spans);
     }
     if (activeDecorations) syncDecorations();
@@ -1007,12 +1005,7 @@ export function mountEditor(
   if (hasDeco && adopt) refresh();
   const stopDecorators =
     hasDeco && decoOps
-      ? decoOps.observe(
-          editor,
-          runtimeDecorators,
-          (o) => refresh(o && typeof o === 'object' ? o : undefined),
-          root
-        )
+      ? decoOps.observe(editor, runtimeDecorators, refresh, root)
       : undefined;
 
   const handle: MountedEditorHandle = {
@@ -1037,10 +1030,10 @@ export function mountEditor(
         unsubViewState,
         unsubCommit,
         unsubViewport,
-        () => runtimeNodeDecorators?.clear(),
       ]) {
         fn?.();
       }
+      runtimeNodeDecorators?.clear();
       for (const h of [
         dragHandle,
         drawCursor,

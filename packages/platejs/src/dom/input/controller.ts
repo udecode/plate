@@ -121,7 +121,7 @@ import { historyKey, replayHistory, watchKeyboard } from './android';
 import { inputFeatures } from './features';
 import { insertMarkedText } from './marks';
 import { isObjectBlock } from './object-selection';
-import { fromDOMPoint } from './points';
+import { fromDOMPoint, getDeco } from './points';
 import type { Transfer, TransferMount } from './transfer';
 
 export { fromDOMPoint, type InputBackend };
@@ -206,7 +206,8 @@ export function attachInputController(
   const root = normalizeRoot(options.root ?? editor?.state.root);
   const { peerViews } = options;
   const doc = editable.ownerDocument;
-  const ua = doc.defaultView?.navigator.userAgent ?? '';
+  const win = doc.defaultView;
+  const ua = win?.navigator.userAgent ?? '';
   const android = /Android/i.test(ua);
   const ios = /iPad|iPhone|iPod/i.test(ua);
   const mobile = android || ios;
@@ -1305,9 +1306,11 @@ export function attachInputController(
 
   const removeDefault = (sel: TextSelection, type: string): void => {
     const forward = type.endsWith('Forward');
+    const word = type.startsWith('deleteWord');
     const origin = `input:${type}`;
-    if (!isCollapsedSelection(sel)) {
-      edit(sel, '', origin);
+    const target = getDeco()?.del(blockEl, getBlock, sel, forward, word);
+    if (target || !isCollapsedSelection(sel)) {
+      edit(target ?? sel, '', origin);
       return;
     }
     if (type === 'deleteByCut' || type === 'deleteByDrag') return;
@@ -1371,7 +1374,7 @@ export function attachInputController(
       leaf = atNode(p.path);
       if (!isTextNode(leaf)) return;
     }
-    let offset = type.startsWith('deleteWord')
+    let offset = word
       ? wordDeleteOffset(leaf.text, p.offset, forward)
       : p.offset +
         (forward ? 1 : -1) * codePointStep(leaf.text, p.offset, forward);
@@ -1975,7 +1978,7 @@ export function attachInputController(
       !altKey &&
       !android &&
       (keyLower === 'a' || keyLower === 'e') &&
-      usesAppleDOMHotkeys(doc);
+      apple;
     const setRoot = isSetRoot();
     if (!lineKey && (ctrlKey || metaKey) && !altKey && keyLower === 'a') {
       const blocks = childrenGet(editor, root);
@@ -2123,9 +2126,9 @@ export function attachInputController(
         if (
           shiftKey &&
           collapsed &&
-          doc.defaultView &&
+          win &&
           !editable.dispatchEvent(
-            new doc.defaultView.Event('selectstart', {
+            new win.Event('selectstart', {
               bubbles: true,
               cancelable: true,
             })
@@ -2534,8 +2537,9 @@ export function attachInputController(
             inEditable(tn)
           ) {
             const val = tn.nodeValue ?? '';
+            const sb = getDeco()?.slice(tn);
             const i =
-              (lease.startPoint?.offset ?? 0) +
+              Math.max(0, (lease.startPoint?.offset ?? 0) - (sb?.[0] ?? 0)) +
               Number(val.startsWith('\uFEFF'));
             const end = i + lease.bufferedData.length;
             if (
@@ -2607,16 +2611,22 @@ export function attachInputController(
         }
         const dom = domSel();
         const leaf = atNode(sel.focus.path);
-        const i = (dom?.focusOffset ?? 0) - data.length;
+        const li = (dom?.focusOffset ?? 0) - data.length;
+        const sb = getDeco()?.slice(dom?.focusNode);
+        const raw = isTextNode(leaf)
+          ? leaf.text.slice(sb?.[0] ?? 0, sb?.[1])
+          : null;
         if (
           isTrusted ||
-          (isTextNode(leaf) &&
-            i >= 0 &&
+          (raw !== null &&
+            li >= 0 &&
             dom?.focusNode?.nodeValue ===
-              leaf.text.slice(0, i) + data + leaf.text.slice(i))
+              raw.slice(0, li) + data + raw.slice(li))
         ) {
           const applied = edit(
-            isTrusted ? sel : range({ ...sel.focus, offset: i }),
+            isTrusted
+              ? sel
+              : range({ ...sel.focus, offset: (sb?.[0] ?? 0) + li }),
             data,
             'input:insertText'
           );
@@ -2775,7 +2785,7 @@ export function attachInputController(
       },
     ],
     ...(['pointerdown', 'pointerup', 'pointercancel'] as const).map(
-      (e) => [doc.defaultView ?? doc, e, onWinPointer, true] as const
+      (e) => [win ?? doc, e, onWinPointer, true] as const
     ),
     [
       doc,

@@ -250,7 +250,7 @@ export interface DOMSyncTrack {
 /** HTML element carrying internal editor block index, key, node, and text caches. */
 export interface EditorDomElement extends HTMLElement {
   __edBlockIdx?: number;
-  __edDecoRender?: () => unknown;
+  __edDr?: () => unknown;
   __edKey?: NodeKey;
   __edNode?: Descendant;
   __edTextNode?: globalThis.Text;

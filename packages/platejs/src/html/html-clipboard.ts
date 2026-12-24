@@ -59,6 +59,7 @@ import type {
 import { inputFeatures } from '../dom/input/features';
 import { isOwnedBlockVoidContentNode } from '../dom/selection-writes';
 import {
+  collectIncludedCutRanges,
   collectReferencedRootsRich,
   commitMultilinePlainTextPasteRich,
   createPasteTaggedEditor,
@@ -463,7 +464,7 @@ export function createInputClipboardController(
     }
     const rootChildren = childrenGet(editor, targetRoot);
     const [from, to] = orderedSelectionPoints(sel);
-    if (targetRoot === root && (to.path[0] ?? 0) > (from.path[0] ?? 0)) {
+    if (targetRoot === root && (to.path[0] ?? 0) >= (from.path[0] ?? 0)) {
       const cov = extractCoverageFilteredCopySlice(
         ctx,
         rootChildren,
@@ -560,8 +561,20 @@ export function createInputClipboardController(
     );
   };
 
+  const getIncludedCutRanges = (
+    sel: ReturnType<typeof selectionGet> | undefined = getActiveSelection()
+  ) => {
+    if (!sel || sel.kind !== 'text' || isCollapsedSelection(sel)) return null;
+    const [from, to] = orderedSelectionPoints(sel);
+    return collectIncludedCutRanges(ctx, childrenGet(editor, root), from, to);
+  };
+
   const handleCopy = (event: ClipboardEvent) => {
-    if (writeCopyPayloadToClipboard(event.clipboardData)) {
+    const ranges = getIncludedCutRanges();
+    if (
+      writeCopyPayloadToClipboard(event.clipboardData) ||
+      (ranges !== null && !ranges.length)
+    ) {
       // native-override: editor wrote canonical fragment, HTML, and plain text clipboard payloads
       event.preventDefault();
     }
@@ -592,17 +605,36 @@ export function createInputClipboardController(
   };
 
   const handleCut = (event: ClipboardEvent) => {
-    if (
-      blockReadOnly(event) ||
-      !writeCopyPayloadToClipboard(event.clipboardData)
-    ) {
-      return;
-    }
-    // native-override: editor wrote canonical cut clipboard payload and owns model deletion transaction
-    event.preventDefault();
+    if (blockReadOnly(event)) return;
     const rawSel = selectionGet(editor);
     const sel = rawSel?.kind === 'node' ? rawSel : getActiveSelection();
+    const includedRanges = getIncludedCutRanges(sel);
+    if (includedRanges !== null && !includedRanges.length) {
+      // native-override: entirely excluded selection leaves excluded content untouched and prevents fallback cut
+      event.preventDefault();
+      return;
+    }
+    if (!writeCopyPayloadToClipboard(event.clipboardData)) return;
+    // native-override: editor wrote canonical cut clipboard payload and owns model deletion transaction
+    event.preventDefault();
     if (!sel) return;
+    if (includedRanges !== null) {
+      runTx((tx) => {
+        for (let i = includedRanges.length - 1; i >= 0; i -= 1) {
+          const [a, b] = includedRanges[i];
+          sliceDelete(tx, {
+            at: {
+              anchor: a,
+              focus: b,
+              kind: 'text',
+              ...(root !== undefined ? { root } : {}),
+            },
+          });
+        }
+      }, 'clipboard:cut');
+      syncSelectionToDOM();
+      return;
+    }
     runTx((tx) => {
       if (sel.kind === 'text' && !isCollapsedSelection(sel)) {
         const [from, to] = orderedSelectionPoints(sel);

@@ -830,8 +830,8 @@ function createChildPatcher(
           (child.nodeType === 3 ||
             (!isEditorElementHost(child as Element) &&
               !isEditorElementHost(part as Element) &&
-              !(child as EditorDomElement).__edDecoRender &&
-              !(part as EditorDomElement).__edDecoRender))
+              !(child as EditorDomElement).__edDr &&
+              !(part as EditorDomElement).__edDr))
         ) {
           const sibling = child.nextSibling;
           patchLeaf(child, part, track, markHosts);
@@ -950,16 +950,14 @@ function patchLeaf(
   for (const part of [...next.childNodes]) {
     const p = part as EditorDomElement;
     const hit =
-      p.__edDecoRender && p.__edKey !== undefined
+      p.__edDr && p.__edKey !== undefined
         ? children.take(p.__edKey)
         : undefined;
     if (hit) {
       patchAttrs(hit, p);
-      hit.__edDecoRender = p.__edDecoRender;
-      children.place(hit);
-    } else {
-      children.place(part);
+      hit.__edDr = p.__edDr;
     }
+    children.place(hit ?? part);
   }
   children.finish();
 }

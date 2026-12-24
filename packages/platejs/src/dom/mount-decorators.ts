@@ -40,12 +40,10 @@ import {
   resolveTextHostPoint,
   syncAttr,
 } from './dom-tree';
-import {
-  type InlineSlicePointOps,
-  isElOrWidgetDom,
-  setInlineSlicePointOps,
-} from './input/points';
-import { getContentContainer } from './reconciler';
+import { codePointStep } from './input-helpers';
+import { type InlineDecoOps, isElOrWidgetDom, setDeco } from './input/points';
+import { wordDeleteOffset } from './motion';
+import { descendDomPath, getContentContainer } from './reconciler';
 import type { DOMSpec, EditorDomElement, MountedBlockSlotView } from './types';
 
 export function buildRuntimeDecoratorPluginCtx(
@@ -180,7 +178,9 @@ export function observeRuntimeDecorators(
     readonly decorate?: unknown;
     readonly pluginKey?: string;
   }>,
-  refreshInPlace: (opts?: unknown) => void,
+  refreshInPlace: (opts?: {
+    readonly blockIndices?: readonly number[];
+  }) => void,
   root?: string
 ): () => void {
   const cleanups: Array<() => void> = [];
@@ -576,7 +576,7 @@ export function syncInlineDecorationPortals(
       )) {
         if (el.closest('[data-editor]') !== editable) continue;
         const k = el.getAttribute('data-editor-decoration-key');
-        const render = el.__edDecoRender;
+        const render = el.__edDr;
         if (!k || typeof render !== 'function') continue;
         found.add(k);
         active.set(k, { element: el, key: k, render });
@@ -594,7 +594,7 @@ export function syncInlineDecorationPortals(
     )) {
       if (el.closest('[data-editor]') !== editable) continue;
       const k = el.getAttribute('data-editor-decoration-key');
-      const render = el.__edDecoRender;
+      const render = el.__edDr;
       if (!k || typeof render !== 'function') continue;
       active.set(k, { element: el, key: k, render });
     }
@@ -1239,7 +1239,7 @@ function toSliceHost(
   return fallback ?? [host, 0];
 }
 
-const inlineSlicePointOps: InlineSlicePointOps = {
+const inlineSlicePointOps: Pick<InlineDecoOps, 'fromDOM' | 'toDOM'> = {
   fromDOM(blockEl, node, offset, resolveChain) {
     const directTextHost = elOf(node)?.closest<HTMLElement>(
       '[data-editor-node="text"]'
@@ -1315,6 +1315,179 @@ const inlineSlicePointOps: InlineSlicePointOps = {
   },
 };
 
+function readReplaceIntervals(
+  blockEl: HTMLElement | null,
+  blockModel: Descendant | null,
+  path: Path
+): {
+  readonly intervals: ReadonlyArray<{
+    readonly atomic: boolean;
+    readonly end: number;
+    readonly start: number;
+  }>;
+  readonly text: string;
+} | null {
+  if (!blockEl || !blockModel || path.length < 2) return null;
+  const relPath = path.slice(1);
+  const descended = descendDomPath(blockEl, blockModel, relPath, false);
+  if (!descended || !isElementNode(descended.model)) return null;
+  const index = relPath.at(-1) ?? 0;
+  const leaf = descended.model.children[index];
+  if (!leaf || !isTextNode(leaf)) return null;
+  const hosts = leafHostsIn(getContentContainer(descended.dom));
+  const textHost =
+    hosts[textOrdinalForChildIndex(descended.model.children, index)];
+  if (!textHost) return null;
+  const els = textHost.querySelectorAll<HTMLElement>(
+    `[${ATTR_DECORATION_REPLACE}="true"]`
+  );
+  if (!els.length) return null;
+  const intervals: Array<{ atomic: boolean; end: number; start: number }> = [];
+  for (const el of els) {
+    const start = numAttr(el, 'data-editor-replace-start');
+    const end = numAttr(el, 'data-editor-replace-end');
+    if (start >= 0 && end > start) {
+      intervals.push({
+        atomic: getAttr(el, 'data-editor-replace-atomic') !== 'false',
+        end,
+        start,
+      });
+    }
+  }
+  return intervals.length ? { intervals, text: leaf.text } : null;
+}
+
+const inlineDecoOpsImpl: InlineDecoOps = {
+  ...inlineSlicePointOps,
+  del(getBlockEl, getBlock, sel, forward, word) {
+    const collapsed =
+      pathEquals(sel.anchor.path, sel.focus.path) &&
+      sel.anchor.offset === sel.focus.offset;
+    if (!collapsed) {
+      const [from, to] = orderPts(sel.anchor, sel.focus);
+      let nextFrom = from;
+      let nextTo = to;
+      let changed = false;
+      const fData = readReplaceIntervals(
+        getBlockEl(from.path[0]),
+        getBlock(from.path[0]),
+        from.path
+      );
+      if (fData) {
+        for (const iv of fData.intervals) {
+          if (iv.atomic && from.offset > iv.start && from.offset < iv.end) {
+            nextFrom = { offset: iv.start, path: from.path };
+            changed = true;
+            break;
+          }
+        }
+      }
+      const tData = readReplaceIntervals(
+        getBlockEl(to.path[0]),
+        getBlock(to.path[0]),
+        to.path
+      );
+      if (tData) {
+        for (const iv of tData.intervals) {
+          if (iv.atomic && to.offset > iv.start && to.offset < iv.end) {
+            nextTo = { offset: iv.end, path: to.path };
+            changed = true;
+            break;
+          }
+        }
+      }
+      return changed ? { anchor: nextFrom, focus: nextTo, kind: 'text' } : null;
+    }
+    const p = sel.focus;
+    const data = readReplaceIntervals(
+      getBlockEl(p.path[0]),
+      getBlock(p.path[0]),
+      p.path
+    );
+    if (!data) return null;
+    const { intervals, text } = data;
+    if (word) {
+      let target = wordDeleteOffset(text, p.offset, forward);
+      for (const iv of intervals) {
+        if (!iv.atomic) continue;
+        if (target > iv.start && target < iv.end) {
+          target = forward ? iv.end : iv.start;
+        }
+      }
+      if (target !== p.offset) {
+        return forward
+          ? { anchor: p, focus: { offset: target, path: p.path }, kind: 'text' }
+          : {
+              anchor: { offset: target, path: p.path },
+              focus: p,
+              kind: 'text',
+            };
+      }
+      return null;
+    }
+    for (const iv of intervals) {
+      if (!iv.atomic) continue;
+      if (
+        forward
+          ? p.offset >= iv.start && p.offset < iv.end
+          : p.offset > iv.start && p.offset <= iv.end
+      ) {
+        return {
+          anchor: { offset: iv.start, path: p.path },
+          focus: { offset: iv.end, path: p.path },
+          kind: 'text',
+        };
+      }
+    }
+    return null;
+  },
+  slice(node) {
+    const sl = node?.parentElement?.closest<HTMLElement>(
+      `[${ATTR_LEAF_SLICE}]`
+    );
+    if (!sl) return null;
+    const s = numAttr(sl, 'data-editor-slice-start');
+    const e = numAttr(sl, 'data-editor-slice-end');
+    return [Math.max(s, 0), e >= 0 ? e : undefined];
+  },
+  step(blockEl, blockModel, p, forward, word) {
+    const data = readReplaceIntervals(blockEl, blockModel, p.path);
+    if (!data) return null;
+    const { intervals, text } = data;
+    if (word) {
+      let target = wordDeleteOffset(text, p.offset, forward);
+      for (const iv of intervals) {
+        if (!iv.atomic) continue;
+        if (target > iv.start && target < iv.end) {
+          target = forward ? iv.end : iv.start;
+        }
+      }
+      return target === p.offset ? null : { offset: target, path: p.path };
+    }
+    for (const iv of intervals) {
+      if (iv.atomic) {
+        if (forward && p.offset >= iv.start && p.offset < iv.end) {
+          return { offset: iv.end, path: p.path };
+        }
+        if (!forward && p.offset > iv.start && p.offset <= iv.end) {
+          return { offset: iv.start, path: p.path };
+        }
+      } else if (
+        forward
+          ? p.offset >= iv.start && p.offset <= iv.end && p.offset < text.length
+          : p.offset >= iv.start && p.offset <= iv.end && p.offset > 0
+      ) {
+        const step = codePointStep(text, p.offset, forward);
+        return {
+          offset: p.offset + (forward ? step : -step),
+          path: p.path,
+        };
+      }
+    }
+    return null;
+  },
+};
+
 export function renderDecoratedLeaf(
   doc: Document,
   text: string,
@@ -1322,7 +1495,7 @@ export function renderDecoratedLeaf(
   ids: Set<string>,
   emptyBlock = false
 ): DocumentFragment {
-  setInlineSlicePointOps(inlineSlicePointOps);
+  setDeco(inlineDecoOpsImpl);
   const frag = doc.createDocumentFragment();
   const markSpans: LeafDecorationSpan[] = [];
   const rawReplaces: Array<{
@@ -1399,7 +1572,7 @@ export function renderDecoratedLeaf(
       semantic['data-editor-decoration-portal'] = 'true';
       semantic['data-foreign-surface'] = 'foreign-widget';
       el.__edKey = w.key;
-      el.__edDecoRender = w.span.render;
+      el.__edDr = w.span.render;
       docsWithInlinePortals.add(doc);
     }
     applyAttrs(
@@ -1425,7 +1598,7 @@ export function renderDecoratedLeaf(
       semantic['data-editor-decoration-portal'] = 'true';
       semantic['data-foreign-surface'] = 'foreign-widget';
       el.__edKey = r.key;
-      el.__edDecoRender = r.span.render;
+      el.__edDr = r.span.render;
       docsWithInlinePortals.add(doc);
     }
     applyAttrs(

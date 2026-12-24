@@ -71,7 +71,7 @@ export function upsertBlockInTx(
 export function selectedBlocks(tx: Transaction, at?: Path, root?: string) {
   const sel = tx.selection();
   const target = at ?? sel;
-  if (!target || (!at && sel?.kind === 'node' && !sel.paths.length)) return [];
+  if (!target) return [];
   const r = root ?? resolveSelectionRoot(sel);
   const readBlocks = getTxDraft(tx).params.kit.surfaces.editor?.nodesBlocks;
   if (readBlocks) {
@@ -91,9 +91,8 @@ export function selectedBlocks(tx: Transaction, at?: Path, root?: string) {
   const out: BlockEntry[] = [];
   const walk = (nodes: readonly Descendant[], prefix: Path): boolean => {
     const before = out.length;
-    for (let i = 0; i < nodes.length; i++) {
-      const n = nodes[i];
-      if (!isElementNode(n) || tx.schema.isInline(n.type)) continue;
+    nodes.forEach((n, i) => {
+      if (!isElementNode(n) || tx.schema.isInline(n.type)) return;
       const p = [...prefix, i];
       if (
         spans.some(
@@ -105,7 +104,7 @@ export function selectedBlocks(tx: Transaction, at?: Path, root?: string) {
       ) {
         out.push([n, p]);
       }
-    }
+    });
     return out.length > before;
   };
   if (spans.length) walk(tx.children(r), []);

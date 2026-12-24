@@ -220,6 +220,11 @@ export interface HtmlRenderSpec {
     path: Path,
     readOnly?: boolean
   ) => DOMLeafSpecHint;
+  readonly renderText?: (
+    rawText: string,
+    spans: readonly LeafDecorationSpan[],
+    commentIds: Set<string>
+  ) => string;
 }
 
 /** Options configuring how editor nodes and leaves are rendered to HTML. */
@@ -283,7 +288,8 @@ const AUTHORED_LIST_ATTRS =
     'data-editor-authored-kind data-editor-authored-groups data-editor-authored-author data-editor-authored-change data-authored-changes'
   );
 
-function renderDecoratedRawText(
+/** Renders plain leaf text with overlapping mark decoration spans into sanitized HTML. */
+export function renderDecoratedRawText(
   rawText: string,
   spans: readonly LeafDecorationSpan[],
   commentIds: Set<string>
@@ -297,6 +303,7 @@ function renderDecoratedRawText(
     start: number;
   }> = [];
   for (const s of spans) {
+    if (s.kind === 'replace') continue;
     const start = Math.max(0, Math.min(len, s.anchorOffset, s.focusOffset));
     const end = Math.max(
       0,
@@ -479,9 +486,7 @@ export function renderLeafToHtml(
   const emitEmptyBlockBr =
     emptyEditor && !emitEmptyZw && options.emitEmptyBr === true;
   let nodeKeyAttr = nodeKeyAttribute(options.nodeKey);
-  const decoratedSpans = rawText
-    ? domSpec?.decorateTextLeaf?.(leaf, path)
-    : undefined;
+  const decoratedSpans = domSpec?.decorateTextLeaf?.(leaf, path);
   const hasDecoratedSpans = !!decoratedSpans?.length;
   const decoratedCommentIds = new Set<string>();
   const hasCustomLeafFn = !!(domSpec?.leaf || kit?.domLeafSpecs.length);
@@ -489,16 +494,20 @@ export function renderLeafToHtml(
     (hasCustomLeafFn || wrapStringSpan === true) &&
     !!rawText &&
     !hasDecoratedSpans;
-  let inner = !rawText
-    ? emitEmptyZw
-      ? '<span data-editor-zero-width="z" data-editor-length="0">\uFEFF</span>'
-      : emitEmptyBlockBr
-        ? '<span data-editor-zero-width="n" data-editor-length="0"><br></span>'
-        : options.emitEmptyBr
-          ? '<br data-editor-br="true">'
-          : ''
-    : hasDecoratedSpans
-      ? renderDecoratedRawText(rawText, decoratedSpans, decoratedCommentIds)
+  let inner = hasDecoratedSpans
+    ? (domSpec?.renderText ?? renderDecoratedRawText)(
+        rawText,
+        decoratedSpans,
+        decoratedCommentIds
+      )
+    : !rawText
+      ? emitEmptyZw
+        ? '<span data-editor-zero-width="z" data-editor-length="0">\uFEFF</span>'
+        : emitEmptyBlockBr
+          ? '<span data-editor-zero-width="n" data-editor-length="0"><br></span>'
+          : options.emitEmptyBr
+            ? '<br data-editor-br="true">'
+            : ''
       : escapeHtmlText(rawText);
 
   const hasOtherKey = !isPlainTextLeaf(leaf);

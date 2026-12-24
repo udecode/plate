@@ -4,6 +4,12 @@ import type { Editor } from '../core/editor-types';
 import type { CompiledKit } from '../core/plugins';
 import type { Descendant, Path, Point } from '../core/types';
 import {
+  type LeafDecorationSpan,
+  renderDecoratedRawText,
+  resolveInlineReplaceWinners,
+  serializeAttrs,
+} from '../html/core-html';
+import {
   coerceStaticString,
   createStaticElement,
   mergeAttributes,
@@ -17,6 +23,129 @@ import type {
 
 function compareStaticPoints(a: Point, b: Point) {
   return pathCompare(a.path, b.path) || a.offset - b.offset;
+}
+
+export function renderStaticDecoratedHtml(
+  rawText: string,
+  spans: readonly LeafDecorationSpan[],
+  commentIds: Set<string>
+): string {
+  const len = rawText.length;
+  const rawReplaces: Array<{
+    readonly end: number;
+    readonly span: LeafDecorationSpan;
+    readonly start: number;
+  }> = [];
+  const rawWidgets: Array<{
+    readonly offset: number;
+    readonly side: number;
+    readonly span: LeafDecorationSpan;
+  }> = [];
+  const marks: LeafDecorationSpan[] = [];
+  for (const s of spans) {
+    if (s.kind === 'replace') {
+      const start = Math.max(0, Math.min(len, s.anchorOffset, s.focusOffset));
+      const end = Math.max(
+        0,
+        Math.min(len, Math.max(s.anchorOffset, s.focusOffset))
+      );
+      if (end > start) rawReplaces.push({ end, span: s, start });
+    } else if (s.kind === 'widget') {
+      rawWidgets.push({
+        offset: Math.max(0, Math.min(len, s.anchorOffset)),
+        side: typeof s.side === 'number' ? s.side : 1,
+        span: s,
+      });
+    } else {
+      marks.push(s);
+    }
+  }
+  const replaces = resolveInlineReplaceWinners(rawReplaces);
+  if (!replaces.length && !rawWidgets.length) {
+    return renderDecoratedRawText(rawText, marks, commentIds);
+  }
+  const widgets = rawWidgets
+    .filter(
+      (w) =>
+        !replaces.some(
+          (r) =>
+            (w.offset > r.start && w.offset < r.end) ||
+            (w.offset === r.start && w.side > 0) ||
+            (w.offset === r.end && w.side < 0)
+        )
+    )
+    .sort((a, b) => a.offset - b.offset || a.side - b.side);
+  const renderMarkGap = (a: number, b: number) => {
+    if (b <= a) return '';
+    const sub = marks.flatMap((m) => {
+      const s = Math.max(a, Math.min(m.anchorOffset, m.focusOffset));
+      const e = Math.min(b, Math.max(m.anchorOffset, m.focusOffset));
+      return e > s ? [{ ...m, anchorOffset: s - a, focusOffset: e - a }] : [];
+    });
+    return renderDecoratedRawText(rawText.slice(a, b), sub, commentIds);
+  };
+  const renderWidgetHtml = (w: (typeof widgets)[number]) =>
+    `<span${serializeAttrs(
+      w.span.attrs,
+      w.span.className || undefined,
+      undefined,
+      {
+        ...(w.span.key ? { 'data-editor-decoration-key': w.span.key } : {}),
+        'data-editor-decoration-side': String(w.side),
+        'data-editor-decoration-widget': 'true',
+      }
+    )}></span>`;
+  const renderReplaceHtml = (r: (typeof replaces)[number]) =>
+    r.span.attrs || r.span.className || r.span.key
+      ? `<span${serializeAttrs(
+          r.span.attrs,
+          r.span.className || undefined,
+          undefined,
+          {
+            ...(r.span.key ? { 'data-editor-decoration-key': r.span.key } : {}),
+            'data-editor-decoration-replace': 'true',
+          }
+        )}></span>`
+      : '';
+  let out = '';
+  const emitWidgets = (off: number, pred: (side: number) => boolean) => {
+    for (const w of widgets) {
+      if (w.offset === off && pred(w.side)) out += renderWidgetHtml(w);
+    }
+  };
+  const emitGap = (a: number, b: number) => {
+    if (b <= a) return;
+    const cuts = new Set<number>([a, b]);
+    for (const w of widgets) {
+      if (w.offset > a && w.offset < b) cuts.add(w.offset);
+    }
+    const sorted = [...cuts].sort((x, y) => x - y);
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+      if (i > 0) emitWidgets(sorted[i], () => true);
+      out += renderMarkGap(sorted[i], sorted[i + 1]);
+    }
+  };
+  let cursor = 0;
+  for (const r of replaces) {
+    if (r.start > cursor) {
+      if (cursor === 0) emitWidgets(0, () => true);
+      emitGap(cursor, r.start);
+    }
+    emitWidgets(r.start, (side) =>
+      cursor === 0 && r.start === 0 ? true : side < 0
+    );
+    out += renderReplaceHtml(r);
+    emitWidgets(r.end, (side) => (r.end === len ? true : side >= 0));
+    cursor = r.end;
+  }
+  if (cursor < len) {
+    if (cursor === 0) emitWidgets(0, () => true);
+    emitGap(cursor, len);
+    emitWidgets(len, () => true);
+  } else if (!len) {
+    emitWidgets(0, () => true);
+  }
+  return out;
 }
 
 export function decorationHost(item: StaticDecoration) {
@@ -124,21 +253,17 @@ export function createStaticDecorateTextLeaf(
   if (collected.length === 0) return undefined;
 
   return (leaf: Descendant, path: Path) => {
-    const spans: Array<{
-      readonly anchorOffset: number;
-      readonly attrs?: Readonly<Record<string, string | undefined>>;
-      readonly className?: string;
-      readonly focusOffset: number;
-    }> = [];
+    const spans: Array<import('../html/core-html').LeafDecorationSpan> = [];
     for (const entry of collected) {
       const dec = entry.decorate as
         | ((node: Descendant, p: Path, ctx: unknown) => readonly unknown[])
         | {
             readonly attributes?: Record<string, unknown>;
             readonly read?: (ctx: {
-              readonly store?: unknown;
               readonly editor: Editor | undefined;
               readonly entry: readonly [Descendant, Path];
+              readonly store?: unknown;
+              readonly viewStore?: unknown;
             }) => readonly unknown[];
           };
       let rawRanges: readonly unknown[] | undefined;
@@ -147,10 +272,12 @@ export function createStaticDecorateTextLeaf(
           rawRanges = dec(leaf, path, { editor });
         } else if (dec && typeof dec.read === 'function') {
           const plugin = activeKit?.pluginsByKey.get(entry.pluginKey);
+          const portal = plugin ? editor?.plugin(plugin.handle) : undefined;
           rawRanges = dec.read({
             editor,
             entry: [leaf, path],
-            store: plugin ? editor?.plugin(plugin.handle).store : undefined,
+            store: portal?.store,
+            viewStore: portal?.viewStore,
           });
         }
       } catch {
@@ -163,7 +290,91 @@ export function createStaticDecorateTextLeaf(
         if (rec.kind === 'widget' || rec.kind === 'replace') {
           if (decorations) {
             addStaticDecoration(decorations, rec as StaticDecoration);
+            continue;
           }
+          if (rec.block) continue;
+          if (rec.kind === 'widget') {
+            const atPt =
+              rec.at && typeof rec.at === 'object' && 'path' in rec.at
+                ? (rec.at as Point)
+                : ((rec.range as { readonly anchor?: Point } | undefined)
+                    ?.anchor ?? undefined);
+            if (
+              !atPt ||
+              !Array.isArray(atPt.path) ||
+              !pathEquals(atPt.path, path) ||
+              typeof atPt.offset !== 'number'
+            ) {
+              continue;
+            }
+            const cleanAttrs: Record<string, string | undefined> = {};
+            const rawAttrs = (rec.attributes ?? rec.attrs) as
+              | Record<string, unknown>
+              | undefined;
+            if (rawAttrs && typeof rawAttrs === 'object') {
+              for (const [k, v] of Object.entries(rawAttrs)) {
+                if (
+                  k !== 'className' &&
+                  v !== undefined &&
+                  !/^data-editor(?:-|$)/i.test(k)
+                ) {
+                  cleanAttrs[k] = coerceStaticString(v);
+                }
+              }
+            }
+            spans.push({
+              anchorOffset: atPt.offset,
+              ...(Object.keys(cleanAttrs).length && { attrs: cleanAttrs }),
+              ...(typeof rec.className === 'string' && {
+                className: rec.className,
+              }),
+              focusOffset: atPt.offset,
+              ...(typeof rec.key === 'string' && { key: rec.key }),
+              kind: 'widget',
+              side: typeof rec.side === 'number' ? rec.side : 1,
+            });
+            continue;
+          }
+          const repRange = (rec.range ?? rec) as {
+            readonly anchor?: Point;
+            readonly focus?: Point;
+          };
+          if (
+            !repRange.anchor ||
+            !repRange.focus ||
+            typeof repRange.anchor.offset !== 'number' ||
+            typeof repRange.focus.offset !== 'number' ||
+            !pathEquals(repRange.anchor.path, path) ||
+            !pathEquals(repRange.focus.path, path)
+          ) {
+            continue;
+          }
+          const cleanAttrs: Record<string, string | undefined> = {};
+          const rawAttrs = (rec.attributes ?? rec.attrs) as
+            | Record<string, unknown>
+            | undefined;
+          if (rawAttrs && typeof rawAttrs === 'object') {
+            for (const [k, v] of Object.entries(rawAttrs)) {
+              if (
+                k !== 'className' &&
+                v !== undefined &&
+                !/^data-editor(?:-|$)/i.test(k)
+              ) {
+                cleanAttrs[k] = coerceStaticString(v);
+              }
+            }
+          }
+          spans.push({
+            anchorOffset: repRange.anchor.offset,
+            atomic: rec.atomic !== false,
+            ...(Object.keys(cleanAttrs).length && { attrs: cleanAttrs }),
+            ...(typeof rec.className === 'string' && {
+              className: rec.className,
+            }),
+            focusOffset: repRange.focus.offset,
+            ...(typeof rec.key === 'string' && { key: rec.key }),
+            kind: 'replace',
+          });
           continue;
         }
         const range = (rec.range ?? rec) as {
@@ -254,12 +465,7 @@ export function createStaticDecorateTextLeaf(
 
 export function renderStaticDecoratedText(
   rawText: string,
-  spans: ReadonlyArray<{
-    readonly anchorOffset: number;
-    readonly attrs?: Readonly<Record<string, string | undefined>>;
-    readonly className?: string;
-    readonly focusOffset: number;
-  }>,
+  spans: readonly LeafDecorationSpan[],
   keyPrefix: string,
   includeStringSpan?: boolean,
   inline: readonly StaticInterval[] = [],
@@ -273,7 +479,29 @@ export function renderStaticDecoratedText(
     readonly className?: string;
     readonly focusOffset: number;
   }> = [];
+  const rawSpanReplaces: Array<{
+    readonly end: number;
+    readonly span: LeafDecorationSpan;
+    readonly start: number;
+  }> = [];
+  const spanWidgets: Array<{
+    readonly offset: number;
+    readonly span: LeafDecorationSpan;
+  }> = [];
   for (const s of spans) {
+    if (s.kind === 'replace') {
+      const start = Math.max(0, Math.min(len, s.anchorOffset, s.focusOffset));
+      const end = Math.min(len, Math.max(s.anchorOffset, s.focusOffset));
+      if (end > start) rawSpanReplaces.push({ end, span: s, start });
+      continue;
+    }
+    if (s.kind === 'widget') {
+      spanWidgets.push({
+        offset: Math.max(0, Math.min(len, s.anchorOffset)),
+        span: s,
+      });
+      continue;
+    }
     const start = Math.max(0, Math.min(s.anchorOffset, s.focusOffset));
     const end = Math.min(len, Math.max(s.anchorOffset, s.focusOffset));
     if (end <= start) continue;
@@ -281,12 +509,42 @@ export function renderStaticDecoratedText(
     cuts.add(end);
     valid.push({ ...s, anchorOffset: start, focusOffset: end });
   }
-  const overlays = inline.map(({ item, start, end }) => ({
-    item,
-    from: pathEquals(start.path, path) ? start.offset : 0,
-    to: pathEquals(end.path, path) ? end.offset : len,
-    first: pathEquals(start.path, path),
-  }));
+  const spanOverlays = [
+    ...resolveInlineReplaceWinners(rawSpanReplaces).map(
+      ({ end, span, start }, idx) => ({
+        first: true,
+        from: start,
+        item: {
+          ...(span.attrs ? { attrs: span.attrs } : {}),
+          ...(span.className ? { className: span.className } : {}),
+          key: span.key ?? `${keyPrefix}.r.${idx}`,
+          kind: 'replace' as const,
+        } as StaticDecoration,
+        to: end,
+      })
+    ),
+    ...spanWidgets.map(({ offset, span }, idx) => ({
+      first: true,
+      from: offset,
+      item: {
+        ...(span.attrs ? { attrs: span.attrs } : {}),
+        ...(span.className ? { className: span.className } : {}),
+        key: span.key ?? `${keyPrefix}.w.${idx}`,
+        kind: 'widget' as const,
+        side: span.side ?? 1,
+      } as StaticDecoration,
+      to: offset,
+    })),
+  ];
+  const overlays = [
+    ...inline.map(({ item, start, end }) => ({
+      item,
+      from: pathEquals(start.path, path) ? start.offset : 0,
+      to: pathEquals(end.path, path) ? end.offset : len,
+      first: pathEquals(start.path, path),
+    })),
+    ...spanOverlays,
+  ];
   for (const { from, to } of overlays) {
     if (from >= 0 && from <= len) cuts.add(from);
     if (to >= 0 && to <= len) cuts.add(to);

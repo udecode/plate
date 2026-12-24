@@ -39,7 +39,18 @@ import {
 } from '../reconciler';
 import type { WidgetHoleHooks } from '../types';
 
-export interface InlineSlicePointOps {
+export interface InlineDecoOps {
+  readonly del: (
+    getBlockEl: (i: number) => HTMLElement | null,
+    getBlock: (i: number) => Descendant | null,
+    sel: { readonly anchor: Point; readonly focus: Point },
+    forward: boolean,
+    word: boolean
+  ) => {
+    readonly anchor: Point;
+    readonly focus: Point;
+    readonly kind: 'text';
+  } | null;
   readonly fromDOM: (
     blockEl: HTMLElement,
     node: Node,
@@ -47,6 +58,16 @@ export interface InlineSlicePointOps {
     resolveChain: (
       startEl: HTMLElement | null
     ) => { domEl: HTMLElement; model: ElementNode; path: number[] } | null
+  ) => Point | null;
+  readonly slice: (
+    node: Node | null | undefined
+  ) => readonly [number, number | undefined] | null;
+  readonly step: (
+    blockEl: HTMLElement | null,
+    blockModel: Descendant | null,
+    p: Point,
+    forward: boolean,
+    word: boolean
   ) => Point | null;
   readonly toDOM: (
     container: HTMLElement,
@@ -57,9 +78,10 @@ export interface InlineSlicePointOps {
   ) => readonly [Node, number] | null;
 }
 
-let inlineSliceOps: InlineSlicePointOps | null = null;
-export const setInlineSlicePointOps = (ops: InlineSlicePointOps) => {
-  inlineSliceOps = ops;
+let decoOps: InlineDecoOps | null = null;
+export const getDeco = () => decoOps;
+export const setDeco = (ops: InlineDecoOps) => {
+  decoOps = ops;
 };
 
 function elementIndex(children: readonly Descendant[], ordinal: number) {
@@ -260,7 +282,7 @@ export function fromDOMPoint(
     );
     if (owner) return firstLeaf(owner.model, owner.path);
   }
-  const sliceHit = inlineSliceOps?.fromDOM(blockEl, node, offset, resolveChain);
+  const sliceHit = decoOps?.fromDOM(blockEl, node, offset, resolveChain);
   if (sliceHit) return sliceHit;
 
   if (isTextDOM(node)) {
@@ -443,7 +465,7 @@ export function toDOMPointRich(
   const finalContainer = getContentContainer(descended?.dom ?? blockEl);
   const index = relPath.at(-1) ?? 0;
   if (descended && isElementNode(descended.model)) {
-    const slicePt = inlineSliceOps?.toDOM(
+    const slicePt = decoOps?.toDOM(
       finalContainer,
       descended.model,
       index,

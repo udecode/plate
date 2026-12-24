@@ -31,7 +31,7 @@ import {
   insertClipboardData,
   nodeGet,
   selectionGet,
-  textDeleteAt,
+  sliceDelete,
   textInsertAt,
   nodesReplaceChildren,
 } from '../../../core';
@@ -92,7 +92,6 @@ import {
   type CompiledStructuralDecorations,
   DOCUMENT_TO_INACTIVE_SEL_COORDINATOR,
   EMPTY_STRUCTURAL_DECORATIONS,
-  extractModelPlainTextForRange,
   findChildRootOwnerInEditor,
   getBlockFirstPoint,
   getBlockLastPoint,
@@ -998,6 +997,9 @@ function DecoratedBlockPortal({
     if (hostEl) {
       hostEl.setAttribute('data-editor-void', 'true');
       hostEl.setAttribute('contenteditable', 'false');
+      if (fold.copyPolicy === 'exclude') {
+        hostEl.setAttribute('data-editor-dom-coverage-copy-policy', 'exclude');
+      }
       if (isFoldCont) {
         prevDisplay = hostEl.style.display;
         setElementDisplay(hostEl, 'none');
@@ -1007,6 +1009,9 @@ function DecoratedBlockPortal({
       if (hostEl) {
         hostEl.removeAttribute('data-editor-void');
         hostEl.removeAttribute('contenteditable');
+        if (fold.copyPolicy === 'exclude') {
+          hostEl.removeAttribute('data-editor-dom-coverage-copy-policy');
+        }
         if (isFoldCont) setElementDisplay(hostEl, prevDisplay);
       }
       if (contentDOM && prevParent && !contentDOM.parentNode) {
@@ -1631,35 +1636,11 @@ function attachDecoAndAuthoredHandlers(
     );
   };
 
-  const onDecoCopy = (ev: ClipboardEvent) => {
-    const decos = compiledDecorationsRef.current;
-    const sel =
-      !ev.defaultPrevented && decos.hasAny ? selectionGet(editor) : null;
-    if (
-      sel?.kind !== 'text' ||
-      isCollapsedSelection(sel) ||
-      !ev.clipboardData
-    ) {
-      return;
-    }
-    const [from, to] = orderedSelectionPoints(sel);
-    ev.clipboardData.setData(
-      'text/plain',
-      extractModelPlainTextForRange(
-        childrenGet(editor, root),
-        from,
-        to,
-        decos.foldByBlockIndex
-      )
-    );
-    consume(ev, 'none');
-  };
-
   const onDecoKeyDown = (ev: KeyboardEvent) => {
     const decos = compiledDecorationsRef.current;
     if (
       isComposingRef.current ||
-      !decos.hasAny ||
+      !decos.foldByBlockIndex.size ||
       ev.metaKey ||
       ev.ctrlKey ||
       ev.altKey ||
@@ -1699,49 +1680,14 @@ function attachDecoAndAuthoredHandlers(
       return;
     }
 
-    const remove = key === 'Delete' || key === 'Backspace';
     if (
-      remove
-        ? effectiveReadOnlyRef.current
-        : key !== 'ArrowLeft' && key !== 'ArrowRight'
+      effectiveReadOnlyRef.current ||
+      key !== 'Backspace' ||
+      pt.offset !== 0 ||
+      blockIdx <= 0
     ) {
       return;
     }
-    const forward = key === 'ArrowRight' || key === 'Delete';
-    const hit = decos.atomicIntervals.find(
-      (iv) =>
-        (forward ? iv.startOffset : iv.endOffset) === pt.offset &&
-        pathEquals(iv.path, pt.path)
-    );
-    if (hit) {
-      const { endOffset, path, startOffset } = hit;
-      if (!remove) {
-        move(
-          { offset: forward ? endOffset : startOffset, path },
-          forward ? 'input:decoArrowRight' : 'input:decoArrowLeft'
-        );
-        return;
-      }
-      consume(ev);
-      editor.tx(
-        (tx) => {
-          textDeleteAt(
-            tx,
-            { offset: startOffset, path },
-            endOffset - startOffset,
-            root
-          );
-          tx.setSelection(caret({ offset: startOffset, path }));
-        },
-        {
-          origin: forward
-            ? 'input:decoDeleteAtomic'
-            : 'input:decoBackspaceAtomic',
-        }
-      );
-      return;
-    }
-    if (key !== 'Backspace' || pt.offset !== 0 || blockIdx <= 0) return;
     const fold = decos.foldByBlockIndex.get(blockIdx - 1);
     const first = fold && getBlockFirstPoint(editor, blockIdx, normRoot)?.path;
     if (!fold || !first || !pathEquals(first, pt.path)) return;
@@ -1836,13 +1782,118 @@ function attachDecoAndAuthoredHandlers(
     queueMicrotask(applyRestore);
   };
 
+  const onExcludedFoldCopyCut = (rawEv: Event) => {
+    const ev = rawEv as ClipboardEvent;
+    if (
+      ev.defaultPrevented ||
+      !ev.clipboardData ||
+      !isEventOwnedByEditable(el, ev.target) ||
+      editor.kit.pluginsByKey.has('html')
+    ) {
+      return;
+    }
+    const decos = compiledDecorationsRef.current;
+    if (!decos?.foldByBlockIndex.size) return;
+    const sel = selectionGet(editor);
+    if (
+      sel?.kind !== 'text' ||
+      normalizeRoot(sel.root) !== normRoot ||
+      isCollapsedSelection(sel)
+    ) {
+      return;
+    }
+    const [from, to] = orderedSelectionPoints(sel);
+    const start = from.path[0] ?? 0;
+    const end = to.path[0] ?? start;
+    let anyExcluded = false;
+    const excluded: boolean[] = [];
+    for (let i = start; i <= end; i += 1) {
+      const ex = decos.foldByBlockIndex.get(i)?.copyPolicy === 'exclude';
+      excluded.push(ex);
+      if (ex) anyExcluded = true;
+    }
+    if (!anyExcluded) return;
+    consume(ev);
+    const runs: Array<readonly [Point, Point]> = [];
+    let runStart = -1;
+    const flush = (runEnd: number) => {
+      if (runStart < 0) return;
+      const a =
+        runStart === start
+          ? from
+          : (getBlockFirstPoint(editor, runStart, normRoot) ?? {
+              offset: 0,
+              path: [runStart, 0],
+            });
+      const b =
+        runEnd === end
+          ? to
+          : (getBlockLastPoint(editor, runEnd, normRoot) ?? {
+              offset: 0,
+              path: [runEnd, 0],
+            });
+      runs.push([a, b]);
+      runStart = -1;
+    };
+    for (let i = start; i <= end; i += 1) {
+      if (excluded[i - start]) flush(i - 1);
+      else if (runStart < 0) runStart = i;
+    }
+    flush(end);
+    const blocks = childrenGet(editor, normRoot);
+    const parts = runs.map(([ra, rb]) => {
+      const lines: string[] = [];
+      for (let b = ra.path[0]; b <= rb.path[0]; b += 1) {
+        const blk = blocks[b];
+        if (!blk) continue;
+        let line = '';
+        for (const [leaf, relPath] of nodeTexts([blk])) {
+          const p = [b, ...relPath.slice(1)];
+          if (
+            comparePoints({ offset: 0, path: p }, ra) < 0 &&
+            !pathEquals(p, ra.path)
+          ) {
+            continue;
+          }
+          if (comparePoints({ offset: 0, path: p }, rb) > 0) break;
+          line += leaf.text.slice(
+            pathEquals(p, ra.path) ? ra.offset : 0,
+            pathEquals(p, rb.path) ? rb.offset : undefined
+          );
+        }
+        lines.push(line);
+      }
+      return lines.join('\n');
+    });
+    if (parts.length) ev.clipboardData.setData('text/plain', parts.join('\n'));
+    if (ev.type === 'cut' && !effectiveReadOnlyRef.current && runs.length) {
+      editor.tx(
+        (tx) => {
+          for (let i = runs.length - 1; i >= 0; i -= 1) {
+            const [a, b] = runs[i];
+            sliceDelete(tx, {
+              at: {
+                anchor: a,
+                focus: b,
+                kind: 'text',
+                ...(normRoot !== undefined ? { root: normRoot } : {}),
+              },
+            });
+          }
+        },
+        { origin: 'clipboard:cut' }
+      );
+    }
+  };
+
   const ac = new AbortController();
   const cap = { capture: true, signal: ac.signal };
   for (const name of ['keydown', 'beforeinput', 'paste', 'cut', 'drop']) {
     el.addEventListener(name, onPreviewWriteGuard, cap);
   }
+  el.addEventListener('copy', onExcludedFoldCopyCut, cap);
+  el.addEventListener('cut', onExcludedFoldCopyCut, cap);
   el.addEventListener('keydown', onAuthoredNavKeyDown, cap);
-  el.addEventListener('copy', onDecoCopy, cap);
   el.addEventListener('keydown', onDecoKeyDown, cap);
   el.addEventListener('keydown', onVoidHistoryKeyDown, { signal: ac.signal });
   return {
@@ -2703,6 +2754,7 @@ function syncCompiledDecorationsEffect(
   }
 ): (() => void) | undefined {
   const { decoratedBlockIndices, markSignature } = ctx.compiledDecorations;
+  if (ctx.isComposing) return undefined;
   const blocksKey = Array.from(decoratedBlockIndices)
     .sort((a, b) => a - b)
     .join(',');
@@ -2713,7 +2765,6 @@ function syncCompiledDecorationsEffect(
     blocksChanged ||
     markSignature !== (prev.markSig ?? '') ||
     refreshSeq !== prev.refreshSeq;
-  if (ctx.isComposing) return undefined;
   ctx.onFlushed?.();
   if (!changed) return undefined;
   ctx.prevStateRef.current = { blocksKey, markSig: markSignature, refreshSeq };

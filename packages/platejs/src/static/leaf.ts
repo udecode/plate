@@ -102,10 +102,9 @@ export function renderStaticTextLeafElement(
   includeEditorAttrs = true,
   inline?: readonly StaticInterval[]
 ): StaticReactElement {
-  const decoratedSpans =
-    leaf.text.length > 0 && decorateTextLeaf
-      ? decorateTextLeaf(leaf, path)
-      : undefined;
+  const decoratedSpans = decorateTextLeaf
+    ? decorateTextLeaf(leaf, path)
+    : undefined;
   const rawTextNode: StaticReactNode =
     decoratedSpans?.length || inline?.length
       ? renderStaticDecoratedText(

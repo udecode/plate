@@ -27,6 +27,7 @@ import {
   orderedSelectionPoints,
   sameTextLeafMarks,
 } from './input-helpers';
+import { getDeco } from './input/points';
 import { collapsedRangeRect, getCaretViewportRect } from './selection-writes';
 import type { MountedBlockSlotView, WidgetHoleHooks } from './types';
 
@@ -368,7 +369,16 @@ export function navigationPoint(
   if (key.metaKey) return null;
   const leaf = nodeGet(editor, p.path, root);
   if (!isTextNode(leaf)) return null;
-  if (key.ctrlKey || key.altKey) {
+  const mod = key.ctrlKey || key.altKey;
+  const decoStep = getDeco()?.step(
+    getBlockEl?.(p.path[0]) ?? null,
+    blockAt(editor, p.path[0], root),
+    p,
+    forward,
+    mod
+  );
+  if (decoStep) return decoStep;
+  if (mod) {
     if (forward && !leaf.text.length) {
       const next = adjacent(p, true);
       if (next && next.path[0] !== p.path[0]) return next;

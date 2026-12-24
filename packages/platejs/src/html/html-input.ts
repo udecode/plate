@@ -335,6 +335,76 @@ export function serializeCopyPlainText(
   return serList(nodes, null, []);
 }
 
+function isBlockExcludedFromCopy(
+  slotView: InputClipboardContext['slotView'],
+  blockIdx: number
+): boolean {
+  const el = slotView.getBlockElement(blockIdx);
+  if (!el) return false;
+  if (
+    el.getAttribute('data-editor-dom-coverage-copy-policy') === 'exclude' ||
+    el.querySelector(
+      '[data-editor-dom-coverage-edge="owner"][data-editor-dom-coverage-copy-policy="exclude"]'
+    ) !== null
+  ) {
+    return true;
+  }
+  const owner =
+    el.getAttribute('data-editor-dom-coverage-edge') === 'owner'
+      ? el
+      : el.querySelector('[data-editor-dom-coverage-edge="owner"]');
+  return (
+    Boolean(owner) &&
+    owner?.getAttribute('data-editor-dom-coverage-copy-policy') !== 'model'
+  );
+}
+
+export function collectIncludedCutRanges(
+  ctx: InputClipboardContext,
+  rootChildren: readonly Descendant[],
+  from: Point,
+  to: Point
+): ReadonlyArray<readonly [Point, Point]> | null {
+  const start = from.path[0] ?? 0;
+  const end = to.path[0] ?? start;
+  let anyExcluded = false;
+  const excluded: boolean[] = [];
+  for (let i = start; i <= end; i += 1) {
+    const ex = isBlockExcludedFromCopy(ctx.slotView, i);
+    excluded.push(ex);
+    if (ex) anyExcluded = true;
+  }
+  if (!anyExcluded) return null;
+  const ranges: Array<readonly [Point, Point]> = [];
+  let runStart = -1;
+  const flushRun = (runEnd: number) => {
+    if (runStart < 0) return;
+    const firstBlock = rootChildren[runStart];
+    const lastBlock = rootChildren[runEnd];
+    if (firstBlock && lastBlock) {
+      const a: Point =
+        runStart === start
+          ? from
+          : isElementNode(firstBlock)
+            ? {
+                offset: 0,
+                path: findFirstLeafPath(firstBlock.children, [runStart]),
+              }
+            : { offset: 0, path: [runStart] };
+      const b: Point =
+        runEnd === end ? to : findLastLeafPoint(lastBlock, [runEnd]);
+      ranges.push([a, b]);
+    }
+    runStart = -1;
+  };
+  for (let i = start; i <= end; i += 1) {
+    if (excluded[i - start]) flushRun(i - 1);
+    else if (runStart < 0) runStart = i;
+  }
+  flushRun(end);
+  return ranges;
+}
+
 export function extractCoverageFilteredCopySlice(
   ctx: InputClipboardContext,
   rootChildren: readonly Descendant[],
@@ -345,64 +415,18 @@ export function extractCoverageFilteredCopySlice(
     allRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
   ) => Record<string, readonly Descendant[]> | undefined
 ) {
-  const { editor, slotView } = ctx;
-  const isExcluded = (blockIdx: number): boolean => {
-    const el = slotView.getBlockElement(blockIdx);
-    if (!el) return false;
-    if (
-      el.getAttribute('data-editor-dom-coverage-copy-policy') === 'exclude' ||
-      el.querySelector(
-        '[data-editor-dom-coverage-edge="owner"][data-editor-dom-coverage-copy-policy="exclude"]'
-      ) !== null
-    ) {
-      return true;
-    }
-    const owner =
-      el.getAttribute('data-editor-dom-coverage-edge') === 'owner'
-        ? el
-        : el.querySelector('[data-editor-dom-coverage-edge="owner"]');
-    return (
-      Boolean(owner) &&
-      owner?.getAttribute('data-editor-dom-coverage-copy-policy') !== 'model'
-    );
-  };
-  const start = from.path[0] ?? 0;
-  const end = to.path[0] ?? start;
-  const excluded: boolean[] = [];
-  let anyExcluded = false;
-  for (let i = start; i <= end; i += 1) {
-    const ex = isExcluded(i);
-    excluded.push(ex);
-    if (ex) anyExcluded = true;
-  }
-  if (!anyExcluded) return undefined;
+  const ranges = collectIncludedCutRanges(ctx, rootChildren, from, to);
+  if (!ranges) return undefined;
   const kept: Descendant[] = [];
-  for (let i = start; i <= end; i += 1) {
-    if (excluded[i - start]) continue;
-    const block = rootChildren[i];
-    if (!block) continue;
-    if (i === start || i === end) {
-      const startPt: Point =
-        i === start
-          ? from
-          : isElementNode(block)
-            ? { offset: 0, path: findFirstLeafPath(block.children, [i]) }
-            : { offset: 0, path: [i] };
-      const endPt = i === start ? findLastLeafPoint(block, [i]) : to;
-      kept.push(
-        ...extractSlice(
-          rootChildren,
-          startPt,
-          endPt,
-          editor.kit.schema
-        ).fragment.map(stripReviewMarks)
-      );
-    } else {
-      kept.push(stripReviewMarks(block));
-    }
+  for (const [a, b] of ranges) {
+    kept.push(
+      ...extractSlice(rootChildren, a, b, ctx.editor.kit.schema).fragment.map(
+        stripReviewMarks
+      )
+    );
   }
   if (!kept.length) return null;
-  const roots = collectReferencedRoots(kept, valueGet(editor).roots);
+  const roots = collectReferencedRoots(kept, valueGet(ctx.editor).roots);
   return {
     content: kept,
     openEnd: 0,

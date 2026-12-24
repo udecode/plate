@@ -5,7 +5,6 @@ export const ATTR_TYPE = 'data-node-type';
 export const ATTR_WIDGET_KEY = 'data-widget-key';
 export const ATTR_WIDGET_PORTAL = 'data-widget-portal';
 export const ATTR_WIDGET_CONTENT = 'data-widget-content';
-export const ATTR_DECORATED_CONTENT = 'data-editor-decorated-content';
 export const ATTR_LEAF_SLICE = 'data-editor-leaf-slice';
 export const ATTR_DECORATION_WIDGET = 'data-editor-decoration-widget';
 export const ATTR_DECORATION_REPLACE = 'data-editor-decoration-replace';
