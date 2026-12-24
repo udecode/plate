@@ -91,6 +91,7 @@ type DelimiterPiece = Readonly<{
   end: number;
   kind: 'hide' | 'list-bullet' | 'task-marker';
   start: number;
+  tablePipe?: 'end' | 'inner' | 'start';
   taskBracketOffset?: number;
   taskChecked?: boolean;
 }>;
@@ -763,6 +764,24 @@ function scanInline(
           }
         }
         if (close !== -1 && close > i + 1) {
+          const mathMarks: MarkPiece[] = [
+            {
+              attrs: { 'data-live-markdown-math': 'true' },
+              end: baseOffset + close,
+              start: baseOffset + i + 1,
+            },
+          ];
+          // Italicize letter variables inside inline math while keeping digits, operators, and \commands upright.
+          const mathContent = text.slice(i + 1, close);
+          for (const match of mathContent.matchAll(/[A-Za-z\u0370-\u03FF]+/g)) {
+            const idx = match.index;
+            if (idx > 0 && mathContent[idx - 1] === '\\') continue;
+            mathMarks.push({
+              attrs: { 'data-live-markdown-math-var': 'true' },
+              end: baseOffset + i + 1 + idx + match[0].length,
+              start: baseOffset + i + 1 + idx,
+            });
+          }
           tokens.push({
             delimiters: [
               { end: baseOffset + i + 1, kind: 'hide', start: baseOffset + i },
@@ -773,13 +792,7 @@ function scanInline(
               },
             ],
             end: baseOffset + close + 1,
-            marks: [
-              {
-                attrs: { 'data-live-markdown-math': 'true' },
-                end: baseOffset + close,
-                start: baseOffset + i + 1,
-              },
-            ],
+            marks: mathMarks,
             start: baseOffset + i,
           });
           i = close + 1;
@@ -1072,7 +1085,8 @@ function scanTablePipes(
   }
 
   let cursor = 0;
-  for (const [segStart, segEnd] of rawBounds) {
+  for (let idx = 0; idx < rawBounds.length; idx += 1) {
+    const [segStart, segEnd] = rawBounds[idx];
     let trimStart = segStart;
     while (
       trimStart < segEnd &&
@@ -1092,23 +1106,28 @@ function scanTablePipes(
         end: baseOffset + trimStart,
         kind: 'hide',
         start: baseOffset + cursor,
+        tablePipe: idx === 0 ? 'start' : 'inner',
       });
     }
-    if (trimEnd > trimStart) {
+    const cellStart = trimEnd > trimStart ? trimStart : segStart;
+    if (segEnd > cellStart) {
       marks.push({
         attrs: { 'data-live-markdown': 'table-cell' },
-        end: baseOffset + trimEnd,
-        start: baseOffset + trimStart,
+        end: baseOffset + segEnd,
+        start: baseOffset + cellStart,
       });
-      scanInline(line, trimStart, trimEnd, baseOffset, syntax, tokens);
+      if (trimEnd > trimStart) {
+        scanInline(line, trimStart, trimEnd, baseOffset, syntax, tokens);
+      }
     }
-    cursor = trimEnd;
+    cursor = segEnd;
   }
   if (cursor < line.length) {
     delimiters.push({
       end: baseOffset + line.length,
       kind: 'hide',
       start: baseOffset + cursor,
+      tablePipe: 'end',
     });
   }
 
@@ -1865,7 +1884,12 @@ function readBlockDecorations(
       if (b <= a) continue;
       if (revealed) {
         const mark: MarkDecoration = {
-          attributes: { 'data-live-markdown': 'syntax' },
+          attributes: d.tablePipe
+            ? {
+                'data-live-markdown': 'syntax',
+                'data-live-markdown-table-pipe': d.tablePipe,
+              }
+            : { 'data-live-markdown': 'syntax' },
           key: `lmd-syn-${blockIndex}-${(keySeq += 1)}`,
           kind: 'mark',
           range: {

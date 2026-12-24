@@ -18,6 +18,11 @@ import { liveMdValue } from './values/live-md-value';
 
 export default function LiveMarkdownDemo() {
   const editor = useCreateEditor({
+    // Reveal `**Thursday**` in frame 1 without focusing the DOM or opening mobile keyboards.
+    initialSelection: {
+      anchor: { offset: 14, path: [1, 0] },
+      focus: { offset: 14, path: [1, 0] },
+    },
     initialValue: liveMdValue,
     plugins: [
       ParagraphPlugin.configure({ component: ParagraphElement }),
