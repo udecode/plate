@@ -425,7 +425,7 @@ function InkLayer({
 
     wasDrawingRef.current = isDrawing;
     wasLassoRef.current = isLasso && layer !== null;
-    applyInkFreezeToEditable(editable, isDrawing, readOnly);
+    applyInkFreezeToEditable(editable, isDrawing, Boolean(view.state.readOnly));
     if (!doc) return;
     if (isDrawing) {
       markActiveInkView(doc, view);
@@ -464,13 +464,15 @@ function InkLayer({
         focusEditor(view);
       }
     }
-  }, [activeTool, editableRef, layer, readOnly, view]);
+  }, [activeTool, editableRef, layer, view]);
 
   React.useEffect(
     () => () => {
       const editable = editableRef.current;
 
-      if (editable) applyInkFreezeToEditable(editable, false, readOnly);
+      if (editable) {
+        applyInkFreezeToEditable(editable, false, Boolean(view.state.readOnly));
+      }
       const doc =
         mountedLayerRef.current?.ownerDocument ??
         editable?.ownerDocument ??
@@ -479,7 +481,7 @@ function InkLayer({
       if (doc) clearActiveInkView(doc, view);
       consumeInkExitFocus(view);
     },
-    [editableRef, readOnly, view]
+    [editableRef, view]
   );
 
   React.useEffect(() => {

@@ -477,9 +477,15 @@ export const applyInkFreezeToEditable = (
     editable.setAttribute('data-editor-draw-active', 'true');
     editable.setAttribute('contenteditable', 'false');
   } else {
+    if (!wasFrozen) return;
     editable.removeAttribute('data-ink-frozen');
     editable.removeAttribute('data-editor-draw-active');
-    editable.setAttribute('contenteditable', readOnly ? 'false' : 'true');
+    editable.setAttribute(
+      'contenteditable',
+      readOnly || editable.getAttribute('aria-readonly') === 'true'
+        ? 'false'
+        : 'true'
+    );
   }
 
   if (wasFrozen !== frozen) {

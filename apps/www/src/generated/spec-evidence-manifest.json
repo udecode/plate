@@ -905,7 +905,7 @@
       ]
     },
     "ink": {
-      "count": 8,
+      "count": 7,
       "groups": [
         {
           "items": [
@@ -932,10 +932,6 @@
             {
               "id": "INK-06",
               "text": "Saves a stroke in Suggesting as ink and records no suggestion"
-            },
-            {
-              "id": "INK-05",
-              "text": "Turns the tool off when the view switches to Viewing, where Draw cannot turn it on"
             }
           ],
           "title": "Ink on Chromium and WebKit"
