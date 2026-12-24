@@ -38,6 +38,7 @@ export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/(app)/account/page.tsx',
   'app/(app)/create/page.tsx',
   'app/(blocks)/blocks/[name]/page.tsx',
+  'app/(blocks)/blocks/document-migration/page.tsx',
   'app/(blocks)/blocks/playground/page.tsx',
   'app/(app)/docs/[[...slug]]/page.tsx',
   'app/(app)/docs/examples/html-export/page.tsx',
@@ -66,6 +67,7 @@ const EXACT_COVERED_ROUTES = new Set([
   '/',
   '/account',
   '/blocks',
+  '/blocks/document-migration',
   '/blocks/playground',
   '/create',
   '/dev/clipboard-upload-proof',
@@ -86,7 +88,6 @@ const EXACT_COVERED_ROUTES = new Set([
 
 const EXCLUDED_BLOCK_ROUTES = new Set([
   '/blocks/discussion-proof',
-  '/blocks/document-migration',
   '/blocks/live-block-static',
 ]);
 

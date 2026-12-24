@@ -79,6 +79,10 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/subpaths/dnd/react/',
     'packages/platejs/src/subpaths/footnote/react/',
   ],
+  'document-migration.spec.ts': [
+    'apps/www/src/app/(blocks)/blocks/document-migration/',
+    'packages/platejs/src/migrations/',
+  ],
   'find-selection-menus.spec.ts': [
     'apps/www/src/registry/components/editor/block-menu.tsx',
     'apps/www/src/registry/components/editor/editor.tsx',
