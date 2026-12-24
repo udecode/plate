@@ -15,11 +15,11 @@ import { createPortal } from 'react-dom';
 
 import {
   AuthoredPolicyPort,
+  type Commit,
   type Editor,
   type NodeKey,
   type Path,
   type TextNode,
-  nodesPath,
   selectionGet,
   valueGet,
 } from '../../../core';
@@ -99,6 +99,61 @@ export function PaginationBridgeSync({
 const EMPTY_RETAINED_INDEXES: readonly number[] =
   /*#__PURE__*/
   Object.freeze([]);
+
+function resolveCommitDirtyBlocks(
+  commit: Commit,
+  root: string | undefined
+): readonly number[] | null {
+  if (commit.sessionSwapped || commit.kitChanged || !commit.steps.length) {
+    return null;
+  }
+  const normRoot = normalizeRoot(root);
+  const blocks = new Set<number>();
+  for (const step of commit.steps) {
+    if (step.kind === 'setSelection') continue;
+    if (
+      step.kind === 'spliceText' ||
+      step.kind === 'setLeafMarks' ||
+      step.kind === 'setProps'
+    ) {
+      if (normalizeRoot(step.root) !== normRoot) continue;
+      if (step.path.length < 1) return null;
+      blocks.add(step.path[0]);
+      continue;
+    }
+    if (step.kind === 'spliceChildren') {
+      if (normalizeRoot(step.root) !== normRoot) continue;
+      if (step.path.length < 1) return null;
+      blocks.add(step.path[0]);
+      continue;
+    }
+    if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
+      if (normalizeRoot(step.root) !== normRoot) continue;
+      if (step.path.length < 2) return null;
+      blocks.add(step.path[0]);
+      continue;
+    }
+    if (step.kind === 'moveNode') {
+      if (
+        normalizeRoot(step.fromRoot) !== normRoot &&
+        normalizeRoot(step.toRoot) !== normRoot
+      ) {
+        continue;
+      }
+      return null;
+    }
+    if (
+      'root' in step &&
+      typeof step.root === 'string' &&
+      normalizeRoot(step.root) !== normRoot
+    ) {
+      continue;
+    }
+    return null;
+  }
+  if (blocks.size > 64) return null;
+  return Array.from(blocks);
+}
 
 function useOverlayState(session: ViewSession) {
   const {
@@ -240,6 +295,7 @@ function useOverlayState(session: ViewSession) {
     pagedWidgetPinsRef,
     paginationBridgeRef,
   ]);
+  const pendingDirtyBlocksRef = useRef<'all' | Set<number> | null>(null);
   const [decoSignal, dispatchDeco] = useReducer(
     (
       prev: {
@@ -255,7 +311,15 @@ function useOverlayState(session: ViewSession) {
   );
   const bumpDecoVersion = useCallback(
     (dirtyBlocks: readonly number[] | null = null) => {
-      dispatchDeco(dirtyBlocks);
+      if (dirtyBlocks === null) {
+        pendingDirtyBlocksRef.current = 'all';
+      } else if (pendingDirtyBlocksRef.current !== 'all') {
+        const set = pendingDirtyBlocksRef.current ?? new Set<number>();
+        pendingDirtyBlocksRef.current = set;
+        for (const idx of dirtyBlocks) set.add(idx);
+      }
+      const pending = pendingDirtyBlocksRef.current;
+      dispatchDeco(pending && pending !== 'all' ? Array.from(pending) : null);
     },
     []
   );
@@ -305,31 +369,6 @@ function useOverlayState(session: ViewSession) {
   const runtimeDecoRefreshSeqRef = useRef(0);
   const docVersionForDecos =
     decorationSources.length > 0 ? editor.state.docVersion : 0;
-  useEffect(() => {
-    if (!decorationSources.length) return undefined;
-    return editor.subscribe((commit) => {
-      if (!commit.docChanged) return;
-      if (
-        commit.sessionSwapped ||
-        commit.kitChanged ||
-        commit.changed.has('structure')
-      ) {
-        bumpDecoVersion(null);
-        return;
-      }
-      const keys = [...(commit.changed?.nodeKeys?.() ?? [])];
-      if (!keys.length || keys.length > 64) {
-        bumpDecoVersion(null);
-        return;
-      }
-      const blocks = new Set<number>();
-      for (const k of keys) {
-        const p = nodesPath(editor, k, root);
-        if (p && typeof p[0] === 'number') blocks.add(p[0]);
-      }
-      bumpDecoVersion(blocks.size ? Array.from(blocks) : null);
-    });
-  }, [bumpDecoVersion, decorationSources.length, editor, root]);
   const compiledDecorations = useMemo(() => {
     void docVersionForDecos;
     if (!overlays || decorationSources.length === 0) {
@@ -434,7 +473,6 @@ function useOverlayState(session: ViewSession) {
     );
     return overlays?.syncCompiledDecorationsEffect({
       compiledDecorations,
-      dirtyBlockIndices: decoSignal.dirtyBlocks,
       editor,
       el: internalEditableRef.current,
       handle: handleRef.current,
@@ -442,6 +480,9 @@ function useOverlayState(session: ViewSession) {
         inactiveSelectionVisible || inactiveSelectionStore.getSnapshot(),
       inactiveSelectionJustCleared,
       isComposing: isComposingRef.current,
+      onFlushed: () => {
+        pendingDirtyBlocksRef.current = null;
+      },
       pointerDownInEditable: pointerDownInEditableRef.current,
       prevStateRef: prevDecoStateRef,
       root,
@@ -474,18 +515,24 @@ function useOverlayState(session: ViewSession) {
       }
     }, 0);
   };
-  const refreshDocument = () => {
+  const refreshDocument = (commit?: Commit) => {
     if (!overlays || !decorationSources.length) return;
-    if (isComposingRef.current) pendingDecoRefreshRef.current = true;
-    else if (
+    if (isComposingRef.current) {
+      pendingDecoRefreshRef.current = true;
+      return;
+    }
+    const dirtyBlocks = commit ? resolveCommitDirtyBlocks(commit, root) : null;
+    if (dirtyBlocks !== null && !dirtyBlocks.length) return;
+    if (
       overlays.shouldRefreshDecorationsOnCommit(
         editor,
         root,
         decorationSources,
-        compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS
+        compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS,
+        dirtyBlocks
       )
     ) {
-      bumpDecoVersion();
+      bumpDecoVersion(dirtyBlocks);
     }
   };
   const detachedScrollerRef = useRef<HTMLDivElement | null>(null);

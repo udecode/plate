@@ -557,6 +557,9 @@ function summarizeCommit(
   };
 }
 
+const INLINE_DECO_SELECTOR =
+  '[data-editor-leaf-slice="true"], [data-editor-decoration-replace="true"], [data-editor-decoration-widget="true"]';
+
 /** Attaches browser selection, focus, and coordinate handle hooks to an editable element. */
 export function browserHandle(options: MountInspection): () => void {
   const {
@@ -1302,6 +1305,10 @@ export function browserHandle(options: MountInspection): () => void {
         textHost.removeAttribute('data-editor-void');
         mutated = true;
       }
+      if (textHost.querySelector(INLINE_DECO_SELECTOR)) {
+        (container as EditorDomElement).__edTextNode = undefined;
+        return mutated;
+      }
       const hasMarks = Object.keys(leaf).some(
         (k) => k !== 'text' && leaf[k] !== undefined && leaf[k] !== false
       );
@@ -1562,7 +1569,10 @@ export function browserHandle(options: MountInspection): () => void {
           const leafIsEmpty = leaf
             ? leaf.text.length === 0
             : (h.textContent ?? '').replaceAll('\uFEFF', '').length === 0;
-          if (ensureInnerStringSpan(h, leafIsEmpty, 'z')) {
+          if (
+            !h.querySelector(INLINE_DECO_SELECTOR) &&
+            ensureInnerStringSpan(h, leafIsEmpty, 'z')
+          ) {
             mutated = true;
           }
           if (leaf) {

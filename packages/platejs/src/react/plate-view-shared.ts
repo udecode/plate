@@ -77,7 +77,7 @@ export interface OverlayStateLike {
   readonly overlayHost: OverlayHostLike;
   readonly pagedRetainedIndexes: readonly number[];
   readonly promotedPagedIndexes: ReadonlySet<number>;
-  readonly refreshDocument: Unsub;
+  readonly refreshDocument: (commit?: import('../core').Commit) => void;
   readonly renderBridgeSync: () => React.ReactNode;
   readonly renderInactive: (editable: HTMLElement | null) => React.ReactNode;
   readonly setPromotedPagedIndexes: React.Dispatch<

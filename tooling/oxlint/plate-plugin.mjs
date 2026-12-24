@@ -108,14 +108,15 @@ const wrapReportContext = (context, report) =>
 
 const EMPTY_VISITORS = Object.freeze({});
 const PLATE_TIMER_RE = /\b(?:set|clear)(?:Timeout|Interval)\b/u;
-const PLATE_DOT_KEY_RE = /\.key\b/u;
+const PLATE_DOT_KEY_RE = /\b(?:key|code)\b/u;
 const PLATE_BRAND_RE = /plite|plate/iu;
 const PLATE_PEER_DELIVERY_RE =
   /(?:deliver|postMessage|send|client|connection|peer|sink|socket)/iu;
-const PLATE_ROOTS_RE = /roots/iu;
+const PLATE_ROOTS_RE = /root/iu;
 const PLATE_INFERRED_CALLBACK_RE =
   /\.(?:read|transaction|update)\b|\b(?:useEditorSelector|useElementSelector|usePluginOption)\b/u;
-const PLATE_TS_SUPPRESSION_RE = /@ts-(?:ignore|nocheck|expect-error)/u;
+const PLATE_TS_SUPPRESSION_RE = /@ts-(?:ignore|nocheck|expect-error)/iu;
+const PLATE_EQUALS_RE = /equals/iu;
 
 const PLATE_TEXT_GUARDS = {
   'client-passive-event-listeners': (t) => t.includes('addEventListener'),
@@ -149,7 +150,7 @@ const PLATE_TEXT_GUARDS = {
   'no-raw-resize-observer': (t) => t.includes('ResizeObserver'),
   'no-raw-root-lookup': (t) => PLATE_ROOTS_RE.test(t),
   'no-relative-plite-source': (t) => t.includes('plitejs/src'),
-  'no-resolved-point-equals': (t) => t.includes('equals'),
+  'no-resolved-point-equals': (t) => PLATE_EQUALS_RE.test(t),
   'no-schema-placement-copy': (t) =>
     t.includes('schema') || t.includes('getEditorSchema'),
   'no-selection-root-copy': (t) => t.includes('root'),

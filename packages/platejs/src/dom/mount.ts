@@ -747,7 +747,7 @@ export function mountEditor(
         keys?.length
           ? {
               blockIndices: keys.flatMap(
-                (k) => nodePath(k, root)?.slice(0, 1) ?? []
+                (k) => nodePath(k, root ?? 'main')?.slice(0, 1) ?? []
               ),
             }
           : undefined

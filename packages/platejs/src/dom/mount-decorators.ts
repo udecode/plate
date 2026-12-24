@@ -117,10 +117,12 @@ export function resolveDecoratorRefreshBlocks(
     for (const idx of rawBlocks) {
       if (typeof idx === 'number' && idx >= 0) out.add(idx);
     }
+    return [...out];
   }
   if (rawKeys) {
+    const targetRoot = root ?? 'main';
     for (const key of rawKeys) {
-      const p = nodesPath(editor, key as NodeKey, root);
+      const p = nodesPath(editor, key as NodeKey, targetRoot);
       if (p && typeof p[0] === 'number') out.add(p[0]);
     }
   }

@@ -1614,7 +1614,7 @@ function PlateSurface({
                 schedFlush();
               }
             }
-            liveRef.current.o?.refreshDocument();
+            liveRef.current.o?.refreshDocument(commit);
           }
           if (commit.selectionChanged || docOrSwap || commit.kitChanged) {
             boundaryRt?.handleCommit(commit);

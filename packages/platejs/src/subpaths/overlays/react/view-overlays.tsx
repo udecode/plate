@@ -540,8 +540,13 @@ const LAST_COMPILED_DECORATIONS = new WeakMap<
       readonly blockTotal: number;
       readonly compiled: CompiledStructuralDecorations;
       readonly sources: readonly StructuralDecorationSource[];
+      readonly version: number;
     }
   >
+>();
+const COMPILED_PATCHED_BLOCKS = new WeakMap<
+  CompiledStructuralDecorations,
+  readonly number[] | null
 >();
 
 function compileStructuralDecorations(
@@ -549,7 +554,8 @@ function compileStructuralDecorations(
   root: string | undefined,
   sources: readonly StructuralDecorationSource[],
   version: number,
-  dirtyBlocks?: readonly number[] | null
+  dirtyBlocks?: readonly number[] | null,
+  updateCache = true
 ): CompiledStructuralDecorations {
   const cacheKey = normalizeRoot(root) ?? '';
   const editorCache = getOrInit(
@@ -558,7 +564,7 @@ function compileStructuralDecorations(
     () => new Map()
   );
   if (!sources.length) {
-    editorCache.delete(cacheKey);
+    if (updateCache) editorCache.delete(cacheKey);
     return EMPTY_STRUCTURAL_DECORATIONS;
   }
   const totalBlocks = blockCount(editor, root);
@@ -569,6 +575,7 @@ function compileStructuralDecorations(
     prevEntry &&
     prevEntry.sources === sources &&
     prevEntry.blockTotal === totalBlocks &&
+    prevEntry.version !== version &&
     dirtyBlocks.every((idx) => !prevEntry.compiled.foldByBlockIndex.has(idx))
   );
   const children = canPatch ? null : childrenGet(editor, root);
@@ -842,7 +849,14 @@ function compileStructuralDecorations(
     if (needsFullRecompile) break;
   }
   if (needsFullRecompile) {
-    return compileStructuralDecorations(editor, root, sources, version, null);
+    return compileStructuralDecorations(
+      editor,
+      root,
+      sources,
+      version,
+      null,
+      updateCache
+    );
   }
 
   if (pending.length) {
@@ -869,11 +883,14 @@ function compileStructuralDecorations(
     !markSpansByLeafPath.size &&
     !externalDecorationsByLeafPath.size
   ) {
-    editorCache.set(cacheKey, {
-      blockTotal: totalBlocks,
-      compiled: EMPTY_STRUCTURAL_DECORATIONS,
-      sources,
-    });
+    if (updateCache) {
+      editorCache.set(cacheKey, {
+        blockTotal: totalBlocks,
+        compiled: EMPTY_STRUCTURAL_DECORATIONS,
+        sources,
+        version,
+      });
+    }
     return EMPTY_STRUCTURAL_DECORATIONS;
   }
 
@@ -925,11 +942,15 @@ function compileStructuralDecorations(
     markSpansByLeafPath,
     version,
   };
-  editorCache.set(cacheKey, {
-    blockTotal: totalBlocks,
-    compiled,
-    sources,
-  });
+  COMPILED_PATCHED_BLOCKS.set(compiled, dirtySet ? [...dirtySet] : null);
+  if (updateCache) {
+    editorCache.set(cacheKey, {
+      blockTotal: totalBlocks,
+      compiled,
+      sources,
+      version,
+    });
+  }
   return compiled;
 }
 
@@ -2647,7 +2668,8 @@ function shouldRefreshDecorationsOnCommit(
   editor: Editor,
   root: string | undefined,
   decorationSources: readonly StructuralDecorationSource[],
-  prevDecos: CompiledStructuralDecorations
+  prevDecos: CompiledStructuralDecorations,
+  dirtyBlocks?: readonly number[] | null
 ): boolean {
   if (prevDecos.hasAny || prevDecos.externalDecorationsByLeafPath.size) {
     return true;
@@ -2656,7 +2678,9 @@ function shouldRefreshDecorationsOnCommit(
     editor,
     root,
     decorationSources,
-    prevDecos.version + 1
+    prevDecos.version + 1,
+    dirtyBlocks,
+    false
   );
   return (
     next.hasAny ||
@@ -2669,6 +2693,7 @@ function syncCompiledDecorationsEffect(
   ctx: FlushDecoratedEditableCtx & {
     readonly compiledDecorations: CompiledStructuralDecorations;
     readonly isComposing: boolean;
+    readonly onFlushed?: () => void;
     readonly prevStateRef: React.RefObject<{
       blocksKey: string | null;
       markSig: string | null;
@@ -2688,12 +2713,14 @@ function syncCompiledDecorationsEffect(
     blocksChanged ||
     markSignature !== (prev.markSig ?? '') ||
     refreshSeq !== prev.refreshSeq;
+  if (ctx.isComposing) return undefined;
+  ctx.onFlushed?.();
+  if (!changed) return undefined;
   ctx.prevStateRef.current = { blocksKey, markSig: markSignature, refreshSeq };
-  return changed && !ctx.isComposing
-    ? flushDecoratedEditable(
-        blocksChanged ? { ...ctx, dirtyBlockIndices: null } : ctx
-      )
-    : undefined;
+  const dirtyBlockIndices = blocksChanged
+    ? null
+    : (COMPILED_PATCHED_BLOCKS.get(ctx.compiledDecorations) ?? null);
+  return flushDecoratedEditable({ ...ctx, dirtyBlockIndices });
 }
 
 export interface ViewOverlaysHostState {
