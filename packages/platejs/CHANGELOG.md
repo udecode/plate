@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.148
+
+### Patch Changes
+
+- [`9d34312`](https://github.com/udecode/plate/commit/9d34312fb11d17fec35f0bdf199db769ed46b3c0) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Enforce locked-block checks, list-family continuation protection, `indentMax * offset` clamping, `match` predicates, and target schema guards across `BaseIndentPlugin.update` (`setParagraphIndent`, `setTabStops`, `increase`, `decrease`, `set`)
+  - Fix `BaseListPlugin.read.isActive` to enforce `style` matching and return `false` when selection is unset, return actual change status from `update.clear`, respect existing list kind and assign `listId` in `update.upsert`, and skip locked items without partial-write false returns in `update.restart`
+  - Restore `ListType`, `ListStyle`, `ListLevel`, `ListStyleScheme`, `ListMarker`, `IndentChangeOptions`, and `ParagraphIndentInput` public exports and remove unused `BaseListPlugin.commands` (`toggleList`, `toggleTodo`) and `BaseIndentPlugin` `indent`/`outdent` aliases
+
+- [`93a7bd0`](https://github.com/udecode/plate/commit/93a7bd0cda216d98e988efb00d568cfbe72ad4f1) by [@zbeyens](https://github.com/zbeyens) – Suppress lone trailing `*` markers at line start during Markdown streaming so bold or italic openers do not flash an empty bullet list item before the next token arrives.
+
 ## 54.0.0-beta.147
 
 ### Patch Changes
