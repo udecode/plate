@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.149
+
+### Patch Changes
+
+- [`1eabcad`](https://github.com/udecode/plate/commit/1eabcad2d4a5d11a252d3f0f5f4f5e9c6dea72d6) by [@zbeyens](https://github.com/zbeyens) –
+  - Export direct editor query, verb, and point-based text helpers (`textInsertAt`, `textDeleteAt`, `childrenGet`, `nodesGet`, `selectionGet`, `valueGet`, `canUpdate`, list helpers, and domain verbs) from `platejs` and `platejs/core`.
+  - Export built-in overridable node command tokens (`InsertNodes`, `SetNodes`, `RemoveNodes`) so `tx.run(...)` preserves plugin `around('insertNodes' | 'setNodes' | 'removeNodes')` middleware and `semantic-command` commit tags. Plain-verb calls inside `editor.update((tx) => ...)` (`marksAdd`, `marksRemove`, `nodesMove`, `nodesMerge`, `nodesSplit`, `nodesUnset`) do not add the `semantic-command` commit tag; only overridable `tx.run(...)` commands set it. Command `around(...)` middleware is non-reentrant per handler and command name: an override that re-issues its own command skips itself on the nested call while still running other plugins' overrides. Calling `next()` late (after an `insertText` or `insertBreak` `around` handler has returned) applies in a fresh update and returns `true` rather than the `Commit` object.
+  - Return-value differences on no-op and read-only calls: `paragraphToggle(editor)` returns `false` when the block is already a paragraph; `promptEditorSubmit(readOnlyView)` returns `false` instead of submitting; and read-only view calls to `columnGroup`, `details`, `footnote`, `list`, `table`, and `toc` insert/toggle/upsert/wrap/clear helpers return `true` without writing where legacy `.update` threw.
+  - Export typed, port-backed standalone DOM, HTML, Markdown, History, Authored, Sync, Copilot, and feature helper functions from their owning entrypoints (`platejs`, `platejs/dom`, `platejs/html`, `platejs/markdown`, `platejs/authored`, `platejs/sync`, `platejs/table`, `platejs/comments`, `platejs/board`, `platejs/ink`, `platejs/lock`, `platejs/field`, `platejs/find`, `platejs/upload`, `platejs/media`, `platejs/ai`, `platejs/ai/react`, and sibling feature subpaths).
+  - Update structural adapter types `SyncCommentEditorLike` (expects `applyRemote` and `subscribeEvent` at the top level) and `CalcEditorSource` (requires `Reader`). Real editors satisfy both shapes; custom hand-written stubs must implement the updated properties.
+  - Export the `BrowserHandle` interface from `platejs/testing`.
+
 ## 54.0.0-beta.148
 
 ### Patch Changes
