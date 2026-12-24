@@ -328,10 +328,15 @@ function prepareCalloutHtmlDocument({ document }: { document: Document }) {
 
 const defaultCalloutOptions: BaseCalloutPluginOptions = {};
 
-const isCalloutPathLocked = (editor: Editor, path: Path, root?: string) =>
+const isCalloutPathLocked = (
+  editor: Editor,
+  path: Path,
+  root?: string,
+  includeDescendants = true
+) =>
   editor
     .getPort(LockPolicyPort)
-    ?.isPathLocked(path, root, { includeDescendants: true });
+    ?.isPathLocked(path, root, { includeDescendants });
 
 const resolveCalloutTargets = (
   tx: Transaction,
@@ -847,7 +852,8 @@ export const BaseCalloutPlugin =
             ? undefined
             : nodesGet(tx, outerParentPath, root)?.[0];
         if (
-          isCalloutPathLocked(cmdEditor, parentPath, root) ||
+          isCalloutPathLocked(cmdEditor, parentPath, root, false) ||
+          isCalloutPathLocked(cmdEditor, blockPath, root, false) ||
           (outerParent !== undefined &&
             (!isElementNode(outerParent) ||
               !tx.schema.canInsert(outerParent.type, 'paragraph')))

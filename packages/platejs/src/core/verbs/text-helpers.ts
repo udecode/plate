@@ -47,7 +47,7 @@ export const insertInlineAtPoint = (
   pt: Point,
   nodes: readonly Descendant[],
   root?: string,
-  options?: { readonly select?: boolean }
+  options?: { readonly explicitPoint?: boolean; readonly select?: boolean }
 ): void => {
   const parentPath = pt.path.slice(0, -1);
   const insertIdx = splitForInsertion(draft, pt, root);
@@ -90,7 +90,9 @@ export const insertInlineAtPoint = (
   ) {
     draft.txHandle.joinNodes(trailingPath, root);
   }
-  if (endPt) setCollapsedSelection(draft, endPt, root);
+  const skipSelection =
+    options?.explicitPoint === true && options.select === false;
+  if (endPt && !skipSelection) setCollapsedSelection(draft, endPt, root);
   if (!options) {
     mergeAdjacentEqualMarkLeaves(
       draft,

@@ -127,14 +127,17 @@ export function dateInsert(
       nodesInsert(tx, [dateNode, { text: ' ' }], {
         at: [...parentPath, idx],
         root,
+        select: false,
       });
-      const afterPath = [...parentPath, idx + 1];
-      tx.setSelection({
-        anchor: { offset: 1, path: afterPath },
-        focus: { offset: 1, path: afterPath },
-        kind: 'text',
-        ...(root !== undefined ? { root } : {}),
-      });
+      if (opts?.select !== false) {
+        const afterPath = [...parentPath, idx + 1];
+        tx.setSelection({
+          anchor: { offset: 1, path: afterPath },
+          focus: { offset: 1, path: afterPath },
+          kind: 'text',
+          ...(root !== undefined ? { root } : {}),
+        });
+      }
       return true;
     }
 
@@ -156,11 +159,7 @@ export function dateInsert(
         ...(root !== undefined ? { root } : {}),
         select: opts?.select ?? true,
       });
-      if (tx.getValue() === before) return false;
-      if (opts?.select === false && sel) {
-        tx.setSelection(sel);
-      }
-      return true;
+      return tx.getValue() !== before;
     }
 
     const before = tx.getValue();

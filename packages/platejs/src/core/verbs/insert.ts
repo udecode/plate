@@ -227,7 +227,10 @@ export const nodesInsert = (
       if (!collapsed) return;
       pt = collapsed;
     }
-    insertInlineAtPoint(draft, pt, list, targetRoot, effectiveOpts ?? {});
+    insertInlineAtPoint(draft, pt, list, targetRoot, {
+      ...effectiveOpts,
+      explicitPoint: isPointInput,
+    });
     return;
   }
   const [parentPath, index] = rawParentAndIndex(loc.path);

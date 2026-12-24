@@ -265,10 +265,14 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const openRef = React.useRef(false);
   const openAtPointerDownRef = React.useRef(false);
   const outsideCloseRef = React.useRef(false);
-  const returnFocusRef = React.useRef(false);
+  const prevOpenRef = React.useRef(false);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = React.useState(false);
+  if (readOnly && open) {
+    setOpen(false);
+  }
+  const isOpen = open && !readOnly;
   const [calendarController] = React.useState(() =>
     CalendarPrimitive.createCalendarController()
   );
@@ -287,8 +291,51 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
     setOpen(nextOpen);
   }, []);
 
+  React.useLayoutEffect(() => {
+    openRef.current = isOpen;
+  });
+
   React.useEffect(() => {
-    if (!open) return undefined;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (!wasOpen || isOpen) return undefined;
+
+    const closedOutside = outsideCloseRef.current;
+    outsideCloseRef.current = false;
+    if (closedOutside || readOnly) return undefined;
+
+    const restoreFocus = () => {
+      if (editor.state.readOnly) return;
+      if (!selectionGet(editor)) {
+        const point = pointsAfter(editor, element);
+        if (point) {
+          editor.update((tx) => {
+            selectionSet(tx, point);
+          });
+        }
+      }
+      focusEditor(editor);
+    };
+
+    restoreFocus();
+
+    const view =
+      resolveWindow(editor) ?? (typeof window === 'undefined' ? null : window);
+    if (!view) return undefined;
+
+    const frame = view.requestAnimationFrame(() => {
+      if (view.document.activeElement === triggerRef.current) {
+        restoreFocus();
+      }
+    });
+
+    return () => {
+      view.cancelAnimationFrame(frame);
+    };
+  }, [editor, element, isOpen, readOnly]);
+
+  React.useEffect(() => {
+    if (!isOpen) return undefined;
 
     const view =
       resolveWindow(editor) ?? (typeof window === 'undefined' ? null : window);
@@ -333,7 +380,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
         true
       );
     };
-  }, [calendarController, editor, open, setOpenState]);
+  }, [calendarController, editor, isOpen, setOpenState]);
 
   const confirmDate = React.useCallback(
     (day: string) => {
@@ -356,7 +403,6 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
         });
       }
       outsideCloseRef.current = false;
-      returnFocusRef.current = true;
       setOpenState(false);
     },
     [editor, element, setOpenState]
@@ -396,13 +442,10 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
       ) : (
         <Popover
           modal={false}
-          open={open}
+          open={isOpen}
           onOpenChange={(nextOpen) => {
             if (nextOpen) {
               outsideCloseRef.current = false;
-              returnFocusRef.current = false;
-            } else if (!outsideCloseRef.current) {
-              returnFocusRef.current = true;
             }
             setOpenState(nextOpen);
           }}
@@ -411,7 +454,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
             ref={triggerRef}
             className={cn('cursor-pointer', className)}
             contentEditable={false}
-            draggable={!open}
+            draggable={!isOpen}
             onClick={(event) => {
               const beganOpen =
                 event.detail === 0
@@ -422,24 +465,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 
               event.preventDefault();
               outsideCloseRef.current = false;
-              returnFocusRef.current = false;
               setOpenState(true);
-            }}
-            onFocus={() => {
-              if (!returnFocusRef.current) return;
-
-              // Return typing focus to the editor after a day pick or Escape
-              // dismissal while leaving outside-click focus targets untouched.
-              returnFocusRef.current = false;
-              if (!selectionGet(editor) && !editor.state.readOnly) {
-                const point = pointsAfter(editor, element);
-                if (point) {
-                  editor.update((tx) => {
-                    selectionSet(tx, point);
-                  });
-                }
-              }
-              focusEditor(editor);
             }}
             onPointerDown={() => {
               openAtPointerDownRef.current = openRef.current;

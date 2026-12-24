@@ -651,7 +651,7 @@
       ]
     },
     "details": {
-      "count": 44,
+      "count": 47,
       "groups": [
         {
           "items": [
@@ -664,6 +664,10 @@
         },
         {
           "items": [
+            {
+              "id": "BLK-02",
+              "text": "Escape dismisses the Callout emoji picker and appearance menu cleanly"
+            },
             {
               "id": "BLK-02",
               "text": "Typing after a callout icon pick with no caret leaves the first heading alone"
@@ -880,7 +884,7 @@
             },
             {
               "id": "BLK-06",
-              "text": "Inserts the date and its trailing spacer at an explicit Point target and honors select: false"
+              "text": "Inserts the date and its trailing spacer at an explicit Point or Path target and honors select: false"
             },
             {
               "id": "BLK-01",
@@ -895,6 +899,10 @@
               "text": "Keeps the first of the whole paragraphs deleted after closed Details, with the caret in it"
             },
             {
+              "id": "BLK-01",
+              "text": "Refuses locked callout unwrap, toggle, backward Delete, and locked Enter exit while allowing unlocked trailing Enter exit"
+            },
+            {
               "id": "BLK-14",
               "text": "Reports target-not-found drift when the cited block is deleted"
             },
@@ -905,6 +913,10 @@
             {
               "id": "BLK-13",
               "text": "Skips duplicate trailingSpace before an existing space mid-sentence and advances caret past it"
+            },
+            {
+              "id": "BLK-04",
+              "text": "Unwraps Details on Backspace at Summary start"
             }
           ],
           "title": "Verified behavior"

@@ -501,9 +501,12 @@ export function EquationElement(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { element, lineBreakBadge } = props;
-  const [open, setOpen] = React.useState(() =>
-    isTextSelectedOnMount(editor, element)
+  const [open, setOpen] = React.useState(
+    () => !readOnly && isTextSelectedOnMount(editor, element)
   );
+  if (readOnly && open) {
+    setOpen(false);
+  }
   const isOpen = open && !readOnly;
   const {
     close,
@@ -620,9 +623,12 @@ export function InlineEquationElement(
   const readOnly = useEditorReadOnly();
   const [katexElement, setKatexElement] =
     React.useState<HTMLSpanElement | null>(null);
-  const [open, setOpen] = React.useState(() =>
-    isTextSelectedOnMount(editor, element, true)
+  const [open, setOpen] = React.useState(
+    () => !readOnly && isTextSelectedOnMount(editor, element, true)
   );
+  if (readOnly && open) {
+    setOpen(false);
+  }
   const readOnlyRef = React.useRef(readOnly);
   const openAtPointerDownRef = React.useRef(false);
   const draggedRef = React.useRef(false);
