@@ -211,6 +211,7 @@ export function ReferenceWorkspaceProvider({
   ) => Promise<ReferencePreviewResult>;
   store: ReferenceWorkspaceStore;
 }) {
+  const hasOnNavigate = onNavigate !== undefined;
   const onNavigateRef = React.useRef(onNavigate);
   React.useLayoutEffect(() => {
     onNavigateRef.current = onNavigate;
@@ -235,7 +236,7 @@ export function ReferenceWorkspaceProvider({
       currentDocumentId,
       depth,
       grantKey,
-      onNavigate: stableOnNavigate,
+      onNavigate: hasOnNavigate ? stableOnNavigate : undefined,
       resolvePreview,
       store,
     }),
@@ -244,6 +245,7 @@ export function ReferenceWorkspaceProvider({
       currentDocumentId,
       depth,
       grantKey,
+      hasOnNavigate,
       stableOnNavigate,
       resolvePreview,
       store,
@@ -802,8 +804,8 @@ export function ReferenceElement(
               onClick={(event) => {
                 event.preventDefault();
                 clearHoverTimer();
-                if (event.metaKey || event.ctrlKey) {
-                  workspace?.onNavigate?.(element.ref, element.blockId);
+                if ((event.metaKey || event.ctrlKey) && workspace?.onNavigate) {
+                  workspace.onNavigate(element.ref, element.blockId);
                   return;
                 }
                 setOpenedBy((current) =>
@@ -924,25 +926,31 @@ export function ReferenceElement(
                   )}
                 </div>
               )}
-              <div className="flex items-center justify-end gap-2 pt-1">
-                {canUpdatePin && (
-                  <Button size="sm" variant="outline" onClick={handleUpdatePin}>
-                    Update pin
-                  </Button>
-                )}
-                {workspace?.onNavigate && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setOpenedBy(null);
-                      workspace.onNavigate?.(element.ref, element.blockId);
-                    }}
-                  >
-                    Open source
-                  </Button>
-                )}
-              </div>
+              {(canUpdatePin || workspace?.onNavigate) && (
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  {canUpdatePin && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleUpdatePin}
+                    >
+                      Update pin
+                    </Button>
+                  )}
+                  {workspace?.onNavigate && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setOpenedBy(null);
+                        workspace.onNavigate?.(element.ref, element.blockId);
+                      }}
+                    >
+                      Open source
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </FloatingPopoverContent>
