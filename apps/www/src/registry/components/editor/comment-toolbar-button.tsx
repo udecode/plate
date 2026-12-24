@@ -558,7 +558,7 @@ function AllCommentsDialog({
           <SearchIcon className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground" />
           <input
             aria-label="Search comments"
-            className="h-8 w-full rounded-md border bg-transparent ps-8 pe-7 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-10 w-full rounded-md border bg-transparent ps-8 pe-7 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:h-8 md:text-sm pointer-coarse:h-10 pointer-coarse:text-base"
             disabled={blocked}
             inputMode="search"
             onChange={(event) => {

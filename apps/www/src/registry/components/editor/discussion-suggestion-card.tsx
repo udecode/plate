@@ -474,8 +474,9 @@ export function SuggestionDiscussionCard({
           <div className="flex flex-col items-start gap-2" role="alert">
             <p>{outcomeMessage}</p>
             {outcome?.status === 'blocked' && relatedIds.length > 0 && (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2.5 md:gap-2 pointer-coarse:gap-2.5">
                 <Button
+                  className="h-10 px-3.5 text-sm md:h-7 md:px-2.5 md:text-xs pointer-coarse:h-10 pointer-coarse:px-3.5 pointer-coarse:text-sm"
                   data-ink-passthrough=""
                   disabled={!canAccept}
                   onClick={() => decide('accept', relatedIds)}
@@ -485,6 +486,7 @@ export function SuggestionDiscussionCard({
                   Accept related
                 </Button>
                 <Button
+                  className="h-10 px-3.5 text-sm md:h-7 md:px-2.5 md:text-xs pointer-coarse:h-10 pointer-coarse:px-3.5 pointer-coarse:text-sm"
                   data-ink-passthrough=""
                   disabled={!canRejectRelated}
                   onClick={() => decide('reject', relatedIds)}
@@ -497,10 +499,10 @@ export function SuggestionDiscussionCard({
             )}
           </div>
         )}
-        <div className="editor-suggestion-actions flex flex-wrap items-center gap-1.5 pt-1">
+        <div className="editor-suggestion-actions flex flex-wrap items-center gap-2.5 pt-1.5 md:gap-1.5 md:pt-1 pointer-coarse:gap-2.5 pointer-coarse:pt-1.5">
           <Button
             aria-label="Accept suggestion"
-            className="extend-touch-target h-7 px-2.5 text-xs font-medium hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 md:h-6 md:px-2 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300 pointer-coarse:h-7 pointer-coarse:px-2.5"
+            className="extend-touch-target h-10 px-3.5 text-sm font-medium hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 md:h-6 md:px-2 md:text-xs dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300 pointer-coarse:h-10 pointer-coarse:px-3.5 pointer-coarse:text-sm"
             data-ink-passthrough=""
             disabled={!canAccept}
             onClick={() => decide('accept')}
@@ -514,7 +516,7 @@ export function SuggestionDiscussionCard({
           </Button>
           <Button
             aria-label="Reject suggestion"
-            className="extend-touch-target h-7 px-2.5 text-xs font-medium hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-6 md:px-2 dark:hover:border-destructive/35 dark:hover:bg-destructive/15 pointer-coarse:h-7 pointer-coarse:px-2.5"
+            className="extend-touch-target h-10 px-3.5 text-sm font-medium hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-6 md:px-2 md:text-xs dark:hover:border-destructive/35 dark:hover:bg-destructive/15 pointer-coarse:h-10 pointer-coarse:px-3.5 pointer-coarse:text-sm"
             data-ink-passthrough=""
             disabled={!canReject}
             onClick={() => decide('reject')}

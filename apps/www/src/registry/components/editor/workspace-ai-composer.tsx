@@ -322,7 +322,7 @@ export function WorkspaceAiComposer({
           <div className="min-w-0" data-workspace-ai-composer="">
             <PromptEditor
               aria-label={`Message ${agentName}`}
-              className="max-h-40 min-h-11 overflow-y-auto px-1 py-2 text-sm [@media(pointer:coarse)]:text-base"
+              className="max-h-40 min-h-11 overflow-y-auto px-1 py-2 text-base md:text-sm [@media(pointer:coarse)]:text-base"
               commands={promptCommands}
               markdownReveal
               menuPlacement="top"
