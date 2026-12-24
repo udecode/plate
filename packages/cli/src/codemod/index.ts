@@ -15,15 +15,17 @@ import {
   updateOwningPackageJson,
 } from './package-json';
 import { CODEMODS, getCodemod } from './registry';
-import type { CodemodDiagnostic } from './types';
+import type { CodemodDiagnostic, CodemodJsonOutput } from './types';
 
 export type { PackageJsonSwapResult } from './package-json';
+export type { CodemodJsonOutput, CodemodJsonPackageJson } from './types';
 
 export type RunCodemodOptions = Readonly<{
   cwd?: string;
   dry?: boolean;
   force?: boolean;
   install?: boolean;
+  json?: boolean;
   packageJson?: boolean;
   path?: string;
   print?: boolean;
@@ -32,12 +34,17 @@ export type RunCodemodOptions = Readonly<{
 }>;
 
 export type RunCodemodSummary = Readonly<{
+  changedFiles: readonly string[];
+  codemod: string;
+  cwd: string;
   diagnostics: readonly CodemodDiagnostic[];
+  dryRun: boolean;
   filesChanged: number;
   filesScanned: number;
   filesSkipped: number;
   packageJson: PackageJsonSwapResult;
   printed: ReadonlyArray<Readonly<{ code: string; file: string }>>;
+  target: string;
 }>;
 
 const getDirtyGitFiles = (cwd: string): string[] | null => {
@@ -59,6 +66,10 @@ const getDirtyGitFiles = (cwd: string): string[] | null => {
 export const runCodemod = async (
   options: RunCodemodOptions
 ): Promise<RunCodemodSummary> => {
+  if (options.json && options.print) {
+    throw new Error('Cannot combine --json with --print.');
+  }
+
   const codemod = getCodemod(options.transform);
   if (!codemod) {
     const available = CODEMODS.map((c) => c.id).join(', ');
@@ -98,6 +109,7 @@ export const runCodemod = async (
   const transformedContents = shouldUpdatePackageJson
     ? new Map<string, string>()
     : undefined;
+  const changedFiles: string[] = [];
   const diagnostics: CodemodDiagnostic[] = [];
   const printed: Array<{ code: string; file: string }> = [];
   let filesChanged = 0;
@@ -116,6 +128,7 @@ export const runCodemod = async (
 
     if (result.changed) {
       filesChanged += 1;
+      changedFiles.push(file);
       if (options.print) {
         printed.push({ code: result.code, file });
       }
@@ -151,7 +164,9 @@ export const runCodemod = async (
         const pm = await getPackageManager(packageRoot);
         execFileSync(pm, ['install'], {
           cwd: packageRoot,
-          stdio: 'inherit',
+          // In --json mode, route package manager stdout to stderr so stdout
+          // remains a single parseable JSON document.
+          stdio: options.json ? ['ignore', 2, 2] : 'inherit',
         });
       }
     } else if (codemod.packageJsonPolicy === 'v53-to-v54') {
@@ -173,14 +188,49 @@ export const runCodemod = async (
   }
 
   return {
+    changedFiles,
+    codemod: codemod.id,
+    cwd,
     diagnostics,
+    dryRun: dry,
     filesChanged,
     filesScanned: files.length,
     filesSkipped,
     packageJson,
     printed,
+    target: targetPath,
   };
 };
+
+export const toCodemodJsonOutput = (
+  summary: RunCodemodSummary
+): CodemodJsonOutput => ({
+  changedFiles: summary.changedFiles.map(
+    (file) => relative(summary.cwd, file) || file
+  ),
+  codemod: summary.codemod,
+  cwd: summary.cwd,
+  diagnostics: summary.diagnostics.map((diag) => ({
+    ...diag,
+    file: relative(summary.cwd, diag.file) || diag.file,
+  })),
+  dryRun: summary.dryRun,
+  filesChanged: summary.filesChanged,
+  filesScanned: summary.filesScanned,
+  filesSkipped: summary.filesSkipped,
+  ok: true,
+  ...(summary.packageJson.packageJsonPath
+    ? {
+        packageJson: {
+          added: summary.packageJson.addedPlatejs ? ['platejs'] : [],
+          changed: summary.packageJson.updated,
+          kept: summary.packageJson.keptPackages ?? [],
+          removed: summary.packageJson.removedPackages ?? [],
+        },
+      }
+    : {}),
+  target: relative(summary.cwd, summary.target) || '.',
+});
 
 const formatSummary = (
   summary: RunCodemodSummary,
@@ -260,6 +310,10 @@ export const registerCodemodCommand = (program: Command) => {
     .option('--dry', 'preview changes without writing files or package.json')
     .option('--print', 'print transformed file contents to stdout')
     .option(
+      '--json',
+      'output one machine-readable JSON summary to stdout (implies non-interactive; routes install output to stderr; mutually exclusive with --print)'
+    )
+    .option(
       '--force',
       'run even when the git working tree has uncommitted changes'
     )
@@ -279,12 +333,18 @@ export const registerCodemodCommand = (program: Command) => {
           dry?: boolean;
           force?: boolean;
           install?: boolean;
+          json?: boolean;
           packageJson?: boolean;
           print?: boolean;
           yes?: boolean;
         }>
       ) => {
-        const isInteractive = Boolean(process.stdin.isTTY) && !cliOptions.yes;
+        if (cliOptions.json && cliOptions.print) {
+          throw new Error('Cannot combine --json with --print.');
+        }
+
+        const isInteractive =
+          Boolean(process.stdin.isTTY) && !cliOptions.yes && !cliOptions.json;
         let transform = transformArg;
         let targetPath = pathArg ?? '.';
 
@@ -328,12 +388,20 @@ export const registerCodemodCommand = (program: Command) => {
           dry: cliOptions.dry,
           force: cliOptions.force,
           install: cliOptions.install,
+          json: cliOptions.json,
           packageJson: cliOptions.packageJson,
           path: targetPath,
           print: cliOptions.print,
           transform,
-          yes: cliOptions.yes || !process.stdin.isTTY,
+          yes: cliOptions.yes || cliOptions.json || !process.stdin.isTTY,
         });
+
+        if (cliOptions.json) {
+          process.stdout.write(
+            `${JSON.stringify(toCodemodJsonOutput(summary), null, 2)}\n`
+          );
+          return;
+        }
 
         for (const item of summary.printed) {
           const rel = relative(cliOptions.cwd, item.file) || item.file;

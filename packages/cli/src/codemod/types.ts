@@ -16,6 +16,27 @@ export type CodemodDiagnostic = Readonly<{
   message: string;
 }>;
 
+export type CodemodJsonPackageJson = Readonly<{
+  added: readonly string[];
+  changed: boolean;
+  kept: readonly string[];
+  removed: readonly string[];
+}>;
+
+export type CodemodJsonOutput = Readonly<{
+  changedFiles: readonly string[];
+  codemod: string;
+  cwd: string;
+  diagnostics: readonly CodemodDiagnostic[];
+  dryRun: boolean;
+  filesChanged: number;
+  filesScanned: number;
+  filesSkipped: number;
+  ok: boolean;
+  packageJson?: CodemodJsonPackageJson;
+  target: string;
+}>;
+
 export type CodemodTransformOptions = Readonly<{
   filePath: string;
   source: string;

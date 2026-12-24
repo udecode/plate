@@ -59,6 +59,7 @@ type PackageJsonDoc = {
 
 export type PackageJsonSwapResult = Readonly<{
   addedPlatejs: boolean;
+  keptPackages?: readonly string[];
   legacyUdecodePackages?: readonly string[];
   packageJsonPath: string | null;
   removedPackages?: readonly string[];
@@ -207,6 +208,27 @@ const collectLegacyUdecodeDependencies = (pkg: PackageJsonDoc): string[] => {
   return [...found].sort();
 };
 
+const collectKeptPlatePackages = (
+  pkg: PackageJsonDoc,
+  removedPackages: ReadonlySet<string>
+): string[] => {
+  const kept = new Set<string>();
+  for (const section of DEP_SECTIONS) {
+    const deps = pkg[section];
+    if (!deps) continue;
+    for (const depName of Object.keys(deps)) {
+      if (removedPackages.has(depName)) continue;
+      if (
+        depName.startsWith('@platejs/') ||
+        isLegacyUdecodePlatePackage(depName)
+      ) {
+        kept.add(depName);
+      }
+    }
+  }
+  return [...kept].sort();
+};
+
 const findDependencyLine = (
   packageJsonPath: string,
   depName: string
@@ -264,11 +286,14 @@ export const inspectOwningPackageJsonForV54 = (
     readFileSync(packageJsonPath, 'utf-8')
   ) as PackageJsonDoc;
   const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
+  const keptPackages = collectKeptPlatePackages(pkg, new Set());
 
   return {
     addedPlatejs: false,
+    keptPackages,
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
+    removedPackages: [],
     residualFiles: [],
     updated: false,
   };
@@ -287,7 +312,7 @@ const updateOwningPackageJsonForV54 = (
   ) as PackageJsonDoc;
   const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
 
-  const removedPackages: string[] = [];
+  const removedPackageSet = new Set<string>();
   for (const section of DEP_SECTIONS) {
     const deps = pkg[section];
     if (!deps) continue;
@@ -300,9 +325,11 @@ const updateOwningPackageJsonForV54 = (
         continue;
       }
       delete deps[depName];
-      removedPackages.push(depName);
+      removedPackageSet.add(depName);
     }
   }
+  const removedPackages = [...removedPackageSet].sort();
+  const keptPackages = collectKeptPlatePackages(pkg, removedPackageSet);
 
   const existingPlatejsSection = DEP_SECTIONS.find(
     (section) => typeof pkg[section]?.platejs === 'string'
@@ -348,9 +375,10 @@ const updateOwningPackageJsonForV54 = (
 
   return {
     addedPlatejs,
+    keptPackages,
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
-    removedPackages: removedPackages.sort(),
+    removedPackages,
     residualFiles,
     updated,
   };

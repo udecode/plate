@@ -31,9 +31,12 @@ Run automated Plate migration codemods (`v53-to-v54`).
 ```bash
 npx @platejs/cli@beta codemod v53-to-v54 --dry
 npx @platejs/cli@beta codemod v53-to-v54 src/
+npx @platejs/cli@beta codemod v53-to-v54 src/ --json
 ```
 
-Flags: `--dry`, `--print`, `--force`, `-y, --yes`, `--no-install`, `--no-package-json`, `--cwd <path>`.
+Flags: `--dry`, `--print`, `--json`, `--force`, `-y, --yes`, `--no-install`, `--no-package-json`, `--cwd <path>`.
+
+`--json` implies non-interactive mode, routes package manager install output to stderr so stdout contains one parseable JSON summary (with `diagnostics` and `packageJson` changes), and cannot be combined with `--print`.
 
 ### `plate sync [items...]`
 
