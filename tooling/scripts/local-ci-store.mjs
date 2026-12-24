@@ -189,15 +189,18 @@ export const pushGreenRefs = (
 
   const pushedSet = new Set();
   const failedSet = new Set();
-  const localCommitCache = new Map();
-  const hasLocalCommit = (sha) => {
-    if (!localCommitCache.has(sha)) {
-      localCommitCache.set(
-        sha,
-        runGit(['cat-file', '-e', `${sha}^{commit}`]).status === 0
+  const ancestorCache = new Map();
+  const checkAncestor = (remote) => {
+    if (!ancestorCache.has(remote)) {
+      const res = runGit(['merge-base', '--is-ancestor', remote, tip]);
+      // git merge-base --is-ancestor exits 0 (ancestor), 1 (not ancestor, both
+      // objects present locally), or >=128 (object missing locally).
+      ancestorCache.set(
+        remote,
+        res.status === 0 ? 'yes' : res.status === 1 ? 'no' : 'missing'
       );
     }
-    return localCommitCache.get(sha);
+    return ancestorCache.get(remote);
   };
 
   const missingRefs = [];
@@ -207,7 +210,7 @@ export const pushGreenRefs = (
       pushedSet.add(ref);
       continue;
     }
-    if (remote && !hasLocalCommit(remote)) {
+    if (remote && checkAncestor(remote) === 'missing') {
       missingRefs.push(ref);
     }
   }
@@ -220,7 +223,7 @@ export const pushGreenRefs = (
     if (fetched.status === 0) {
       for (const ref of missingRefs) {
         const remote = remoteByRef.get(ref);
-        if (remote) localCommitCache.delete(remote);
+        if (remote) ancestorCache.delete(remote);
       }
     } else if (
       fetched.error?.code === 'ETIMEDOUT' ||
@@ -241,7 +244,7 @@ export const pushGreenRefs = (
         );
         if (single.status === 0) {
           const remote = remoteByRef.get(ref);
-          if (remote) localCommitCache.delete(remote);
+          if (remote) ancestorCache.delete(remote);
         } else {
           const err = formatGitError(single, timeoutMs);
           recordError(err);
@@ -256,22 +259,11 @@ export const pushGreenRefs = (
     }
   }
 
-  const ancestorCache = new Map();
-  const isRemoteAncestor = (remote) => {
-    if (!ancestorCache.has(remote)) {
-      ancestorCache.set(
-        remote,
-        runGit(['merge-base', '--is-ancestor', remote, tip]).status === 0
-      );
-    }
-    return ancestorCache.get(remote);
-  };
-
   const toPush = [];
   for (const ref of uniqueRefs) {
     if (pushedSet.has(ref) || failedSet.has(ref)) continue;
     const remote = remoteByRef.get(ref) ?? '';
-    if (remote && !isRemoteAncestor(remote)) {
+    if (remote && checkAncestor(remote) !== 'yes') {
       failedSet.add(ref);
       continue;
     }

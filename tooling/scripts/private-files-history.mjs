@@ -1,0 +1,516 @@
+// Paired commit resolution and historical blob/diff/grep readers across
+// udecode/plate and udecode/plate-private.
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+
+import {
+  BRANCH,
+  byCodeUnit,
+  entries,
+  inherited,
+  isSplit,
+  lacksList,
+  objectIds,
+  PRIVATE_DIR,
+  privateGit,
+  publicObjects,
+  readRefFs,
+  run,
+  UPSTREAM,
+} from './private-files-git.mjs';
+import { newPrivateFiles, privatePaths } from './private-files-worktree.mjs';
+
+const PAIRED_DEPTH = 500;
+const knownPairs = new Map();
+
+const firstParents = (root, tips) => {
+  const parents = new Map();
+  for (const line of run(
+    root,
+    ['rev-list', '--first-parent', '--parents', '--stdin'],
+    { input: `${tips.join('\n')}\n` }
+  ).stdout.split('\n')) {
+    const [commit, parent] = line.split(' ');
+    if (commit) parents.set(commit, parent);
+  }
+  return parents;
+};
+
+const privateHalfLags = (root, commit, landedWith) =>
+  Boolean(landedWith) &&
+  commit !== landedWith &&
+  privateGit(root, ['merge-base', '--is-ancestor', commit, landedWith])
+    .status === 0;
+
+const resolveRefFast = (root, ref, { side = false } = {}) => {
+  const fast = readRefFs(root, ref, { side });
+  if (fast.ok) return fast.sha;
+  const res = side
+    ? privateGit(root, ['rev-parse', '--verify', '--quiet', ref])
+    : run(root, ['rev-parse', '--verify', '--quiet', ref]);
+  return res.stdout.trim();
+};
+
+const findPairs = (root, shas) => {
+  const found = new Map();
+  if (shas.length === 0) return found;
+  const pending = new Set(shas);
+  // Only landed history: a commit whose push failed, which an autosave ref
+  // keeps reachable, names a public commit it never landed with.
+  const privateUpstream = resolveRefFast(root, UPSTREAM, { side: true });
+  const landedRef = privateUpstream ? UPSTREAM : `refs/heads/${BRANCH}`;
+  const publicUpstream = resolveRefFast(root, UPSTREAM);
+  const publicHead = resolveRefFast(root, 'HEAD');
+  const publicRef =
+    publicUpstream ||
+    resolveRefFast(root, `refs/heads/${BRANCH}`) ||
+    publicHead;
+  const publicHistory = publicRef
+    ? run(root, ['rev-list', '--first-parent', publicRef])
+        .stdout.split('\n')
+        .filter(Boolean)
+    : [];
+  const publicRank = new Map(
+    publicHistory.map((sha, index) => [sha, publicHistory.length - index])
+  );
+  // Walk landed history oldest-to-newest so an inverted Lands-With on a
+  // private-only retry cannot pair a descendant of a newer public half back
+  // onto an older public commit.
+  const landed = new Map();
+  const commitRequiresRank = new Map();
+  const logLines = privateGit(root, [
+    'log',
+    '--first-parent',
+    landedRef,
+    '--format=%H %(trailers:key=Lands-With,valueonly,separator=%x20)',
+  ])
+    .stdout.split('\n')
+    .filter(Boolean);
+  let highWater = null;
+  let highRank = -1;
+  for (let i = logLines.length - 1; i >= 0; i -= 1) {
+    const [commit, publicSha] = logLines[i].split(' ');
+    if (publicSha) {
+      const rank = publicRank.get(publicSha) ?? Number.POSITIVE_INFINITY;
+      if (rank >= highRank) {
+        highRank = rank;
+        highWater = publicSha;
+      }
+      landed.set(highWater, commit);
+    }
+    if (highRank >= 0) commitRequiresRank.set(commit, highRank);
+  }
+  const latestLandedPublic = highWater;
+  // Private origin/next pairs with public origin/next unless private fetched a
+  // commit that explicitly landed with a newer public commit not in public yet.
+  const upstreamMatchesPublic =
+    Boolean(publicUpstream && privateUpstream) &&
+    (!latestLandedPublic ||
+      latestLandedPublic === publicUpstream ||
+      (publicRef === publicUpstream && publicRank.has(latestLandedPublic)) ||
+      run(root, [
+        'merge-base',
+        '--is-ancestor',
+        latestLandedPublic,
+        publicUpstream,
+      ]).status === 0);
+  let firstParent = null;
+  const nearestLanded = (sha) => {
+    if (landed.has(sha)) return landed.get(sha);
+    const rank = publicRank.get(sha);
+    if (rank !== undefined) {
+      const startIndex = publicHistory.length - rank;
+      for (
+        let depth = 1;
+        depth < PAIRED_DEPTH && startIndex + depth < publicHistory.length;
+        depth += 1
+      ) {
+        const ancestor = publicHistory[startIndex + depth];
+        if (landed.has(ancestor)) return landed.get(ancestor);
+      }
+      return undefined;
+    }
+    firstParent ??= firstParents(root, [...pending]);
+    let ancestor = firstParent.get(sha);
+    for (let depth = 1; ancestor && depth < PAIRED_DEPTH; depth += 1) {
+      if (landed.has(ancestor)) return landed.get(ancestor);
+      ancestor = firstParent.get(ancestor);
+    }
+    return undefined;
+  };
+  let privateHead;
+  const getPrivateHead = () =>
+    (privateHead ??= resolveRefFast(root, 'HEAD', { side: true }));
+  const tryMatch = (sha, getPrivateCommit) => {
+    if (pending.size === 0 || !sha || !pending.has(sha)) return;
+    const commit = getPrivateCommit();
+    if (!commit) return;
+    const expected =
+      upstreamMatchesPublic && sha === publicUpstream
+        ? privateUpstream
+        : nearestLanded(sha);
+    if (privateHalfLags(root, commit, expected)) return;
+    const requiredRank = commitRequiresRank.get(commit);
+    const shaRank = publicRank.get(sha);
+    if (
+      requiredRank !== undefined &&
+      shaRank !== undefined &&
+      requiredRank > shaRank
+    ) {
+      return;
+    }
+    pending.delete(sha);
+    found.set(sha, commit);
+  };
+  tryMatch(publicHead, getPrivateHead);
+  if (pending.size > 0) {
+    const publicMeet =
+      publicHead && publicUpstream && publicHead === publicUpstream
+        ? publicHead
+        : run(root, ['merge-base', 'HEAD', UPSTREAM]).stdout.trim();
+    tryMatch(publicMeet, () => {
+      const pHead = getPrivateHead();
+      if (pHead && privateUpstream && pHead === privateUpstream) return pHead;
+      return privateGit(root, ['merge-base', 'HEAD', UPSTREAM]).stdout.trim();
+    });
+  }
+  if (pending.size > 0 && upstreamMatchesPublic) {
+    tryMatch(publicUpstream, () => privateUpstream);
+  }
+  if (pending.size === 0) return found;
+  for (const sha of pending) {
+    const commit = nearestLanded(sha);
+    if (commit) found.set(sha, commit);
+  }
+  return found;
+};
+
+/**
+ * The plate-private commit that matches each udecode/plate rev: the private
+ * counterpart when the rev is this checkout's HEAD, merge base or
+ * origin/next and does not lag behind the private commit landed for it
+ * (plate-private's origin/next when the rev is origin/next, else the commit
+ * whose Lands-With line names the rev or its nearest first-parent ancestor),
+ * otherwise that landed commit. A rev with no match is absent from the map.
+ */
+const pairedCommits = (root, revs, { fresh = false } = {}) => {
+  const paired = new Map();
+  if (!isSplit(root)) return paired;
+  const shas = objectIds(
+    root,
+    revs.map((rev) => `${rev}^{commit}`)
+  );
+  const key = (sha) => `${root}\0${sha}`;
+  const unknown = [...new Set(shas.values())].filter(
+    (sha) => fresh || !knownPairs.has(key(sha))
+  );
+  const found = findPairs(root, unknown);
+  for (const sha of unknown) knownPairs.set(key(sha), found.get(sha) ?? null);
+  for (const rev of new Set(revs)) {
+    const sha = shas.get(`${rev}^{commit}`);
+    const commit = sha && knownPairs.get(key(sha));
+    if (commit) paired.set(rev, commit);
+  }
+  return paired;
+};
+
+export const pairedCommit = (root, rev, options) =>
+  pairedCommits(root, [rev], options).get(rev) ?? null;
+
+/**
+ * The plate-private commit that a landing onto `base`, a udecode/plate rev,
+ * compares against.
+ */
+export const landingPair = (root, base) => {
+  const meets = ['merge-base', 'HEAD', UPSTREAM];
+  const name = `${base}^{commit}`;
+  const landed =
+    isSplit(root) &&
+    objectIds(root, [name]).get(name) === run(root, meets).stdout.trim() &&
+    privateGit(root, meets).stdout.trim();
+  return landed || pairedCommit(root, base);
+};
+
+/** `git show <rev>:<file>` from whichever repository tracks the file. */
+export const showAt = (root, rev, file, { pair = pairedCommit } = {}) => {
+  if (!privatePaths(root, [file]).has(file)) {
+    return run(root, ['show', `${rev}:${file}`]);
+  }
+  const paired = pair(root, rev);
+  if (!paired) return run(root, ['show', `${rev}:${file}`]);
+  return privateGit(root, ['show', `${paired}:${file}`]);
+};
+
+const BATCH_OBJECT = /^[0-9a-f]{40,64} (\S+) (\d+)$/u;
+
+const batchBlobs = (root, rev, files, { side = false } = {}) => {
+  const contents = new Map();
+  if (files.length === 0) return contents;
+  const args = side
+    ? [
+        `--git-dir=${path.join(root, PRIVATE_DIR)}`,
+        `--work-tree=${root}`,
+        'cat-file',
+        '--batch',
+      ]
+    : ['cat-file', '--batch'];
+  const result = spawnSync('git', args, {
+    cwd: root,
+    env: inherited,
+    input: `${files.map((file) => `${rev}:${file}`).join('\n')}\n`,
+    maxBuffer: 1024 * 1024 * 256,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `git cat-file --batch failed: ${result.stderr.toString('utf-8').trim()}`
+    );
+  }
+  const buf = result.stdout;
+  let offset = 0;
+  for (const file of files) {
+    const nl = buf.indexOf(0x0a, offset);
+    if (nl === -1) break;
+    const header = buf.subarray(offset, nl).toString('utf-8');
+    offset = nl + 1;
+    const match = BATCH_OBJECT.exec(header);
+    if (!match) continue;
+    const size = Number(match[2]);
+    if (match[1] === 'blob') {
+      contents.set(file, buf.subarray(offset, offset + size).toString('utf-8'));
+    }
+    offset += size + 1;
+  }
+  return contents;
+};
+
+/** UTF-8 contents of each file that exists as a blob at `rev`, read from whichever repository tracks it. */
+export const readFilesAt = (root, rev, files, { pair = pairedCommit } = {}) => {
+  const unique = [...new Set(files)];
+  if (unique.length === 0) return new Map();
+  const paired = isSplit(root) ? pair(root, rev) : null;
+  if (!paired) return batchBlobs(root, rev, unique);
+  const hidden = privatePaths(root, unique);
+  const own = unique.filter((file) => !hidden.has(file));
+  const side = unique.filter((file) => hidden.has(file));
+  return new Map([
+    ...batchBlobs(root, rev, own),
+    ...batchBlobs(root, paired, side, { side: true }),
+  ]);
+};
+
+/**
+ * The `{ rev, file }` pairs whose file exists at rev, each read from
+ * whichever repository tracks the file, as `${rev}:${file}` keys.
+ */
+export const existingAt = (root, pairs, { pair } = {}) => {
+  const hidden = privatePaths(root, [
+    ...new Set(pairs.map(({ file }) => file)),
+  ]);
+  const revs = pairs
+    .filter(({ file }) => hidden.has(file))
+    .map(({ rev }) => rev);
+  const paired = pair
+    ? new Map([...new Set(revs)].map((rev) => [rev, pair(root, rev)]))
+    : pairedCommits(root, revs);
+  const own = [];
+  const side = [];
+  for (const { rev, file } of pairs) {
+    const commit = hidden.has(file) ? paired.get(rev) : null;
+    (commit ? side : own).push([`${rev}:${file}`, `${commit ?? rev}:${file}`]);
+  }
+  const found = new Set();
+  for (const [queries, options] of [
+    [own, {}],
+    [side, { side: true }],
+  ]) {
+    const ids = objectIds(
+      root,
+      queries.map(([, name]) => name),
+      options
+    );
+    for (const [key, name] of queries) if (ids.has(name)) found.add(key);
+  }
+  return found;
+};
+
+export const existsAt = (root, rev, file, options) =>
+  existingAt(root, [{ rev, file }], options).has(`${rev}:${file}`);
+
+/**
+ * Paths whose content differs between a udecode/plate rev and this checkout,
+ * in both repositories. A rev from before the split still tracks the private
+ * files, so plate-private compares them against its tree through this
+ * repository's objects.
+ */
+export const changedSince = (root, rev, { pair = pairedCommit } = {}) => {
+  const diff = ['diff', '--name-only', '--no-renames', rev, '--'];
+  const listed = run(root, diff);
+  if (listed.status !== 0) return null;
+  let files = listed.stdout.split('\n').filter(Boolean);
+  if (!isSplit(root)) return files;
+  const presplit = lacksList(root, rev);
+  if (presplit) {
+    const hidden = privatePaths(root, files);
+    files = files.filter((file) => !hidden.has(file));
+  }
+  const paired = presplit ? rev : pair(root, rev);
+  if (!paired) return files;
+  const side = privateGit(root, [...diff.slice(0, -2), paired, '--'], {
+    env: presplit
+      ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: publicObjects(root) }
+      : undefined,
+  });
+  const changed = side.stdout.split('\n').filter(Boolean);
+  const own = presplit ? privatePaths(root, changed) : null;
+  return [
+    ...new Set([...files, ...changed.filter((file) => !own || own.has(file))]),
+  ];
+};
+
+const logged = (root, file) =>
+  Boolean(
+    run(root, ['log', '--all', '-1', '--format=%H', '--', file]).stdout.trim()
+  ) ||
+  (isSplit(root) &&
+    Boolean(
+      privateGit(root, [
+        'log',
+        '--all',
+        '-1',
+        '--format=%H',
+        '--',
+        file,
+      ]).stdout.trim()
+    ));
+
+const histories = new Map();
+
+// One walk per repository lists every path its history touched, where a walk
+// per missing path costs as much each.
+const historyOf = (root) => {
+  if (!histories.has(root)) {
+    const paths = new Set();
+    const log = [
+      'log',
+      '--all',
+      '--format=',
+      '--name-only',
+      '--no-renames',
+      '-z',
+    ];
+    for (const result of [
+      run(root, log),
+      ...(isSplit(root) ? [privateGit(root, log)] : []),
+    ]) {
+      for (const file of entries(result.stdout)) {
+        for (
+          let end = file.length;
+          end > 0;
+          end = file.lastIndexOf('/', end - 1)
+        ) {
+          paths.add(file.slice(0, end));
+        }
+      }
+    }
+    histories.set(root, paths);
+  }
+  return histories.get(root);
+};
+
+/** Whether either repository's history holds a path. */
+export const inHistory = (root, file) =>
+  /[*?[]/u.test(file)
+    ? logged(root, file)
+    : historyOf(root).has(file.replace(/\/+$/u, ''));
+
+/** The files both repositories track at a udecode/plate rev, sorted. */
+export const filesAt = (
+  root,
+  rev,
+  pathspecs = [],
+  { pair = pairedCommit } = {}
+) => {
+  const list = (result) => entries(result.stdout);
+  const files = list(
+    run(root, ['ls-tree', '-r', '-z', '--name-only', rev, '--', ...pathspecs])
+  );
+  const paired = pair(root, rev);
+  if (paired) {
+    files.push(
+      ...list(
+        privateGit(root, [
+          'ls-tree',
+          '-r',
+          '-z',
+          '--name-only',
+          paired,
+          '--',
+          ...pathspecs,
+        ])
+      )
+    );
+  }
+  return [...new Set(files)].sort(byCodeUnit);
+};
+
+/**
+ * `git grep` with `args`, its options and patterns, over the files both
+ * repositories hold that `pathspecs` match: at a udecode/plate rev and its
+ * paired plate-private commit, or else in the working tree, untracked files
+ * included. Each output line loses its `<rev>:` prefix, so both halves print
+ * alike. No match prints nothing.
+ */
+export const grepFiles = (root, args, pathspecs = [], { rev } = {}) => {
+  const grep = (git, options, at, specs) => {
+    const result = git([
+      '-c',
+      'core.quotePath=false',
+      'grep',
+      ...options,
+      ...args,
+      ...(at ? [at] : []),
+      '--',
+      ...specs,
+    ]);
+    if (result.error) throw result.error;
+    if (result.status !== 0 && result.status !== 1) {
+      throw new Error(
+        result.stderr.trim() || `git grep exited ${result.status}`
+      );
+    }
+    if (!at) return result.stdout;
+    const prefix = `${at}:`;
+    return result.stdout
+      .split('\n')
+      .map((line) =>
+        line.startsWith(prefix) ? line.slice(prefix.length) : line
+      )
+      .join('\n');
+  };
+  const own = (gitArgs) => run(root, gitArgs);
+  const side = (gitArgs) => privateGit(root, gitArgs);
+  if (rev) {
+    const paired = pairedCommit(root, rev);
+    return [
+      grep(own, [], rev, pathspecs),
+      paired ? grep(side, [], paired, pathspecs) : '',
+    ].join('');
+  }
+  if (!isSplit(root)) return grep(own, ['--untracked'], null, pathspecs);
+  // plate-private's own --untracked would search every public file too, so it
+  // searches its new files by name.
+  const added = newPrivateFiles(root, pathspecs);
+  return [
+    grep(own, ['--untracked'], null, pathspecs),
+    grep(side, [], null, pathspecs),
+    added.length > 0
+      ? grep(
+          side,
+          ['--untracked'],
+          null,
+          added.map((file) => `:(literal)${file}`)
+        )
+      : '',
+  ].join('');
+};
