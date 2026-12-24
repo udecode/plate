@@ -207,6 +207,10 @@ const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
     template: 'components/editor/suggestion.tsx',
   },
   {
+    canonical: 'lib/suggestion-review.ts',
+    template: 'lib/suggestion-review.ts',
+  },
+  {
     canonical: 'components/editor/toolbar-overlay.tsx',
     template: 'components/editor/toolbar-overlay.tsx',
   },
@@ -874,6 +878,180 @@ export function checkUiOverlaySource(
       node.text === 'softKeyboardUp'
     ) {
       refsSoftKeyboardUp = true;
+    }
+
+    const namedFnBody =
+      ts.isFunctionDeclaration(node) && node.name && node.body
+        ? { body: node.body, name: node.name.text }
+        : ts.isVariableDeclaration(node) &&
+            ts.isIdentifier(node.name) &&
+            node.initializer &&
+            (ts.isArrowFunction(node.initializer) ||
+              ts.isFunctionExpression(node.initializer))
+          ? { body: node.initializer.body, name: node.name.text }
+          : null;
+
+    const getSelectorStrings = (scope: ts.Node): string[] => {
+      const selectors: string[] = [];
+      const walk = (n: ts.Node) => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          n.expression.name.text === 'querySelectorAll' &&
+          n.arguments[0] &&
+          (ts.isStringLiteral(n.arguments[0]) ||
+            ts.isNoSubstitutionTemplateLiteral(n.arguments[0]))
+        ) {
+          selectors.push(n.arguments[0].text);
+        }
+        ts.forEachChild(n, walk);
+      };
+      walk(scope);
+      return selectors;
+    };
+
+    const clauseHasDisabledExclusions = (clause: string): boolean =>
+      clause.includes(':not([aria-disabled="true"])') &&
+      clause.includes(':not([data-disabled])');
+
+    if (TOOLBAR_ADAPTER_FILES.has(normalized) && namedFnBody) {
+      const fnName = namedFnBody.name;
+      const bodyText = namedFnBody.body.getText(sourceFile);
+
+      if (
+        (fnName === 'ToolbarButton' ||
+          fnName === 'ToolbarSplitButtonPrimary' ||
+          fnName === 'ToolbarSplitButtonSecondary' ||
+          fnName === 'ToolbarInput') &&
+        /(?:<ToolbarPrimitive\w*|<input\b)/u.test(bodyText) &&
+        !bodyText.includes('TOOLBAR_DISABLED_CLASS')
+      ) {
+        violations.push({
+          file: normalized,
+          fix: `Apply TOOLBAR_DISABLED_CLASS from toolbar-overlay.tsx in ${fnName} so aria-disabled and data-disabled dimming stays unified across all toolbar bases and templates.`,
+          invariant: 'toolbar-disabled-state-contract',
+          line: lineOf(sourceFile, node),
+        });
+      }
+
+      if (fnName === 'Toolbar') {
+        for (const selector of getSelectorStrings(namedFnBody.body)) {
+          const clauses = selector.split(',').map((part) => part.trim());
+          const badButtonClause = clauses.some(
+            (clause) =>
+              /^(?:button|\[role="button"\])/u.test(clause) &&
+              !clauseHasDisabledExclusions(clause)
+          );
+
+          if (badButtonClause) {
+            violations.push({
+              file: normalized,
+              fix: 'Exclude :not([aria-disabled="true"]) and :not([data-disabled]) on every button and [role="button"] clause in Toolbar Home/End selectors so disabled toolbar controls are skipped.',
+              invariant: 'toolbar-disabled-state-contract',
+              line: lineOf(sourceFile, node),
+            });
+          }
+        }
+      }
+    }
+
+    if (
+      TOOLBAR_OVERLAY_FILES.has(normalized) &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'TOOLBAR_DISABLED_CLASS'
+    ) {
+      const value =
+        node.initializer &&
+        (ts.isStringLiteral(node.initializer) ||
+          ts.isNoSubstitutionTemplateLiteral(node.initializer))
+          ? node.initializer.text
+          : '';
+
+      if (
+        !value.includes('aria-disabled:pointer-events-none') ||
+        !value.includes('aria-disabled:opacity-50') ||
+        !value.includes('data-disabled:pointer-events-none') ||
+        !value.includes('data-disabled:opacity-50')
+      ) {
+        violations.push({
+          file: normalized,
+          fix: 'Keep aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50 in TOOLBAR_DISABLED_CLASS.',
+          invariant: 'toolbar-disabled-state-contract',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    if (
+      TOOLBAR_OVERLAY_FILES.has(normalized) &&
+      namedFnBody?.name === 'findFirstFocusableToolbarControl'
+    ) {
+      const selectors = getSelectorStrings(namedFnBody.body);
+      const clauses = selectors.flatMap((selector) =>
+        selector.split(',').map((part) => part.trim())
+      );
+      const buttonClauses = clauses.filter((clause) =>
+        /^(?:button|\[role="button"\])/u.test(clause)
+      );
+      const inputClauses = clauses.filter((clause) => /^input\b/u.test(clause));
+
+      if (
+        buttonClauses.length === 0 ||
+        inputClauses.length === 0 ||
+        !buttonClauses.every(clauseHasDisabledExclusions) ||
+        !inputClauses.every(clauseHasDisabledExclusions)
+      ) {
+        violations.push({
+          file: normalized,
+          fix: 'Exclude :not([aria-disabled="true"]) and :not([data-disabled]) on every button, [role="button"], and input selector clause in findFirstFocusableToolbarControl so Alt+F10 skips aria-disabled toolbar controls.',
+          invariant: 'toolbar-disabled-state-contract',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    if (
+      FLOATING_RECT_HOOK_FILES.has(normalized) &&
+      namedFnBody?.name === 'readCanvasBoundary'
+    ) {
+      let hasEditorContainerMatch = false;
+      let hasNonContainerVerticalClipTernary = false;
+
+      const walkBoundary = (n: ts.Node) => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          n.expression.name.text === 'matches' &&
+          n.arguments[0] &&
+          (ts.isStringLiteral(n.arguments[0]) ||
+            ts.isNoSubstitutionTemplateLiteral(n.arguments[0])) &&
+          n.arguments[0].text === '[data-slot="editor-container"]'
+        ) {
+          hasEditorContainerMatch = true;
+        }
+        if (ts.isConditionalExpression(n)) {
+          const condText = n.condition.getText(sourceFile);
+          const trueText = n.whenTrue.getText(sourceFile);
+          if (
+            /!\s*isEditorContainer\b/u.test(condText) &&
+            trueText.includes('findVerticalClipAncestor')
+          ) {
+            hasNonContainerVerticalClipTernary = true;
+          }
+        }
+        ts.forEachChild(n, walkBoundary);
+      };
+      walkBoundary(namedFnBody.body);
+
+      if (!hasEditorContainerMatch || !hasNonContainerVerticalClipTernary) {
+        violations.push({
+          file: normalized,
+          fix: 'Check canvas.matches(\'[data-slot="editor-container"]\') inside readCanvasBoundary and branch on !isEditorContainer to call findVerticalClipAncestor for compact composers so top-placed menus do not flip downward out of view.',
+          invariant: 'compact-composer-vertical-clip-boundary',
+          line: lineOf(sourceFile, node),
+        });
+      }
     }
 
     if (

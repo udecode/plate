@@ -591,6 +591,9 @@ const CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
 const CONTAINING_WILL_CHANGE_PATTERN = /\b(filter|perspective|transform)\b/;
 export const TOUCH_SWIPE_SLOP_PX = 8;
 
+export const TOOLBAR_DISABLED_CLASS =
+  'aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50';
+
 type ViewportState = {
   heightWithoutKeyboard: number;
   listener: () => void;
@@ -1236,7 +1239,7 @@ function findFirstFocusableToolbarControl(
   toolbar: HTMLElement
 ): HTMLElement | null {
   const buttons = toolbar.querySelectorAll<HTMLElement>(
-    'button:not([disabled]), [role="button"]:not([aria-disabled="true"])'
+    'button:not([disabled]):not([aria-disabled="true"]):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
   );
   let fallbackButton: HTMLElement | null = null;
 
@@ -1249,7 +1252,7 @@ function findFirstFocusableToolbarControl(
   if (fallbackButton) return fallbackButton;
 
   for (const input of toolbar.querySelectorAll<HTMLElement>(
-    'input:not([disabled])'
+    'input:not([disabled]):not([aria-disabled="true"]):not([data-disabled])'
   )) {
     if (isToolbarControlVisible(input)) return input;
   }

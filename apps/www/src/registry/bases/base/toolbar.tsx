@@ -10,6 +10,7 @@ import * as React from 'react';
 import { toggleVariants } from '@/registry/bases/base/ui/toggle';
 import {
   getOwnerWindow,
+  TOOLBAR_DISABLED_CLASS,
   ToolbarGroup,
   ToolbarMenuGroup,
   ToolbarOverlayProvider,
@@ -97,7 +98,7 @@ export function Toolbar({
 
           const items = Array.from(
             event.currentTarget.querySelectorAll<HTMLElement>(
-              'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
+              'button:not(:disabled):not([aria-disabled="true"]):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
             )
           ).filter((candidate) =>
             isToolbarItemVisible(candidate, event.currentTarget)
@@ -174,7 +175,8 @@ export function ToolbarButton({
     <ToolbarPrimitive.Button
       className={cn(
         toggleVariants({ size, variant }),
-        'shrink-0 cursor-pointer aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50',
+        'shrink-0 cursor-pointer',
+        TOOLBAR_DISABLED_CLASS,
         isDropdown && 'justify-between gap-1 pe-1',
         className
       )}
@@ -242,7 +244,8 @@ export function ToolbarSplitButtonPrimary({
     <ToolbarPrimitive.Button
       className={cn(
         toggleVariants({ size, variant }),
-        'cursor-pointer rounded-e-none aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50',
+        'cursor-pointer rounded-e-none',
+        TOOLBAR_DISABLED_CLASS,
         'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
         className
       )}
@@ -282,7 +285,7 @@ export function ToolbarSplitButtonSecondary({
         toggleVariants({ size, variant }),
         dropdownArrowVariants({ size }),
         variant === 'outline' && 'border-s-0',
-        'aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50',
+        TOOLBAR_DISABLED_CLASS,
         'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
         className
       )}
@@ -304,6 +307,7 @@ export function ToolbarInput({
       data-slot="toolbar-input"
       className={cn(
         'flex h-full min-w-0 bg-transparent text-base outline-none disabled:pointer-events-none disabled:opacity-50 sm:text-sm',
+        TOOLBAR_DISABLED_CLASS,
         className
       )}
       {...props}

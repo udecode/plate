@@ -157,8 +157,83 @@
       ]
     },
     "clipboard": {
-      "count": 20,
+      "count": 36,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "CLP-05",
+              "text": "Resets a heading on Backspace at its start after a paragraph that holds only an inline void"
+            }
+          ],
+          "title": "Base heading plugin"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-05",
+              "text": "Inserts an hr and trailing paragraph from --- shorthand"
+            }
+          ],
+          "title": "Basic block input rules"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-01",
+              "text": "HTML clipboard preserves heading, bold and link via"
+            },
+            {
+              "id": "CLP-01",
+              "text": "HTML clipboard preserves multi-block list wrappers, blank lines, inline images, and pre spacing via"
+            }
+          ],
+          "title": "Clipboard"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-04",
+              "text": "Floating toolbar Text color menu renders compact 5x2 swatch grids without overflow, persists Recently used, and stays within viewport"
+            },
+            {
+              "id": "CLP-04",
+              "text": "Short viewport clamps Color submenu inside viewport with visible scroll affordance and scrolls cleanly to Red background"
+            }
+          ],
+          "title": "Color menus and submenus viewport fit and scroll affordance"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-03",
+              "text": "Edit link fills Text to display with the link text"
+            },
+            {
+              "id": "CLP-03",
+              "text": "The link toolbar shows the destination, copies it and removes the link"
+            }
+          ],
+          "title": "Edit-link"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-05",
+              "text": "Keeps the split when Enter at the start cannot reset the heading"
+            }
+          ],
+          "title": "Heading reset at a required position"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-03",
+              "text": "Autolinks a pasted URL"
+            }
+          ],
+          "title": "LinkRules"
+        },
         {
           "items": [
             {
@@ -218,6 +293,23 @@
         {
           "items": [
             {
+              "id": "CLP-04",
+              "text": "Font color picker shows curated dual-contrast swatches, active indicator, and Default clear on mixed selections"
+            },
+            {
+              "id": "CLP-04",
+              "text": "Indent options popover applies continuous left, right, and hanging indents with undo and zero raw <select>"
+            },
+            {
+              "id": "CLP-04",
+              "text": "Line and paragraph spacing menu applies spaceBefore, spaceAfter, and keepWithNext with focus return and zero raw <select>"
+            }
+          ],
+          "title": "Styles-toolbar"
+        },
+        {
+          "items": [
+            {
               "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
               "text": "Lands a moved image item at the drop item depth"
             },
@@ -236,6 +328,14 @@
             {
               "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
               "text": "Lands whole items moved out of a blockquote into an empty paragraph under a list item, and undoes in one step"
+            },
+            {
+              "id": "CLP-05",
+              "text": "Lifts an empty blockquote child on Backspace at block start"
+            },
+            {
+              "id": "CLP-05",
+              "text": "Lifts an empty blockquote child on Enter"
             },
             {
               "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
@@ -260,6 +360,10 @@
             {
               "id": "EDIT-CLIPBOARD-HTML-MARK-001",
               "text": "Pastes a nested style reset inside %s with only the reset text plain"
+            },
+            {
+              "id": "CLP-01",
+              "text": "Round-trips image alt through the Markdown host format"
             }
           ],
           "title": "Verified behavior"
@@ -1149,8 +1253,21 @@
       ]
     },
     "selection": {
-      "count": 13,
+      "count": 18,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "SEL-05",
+              "text": "Swiping KeyboardToolbar horizontally scrolls only the toolbar without vertically scrolling the page or dropping selection"
+            },
+            {
+              "id": "SEL-05",
+              "text": "Turn into, Text color, and More menus stay upward above the keyboard toolbar when visualViewport.offsetTop > 0"
+            }
+          ],
+          "title": "390px mobile keyboard toolbar viewport & gesture invariants"
+        },
         {
           "items": [
             {
@@ -1159,6 +1276,23 @@
             }
           ],
           "title": "Editor-padding-click"
+        },
+        {
+          "items": [
+            {
+              "id": "SEL-04",
+              "text": "A double-clicked word keeps its fill after a click on a marked button, until a click elsewhere"
+            },
+            {
+              "id": "SEL-04",
+              "text": "A double-clicked word stays the link target while the URL field has focus, and Cancel returns to it"
+            },
+            {
+              "id": "SEL-04",
+              "text": "A heading selected with the keyboard keeps its fill after Shift+Tab moves focus to the marked control"
+            }
+          ],
+          "title": "Inactive-selection-focus-paths"
         },
         {
           "items": [
