@@ -11,7 +11,9 @@ import {
   type Editor,
   type Descendant,
   definePlugin as _defineCorePlugin,
+  textInsert,
 } from '../../core';
+import { definePlugin as defineRootPlugin } from '../../core/plugin-definition';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
 
 const SINGLE_BLOCK_CAP_ID =
@@ -23,6 +25,7 @@ const SINGLE_LINE_CAP_ID =
 const TRAILING_BLOCK_CAP_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.trailingBlock');
+const LINE_BREAK_RE = /[\r\n\u2028\u2029]+/g;
 
 function createSingleBlockCapability(
   stripNewlines: boolean
@@ -52,43 +55,28 @@ function createSingleBlockCapability(
         if (!touchedMain) return;
         const { children } = commit.after;
         const steps: Step[] = [];
-        if (children.length > 1) {
-          const first = children[0];
-          const extraText = children
-            .slice(1)
-            .map((n) => getPlainText([n]))
-            .join(stripNewlines ? ' ' : '\n');
-          steps.push({
-            index: 1,
-            insert: [],
-            kind: 'spliceChildren',
-            path: [],
-            removed: cloneValue(children.slice(1)),
-          });
-          if (extraText.length > 0 && isElementNode(first)) {
-            const lastChildIdx = Math.max(0, first.children.length - 1);
-            const lastLeaf = first.children[lastChildIdx];
-            if (lastLeaf && isTextNode(lastLeaf)) {
-              const sanitized = stripNewlines
-                ? extraText.replace(/[\r\n]+/g, ' ')
-                : extraText;
-              steps.push({
-                insert: sanitized,
-                kind: 'spliceText',
-                offset: lastLeaf.text.length,
-                path: [0, lastChildIdx],
-                removed: '',
-              });
-            }
-          }
-        }
-        if (stripNewlines && children.length > 0) {
-          const first = children[0];
-          if (isElementNode(first)) {
-            for (let i = 0; i < first.children.length; i += 1) {
-              const child = first.children[i];
-              if (isTextNode(child) && /[\r\n]/.test(child.text)) {
-                const cleaned = child.text.replace(/[\r\n]+/g, ' ');
+        const first = children[0];
+        let firstCleanedText =
+          first && isElementNode(first) ? getPlainText([first]) : '';
+        const lastChildIdx =
+          first && isElementNode(first)
+            ? Math.max(0, first.children.length - 1)
+            : -1;
+        const lastLeaf =
+          first && isElementNode(first) && lastChildIdx >= 0
+            ? first.children[lastChildIdx]
+            : undefined;
+        let lastLeafLen =
+          lastLeaf && isTextNode(lastLeaf) ? lastLeaf.text.length : 0;
+
+        if (stripNewlines && first && isElementNode(first)) {
+          let cleanedFirst = '';
+          for (let i = 0; i < first.children.length; i += 1) {
+            const child = first.children[i];
+            if (isTextNode(child)) {
+              if (LINE_BREAK_RE.test(child.text)) {
+                LINE_BREAK_RE.lastIndex = 0;
+                const cleaned = child.text.replace(LINE_BREAK_RE, ' ');
                 steps.push({
                   insert: cleaned,
                   kind: 'spliceText',
@@ -96,12 +84,94 @@ function createSingleBlockCapability(
                   path: [0, i],
                   removed: child.text,
                 });
+                if (i === lastChildIdx) lastLeafLen = cleaned.length;
+                cleanedFirst += cleaned;
+              } else {
+                cleanedFirst += child.text;
               }
+            } else {
+              cleanedFirst += getPlainText([child]);
+            }
+          }
+          firstCleanedText = cleanedFirst;
+        }
+
+        if (children.length > 1) {
+          steps.push({
+            index: 1,
+            insert: [],
+            kind: 'spliceChildren',
+            path: [],
+            removed: cloneValue(children.slice(1)),
+          });
+          if (
+            first &&
+            isElementNode(first) &&
+            lastLeaf &&
+            isTextNode(lastLeaf)
+          ) {
+            let inserted: string;
+            if (stripNewlines) {
+              const extraParts = children
+                .slice(1)
+                .map((n) =>
+                  getPlainText([n]).replace(LINE_BREAK_RE, ' ').trim()
+                )
+                .filter(Boolean);
+              const joined = extraParts.join(' ');
+              const needsSpace =
+                joined.length > 0 &&
+                firstCleanedText.length > 0 &&
+                !/\s$/u.test(firstCleanedText);
+              inserted = needsSpace ? ` ${joined}` : joined;
+            } else {
+              const extraText = children
+                .slice(1)
+                .map((n) => getPlainText([n]))
+                .join('\n');
+              inserted = `\n${extraText}`;
+            }
+
+            if (inserted.length > 0) {
+              steps.push({
+                insert: inserted,
+                kind: 'spliceText',
+                offset: lastLeafLen,
+                path: [0, lastChildIdx],
+                removed: '',
+              });
+              lastLeafLen += inserted.length;
+            }
+
+            const sel = commit.selectionAfter;
+            if (
+              sel?.kind === 'text' &&
+              (!sel.root || sel.root === 'main') &&
+              ((sel.anchor.path[0] ?? 0) > 0 || (sel.focus.path[0] ?? 0) > 0)
+            ) {
+              const pt = { offset: lastLeafLen, path: [0, lastChildIdx] };
+              steps.push({
+                kind: 'setSelection',
+                next: { anchor: pt, focus: pt, kind: 'text' },
+                prev: sel,
+              });
             }
           }
         }
+
         if (steps.length > 0) {
-          host.applySteps(steps, { origin, save: false });
+          const rawMeta = commit.meta as Record<string, unknown>;
+          const commitSkippedHistory =
+            commit.meta.save === false ||
+            rawMeta.skipHistory === true ||
+            rawMeta.history === 'skip' ||
+            rawMeta.history === false;
+          host.applySteps(
+            steps,
+            commitSkippedHistory
+              ? { origin, save: false }
+              : { merge: true, origin }
+          );
         }
       },
       state: {},
@@ -180,6 +250,13 @@ function createTrailingBlockCapability(
           commit.meta.origin === origin ||
           !commit.docChanged ||
           isTrustedEditorInit(commit)
+        ) {
+          return;
+        }
+        const kit = (host.getEditor?.() as Editor | undefined)?.kit;
+        if (
+          kit?.pluginsByKey.has('singleBlock') ||
+          kit?.pluginsByKey.has('singleLine')
         ) {
           return;
         }
@@ -317,17 +394,30 @@ function createTrailingBlockCapability(
 /** Core plugin constraining an editor document to a single top-level block. */
 export const SingleBlockPlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
+  defineRootPlugin('singleBlock', {
     capabilities: () => [createSingleBlockCapability(false)],
-    key: 'singleBlock',
+    commands: ({ around }) => [
+      around('insertBreak', ({ input, next, tx }) => {
+        const root = input?.root ?? tx.selection()?.root;
+        if (root && root !== 'main') return next();
+        textInsert(tx, '\n', root ? { root } : undefined);
+        return true;
+      }),
+    ],
   });
 
 /** Core plugin constraining an editor document to a single line with no breaks. */
 export const SingleLinePlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
+  defineRootPlugin('singleLine', {
     capabilities: () => [createSingleBlockCapability(true)],
-    key: 'singleLine',
+    commands: ({ around }) => [
+      around('insertBreak', ({ input, next, tx }) => {
+        const root = input?.root ?? tx.selection()?.root;
+        if (root && root !== 'main') return next();
+        return false;
+      }),
+    ],
   });
 
 /** Core plugin ensuring the document always ends with a trailing editable block. */

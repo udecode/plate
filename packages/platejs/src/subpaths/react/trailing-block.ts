@@ -100,6 +100,7 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   if (
     !entry ||
     editor.kit.pluginsByKey.has('singleBlock') ||
+    editor.kit.pluginsByKey.has('singleLine') ||
     editor.state.readOnly ||
     isEditorViewing(editor)
   ) {

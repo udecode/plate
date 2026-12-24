@@ -955,15 +955,19 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
-      description: 'Restrict the editor to a single block.',
+      description:
+        'Write a push notification with a one-line title and a one-block message, then paste the same three lines into both.',
       files: [
         {
           path: 'examples/single-block-demo.tsx',
           type: 'registry:example',
         },
       ],
+      meta: {
+        docs: [{ route: '/docs/single-block', title: 'Single Block' }],
+      },
       name: 'single-block-demo',
-      title: 'Single Block',
+      title: 'Single Block & Single Line',
       type: 'registry:example',
     },
     {

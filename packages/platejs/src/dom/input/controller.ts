@@ -1737,6 +1737,13 @@ export function attachInputController(
 
   const insertBreak = (sel: TextSelection, soft: boolean, ev: Event) => {
     prevent(ev);
+    if (
+      soft &&
+      (root === undefined || root === 'main') &&
+      editor.kit.pluginsByKey.has('singleLine')
+    ) {
+      return;
+    }
     const origin = soft ? 'input:insertLineBreak' : 'input:insertParagraph';
     if (!soft) {
       if (!locked(sel) && runInputSurface(sel, origin, false, null) !== null) {

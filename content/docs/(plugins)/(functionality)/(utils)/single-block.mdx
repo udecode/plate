@@ -9,17 +9,17 @@ docs:
 Single Block provides two input constraints: one root block with soft breaks, or
 one line with no breaks. Each constraint is an independent plugin.
 
-<ComponentPreview name="single-block-demo" caption="Press Enter or paste multi-line text to see content stay constrained to a single block." />
+<ComponentPreview name="single-block-demo" caption="Paste a 3-line draft or press Enter to compare SingleLinePlugin in Title and SingleBlockPlugin in Message." />
 
 <PackageInfo>
 
 ## Features
 
-- `SingleBlockPlugin` keeps one root block and converts Enter to a soft break.
-- `SingleLinePlugin` keeps one root block and removes all line break characters.
-- Root correction joins representable rich content without flattening marks or inline voids.
-- Block content that cannot fit inside the first block is rejected before publication.
-- Demo toggle for switching between single-block and single-line behavior.
+- `SingleBlockPlugin` keeps one root block and converts Enter to a soft break (`\n`).
+- `SingleLinePlugin` keeps one root block, blocks Enter and Shift+Enter, and joins pasted lines with spaces.
+- Root collapse preserves line breaks in `SingleBlockPlugin`, removes line separators in `SingleLinePlugin`, and keeps the caret at the end of pasted text.
+- Both plugins coexist with `TrailingBlockPlugin` without appending a second root block.
+- Side-by-side push notification demo pairing `SingleLinePlugin` (Title) and `SingleBlockPlugin` (Message).
 
 </PackageInfo>
 
@@ -77,57 +77,52 @@ disablement.
 | `SingleBlockPlugin`   | `platejs`             | Keeps one root block and preserves line breaks as text.          |
 | `SingleLinePlugin`    | `platejs`             | Keeps one root block and strips line break characters.           |
 | `TrailingBlockPlugin` | `platejs`             | Provides trailing-block normalization when enabled.              |
-| `single-block-demo`   | Registry example             | Owns the broad composition and mode toggle.                   |
+| `single-block-demo`   | Registry example             | Pairs `SingleLinePlugin` (Title) and `SingleBlockPlugin` (Message) with a live notification preview. |
 
-These plugins are editor constraints, not schema validation. Their Plate
-corrections rewrite invalid root content before publication.
+These plugins are editor constraints, not schema validation. Their commit normalizers rewrite invalid root content into one root block.
 
 ## Behavior
 
-| Plugin              | Enter                          | Soft Break         | Extra Root Blocks                                 | Existing Text Breaks                                |
-| ------------------- | ------------------------------ | ------------------ | ------------------------------------------------- | --------------------------------------------------- |
-| `SingleBlockPlugin` | Calls `tx.break.insertSoft()`. | Preserved as `\n`. | Joined into the first block with `\n` separators. | Preserved.                                          |
-| `SingleLinePlugin`  | No-op.                         | No-op.             | Joined into the first block with no separator.    | Removes `\r`, `\n`, `\r\n`, `\u2028`, and `\u2029`. |
+| Plugin              | Enter                          | Soft Break         | Extra Root Blocks                                         | Existing Text Breaks                                |
+| ------------------- | ------------------------------ | ------------------ | --------------------------------------------------------- | --------------------------------------------------- |
+| `SingleBlockPlugin` | Inserts `\n` in the block.     | Preserved as `\n`. | Joined into the first block with `\n` separators.         | Preserved.                                          |
+| `SingleLinePlugin`  | No-op.                         | No-op.             | Joined into the first block separated by single spaces.   | Replaces `\r`, `\n`, `\r\n`, `\u2028`, and `\u2029` with spaces. |
 
-Use single-block mode for descriptions, comments, or titles that may wrap across lines. Use single-line mode for labels, slugs, short titles, and command inputs.
+Use single-block mode for descriptions, comments, or notification bodies that may wrap across lines. Use single-line mode for labels, slugs, short titles, and command inputs.
 
-## Corrections
+## Normalization
 
-Both behavior plugins register Plate corrections.
+Both behavior plugins normalize root commits after multi-block insertions or pastes and merge their repair into the active history entry so undo reverts the paste and collapse in one step.
 
-| Case                                                       | Result                                                                             |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Root has one block                                         | Leaves the value alone.                                                            |
-| Root has multiple compatible blocks with `SingleBlockPlugin` | Joins each next block into the first block with a `\n` separator.                |
-| Root has multiple compatible blocks with `SingleLinePlugin`  | Joins each next block into the first block without a separator.                  |
-| Marks or inline voids occur in a joined block                | Preserves the complete inline nodes.                                             |
-| A later root contains nested block content or is a block void | Rejects the correction instead of deleting or stringifying the content.         |
-| Text node contains line separators with `SingleLinePlugin`   | Replaces that complete text node with the filtered text and its existing marks.  |
+| Case                                                         | Result                                                                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Root has one block                                           | Leaves the value alone (in `SingleLinePlugin`, still replaces embedded line separators with spaces).    |
+| Root has multiple blocks with `SingleBlockPlugin`            | Joins each extra block into the first block separated by `\n` and moves the caret to the inserted end.  |
+| Root has multiple blocks with `SingleLinePlugin`             | Joins non-empty extra blocks into the first block separated by single spaces and moves the caret.       |
+| Text node contains line separators with `SingleLinePlugin`   | Replaces line break runs (`\r`, `\n`, `\u2028`, `\u2029`) with spaces.                                  |
 
-Each correction runs in the active Plate transaction, so the root collapse
-publishes as one update.
+## Side-by-side fields
 
-Single-content plugins accept rich inline content, but they do not flatten
-arbitrary block structure. Validate or transform block containers before
-placing them in a single-block field.
-
-## Demo toggle
-
-The registry example switches plugins from a checkbox.
+`single-block-demo` runs both plugins on the same screen inside a push notification composer so pasting a 3-line draft shows both rules at once:
 
 ```tsx
 import {
   SingleBlockPlugin,
   SingleLinePlugin,
+  TrailingBlockPlugin,
 } from "platejs";
+import { useCreateEditor } from "platejs/react";
 
-const plugins = [
-  ...editorPlugins,
-  isSingleBlock ? SingleBlockPlugin : SingleLinePlugin,
-];
+const titleEditor = useCreateEditor({
+  plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleLinePlugin],
+});
+
+const messageEditor = useCreateEditor({
+  plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleBlockPlugin],
+});
 ```
 
-`Single Block Mode` keeps pasted lines as `\n`. Turning it off switches to single-line mode and removes line breaks.
+Title collapses pasted line breaks into one space-separated row, while Message keeps every break inside one root block.
 
 ## API Reference
 
