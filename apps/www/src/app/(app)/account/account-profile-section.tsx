@@ -197,7 +197,8 @@ export function AccountProfileSection({
         <Tile
           hint={
             !businessActive &&
-            entitlement.hasProBlueprints && (
+            entitlement.hasProBlueprints &&
+            !showBusinessLoyalty && (
               <Link
                 className="w-fit text-xs text-muted-foreground hover:text-foreground"
                 href={hrefWithLocale('/pricing#business-deliverables', locale)}

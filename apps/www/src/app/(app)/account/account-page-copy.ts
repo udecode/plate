@@ -75,9 +75,11 @@ export function resolveAccountSeatState(
 
   let templateSeatStatus: TemplateSeatStatus;
   if (!account.entitlement.unlimitedOrgDevs) {
-    templateSeatStatus = normalizedGithubUsername
-      ? 'ready'
-      : 'needs-github-link';
+    templateSeatStatus = !normalizedGithubUsername
+      ? 'needs-github-link'
+      : hasOwnerGithubInvite
+        ? 'invited-self'
+        : 'ready';
   } else if (normalizedGithubUsername) {
     if (selfSeatLicense) {
       templateSeatStatus = selfSeatLicense.invitationSentAt

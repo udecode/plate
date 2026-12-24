@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { type AccountResponse, PLATE_API_URL } from '@/lib/account-session';
+import { cn } from '@/lib/utils';
 
 import {
   type AccountLocale,
@@ -171,62 +172,73 @@ export function AccountApiKeysSection({
             {t.noKeys}
           </li>
         ) : (
-          account.apiKeys.map((key) => (
-            <li
-              key={key.id}
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 lg:flex-nowrap lg:py-2 lg:pr-2"
-            >
-              <div className="flex min-w-0 flex-1 flex-col gap-x-3 xl:flex-row xl:items-center">
-                <span
-                  className="text-sm font-medium wrap-anywhere sm:truncate"
-                  title={key.name}
-                >
-                  {key.name}
-                </span>
-                <code className="shrink-0 font-mono text-xs text-muted-foreground">
-                  {key.keyPrefix}...
-                </code>
-              </div>
-              <div className="order-2 flex w-full flex-wrap items-center gap-x-4 gap-y-1 pb-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:order-none lg:w-auto lg:flex-nowrap lg:pb-0">
-                {entitlement.hasPlateVerifyCi && key.scopes && (
-                  <span className="flex w-full flex-wrap gap-1.5 sm:w-52">
-                    {key.scopes.split(',').map((scope) => (
-                      <Badge
-                        key={scope}
-                        className="font-mono font-normal"
-                        variant="outline"
-                      >
-                        {scope}
-                      </Badge>
-                    ))}
+          account.apiKeys.map((key) => {
+            const isArmed = armedKeyId === key.id;
+            const hasScopes = Boolean(
+              entitlement.hasPlateVerifyCi && key.scopes
+            );
+            return (
+              <li
+                key={key.id}
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 lg:flex-nowrap lg:py-2 lg:pr-2"
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-x-3 xl:flex-row xl:items-center">
+                  <span
+                    className="text-sm font-medium wrap-anywhere sm:truncate"
+                    title={key.name}
+                  >
+                    {key.name}
                   </span>
-                )}
-                <span className="lg:w-36">
-                  {t.created} {formatDate(key.createdAt, locale)}
-                </span>
-                <span className="lg:w-40">
-                  {key.lastUsedAt
-                    ? `${t.lastUsed} ${formatDate(key.lastUsedAt, locale)}`
-                    : t.neverUsed}
-                </span>
-              </div>
-              <InlineRevokeConfirm
-                armed={armedKeyId === key.id}
-                cancelLabel={t.cancel}
-                confirmLabel={t.confirmRevoke}
-                disabled={
-                  revokingKeyId === key.id || key.id.startsWith('pending:')
-                }
-                onArm={() => setArmedKeyId(key.id)}
-                onCancel={() => setArmedKeyId(null)}
-                onConfirm={() => {
-                  setArmedKeyId(null);
-                  onRevokeKey(key.id);
-                }}
-                revokeLabel={t.revoke}
-              />
-            </li>
-          ))
+                  <code className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {key.keyPrefix}...
+                  </code>
+                </div>
+                <div
+                  className={cn(
+                    'order-2 flex w-full flex-wrap items-center gap-x-4 gap-y-1 pb-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:order-none lg:w-auto lg:flex-nowrap lg:pb-0',
+                    isArmed && !hasScopes && 'lg:hidden'
+                  )}
+                >
+                  {hasScopes && (
+                    <span className="flex w-full flex-wrap gap-1.5 sm:w-52">
+                      {key.scopes.split(',').map((scope) => (
+                        <Badge
+                          key={scope}
+                          className="font-mono font-normal"
+                          variant="outline"
+                        >
+                          {scope}
+                        </Badge>
+                      ))}
+                    </span>
+                  )}
+                  <span className={cn('lg:w-36', isArmed && 'lg:hidden')}>
+                    {t.created} {formatDate(key.createdAt, locale)}
+                  </span>
+                  <span className={cn('lg:w-40', isArmed && 'lg:hidden')}>
+                    {key.lastUsedAt
+                      ? `${t.lastUsed} ${formatDate(key.lastUsedAt, locale)}`
+                      : t.neverUsed}
+                  </span>
+                </div>
+                <InlineRevokeConfirm
+                  armed={isArmed}
+                  cancelLabel={t.cancel}
+                  confirmLabel={t.confirmRevoke}
+                  disabled={
+                    revokingKeyId === key.id || key.id.startsWith('pending:')
+                  }
+                  onArm={() => setArmedKeyId(key.id)}
+                  onCancel={() => setArmedKeyId(null)}
+                  onConfirm={() => {
+                    setArmedKeyId(null);
+                    onRevokeKey(key.id);
+                  }}
+                  revokeLabel={t.revoke}
+                />
+              </li>
+            );
+          })
         )}
       </ul>
     </section>
