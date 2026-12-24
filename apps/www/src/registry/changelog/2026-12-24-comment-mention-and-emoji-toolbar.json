@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-comment-mention-and-emoji-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-comment-mention-and-emoji-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Open the mention picker from CommentEditor toolbar and overflow mention actions, and insert toolbar emoji at the document end when the editor is unfocused",
+  "targets": [
+    {
+      "name": "editor-comment",
+      "files": [
+        "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx",
+        "apps/www/src/registry/blocks/editor-comment/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/emoji-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-editor-comment-open-mention-picker-from-89e1114e",
+      "kind": "fix",
+      "summary": "Open the mention picker from CommentEditor toolbar and overflow mention actions, and insert toolbar emoji at the document end when the editor is unfocused",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-comment", "emoji-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-comment-mention-and-emoji-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

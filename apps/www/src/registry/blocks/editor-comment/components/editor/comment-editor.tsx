@@ -28,10 +28,17 @@ import {
   strikethroughToggle,
   type Value,
   isElementNode,
+  isTextNode,
   childrenGet,
   focusEditor,
+  getEditorRootElement,
+  nodesGet,
+  pathPrevious,
+  pointsEnd,
   pointsStart,
+  rangeIsCollapsed,
   selectionSet,
+  textDelete,
   textInsert,
   valueReplace,
 } from 'platejs';
@@ -42,6 +49,7 @@ import {
   BoldPlugin,
   CodePlugin,
   type EditableSiblingProps,
+  type Editor as PlateEditor,
   EditorRoot,
   ItalicPlugin,
   ParagraphPlugin,
@@ -263,6 +271,75 @@ const CommentEditorKit = [
   HtmlPlugin,
 ] as const;
 
+const triggerCommentMention = (editor: PlateEditor, defer = false) => {
+  if (editor.state.readOnly) return;
+
+  const root = getEditorRootElement(editor);
+  if (!root) return;
+
+  let prepared = false;
+
+  editor.update({ history: 'new-batch' }, (tx) => {
+    const selection = tx.selection();
+
+    if (!selection) {
+      const end = pointsEnd(tx, []);
+      if (!end) return;
+      selectionSet(tx, { anchor: end, focus: end });
+    } else if (!rangeIsCollapsed(selection)) {
+      textDelete(tx, { at: selection });
+    }
+
+    const target = tx.selection()?.anchor;
+    if (!target) return;
+
+    const leaf = nodesGet(tx, target.path)?.[0];
+    let needsLeadingSpace = false;
+
+    if (isTextNode(leaf) && target.offset > 0) {
+      needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
+    } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
+      const prev = nodesGet(tx, pathPrevious(target.path))?.[0];
+
+      needsLeadingSpace =
+        isElementNode(prev) || (isTextNode(prev) && /\S$/.test(prev.text));
+    }
+
+    if (needsLeadingSpace) textInsert(tx, ' ');
+    prepared = true;
+  });
+
+  if (!prepared) return;
+
+  const dispatchTypedAt = () => {
+    if (!root.isConnected || editor.state.readOnly) return;
+
+    focusEditor(editor);
+    const view = root.ownerDocument.defaultView;
+    const InputEventCtor = view?.InputEvent ?? globalThis.InputEvent;
+
+    root.dispatchEvent(
+      new InputEventCtor('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        data: '@',
+        inputType: 'insertText',
+      })
+    );
+  };
+
+  if (defer) {
+    const view = root.ownerDocument.defaultView;
+
+    if (view?.requestAnimationFrame) {
+      view.requestAnimationFrame(dispatchTypedAt);
+      return;
+    }
+  }
+
+  dispatchTypedAt();
+};
+
 function MentionTriggerButton() {
   const editor = useEditor();
 
@@ -271,12 +348,7 @@ function MentionTriggerButton() {
       className={cn(TOOL, COMPACT_HIDDEN)}
       size="sm"
       tooltip="Mention (@)"
-      onClick={() => {
-        focusEditor(editor);
-        editor.update((tx) => {
-          textInsert(tx, '@');
-        });
-      }}
+      onClick={() => triggerCommentMention(editor)}
     >
       <AtSignIcon />
     </ToolbarButton>
@@ -301,6 +373,7 @@ const OVERFLOW_MARKS = [
 /** Holds the tools that `COMPACT_HIDDEN` drops from narrow footers. */
 function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
   const editor = useEditor();
+  const pendingMentionRef = React.useRef(false);
   const activeLabels = useEditorSelector(
     (current) =>
       OVERFLOW_MARKS.filter(({ isActive }) => isActive(current))
@@ -324,6 +397,11 @@ function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
         align="end"
         onFinalFocus={(event) => {
           event.preventDefault();
+          if (pendingMentionRef.current) {
+            pendingMentionRef.current = false;
+            triggerCommentMention(editor, true);
+            return;
+          }
           focusEditor(editor);
         }}
       >
@@ -337,11 +415,9 @@ function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem
-          onSelect={() =>
-            editor.update((tx) => {
-              textInsert(tx, '@');
-            })
-          }
+          onSelect={() => {
+            pendingMentionRef.current = true;
+          }}
         >
           <AtSignIcon />
           Mention
