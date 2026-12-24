@@ -651,7 +651,7 @@
       ]
     },
     "details": {
-      "count": 43,
+      "count": 44,
       "groups": [
         {
           "items": [
@@ -880,7 +880,11 @@
             },
             {
               "id": "BLK-06",
-              "text": "Inserts the date and its trailing spacer at an explicit Point target without mutating an unrelated selection"
+              "text": "Inserts the date and its trailing spacer at an explicit Point target and honors select: false"
+            },
+            {
+              "id": "BLK-01",
+              "text": "Keeps Enter and Backspace inside Callout even when wrapped in an outer lift-rule container, and refuses unwrap atomically when parent rejects children"
             },
             {
               "id": "EDIT-DETAILS-BS-AFTER-CLOSED-001",
@@ -900,7 +904,7 @@
             },
             {
               "id": "BLK-13",
-              "text": "Skips duplicate trailingSpace before an existing space mid-sentence"
+              "text": "Skips duplicate trailingSpace before an existing space mid-sentence and advances caret past it"
             }
           ],
           "title": "Verified behavior"

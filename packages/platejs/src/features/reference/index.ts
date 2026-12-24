@@ -576,7 +576,19 @@ const insertReferenceInTx = (
       if (isElementNode(parent)) {
         const node = parent.children[path.at(-1) ?? -1];
         const nextChar = isTextNode(node) ? node.text[offset] : undefined;
-        if (nextChar !== ' ') {
+        if (nextChar === ' ') {
+          const nextPt = {
+            offset: offset + 1,
+            path,
+            ...(caret.root !== undefined ? { root: caret.root } : {}),
+          };
+          tx.setSelection({
+            anchor: nextPt,
+            focus: nextPt,
+            kind: 'text',
+            ...(caret.root !== undefined ? { root: caret.root } : {}),
+          });
+        } else {
           textInsert(tx, ' ');
         }
       }

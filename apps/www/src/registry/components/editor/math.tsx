@@ -73,19 +73,19 @@ const INLINE_KATEX_OPTIONS: KatexOptions = {
 };
 
 function useEquation({
-  katexRef,
+  katexElement,
   latex,
   options,
 }: {
-  katexRef: React.RefObject<HTMLSpanElement | null>;
+  katexElement: HTMLSpanElement | null;
   latex: string;
   options: KatexOptions;
 }) {
   React.useEffect(() => {
-    if (!katexRef.current) return;
+    if (!katexElement) return;
 
-    katex.render(latex, katexRef.current, options);
-  }, [katexRef, latex, options]);
+    katex.render(latex, katexElement, options);
+  }, [katexElement, latex, options]);
 }
 
 // The tolerant render paints the bad token red without saying what is wrong.
@@ -504,6 +504,7 @@ export function EquationElement(
   const [open, setOpen] = React.useState(() =>
     isTextSelectedOnMount(editor, element)
   );
+  const isOpen = open && !readOnly;
   const {
     close,
     draft,
@@ -513,18 +514,19 @@ export function EquationElement(
     setDraft,
     surfaceAttach,
     surfaceProps,
-  } = useEquationPopover({ isInline: false, open, setOpen });
-  const katexRef = React.useRef<HTMLSpanElement | null>(null);
-  const latex = open ? draft : element.latex;
-  const openRef = React.useRef(open);
+  } = useEquationPopover({ isInline: false, open: isOpen, setOpen });
+  const [katexElement, setKatexElement] =
+    React.useState<HTMLSpanElement | null>(null);
+  const latex = isOpen ? draft : element.latex;
+  const openRef = React.useRef(isOpen);
   const readOnlyRef = React.useRef(readOnly);
 
   React.useLayoutEffect(() => {
-    openRef.current = open;
+    openRef.current = isOpen;
     readOnlyRef.current = readOnly;
   });
 
-  useEquation({ katexRef, latex, options: BLOCK_KATEX_OPTIONS });
+  useEquation({ katexElement, latex, options: BLOCK_KATEX_OPTIONS });
 
   React.useEffect(() => {
     const entry = nodesGet(editor, element);
@@ -538,7 +540,23 @@ export function EquationElement(
     });
   }, [editor, element]);
 
-  const isOpen = open && !readOnly;
+  const content = (
+    <>
+      {latex.length > 0 ? (
+        <span
+          ref={setKatexElement}
+          className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
+          dir="ltr"
+        />
+      ) : (
+        <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
+          <RadicalIcon className="size-6 text-muted-foreground/80" />
+          <span>Add a TeX equation</span>
+        </span>
+      )}
+      {lineBreakBadge}
+    </>
+  );
 
   return (
     <EditorElement className="group/selected my-1" {...props}>
@@ -549,19 +567,7 @@ export function EquationElement(
             latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
           )}
         >
-          {latex.length > 0 ? (
-            <span
-              ref={katexRef}
-              className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
-              dir="ltr"
-            />
-          ) : (
-            <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
-              <RadicalIcon className="size-6 text-muted-foreground/80" />
-              <span>Add a TeX equation</span>
-            </span>
-          )}
-          {lineBreakBadge}
+          {content}
         </div>
       ) : (
         <FloatingPopover
@@ -582,19 +588,7 @@ export function EquationElement(
               )}
               type="button"
             >
-              {latex.length > 0 ? (
-                <span
-                  ref={katexRef}
-                  className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
-                  dir="ltr"
-                />
-              ) : (
-                <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
-                  <RadicalIcon className="size-6 text-muted-foreground/80" />
-                  <span>Add a TeX equation</span>
-                </span>
-              )}
-              {lineBreakBadge}
+              {content}
             </button>
           </FloatingPopoverTrigger>
 
@@ -624,7 +618,8 @@ export function InlineEquationElement(
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const katexRef = React.useRef<HTMLSpanElement | null>(null);
+  const [katexElement, setKatexElement] =
+    React.useState<HTMLSpanElement | null>(null);
   const [open, setOpen] = React.useState(() =>
     isTextSelectedOnMount(editor, element, true)
   );
@@ -649,7 +644,7 @@ export function InlineEquationElement(
   } = useEquationPopover({ isInline: true, open: isOpen, setOpen });
   const latex = isOpen ? draft : element.latex;
 
-  useEquation({ katexRef, latex, options: INLINE_KATEX_OPTIONS });
+  useEquation({ katexElement, latex, options: INLINE_KATEX_OPTIONS });
 
   React.useEffect(() => {
     const entry = nodesGet(editor, element);
@@ -664,6 +659,22 @@ export function InlineEquationElement(
       onDeselect: () => setOpen(false),
     });
   }, [editor, element]);
+
+  const content = (
+    <>
+      <span
+        ref={setKatexElement}
+        className={cn(latex.length === 0 && 'hidden', 'font-mono leading-none')}
+        dir="ltr"
+      />
+      {latex.length === 0 && (
+        <span>
+          <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
+          New equation
+        </span>
+      )}
+    </>
+  );
 
   return (
     <EditorElement
@@ -683,20 +694,7 @@ export function InlineEquationElement(
             latex.length === 0 && 'text-muted-foreground'
           )}
         >
-          <span
-            ref={katexRef}
-            className={cn(
-              latex.length === 0 && 'hidden',
-              'font-mono leading-none'
-            )}
-            dir="ltr"
-          />
-          {latex.length === 0 && (
-            <span>
-              <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
-              New equation
-            </span>
-          )}
+          {content}
         </span>
       ) : (
         <FloatingPopover
@@ -746,20 +744,7 @@ export function InlineEquationElement(
               }}
               type="button"
             >
-              <span
-                ref={katexRef}
-                className={cn(
-                  latex.length === 0 && 'hidden',
-                  'font-mono leading-none'
-                )}
-                dir="ltr"
-              />
-              {latex.length === 0 && (
-                <span>
-                  <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
-                  New equation
-                </span>
-              )}
+              {content}
             </button>
           </FloatingPopoverTrigger>
 

@@ -156,7 +156,11 @@ export function dateInsert(
         ...(root !== undefined ? { root } : {}),
         select: opts?.select ?? true,
       });
-      return tx.getValue() !== before;
+      if (tx.getValue() === before) return false;
+      if (opts?.select === false && sel) {
+        tx.setSelection(sel);
+      }
+      return true;
     }
 
     const before = tx.getValue();
