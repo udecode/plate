@@ -55,6 +55,18 @@ import type {
   MountedBlockSlotView,
   MountInspection,
 } from '../dom/types';
+import {
+  type CrashCapsuleModifier,
+  type CrashCapsuleOptions,
+  type CrashCapsuleV1,
+  createCrashCapsuleRecorder,
+} from './crash-capsule';
+import {
+  createPhysicsMonitor,
+  type PhysicsCheckOptions,
+  type PhysicsCheckReport,
+  type PhysicsViolation,
+} from './physics';
 
 /** Property key for the handle on an inspected editable element. */
 export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
@@ -72,15 +84,22 @@ export interface BrowserHandle {
     },
     policy?: { readonly tags?: string | readonly string[] }
   ) => void;
+  readonly checkPhysics: (options?: PhysicsCheckOptions) => PhysicsCheckReport;
+  readonly clearCrashCapsule: () => void;
+  readonly clearPhysicsViolations: () => void;
   readonly deleteBackward: () => void;
   readonly deleteForward: () => void;
   readonly deleteSlice: () => void;
+  readonly exportCrashCapsule: (
+    options?: CrashCapsuleOptions
+  ) => CrashCapsuleV1;
   readonly flush: () => void;
   readonly getBlockTexts: () => string[];
   readonly getDOMSelection: () => Range | null;
   readonly getElementByPath: (path: Path) => HTMLElement | null;
   readonly getModelSelection: () => Selection | null;
   readonly getNodeKey: (path: Path) => NodeKey | null;
+  readonly getPhysicsViolations: () => PhysicsViolation[];
   readonly getSelection: () =>
     | (Selection & {
         readonly anchor: Point;
@@ -107,6 +126,7 @@ export interface BrowserHandle {
   readonly selectRange: (selection: Range) => void;
   readonly setNativeDOMSelection: (selection: Range) => boolean;
   readonly undo: () => void;
+  readonly waitForIdle: () => Promise<void>;
   readonly [key: string]: unknown;
 }
 
@@ -587,6 +607,40 @@ export function browserHandle(options: MountInspection): () => void {
   let repairScheduled = false;
   let skipSelectionSync = false;
   let nativeInputActive = false;
+  const idleWaiters = new Set<() => void>();
+  const flushIdleWaiters = () => {
+    if (idleWaiters.size === 0) return;
+    if (options.hasPendingDOMSelectionImport()) return;
+    for (const resolveWaiter of [...idleWaiters]) {
+      idleWaiters.delete(resolveWaiter);
+      resolveWaiter();
+    }
+  };
+  const readCurrentDocumentBlocks = (): ReadonlyArray<
+    Record<string, unknown>
+  > => childrenGet(editor, root);
+  const readCurrentModelRange = (): Range | null => {
+    const sel = selectionGet(editor);
+    if (!sel || sel.kind !== 'text') return null;
+    const rawSelRoot = resolveSelectionRoot(sel);
+    const selRoot = rawSelRoot === 'main' ? undefined : rawSelRoot;
+    const viewRoot = root === 'main' ? undefined : root;
+    if (selRoot !== viewRoot) return null;
+    return {
+      anchor: clonePoint(sel.anchor),
+      focus: clonePoint(sel.focus),
+    };
+  };
+  const crashCapsule = createCrashCapsuleRecorder({
+    getViewport: () => ({
+      height: editable.ownerDocument.defaultView?.innerHeight ?? 0,
+      width: editable.ownerDocument.defaultView?.innerWidth ?? 0,
+    }),
+    initialDocument: readCurrentDocumentBlocks(),
+    isVirtualized: slotView.isVirtualized,
+    root: root ?? 'main',
+  });
+  let physicsMonitor: ReturnType<typeof createPhysicsMonitor> | null = null;
 
   const doc = editable.ownerDocument;
   if (!editable.hasAttribute('data-editor-node')) {
@@ -1629,6 +1683,13 @@ export function browserHandle(options: MountInspection): () => void {
     }
     isComposing = true;
     nativeInputActive = true;
+    crashCapsule.push(
+      {
+        kind: 'compositionstart',
+        selectionBefore: readCurrentModelRange(),
+      },
+      readCurrentDocumentBlocks()
+    );
     pushKernelTrace('compositionstart', {
       intent: 'composition',
       nativeAllowed: true,
@@ -1646,6 +1707,18 @@ export function browserHandle(options: MountInspection): () => void {
     }
     isComposing = false;
     nativeInputActive = false;
+    const compData =
+      typeof (rawEvent as CompositionEvent).data === 'string'
+        ? (rawEvent as CompositionEvent).data
+        : undefined;
+    crashCapsule.push(
+      {
+        kind: 'compositionend',
+        selectionAfter: readCurrentModelRange(),
+        ...(compData !== undefined ? { text: compData } : {}),
+      },
+      readCurrentDocumentBlocks()
+    );
     pushKernelTrace('compositionend', {
       intent: 'composition',
       nativeAllowed: true,
@@ -1654,16 +1727,36 @@ export function browserHandle(options: MountInspection): () => void {
       stateBefore: 'composition',
     });
   };
+  const onFocusTrace = () => {
+    physicsMonitor?.recordBaselineScroll();
+    crashCapsule.push({
+      kind: 'focus',
+      selectionAfter: readCurrentModelRange(),
+    });
+  };
   const onBlurTrace = () => {
     const prevState = isComposing ? 'composition' : 'idle';
     isComposing = false;
     nativeInputActive = false;
+    crashCapsule.push({
+      kind: 'blur',
+      selectionBefore: readCurrentModelRange(),
+    });
     pushKernelTrace('blur', {
       nativeAllowed: true,
       ownership: 'native-allowed',
       stateAfter: 'idle',
       stateBefore: prevState,
     });
+  };
+  const onDocScroll = () => {
+    physicsMonitor?.noteExplicitScroll();
+  };
+  const onDocPointerDown = (rawEvent: Event) => {
+    const { target } = rawEvent;
+    if (target instanceof Node && !editable.contains(target)) {
+      physicsMonitor?.noteOutsidePointerDown();
+    }
   };
   const isApplePlatform = (): boolean => {
     const nav = doc.defaultView?.navigator;
@@ -1691,6 +1784,21 @@ export function browserHandle(options: MountInspection): () => void {
     const selBefore = cloneSelectionForTrace(sel);
     const { key } = event;
     const isApple = isApplePlatform();
+    const modifiers: CrashCapsuleModifier[] = [];
+    if (event.altKey) modifiers.push('alt');
+    if (event.ctrlKey) modifiers.push('ctrl');
+    if (event.metaKey) modifiers.push('meta');
+    if (event.shiftKey) modifiers.push('shift');
+    crashCapsule.push(
+      {
+        ...(event.code ? { code: event.code } : {}),
+        ...(key ? { key } : {}),
+        kind: 'keydown',
+        ...(modifiers.length > 0 ? { modifiers } : {}),
+        selectionBefore: readCurrentModelRange(),
+      },
+      readCurrentDocumentBlocks()
+    );
 
     if (key === 'Backspace' || key === 'Delete') {
       const isExpanded =
@@ -2005,6 +2113,19 @@ export function browserHandle(options: MountInspection): () => void {
     nativeInputActive = true;
     const event = rawEvent as InputEvent;
     const classified = classifyBeforeInput(event);
+    const inputText =
+      typeof event.data === 'string'
+        ? event.data
+        : (event.dataTransfer?.getData('text/plain') ?? undefined);
+    crashCapsule.push(
+      {
+        ...(event.inputType ? { inputType: event.inputType } : {}),
+        kind: 'beforeinput',
+        selectionBefore: readCurrentModelRange(),
+        ...(inputText !== undefined ? { text: inputText } : {}),
+      },
+      readCurrentDocumentBlocks()
+    );
     pendingBeforeInputTextInsert = classified.intent === 'text-insert';
     const cmdKind =
       classified.command && typeof classified.command.kind === 'string'
@@ -2309,6 +2430,7 @@ export function browserHandle(options: MountInspection): () => void {
   };
   editable.addEventListener('compositionstart', onCompositionStart, true);
   editable.addEventListener('compositionend', onCompositionEnd, true);
+  editable.addEventListener('focus', onFocusTrace);
   editable.addEventListener('blur', onBlurTrace);
   editable.addEventListener('keydown', onKeyDownTrace, true);
   editable.addEventListener('beforeinput', onBeforeInputFlag, true);
@@ -2320,6 +2442,8 @@ export function browserHandle(options: MountInspection): () => void {
   editable.addEventListener('paste', onPasteTrace, true);
   editable.addEventListener('drop', onDropTrace, true);
   doc.addEventListener('selectionchange', onSelectionChangeTrace);
+  doc.addEventListener('scroll', onDocScroll, { capture: true, passive: true });
+  doc.addEventListener('pointerdown', onDocPointerDown, true);
 
   const MutationObserverCtor = (
     globalThis as { MutationObserver?: typeof MutationObserver }
@@ -2372,6 +2496,30 @@ export function browserHandle(options: MountInspection): () => void {
     return { anchor, focus };
   };
 
+  physicsMonitor = createPhysicsMonitor(
+    {
+      editable,
+      editor,
+      getDOMSelection: resolveDOMSelectionRange,
+      getInputState: () => handle.getInputState(),
+      getModelRange: () => handle.getSelection(),
+      getPathByNodeKey: (nodeKey: NodeKey) =>
+        findPathByNodeKey(editor, nodeKey, childrenGet(editor, root), root),
+      isComposing: () => isComposing,
+      root,
+    },
+    (violation) => {
+      crashCapsule.push(
+        {
+          kind: 'physics-violation',
+          selectionAfter: readCurrentModelRange(),
+          violation,
+        },
+        readCurrentDocumentBlocks()
+      );
+    }
+  );
+
   const unsub = editor.subscribe((commit) => {
     const tags = commit.meta?.tags;
     const isPaste =
@@ -2405,10 +2553,23 @@ export function browserHandle(options: MountInspection): () => void {
             ? 'dom-current'
             : 'model-owned',
       });
+      const stepKinds = commit.steps
+        .map((s) => s.kind)
+        .filter((k): k is NonNullable<typeof k> => typeof k === 'string');
+      crashCapsule.push(
+        {
+          kind: 'commit',
+          selectionAfter: readCurrentModelRange(),
+          ...(stepKinds.length > 0 ? { stepKinds } : {}),
+        },
+        readCurrentDocumentBlocks()
+      );
     }
     if (!skipSelectionSync && (commit.docChanged || commit.sessionSwapped)) {
       syncTextHostsAndRepair(commit.selectionChanged || commit.docChanged);
     }
+    physicsMonitor?.onCommit(commit);
+    flushIdleWaiters();
   });
 
   const findExternalTextSurface = (pt: Point): HTMLElement | null => {
@@ -2528,8 +2689,20 @@ export function browserHandle(options: MountInspection): () => void {
       );
       syncSelectionToDOM();
     },
+    checkPhysics: (checkOptions?: PhysicsCheckOptions): PhysicsCheckReport => {
+      if (!physicsMonitor) {
+        throw new Error('Physics monitor is not attached.');
+      }
+      return physicsMonitor.check(checkOptions);
+    },
+    clearCrashCapsule: () => {
+      crashCapsule.clear(readCurrentDocumentBlocks());
+    },
     clearKernelTrace: () => {
       kernelTrace.length = 0;
+    },
+    clearPhysicsViolations: () => {
+      physicsMonitor?.clearViolations();
     },
     clearSettledPendingNativeTextInputRepair: () => true,
     createRangeAnchor: (selection: Range) => {
@@ -2851,9 +3024,19 @@ export function browserHandle(options: MountInspection): () => void {
         selectionSource: 'dom-current',
       };
     },
+    exportCrashCapsule: (
+      capsuleOptions?: CrashCapsuleOptions
+    ): CrashCapsuleV1 =>
+      crashCapsule.exportCapsule(
+        readCurrentDocumentBlocks(),
+        handle.getSelection(),
+        capsuleOptions
+      ),
     getKernelTrace: () => [...kernelTrace],
     getLastCommit: () => summarizeCommit(editor.lastCommit()),
     getLastPasteVersion: () => lastPasteVersion,
+    getPhysicsViolations: (): PhysicsViolation[] =>
+      physicsMonitor?.getViolations() ?? [],
     getModelSelection: (): Selection | null => {
       const sel = selectionGet(editor);
       if (!sel) return null;
@@ -3340,6 +3523,38 @@ export function browserHandle(options: MountInspection): () => void {
       undo(editor);
       syncSelectionToDOM();
     },
+    waitForIdle: (): Promise<void> => {
+      if (destroyed) return Promise.resolve();
+      const win = doc.defaultView;
+      const afterFrame = (cb: () => void) => {
+        if (win && typeof win.requestAnimationFrame === 'function') {
+          win.requestAnimationFrame(() => cb());
+        } else {
+          queueMicrotask(cb);
+        }
+      };
+      return new Promise<void>((resolveWaiter) => {
+        afterFrame(() => {
+          if (destroyed || !options.hasPendingDOMSelectionImport()) {
+            resolveWaiter();
+            return;
+          }
+          const done = () => {
+            idleWaiters.delete(done);
+            resolveWaiter();
+          };
+          idleWaiters.add(done);
+          afterFrame(() => {
+            if (!idleWaiters.has(done)) return;
+            if (destroyed || !options.hasPendingDOMSelectionImport()) {
+              done();
+              return;
+            }
+            afterFrame(done);
+          });
+        });
+      });
+    },
     flush,
   };
 
@@ -3347,10 +3562,15 @@ export function browserHandle(options: MountInspection): () => void {
 
   return () => {
     destroyed = true;
+    for (const resolveWaiter of [...idleWaiters]) {
+      idleWaiters.delete(resolveWaiter);
+      resolveWaiter();
+    }
     registerTextHostRepair(null);
     mutationObserver?.disconnect();
     editable.removeEventListener('compositionstart', onCompositionStart, true);
     editable.removeEventListener('compositionend', onCompositionEnd, true);
+    editable.removeEventListener('focus', onFocusTrace);
     editable.removeEventListener('blur', onBlurTrace);
     editable.removeEventListener('keydown', onKeyDownTrace, true);
     editable.removeEventListener('beforeinput', onBeforeInputFlag, true);
@@ -3362,6 +3582,8 @@ export function browserHandle(options: MountInspection): () => void {
     editable.removeEventListener('paste', onPasteTrace, true);
     editable.removeEventListener('drop', onDropTrace, true);
     doc.removeEventListener('selectionchange', onSelectionChangeTrace);
+    doc.removeEventListener('scroll', onDocScroll, true);
+    doc.removeEventListener('pointerdown', onDocPointerDown, true);
     unsub();
     for (const anchorHandle of rangeAnchors.values()) {
       anchorHandle.destroy();

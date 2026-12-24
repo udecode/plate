@@ -78,6 +78,7 @@ const BROWSER_CLIENT_DOMAINS = [
   'subpaths/testing/index.ts',
   'subpaths/workspace',
   'testing/browser-handle.ts',
+  'testing/physics.ts',
 ];
 
 const DEFAULT_REQUIRED_CLOSURE_NAMES = [
