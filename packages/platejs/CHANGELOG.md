@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.153
+
+### Patch Changes
+
+- [`b15a4b2`](https://github.com/udecode/plate/commit/b15a4b22438d7abe2d6d83aba3bdc1112956b183) by [@zbeyens](https://github.com/zbeyens) – Fix sync reopening over stale local storage, server reset recovery, cross-actor local storage isolation, and persisted pending edit deduplication across reloads and tabs.
+
 ## 54.0.0-beta.152
 
 ## 54.0.0-beta.151

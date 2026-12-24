@@ -145,6 +145,7 @@
     "fix-suggestion-container-join",
     "fix-suggestion-empty-paragraph-join",
     "fix-sync-initial-snapshot-delegated-actor",
+    "fix-sync-reopen-and-actor-isolation",
     "fix-table-lazy-widget-rows",
     "fix-table-orphan-and-emptied-suggestion",
     "fix-table-render-element-and-anchor-commits",
