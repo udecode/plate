@@ -47,7 +47,11 @@ import {
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
-import { isToolbarSwipe } from '@/registry/components/editor/toolbar-overlay';
+import {
+  isToolbarSwipe,
+  useIsKeyboardToolbar,
+  useKeyboardToolbarMenuSide,
+} from '@/registry/components/editor/toolbar-overlay';
 
 // biome-ignore lint/performance/noBarrelFile: This adapter owns one stable menu API across registry bases.
 export {
@@ -336,6 +340,7 @@ export function DropdownMenuRadioItem({
 }
 
 export function DropdownMenuContent({
+  avoidCollisions,
   children,
   className,
   container,
@@ -343,16 +348,24 @@ export function DropdownMenuContent({
   onFocusCapture,
   onMouseDown,
   ref,
+  side,
   ...props
 }: Omit<
   React.ComponentProps<typeof ShadcnDropdownMenuContent>,
   'children' | 'finalFocus'
 > & {
+  avoidCollisions?: boolean;
   children?: React.ReactNode;
   onFinalFocus?: (event: Event) => void;
 }) {
   const root = React.useContext(MenuRootContext);
   const openRef = React.useContext(OpenRefContext);
+  const isKeyboardToolbar = useIsKeyboardToolbar();
+  const keyboardMenuSide = useKeyboardToolbarMenuSide();
+  const resolvedSide =
+    side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined);
+  const lockSide =
+    avoidCollisions === false || (isKeyboardToolbar && resolvedSide === 'top');
   const resolvedContainer = useMenuPortalContainer(
     container,
     root?.focusTriggerRef.current ?? root?.toolbar
@@ -368,9 +381,16 @@ export function DropdownMenuContent({
         {...props}
         ref={composedRef}
         container={resolvedContainer}
+        data-no-flip={lockSide ? '' : undefined}
         finalFocus="none"
+        side={resolvedSide}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
-        className={cn('w-auto data-closed:animate-none!', className)}
+        className={cn(
+          'w-auto data-closed:animate-none!',
+          isKeyboardToolbar &&
+            'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
+          className
+        )}
         onFocusCapture={(event) => {
           handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
         }}

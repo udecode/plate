@@ -29,7 +29,11 @@ import {
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
-import { useToolbarTouchDismiss } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useIsKeyboardToolbar,
+  useKeyboardToolbarMenuSide,
+  useToolbarTouchDismiss,
+} from '@/registry/components/editor/toolbar-overlay';
 
 export {
   DropdownMenuGroup,
@@ -160,6 +164,7 @@ export function DropdownMenuRadioItem({
 }
 
 export function DropdownMenuContent({
+  avoidCollisions,
   children,
   className,
   collisionPadding = 8,
@@ -169,11 +174,15 @@ export function DropdownMenuContent({
   onMouseDown,
   onOpenAutoFocus,
   ref,
+  side,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
-  collisionPadding?: number;
+  avoidCollisions?: boolean;
+  collisionPadding?:
+    | number
+    | Partial<Record<'bottom' | 'left' | 'right' | 'top', number>>;
   container?: PopupContainer;
   onFinalFocus?: (event: Event) => void;
   onOpenAutoFocus?: (event: Event) => void;
@@ -182,6 +191,24 @@ export function DropdownMenuContent({
 }) {
   const root = React.useContext(MenuRootContext);
   const setOpen = React.useContext(SetOpenContext);
+  const isKeyboardToolbar = useIsKeyboardToolbar();
+  const keyboardMenuSide = useKeyboardToolbarMenuSide();
+  const resolvedSide =
+    side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined);
+  const lockSide =
+    avoidCollisions === false || (isKeyboardToolbar && resolvedSide === 'top');
+  const lockUpwardSide =
+    avoidCollisions !== false && isKeyboardToolbar && resolvedSide === 'top';
+  const resolvedCollisionPadding = lockUpwardSide
+    ? typeof collisionPadding === 'number'
+      ? {
+          bottom: 10_000,
+          left: collisionPadding,
+          right: collisionPadding,
+          top: collisionPadding,
+        }
+      : { ...collisionPadding, bottom: 10_000 }
+    : collisionPadding;
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const composedRef = useComposedRef(ref, contentRef);
   const emptyHostRef = React.useRef<Element | null>(null);
@@ -204,9 +231,17 @@ export function DropdownMenuContent({
       <RadixDropdownMenuContent
         {...props}
         ref={composedRef}
+        avoidCollisions={avoidCollisions}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
-        className={cn('w-auto data-[state=closed]:animate-none!', className)}
-        collisionPadding={collisionPadding}
+        className={cn(
+          'w-auto data-[state=closed]:animate-none!',
+          isKeyboardToolbar &&
+            'max-h-[min(var(--radix-dropdown-menu-content-available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
+          className
+        )}
+        collisionPadding={resolvedCollisionPadding}
+        data-no-flip={lockSide ? '' : undefined}
+        side={resolvedSide}
         onEscapeKeyDown={() => {
           finalFocusRef.current = undefined;
         }}

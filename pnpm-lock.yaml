@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@ui-sdk/core@0.1.0-beta.24': 5194ba3f371058cb78ac7e600d2476a8b17db804df096eae5b20859d3c24abdd
+  '@ui-sdk/core@0.1.0-beta.24': 10a1f9779aa4b02b2a13a70fc031b8b8a60d656d94a9287e7f3a368abaa3a9ec
   mdast-util-find-and-replace@3.0.2: e7e1889cf13e034a63a80792f03f3e135087747d8a854bad03e0e87f8c6e4db7
 
 importers:
@@ -495,10 +495,10 @@ importers:
         version: 3.60.0(react@19.2.8)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(patch_hash=5194ba3f371058cb78ac7e600d2476a8b17db804df096eae5b20859d3c24abdd)
+        version: 0.1.0-beta.24(patch_hash=10a1f9779aa4b02b2a13a70fc031b8b8a60d656d94a9287e7f3a368abaa3a9ec)
       '@ui-sdk/react':
         specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(@types/react@19.2.15)(@ui-sdk/core@0.1.0-beta.24(patch_hash=5194ba3f371058cb78ac7e600d2476a8b17db804df096eae5b20859d3c24abdd))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+        version: 0.1.0-beta.24(@types/react@19.2.15)(@ui-sdk/core@0.1.0-beta.24(patch_hash=10a1f9779aa4b02b2a13a70fc031b8b8a60d656d94a9287e7f3a368abaa3a9ec))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@viz-js/viz':
         specifier: 3.32.0
         version: 3.32.0
@@ -12269,11 +12269,11 @@ snapshots:
     dependencies:
       '@typescript/old': typescript@6.0.2
 
-  '@ui-sdk/core@0.1.0-beta.24(patch_hash=5194ba3f371058cb78ac7e600d2476a8b17db804df096eae5b20859d3c24abdd)': {}
+  '@ui-sdk/core@0.1.0-beta.24(patch_hash=10a1f9779aa4b02b2a13a70fc031b8b8a60d656d94a9287e7f3a368abaa3a9ec)': {}
 
-  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.15)(@ui-sdk/core@0.1.0-beta.24(patch_hash=5194ba3f371058cb78ac7e600d2476a8b17db804df096eae5b20859d3c24abdd))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
+  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.15)(@ui-sdk/core@0.1.0-beta.24(patch_hash=10a1f9779aa4b02b2a13a70fc031b8b8a60d656d94a9287e7f3a368abaa3a9ec))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=5194ba3f371058cb78ac7e600d2476a8b17db804df096eae5b20859d3c24abdd)
+      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=10a1f9779aa4b02b2a13a70fc031b8b8a60d656d94a9287e7f3a368abaa3a9ec)
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
     optionalDependencies:

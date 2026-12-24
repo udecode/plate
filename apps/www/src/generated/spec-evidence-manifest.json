@@ -1253,13 +1253,17 @@
       ]
     },
     "selection": {
-      "count": 18,
+      "count": 19,
       "groups": [
         {
           "items": [
             {
               "id": "SEL-05",
               "text": "Swiping KeyboardToolbar horizontally scrolls only the toolbar without vertically scrolling the page or dropping selection"
+            },
+            {
+              "id": "SEL-05",
+              "text": "Tall Turn into menu locks upward above soft keyboard with data-no-flip, internal scroll, and single-line touch items"
             },
             {
               "id": "SEL-05",

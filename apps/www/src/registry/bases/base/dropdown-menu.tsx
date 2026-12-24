@@ -30,7 +30,11 @@ import {
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
-import { isToolbarSwipe } from '@/registry/components/editor/toolbar-overlay';
+import {
+  isToolbarSwipe,
+  useIsKeyboardToolbar,
+  useKeyboardToolbarMenuSide,
+} from '@/registry/components/editor/toolbar-overlay';
 
 type BaseDropdownMenuContentProps = BaseMenuPrimitive.Popup.Props &
   Pick<
@@ -229,6 +233,7 @@ export function DropdownMenuRadioItem({
 }
 
 export function DropdownMenuContent({
+  avoidCollisions,
   children,
   className,
   onBlurCapture,
@@ -236,15 +241,23 @@ export function DropdownMenuContent({
   onFocusCapture,
   onMouseDown,
   ref,
+  side,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
+  avoidCollisions?: boolean;
   onFinalFocus?: (event: Event) => void;
   side?: 'bottom' | 'left' | 'right' | 'top';
   sideOffset?: number;
 }) {
   const root = React.useContext(MenuRootContext);
+  const isKeyboardToolbar = useIsKeyboardToolbar();
+  const keyboardMenuSide = useKeyboardToolbarMenuSide();
+  const resolvedSide =
+    side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined);
+  const lockSide =
+    avoidCollisions === false || (isKeyboardToolbar && resolvedSide === 'top');
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const composedRef = useComposedRef(ref, contentRef);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
@@ -257,8 +270,15 @@ export function DropdownMenuContent({
       <BaseDropdownMenuContent
         {...props}
         ref={composedRef}
+        data-no-flip={lockSide ? '' : undefined}
+        side={resolvedSide}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
-        className={cn('w-auto data-closed:animate-none!', className)}
+        className={cn(
+          'w-auto data-closed:animate-none!',
+          isKeyboardToolbar &&
+            'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
+          className
+        )}
         onBlurCapture={(event) => {
           focusInside.current = false;
           onBlurCapture?.(event);

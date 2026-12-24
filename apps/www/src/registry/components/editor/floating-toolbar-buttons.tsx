@@ -129,7 +129,10 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import { useKeyboardToolbarMenuSide } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useCoarsePointer,
+  useKeyboardToolbarMenuSide,
+} from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { observeResize } from '@/registry/lib/resize-observer';
 
@@ -1457,7 +1460,8 @@ function FloatingMoreToolbarButton({
 } = {}) {
   const editor = useEditor();
   const isKeyboardToolbar = useIsKeyboardToolbar();
-  const showShortcuts = !isKeyboardToolbar;
+  const isCoarsePointer = useCoarsePointer();
+  const showShortcuts = !isKeyboardToolbar && !isCoarsePointer;
   const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);

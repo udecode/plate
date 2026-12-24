@@ -90,9 +90,18 @@ index 5a80ea77edcb9c1fd668ba0743bdc9c5139d0ff8..bae5f0138ade7324715c8d0a97c4beb6
  function createLoadMore({
    count,
 diff --git a/dist/foundation/platform/position.js b/dist/foundation/platform/position.js
-index 8fc98d9e60..0b676a70f1 100644
+index 8fc98d9e60..d5ce6312e1 100644
 --- a/dist/foundation/platform/position.js
 +++ b/dist/foundation/platform/position.js
+@@ -108,7 +108,7 @@ function computePlacement(anchor, size, visible, placement) {
+   let side = options.side;
+   let point = place(anchor, size, side, align, options);
+   const over = overflow(side, point, size, viewport, options.collisionPadding);
+-  if (over > 0) {
++  if (over > 0 && options.flip !== false) {
+     const other = opposite[side];
+     const otherPoint = place(anchor, size, other, align, options);
+     if (overflow(other, otherPoint, size, viewport, options.collisionPadding) < over) {
 @@ -210,9 +210,17 @@ function createWriter(el) {
  }
  function visibleViewport() {
@@ -113,3 +122,80 @@ index 8fc98d9e60..0b676a70f1 100644
      width: visual?.width ?? document.documentElement.clientWidth,
      height: visual?.height ?? document.documentElement.clientHeight
    };
+@@ -299,12 +307,13 @@ function position(anchorOrGetter, el, optionsOrGetter = {}, onAnchorHidden) {
+     }
+     unwatched = !node && "getBoundingClientRect" in anchor;
+     const viewport = visibleViewport();
+-    if (anchoring && (node !== anchoring.anchor || !fillsLayoutViewport(viewport))) {
++    const flip = options.flip !== false && !el.hasAttribute("data-no-flip");
++    if (anchoring && (node !== anchoring.anchor || !fillsLayoutViewport(viewport) || !flip)) {
+       unanchor();
+     }
+     if (!decided) {
+       decided = true;
+-      if (node && shown && anchorable(node, shown, el, style, viewport)) {
++      if (flip && node && shown && anchorable(node, shown, el, style, viewport)) {
+         anchoring = { anchor: node, name: nameAnchor(node) };
+       } else {
+         for (const name of leftoverStyles) {
+@@ -326,7 +335,7 @@ function position(anchorOrGetter, el, optionsOrGetter = {}, onAnchorHidden) {
+     const offsets = { width: el.offsetWidth, height: el.offsetHeight };
+     const arrow = arrowOf(options);
+     const arrowSize = arrow ? { width: arrow.offsetWidth, height: arrow.offsetHeight } : void 0;
+-    const surroundings = `${a.x},${a.y},${a.width},${a.height},${viewport.x},${viewport.y},${viewport.width},${viewport.height},${resolved.side},${resolved.align},${resolved.sideOffset},${resolved.alignOffset},${resolved.collisionPadding}`;
++    const surroundings = `${a.x},${a.y},${a.width},${a.height},${viewport.x},${viewport.y},${viewport.width},${viewport.height},${resolved.side},${resolved.align},${resolved.sideOffset},${resolved.alignOffset},${resolved.collisionPadding},${flip}`;
+     const key = `${surroundings},${offsets.width},${offsets.height},${arrowSize?.width ?? ""},${arrowSize?.height ?? ""},${arrowPadding}`;
+     if (key === last && (!arrow || arrow === arrowWriter?.el)) {
+       return false;
+@@ -356,26 +365,38 @@ function position(anchorOrGetter, el, optionsOrGetter = {}, onAnchorHidden) {
+     }
+     const box = untransformed(el.getBoundingClientRect(), exact, style);
+     const { scale } = box;
++    const origin = {
++      x: box.x - (parseFloat(style.left) || 0) * scale.x,
++      y: box.y - (parseFloat(style.top) || 0) * scale.y
++    };
++    const visualBox = !anchoring
++      ? {
++          ...viewport,
++          x: viewport.x > 0 && origin.x < 0 ? Math.max(0, viewport.x + origin.x) : viewport.x,
++          y: viewport.y > 0 && origin.y < 0 ? Math.max(0, viewport.y + origin.y) : viewport.y
++        }
++      : viewport;
+     const size = {
+       width: exact.width * scale.x,
+       height: exact.height * scale.y
+     };
+     const placement = {
+       ...resolved,
++      flip,
+       inside: insideAt === surroundings,
+       sideOffset: resolved.sideOffset * (isVertical(resolved.side) ? scale.y : scale.x),
+       alignOffset: resolved.alignOffset * (isVertical(resolved.side) ? scale.x : scale.y),
+       rtl
+     };
+     const anchorBox = { x: a.x, y: a.y, width: a.width, height: a.height };
+-    const result = computePlacement(anchorBox, size, viewport, placement);
++    const result = computePlacement(anchorBox, size, visualBox, placement);
+     insideAt = result.inside ? surroundings : "";
+     const previous = lastAnchorBox;
+     lastAnchorBox = anchorBox;
+     const near = (point) => Math.abs(box.x - point.x) <= 1 && Math.abs(box.y - point.y) <= 1;
+     if (anchoring) {
+       const caughtUp = near(result);
+-      const behind = !caughtUp && !!previous && near(computePlacement(previous, size, viewport, placement));
++      const behind = !caughtUp && !!previous && near(computePlacement(previous, size, visualBox, placement));
+       if (!caughtUp && !behind) {
+         unanchor();
+         if (!settles) {
+@@ -391,10 +412,6 @@ function position(anchorOrGetter, el, optionsOrGetter = {}, onAnchorHidden) {
+         top: `${parseFloat(style.top) + parseFloat(style.marginTop)}px`
+       };
+     } else {
+-      const origin = {
+-        x: box.x - (parseFloat(style.left) || 0) * scale.x,
+-        y: box.y - (parseFloat(style.top) || 0) * scale.y
+-      };
+       const ratio = el.ownerDocument.defaultView?.devicePixelRatio || 1;
+       const snap = (value) => Math.round(value * ratio) / ratio;
+       popup.style("left", `${snap((result.x - origin.x) / scale.x)}px`);

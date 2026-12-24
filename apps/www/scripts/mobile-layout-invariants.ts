@@ -405,6 +405,7 @@ type UiSdkPositionModule = Readonly<{
       align: string;
       alignOffset: number;
       collisionPadding: number;
+      flip?: boolean;
       inside: boolean;
       rtl: boolean;
       side: string;
@@ -547,6 +548,23 @@ const checkUiSdkVisualViewportOracle = (
       detail: `Chrome layout-space visualViewport returned y=${chromeViewport.y} and placed side="${chromePlaced.side}" at y=${chromePlaced.y} (expected y=272, side="top" above anchor y=${chromeAnchor.y}).`,
       file,
       fix: 'Keep Chrome layout-viewport offset preserved via Math.min(Math.max(0, visual.pageTop - window.scrollY), Math.max(0, visual.offsetTop)) in @ui-sdk/core position.js.',
+      law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+    });
+  }
+
+  // Real iOS 26 Safari reproduction from plate-private#661: tall 14-item Turn into menu (599px) with flip=false must never flip to side="bottom" into the soft keyboard even when bottom room looks larger than top room.
+  const lockedTopPlaced = computePlacement(
+    { height: 40, width: 88, x: 64, y: 309 },
+    { height: 599, width: 204 },
+    { height: 362, width: 390, x: 0, y: 165 },
+    { ...placement, flip: false }
+  );
+  if (lockedTopPlaced.side !== 'top') {
+    violations.push({
+      caseId: 'ui-sdk-visual-viewport:no-flip-lock-661',
+      detail: `computePlacement(..., { side: "top", flip: false }) flipped to side="${lockedTopPlaced.side}" instead of staying "top".`,
+      file,
+      fix: 'Respect options.flip !== false and data-no-flip in @ui-sdk/core position.js so KeyboardToolbar upward menus never flip behind the soft keyboard (plate-private#661).',
       law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
     });
   }
@@ -1097,6 +1115,28 @@ const checkMobileSourceInvariants = (
   }
 
   if (
+    normalized.endsWith('/bases/ui-sdk/dropdown-menu.tsx') ||
+    normalized.endsWith('/components/editor/dropdown-menu.tsx')
+  ) {
+    const hasNoFlipAttr =
+      joinedStrings.includes('data-no-flip') ||
+      sourceFile.getText().includes('data-no-flip');
+    const hasKeyboardSide =
+      sourceFile.getText().includes('useIsKeyboardToolbar') &&
+      sourceFile.getText().includes('useKeyboardToolbarMenuSide');
+    if (!hasNoFlipAttr || !hasKeyboardSide) {
+      violations.push({
+        caseId: `keyboard-menu-mobile-fit:dropdown-no-flip:${normalized}`,
+        detail: `Editor DropdownMenuContent lacks KeyboardToolbar upward anti-flip lock (hasNoFlipAttr=${String(hasNoFlipAttr)}, hasKeyboardSide=${String(hasKeyboardSide)}).`,
+        file: normalized,
+        fix: 'Lock side="top" menus inside KeyboardToolbar with data-no-flip in editor DropdownMenuContent so menus never flip behind the soft keyboard (plate-private#661).',
+        law: 'KEYBOARD-MENU-MOBILE-FIT',
+        line: 1,
+      });
+    }
+  }
+
+  if (
     normalized.endsWith('/row-peek.tsx') &&
     (!rowPeekBlursActiveEditable || !rowPeekClearsSelection)
   ) {
@@ -1138,6 +1178,7 @@ const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/components/ui/alert.tsx',
     'apps/www/src/components/code-block-command.tsx',
     'apps/www/src/components/demo-hosts/pagination-host.tsx',
+    'apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx',
     'apps/www/src/registry/components/editor/editor-static.tsx',
     'apps/www/src/registry/components/editor/floating-toolbar.tsx',
     'apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx',
@@ -1150,15 +1191,18 @@ const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/registry/examples/docx-demo.tsx',
     'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
     'apps/www/src/registry/examples/pagination-demo.tsx',
+    'private-apps/space/apps/web/src/registry/components/editor/dropdown-menu.tsx',
     'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar.tsx',
     'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar-buttons.tsx',
     'private-apps/space/apps/web/src/registry/components/editor/font-color-toolbar-button.tsx',
     'private-apps/space/apps/web/src/registry/components/editor/turn-into-toolbar-button.tsx',
     'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx',
+    'private-apps/paper/src/registry/components/editor/dropdown-menu.tsx',
     'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
     'private-apps/paper/src/registry/components/editor/floating-toolbar-buttons.tsx',
     'private-apps/paper/src/registry/components/editor/font-color-toolbar-button.tsx',
     'private-apps/paper/src/registry/components/editor/turn-into-toolbar-button.tsx',
+    'private-apps/agent/src/registry/components/editor/dropdown-menu.tsx',
     'private-apps/agent/src/registry/components/editor/floating-toolbar.tsx',
     'private-apps/agent/src/registry/components/editor/floating-toolbar-buttons.tsx',
     'private-apps/agent/src/registry/components/editor/font-color-toolbar-button.tsx',
@@ -1607,6 +1651,56 @@ const runMobileLayoutInvariants = async ({
           'patches/@ui-sdk__core@0.1.0-beta.24.patch'
         )
       );
+    }
+
+    if (
+      !positionSource.includes('data-no-flip') ||
+      !positionSource.includes('origin.y < 0')
+    ) {
+      violations.push({
+        caseId: 'ui-sdk-visual-viewport:position-no-flip-and-origin',
+        detail:
+          '@ui-sdk/core position.js is missing data-no-flip or fixed-origin visualViewport normalization.',
+        file: 'patches/@ui-sdk__core@0.1.0-beta.24.patch',
+        fix: 'Patch @ui-sdk/core position.js to honor data-no-flip and normalize viewport origin when origin.y < 0 (plate-private#661).',
+        law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+      });
+    }
+
+    const rootPatchRel = 'patches/@ui-sdk__core@0.1.0-beta.24.patch';
+    const rootPatchAbs = path.join(rootDir, rootPatchRel);
+    const rootPatchText = fs.existsSync(rootPatchAbs)
+      ? fs.readFileSync(rootPatchAbs, 'utf-8')
+      : '';
+    for (const templateDir of [
+      'private-apps/space',
+      'private-apps/paper',
+      'private-apps/agent',
+    ]) {
+      const pkgAbs = path.join(rootDir, templateDir, 'package.json');
+      if (!fs.existsSync(pkgAbs)) continue;
+      casesChecked += 1;
+      const pkg = JSON.parse(fs.readFileSync(pkgAbs, 'utf-8')) as {
+        patchedDependencies?: Record<string, string>;
+      };
+      const patchEntry =
+        pkg.patchedDependencies?.['@ui-sdk/core@0.1.0-beta.24'];
+      const templatePatchAbs = patchEntry
+        ? path.join(rootDir, templateDir, patchEntry)
+        : '';
+      const matchesRoot =
+        Boolean(templatePatchAbs) &&
+        fs.existsSync(templatePatchAbs) &&
+        fs.readFileSync(templatePatchAbs, 'utf-8') === rootPatchText;
+      if (!matchesRoot) {
+        violations.push({
+          caseId: `ui-sdk-visual-viewport:template-patch:${templateDir}`,
+          detail: `${templateDir} is missing or out-of-sync on patchedDependencies["@ui-sdk/core@0.1.0-beta.24"] (found=${String(patchEntry ?? 'none')}).`,
+          file: `${templateDir}/package.json`,
+          fix: `Copy ${rootPatchRel} to ${templateDir}/${rootPatchRel} and declare patchedDependencies["@ui-sdk/core@0.1.0-beta.24"] so iOS visualViewport menu positioning stays synced (plate-private#661).`,
+          law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+        });
+      }
     }
   }
 

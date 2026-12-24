@@ -76,6 +76,7 @@ import {
 } from '@/registry/components/editor/toolbar';
 import {
   FixedToolbarOverflowContext,
+  useCoarsePointer,
   useIsKeyboardToolbar,
   useKeyboardToolbarMenuSide,
 } from '@/registry/components/editor/toolbar-overlay';
@@ -475,8 +476,9 @@ export function TurnIntoToolbarButton({
   const editor = useEditor();
   const inFixedToolbar = Boolean(React.useContext(FixedToolbarOverflowContext));
   const isKeyboardToolbar = useIsKeyboardToolbar();
+  const isCoarsePointer = useCoarsePointer();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
-  const showShortcuts = !isKeyboardToolbar;
+  const showShortcuts = !isKeyboardToolbar && !isCoarsePointer;
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
