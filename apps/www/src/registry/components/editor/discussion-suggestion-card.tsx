@@ -20,7 +20,6 @@ import {
   authoredGroupDetails,
   authoredGroupMembers,
   authoredGroupOf,
-  suggestionColorOf,
 } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -184,20 +183,12 @@ const describeSuggestionPart = (part: AuthoredGroupPart): readonly string[] => {
         ...new Set([...Object.keys(part.before), ...Object.keys(part.after)]),
       ].sort();
 
-      return keys.map((key) => {
-        const before = part.before[key];
-        const after = part.after[key];
-        const label = formatPropertyName(key);
-
-        if ((before === undefined || before === false) && after === true) {
-          return `Format: ${label.toLowerCase()}`;
-        }
-        if (before === true && (after === undefined || after === false)) {
-          return `Remove ${label.toLowerCase()}`;
-        }
-
-        return `${label}: ${formatPropertyValue(before)} → ${formatPropertyValue(after)}`;
-      });
+      return keys.map(
+        (key) =>
+          `${formatPropertyName(key)}: ${formatPropertyValue(
+            part.before[key]
+          )} → ${formatPropertyValue(part.after[key])}`
+      );
     }
     case 'enclosure': {
       return [
@@ -409,13 +400,6 @@ export function SuggestionDiscussionCard({
     relatedDenied: syncDecideDenied && !canRejectRelated,
   });
 
-  const avatarColorToken =
-    group.authorId === 'ai'
-      ? 'var(--editor-suggestion-7)'
-      : group.authorId.startsWith('agent:')
-        ? 'var(--editor-suggestion-1)'
-        : `var(--editor-suggestion-${suggestionColorOf(group.authorId, { userId: editor.userId }) + 1})`;
-
   return (
     <article className="relative" data-suggestion-review={group.id}>
       <CommentCardHeader
@@ -432,13 +416,7 @@ export function SuggestionDiscussionCard({
           ) : (
             <Avatar className="size-5 shrink-0">
               <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-              <AvatarFallback
-                className="text-xs font-medium"
-                style={{
-                  backgroundColor: `color-mix(in oklab, ${avatarColorToken} 18%, transparent)`,
-                  color: avatarColorToken,
-                }}
-              >
+              <AvatarFallback className="text-xs font-medium">
                 {getUserInitials(user?.name).slice(0, 1)}
               </AvatarFallback>
             </Avatar>
