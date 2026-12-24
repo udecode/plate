@@ -9,6 +9,7 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  readFileSync,
   statSync,
   utimesSync,
 } from 'node:fs';
@@ -204,6 +205,59 @@ export const untrackedFiles = (root, pathspecs = []) => [
   ...newPrivateFiles(root, pathspecs),
 ];
 
+/** Tracked and untracked file lists in one pass per repository half. */
+export const worktreeTrackedAndUntracked = (root, pathspecs = []) => {
+  const scope = ['--', ...pathspecs];
+  const hasList = existsSync(path.join(root, PRIVATE_LIST));
+  const split = isSplit(root);
+  const pub = splitTaggedFiles(
+    must(root, [
+      ...withList(root),
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-t',
+      ...scope,
+    ])
+  );
+  if (split) {
+    if (hasList) {
+      const priv = splitTaggedFiles(
+        privateMust(root, [
+          'ls-files',
+          '-z',
+          '--cached',
+          '--others',
+          '--exclude-standard',
+          '-t',
+          ...scope,
+        ])
+      );
+      const newPrivate = filterNewPrivateCandidates(
+        root,
+        priv.others,
+        new Set(pub.cached)
+      );
+      return {
+        tracked: [...pub.cached, ...priv.cached].sort(byCodeUnit),
+        untracked: [...pub.others, ...newPrivate],
+      };
+    }
+    const privCached = entries(privateMust(root, ['ls-files', '-z', ...scope]));
+    return {
+      tracked: [...pub.cached, ...privCached].sort(byCodeUnit),
+      untracked: pub.others,
+    };
+  }
+  const newPrivate = hasList ? newPrivateFiles(root, pathspecs) : [];
+  return {
+    tracked: [...pub.cached].sort(byCodeUnit),
+    untracked: [...pub.others, ...newPrivate],
+  };
+};
+
 /**
  * The files each repository tracks, or would track once split, that
  * `pathspecs` match; with `untracked`, also the files on disk that neither
@@ -290,7 +344,158 @@ export const privatePaths = (root, files) => {
 
 const PAIRED_DEPTH = 500;
 const OBJECT_ID = /^[0-9a-f]{40,64}$/u;
+const GITDIR_PREFIX = 'gitdir: ';
 const knownPairs = new Map();
+
+const resolveGitDirFromEntry = (entryPath) => {
+  if (!existsSync(entryPath)) return null;
+  const stat = statSync(entryPath);
+  if (stat.isDirectory()) return entryPath;
+  if (!stat.isFile()) return null;
+  const raw = readFileSync(entryPath, 'utf-8').trim();
+  if (!raw.startsWith(GITDIR_PREFIX)) return null;
+  const target = raw.slice(GITDIR_PREFIX.length).trim();
+  return path.isAbsolute(target)
+    ? target
+    : path.resolve(path.dirname(entryPath), target);
+};
+
+export const resolveGitDirFs = (root, { side = false } = {}) => {
+  try {
+    return resolveGitDirFromEntry(path.join(root, side ? PRIVATE_DIR : '.git'));
+  } catch {
+    return null;
+  }
+};
+
+export const resolveGitCommonDirFs = (root, { side = false } = {}) => {
+  try {
+    const gitDir = resolveGitDirFs(root, { side });
+    if (!gitDir) return null;
+    const commonPointer = path.join(gitDir, 'commondir');
+    if (!existsSync(commonPointer)) return gitDir;
+    const rel = readFileSync(commonPointer, 'utf-8').trim();
+    if (!rel) return gitDir;
+    return path.isAbsolute(rel) ? rel : path.resolve(gitDir, rel);
+  } catch {
+    return null;
+  }
+};
+
+const readPackedRef = (commonDir, refName) => {
+  const packedPath = path.join(commonDir, 'packed-refs');
+  if (!existsSync(packedPath)) return null;
+  const lines = readFileSync(packedPath, 'utf-8').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line || line.startsWith('#') || line.startsWith('^')) continue;
+    const space = line.indexOf(' ');
+    if (space === -1) continue;
+    if (line.slice(space + 1) !== refName) continue;
+    const sha = line.slice(0, space);
+    if (!OBJECT_ID.test(sha)) return null;
+    const nextLine = lines[i + 1];
+    if (nextLine && nextLine.startsWith('^')) {
+      const peeled = nextLine.slice(1).trim();
+      return OBJECT_ID.test(peeled) ? peeled : null;
+    }
+    return sha;
+  }
+  return null;
+};
+
+export const readRefFs = (root, ref, { side = false } = {}) => {
+  try {
+    const gitDir = resolveGitDirFs(root, { side });
+    if (!gitDir) return { ok: false, sha: '' };
+    const commonDir = resolveGitCommonDirFs(root, { side }) ?? gitDir;
+    if (existsSync(path.join(commonDir, 'reftable'))) {
+      return { ok: false, sha: '' };
+    }
+    const normalize = (name) =>
+      name === 'origin/next' ? 'refs/remotes/origin/next' : name;
+    let current = normalize(ref);
+    for (let depth = 0; depth < 6; depth += 1) {
+      if (
+        current !== 'HEAD' &&
+        !current.startsWith('refs/heads/') &&
+        !current.startsWith('refs/remotes/') &&
+        !current.startsWith('refs/pstack/') &&
+        !current.startsWith('refs/triage/')
+      ) {
+        return { ok: false, sha: '' };
+      }
+      const refPath =
+        current === 'HEAD'
+          ? path.join(gitDir, 'HEAD')
+          : path.join(commonDir, current);
+      if (existsSync(refPath) && statSync(refPath).isFile()) {
+        const val = readFileSync(refPath, 'utf-8').trim();
+        if (OBJECT_ID.test(val)) return { ok: true, sha: val };
+        if (val.startsWith('ref: ')) {
+          current = normalize(val.slice(5).trim());
+          continue;
+        }
+        return { ok: false, sha: '' };
+      }
+      if (current === 'HEAD') return { ok: false, sha: '' };
+      const packed = readPackedRef(commonDir, current);
+      return { ok: true, sha: packed ?? '' };
+    }
+    return { ok: false, sha: '' };
+  } catch {
+    return { ok: false, sha: '' };
+  }
+};
+
+export const readSymbolicHeadBranchFs = (root, { side = false } = {}) => {
+  try {
+    const gitDir = resolveGitDirFs(root, { side });
+    if (!gitDir) return undefined;
+    const headPath = path.join(gitDir, 'HEAD');
+    if (!existsSync(headPath) || !statSync(headPath).isFile()) return undefined;
+    const val = readFileSync(headPath, 'utf-8').trim();
+    if (val.startsWith('ref: refs/heads/')) {
+      return val.slice('ref: refs/heads/'.length);
+    }
+    if (OBJECT_ID.test(val)) return null;
+    return undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+export const readOriginUrlFs = (root, { side = false } = {}) => {
+  try {
+    const commonDir = resolveGitCommonDirFs(root, { side });
+    if (!commonDir) return undefined;
+    const configPath = path.join(commonDir, 'config');
+    if (!existsSync(configPath)) return undefined;
+    const text = readFileSync(configPath, 'utf-8');
+    if (/^\s*\[(?:include|includeIf|url\s)/imu.test(text)) return undefined;
+    let inOrigin = false;
+    for (const rawLine of text.split(/\r?\n/u)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+      if (line.startsWith('[')) {
+        inOrigin = /^\[remote\s+"origin"\]$/u.test(line);
+        continue;
+      }
+      if (!inOrigin) continue;
+      const match = /^url\s*=\s*(.+)$/u.exec(line);
+      if (match) {
+        const val = match[1].trim();
+        if (val.startsWith('"') || val.includes('#') || val.includes(';')) {
+          return undefined;
+        }
+        return val;
+      }
+    }
+    return null;
+  } catch {
+    return undefined;
+  }
+};
 
 /** The id of each object name that resolves in one repository, read in one process. */
 export const objectIds = (root, names, { side = false } = {}) => {
@@ -333,33 +538,29 @@ const privateHalfLags = (root, commit, landedWith) =>
   privateGit(root, ['merge-base', '--is-ancestor', commit, landedWith])
     .status === 0;
 
+const resolveRefFast = (root, ref, { side = false } = {}) => {
+  const fast = readRefFs(root, ref, { side });
+  if (fast.ok) return fast.sha;
+  const res = side
+    ? privateGit(root, ['rev-parse', '--verify', '--quiet', ref])
+    : run(root, ['rev-parse', '--verify', '--quiet', ref]);
+  return res.stdout.trim();
+};
+
 const findPairs = (root, shas) => {
   const found = new Map();
+  if (shas.length === 0) return found;
   const pending = new Set(shas);
   // Only landed history: a commit whose push failed, which an autosave ref
   // keeps reachable, names a public commit it never landed with.
-  const privateUpstream = privateGit(root, [
-    'rev-parse',
-    '--verify',
-    '--quiet',
-    UPSTREAM,
-  ]).stdout.trim();
+  const privateUpstream = resolveRefFast(root, UPSTREAM, { side: true });
   const landedRef = privateUpstream ? UPSTREAM : `refs/heads/${BRANCH}`;
-  const publicUpstream = run(root, [
-    'rev-parse',
-    '--verify',
-    '--quiet',
-    UPSTREAM,
-  ]).stdout.trim();
+  const publicUpstream = resolveRefFast(root, UPSTREAM);
+  const publicHead = resolveRefFast(root, 'HEAD');
   const publicRef =
     publicUpstream ||
-    run(root, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      `refs/heads/${BRANCH}`,
-    ]).stdout.trim() ||
-    run(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
+    resolveRefFast(root, `refs/heads/${BRANCH}`) ||
+    publicHead;
   const publicHistory = publicRef
     ? run(root, ['rev-list', '--first-parent', publicRef])
         .stdout.split('\n')
@@ -402,6 +603,7 @@ const findPairs = (root, shas) => {
     Boolean(publicUpstream && privateUpstream) &&
     (!latestLandedPublic ||
       latestLandedPublic === publicUpstream ||
+      (publicRef === publicUpstream && publicRank.has(latestLandedPublic)) ||
       run(root, [
         'merge-base',
         '--is-ancestor',
@@ -411,6 +613,19 @@ const findPairs = (root, shas) => {
   let firstParent = null;
   const nearestLanded = (sha) => {
     if (landed.has(sha)) return landed.get(sha);
+    const rank = publicRank.get(sha);
+    if (rank !== undefined) {
+      const startIndex = publicHistory.length - rank;
+      for (
+        let depth = 1;
+        depth < PAIRED_DEPTH && startIndex + depth < publicHistory.length;
+        depth += 1
+      ) {
+        const ancestor = publicHistory[startIndex + depth];
+        if (landed.has(ancestor)) return landed.get(ancestor);
+      }
+      return undefined;
+    }
     firstParent ??= firstParents(root, [...pending]);
     let ancestor = firstParent.get(sha);
     for (let depth = 1; ancestor && depth < PAIRED_DEPTH; depth += 1) {
@@ -419,21 +634,18 @@ const findPairs = (root, shas) => {
     }
     return undefined;
   };
-  for (const args of [
-    ['rev-parse', 'HEAD'],
-    ['merge-base', 'HEAD', UPSTREAM],
-    ...(upstreamMatchesPublic ? [['rev-parse', UPSTREAM]] : []),
-  ]) {
-    if (pending.size === 0) return found;
-    const sha = run(root, args).stdout.trim();
-    if (!sha || !pending.has(sha)) continue;
-    const commit = privateGit(root, args).stdout.trim();
-    if (!commit) continue;
+  let privateHead;
+  const getPrivateHead = () =>
+    (privateHead ??= resolveRefFast(root, 'HEAD', { side: true }));
+  const tryMatch = (sha, getPrivateCommit) => {
+    if (pending.size === 0 || !sha || !pending.has(sha)) return;
+    const commit = getPrivateCommit();
+    if (!commit) return;
     const expected =
       upstreamMatchesPublic && sha === publicUpstream
         ? privateUpstream
         : nearestLanded(sha);
-    if (privateHalfLags(root, commit, expected)) continue;
+    if (privateHalfLags(root, commit, expected)) return;
     const requiredRank = commitRequiresRank.get(commit);
     const shaRank = publicRank.get(sha);
     if (
@@ -441,10 +653,25 @@ const findPairs = (root, shas) => {
       shaRank !== undefined &&
       requiredRank > shaRank
     ) {
-      continue;
+      return;
     }
     pending.delete(sha);
     found.set(sha, commit);
+  };
+  tryMatch(publicHead, getPrivateHead);
+  if (pending.size > 0) {
+    const publicMeet =
+      publicHead && publicUpstream && publicHead === publicUpstream
+        ? publicHead
+        : run(root, ['merge-base', 'HEAD', UPSTREAM]).stdout.trim();
+    tryMatch(publicMeet, () => {
+      const pHead = getPrivateHead();
+      if (pHead && privateUpstream && pHead === privateUpstream) return pHead;
+      return privateGit(root, ['merge-base', 'HEAD', UPSTREAM]).stdout.trim();
+    });
+  }
+  if (pending.size > 0 && upstreamMatchesPublic) {
+    tryMatch(publicUpstream, () => privateUpstream);
   }
   if (pending.size === 0) return found;
   for (const sha of pending) {

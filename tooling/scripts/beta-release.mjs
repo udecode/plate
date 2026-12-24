@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { appendLocalCiEvent, readLocalCiEvents } from './local-ci-events.mjs';
 import { GREEN_LANE_REFS, LEGACY_GREEN_REF } from './local-ci-lanes.mjs';
+import { readRefFs, resolveGitCommonDirFs } from './private-files.mjs';
 
 const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>
   due              print whether a beta is due and why, as JSON
@@ -34,6 +37,8 @@ const resolveRoot = () =>
     encoding: 'utf-8',
   }).stdout.trim() || process.cwd();
 
+const containsTrueCache = new Set();
+
 export function makeRunner(cwd = resolveRoot()) {
   const sh = (command, args) =>
     spawnSync(command, args, {
@@ -61,10 +66,37 @@ export function makeRunner(cwd = resolveRoot()) {
     return result.stdout.trim();
   };
   const git = (...args) => out('git', args);
-  const contains = (commit, ref) =>
-    sh('git', ['merge-base', '--is-ancestor', commit, ref]).status;
+  const contains = (commit, ref) => {
+    if (commit && ref && commit === ref) return 0;
+    let target = ref;
+    if (typeof ref === 'string' && !VERSION_AT_SHA_RE.test(ref)) {
+      const fast = readRefFs(cwd, ref);
+      if (fast.ok && fast.sha) target = fast.sha;
+    }
+    if (commit && target && commit === target) return 0;
+    const cacheable =
+      VERSION_AT_SHA_RE.test(commit ?? '') &&
+      VERSION_AT_SHA_RE.test(target ?? '');
+    const key = cacheable ? `${cwd}\0${commit}\0${target}` : '';
+    if (cacheable && containsTrueCache.has(key)) return 0;
+    const { status } = sh('git', [
+      'merge-base',
+      '--is-ancestor',
+      commit,
+      target,
+    ]);
+    if (status === 0 && cacheable) {
+      if (containsTrueCache.size >= 2000) containsTrueCache.clear();
+      containsTrueCache.add(key);
+    }
+    return status;
+  };
   const revParseCommit = (ref) => {
     if (!ref) return null;
+    if (typeof ref === 'string' && !ref.includes('^') && !ref.includes('~')) {
+      const fast = readRefFs(cwd, ref);
+      if (fast.ok) return fast.sha || null;
+    }
     const result = sh('git', [
       'rev-parse',
       '--verify',
@@ -150,16 +182,38 @@ export function syncOriginRefs(
 
   const local = new Map();
   if (desired.length > 0) {
-    const localRes = runner.sh('git', [
-      'for-each-ref',
-      '--format=%(objecttype) %(objectname) %(refname)',
-      ...desired.map(([, localRef]) => localRef),
-    ]);
-    if (localRes.status === 0) {
-      for (const line of localRes.stdout.split('\n')) {
-        if (!line) continue;
-        const [type, oid, ref] = line.split(' ');
-        if (type && oid && ref) local.set(ref, { oid, type });
+    const unresolvedRefs = [];
+    const commonGitDir = runner.cwd ? resolveGitCommonDirFs(runner.cwd) : null;
+    for (const [, localRef] of desired) {
+      const fast = runner.cwd ? readRefFs(runner.cwd, localRef) : { ok: false };
+      if (fast.ok) {
+        if (fast.sha) local.set(localRef, { oid: fast.sha, type: 'commit' });
+        continue;
+      }
+      if (commonGitDir && localRef.startsWith('refs/tags/')) {
+        const tagPath = join(commonGitDir, localRef);
+        if (existsSync(tagPath) && statSync(tagPath).isFile()) {
+          const val = readFileSync(tagPath, 'utf-8').trim();
+          if (VERSION_AT_SHA_RE.test(val)) {
+            local.set(localRef, { oid: val, type: 'tag-or-commit' });
+            continue;
+          }
+        }
+      }
+      unresolvedRefs.push(localRef);
+    }
+    if (unresolvedRefs.length > 0) {
+      const localRes = runner.sh('git', [
+        'for-each-ref',
+        '--format=%(objecttype) %(objectname) %(refname)',
+        ...unresolvedRefs,
+      ]);
+      if (localRes.status === 0) {
+        for (const line of localRes.stdout.split('\n')) {
+          if (!line) continue;
+          const [type, oid, ref] = line.split(' ');
+          if (type && oid && ref) local.set(ref, { oid, type });
+        }
       }
     }
   }
@@ -177,18 +231,16 @@ export function syncOriginRefs(
   }
 
   const nextOid = remote.get('refs/heads/next') ?? null;
-  const localNext = local.get('refs/remotes/origin/next');
   const nextSha =
-    nextOid && localNext?.oid === nextOid && localNext.type === 'commit'
+    nextOid && VERSION_AT_SHA_RE.test(nextOid)
       ? nextOid
       : runner.git('rev-parse', 'origin/next');
 
   let green = null;
   if (chosenGreenRef) {
     const greenOid = remote.get(chosenGreenRef);
-    const localGreen = local.get(chosenGreenRef);
     green =
-      greenOid && localGreen?.oid === greenOid && localGreen.type === 'commit'
+      greenOid && VERSION_AT_SHA_RE.test(greenOid)
         ? greenOid
         : runner.revParseCommit(chosenGreenRef);
   }
@@ -196,26 +248,27 @@ export function syncOriginRefs(
   return {
     green,
     hasTag: Boolean(expectedTagRef && remote.has(expectedTagRef)),
+    hasVersionBranch: includeVersionBranch
+      ? remote.has(versionBranchRef)
+      : undefined,
     nextSha,
+    tagSha: expectedTagRef ? (remote.get(expectedTagRef) ?? null) : null,
     tagVersion,
   };
 }
 
 const VERSION_AT_SHA_RE = /^[0-9a-f]{40}$/u;
-const versionAtCache = new WeakMap();
+const versionAtCache = new Map();
 
 export const versionAt = (runner, ref) => {
   if (typeof ref === 'string' && VERSION_AT_SHA_RE.test(ref)) {
-    let byRef = versionAtCache.get(runner);
-    if (!byRef) {
-      byRef = new Map();
-      versionAtCache.set(runner, byRef);
-    }
-    if (byRef.has(ref)) return byRef.get(ref);
+    const key = `${runner.cwd ?? ''}\0${ref}`;
+    if (versionAtCache.has(key)) return versionAtCache.get(key);
     const ver = JSON.parse(
       runner.git('show', `${ref}:packages/${PACKAGE}/package.json`)
     ).version;
-    byRef.set(ref, ver);
+    if (versionAtCache.size >= 1000) versionAtCache.clear();
+    versionAtCache.set(key, ver);
     return ver;
   }
   return JSON.parse(
@@ -350,13 +403,13 @@ const resolveLastRelease = (ghRelease, npmBeta) => {
   return null;
 };
 
-const preJsonCache = new WeakMap();
+const preJsonCache = new Map();
 
 const consumedChangesetsAt = (runner, ref) => {
   const cacheable = typeof ref === 'string' && VERSION_AT_SHA_RE.test(ref);
-  if (cacheable) {
-    const cached = preJsonCache.get(runner)?.get(ref);
-    if (cached) return cached;
+  const key = cacheable ? `${runner.cwd ?? ''}\0${ref}` : '';
+  if (cacheable && preJsonCache.has(key)) {
+    return preJsonCache.get(key);
   }
   const result = runner.sh('git', ['show', `${ref}:.changeset/pre.json`]);
   let set;
@@ -367,37 +420,133 @@ const consumedChangesetsAt = (runner, ref) => {
     set = new Set(Array.isArray(pre?.changesets) ? pre.changesets : []);
   }
   if (cacheable) {
-    let byRef = preJsonCache.get(runner);
-    if (!byRef) {
-      byRef = new Map();
-      preJsonCache.set(runner, byRef);
-    }
-    byRef.set(ref, set);
+    if (preJsonCache.size >= 1000) preJsonCache.clear();
+    preJsonCache.set(key, set);
   }
   return set;
 };
 
-export const unreleasedChangesetsAt = (runner, green, publishedVersion) => {
-  if (runner.contains(green, tagRef(publishedVersion)) === 0) return [];
-  const list = runner.sh('git', [
-    'ls-tree',
-    '--name-only',
-    `${green}:.changeset`,
-  ]);
-  if (list.status !== 0) return [];
+const BATCH_OBJECT_HEADER = /^[0-9a-f]{40,64} (\S+) (\d+)$/u;
+const changesetTreeCache = new Map();
+
+export const primeReleaseBlobs = (
+  runner,
+  { preJsonRefs = [], versionRefs = [] } = {}
+) => {
+  if (!runner.cwd) return;
+  const queries = [];
+  const seen = new Set();
+  for (const ref of versionRefs) {
+    if (typeof ref !== 'string' || !VERSION_AT_SHA_RE.test(ref)) continue;
+    const key = `${runner.cwd}\0${ref}`;
+    if (versionAtCache.has(key) || seen.has(`v:${ref}`)) continue;
+    seen.add(`v:${ref}`);
+    queries.push({
+      key,
+      kind: 'version',
+      spec: `${ref}:packages/${PACKAGE}/package.json`,
+    });
+  }
+  for (const ref of preJsonRefs) {
+    if (typeof ref !== 'string' || !VERSION_AT_SHA_RE.test(ref)) continue;
+    const key = `${runner.cwd}\0${ref}`;
+    if (preJsonCache.has(key) || seen.has(`p:${ref}`)) continue;
+    seen.add(`p:${ref}`);
+    queries.push({
+      key,
+      kind: 'pre',
+      spec: `${ref}:.changeset/pre.json`,
+    });
+  }
+  if (queries.length < 2) return;
+  const res = spawnSync('git', ['cat-file', '--batch'], {
+    cwd: runner.cwd,
+    encoding: null,
+    input: `${queries.map((q) => q.spec).join('\n')}\n`,
+    maxBuffer: 16 << 20,
+  });
+  if (res.status !== 0 || !Buffer.isBuffer(res.stdout)) return;
+  const buf = res.stdout;
+  let offset = 0;
+  for (const query of queries) {
+    const nl = buf.indexOf(0x0a, offset);
+    if (nl === -1) break;
+    const header = buf.subarray(offset, nl).toString('utf-8');
+    offset = nl + 1;
+    const match = BATCH_OBJECT_HEADER.exec(header);
+    let text = null;
+    if (match) {
+      const size = Number(match[2]);
+      if (match[1] === 'blob') {
+        text = buf.subarray(offset, offset + size).toString('utf-8');
+      }
+      offset += size + 1;
+    }
+    if (query.kind === 'version' && text !== null) {
+      try {
+        const ver = JSON.parse(text).version;
+        if (versionAtCache.size >= 1000) versionAtCache.clear();
+        versionAtCache.set(query.key, ver);
+      } catch {
+        // Fall through to normal versionAt error handling.
+      }
+    } else if (query.kind === 'pre') {
+      let set = new Set();
+      if (text !== null) {
+        try {
+          const pre = JSON.parse(text);
+          set = new Set(Array.isArray(pre?.changesets) ? pre.changesets : []);
+        } catch {
+          set = new Set();
+        }
+      }
+      if (preJsonCache.size >= 1000) preJsonCache.clear();
+      preJsonCache.set(query.key, set);
+    }
+  }
+};
+
+export const unreleasedChangesetsAt = (
+  runner,
+  green,
+  publishedVersion,
+  { tagSha = null } = {}
+) => {
+  const tagTarget =
+    typeof tagSha === 'string' && VERSION_AT_SHA_RE.test(tagSha)
+      ? tagSha
+      : tagRef(publishedVersion);
+  if (green === tagTarget || runner.contains(green, tagTarget) === 0) return [];
+  const treeKey =
+    runner.cwd && VERSION_AT_SHA_RE.test(green)
+      ? `${runner.cwd}\0${green}`
+      : '';
+  let entries;
+  if (treeKey && changesetTreeCache.has(treeKey)) {
+    entries = changesetTreeCache.get(treeKey);
+  } else {
+    const list = runner.sh('git', [
+      'ls-tree',
+      '--name-only',
+      `${green}:.changeset`,
+    ]);
+    if (list.status !== 0) return [];
+    entries = list.stdout
+      .split('\n')
+      .map((name) => name.trim())
+      .filter((name) => name.endsWith('.md') && name !== 'README.md');
+    if (treeKey) {
+      if (changesetTreeCache.size >= 1000) changesetTreeCache.clear();
+      changesetTreeCache.set(treeKey, entries);
+    }
+  }
+  primeReleaseBlobs(runner, { preJsonRefs: [green, tagTarget] });
   const consumed = new Set([
     ...consumedChangesetsAt(runner, green),
-    ...consumedChangesetsAt(runner, tagRef(publishedVersion)),
+    ...consumedChangesetsAt(runner, tagTarget),
   ]);
-  return list.stdout
-    .split('\n')
-    .map((name) => name.trim())
-    .filter(
-      (name) =>
-        name.endsWith('.md') &&
-        name !== 'README.md' &&
-        !consumed.has(name.slice(0, -'.md'.length))
-    )
+  return entries
+    .filter((name) => !consumed.has(name.slice(0, -'.md'.length)))
     .toSorted();
 };
 
@@ -426,12 +575,17 @@ const singleParentOf = (runner, sha) => {
   };
 };
 
-export const isPrPinnedToGreen = (runner, pr, green) => {
+export const isPrPinnedToGreen = (
+  runner,
+  pr,
+  green,
+  { hasVersionBranch } = {}
+) => {
   if (!pr?.headRefOid || !green) return false;
   const marker = GREEN_TIP_MARKER_RE.exec(pr.body ?? '');
   if (marker && marker[1] !== green) return false;
   let info = singleParentOf(runner, pr.headRefOid);
-  if (!info.found) {
+  if (!info.found && hasVersionBranch !== false) {
     runner.sh('git', ['fetch', '--quiet', 'origin', VERSION_BRANCH]);
     info = singleParentOf(runner, pr.headRefOid);
   }
@@ -481,6 +635,13 @@ export function releaseDue({
       why: missing.why,
     };
   }
+  primeReleaseBlobs(runner, {
+    preJsonRefs: green && synced.tagSha ? [green, synced.tagSha] : [],
+    versionRefs: [
+      ...(preNextVersion ? [] : [nextSha]),
+      ...(green && green !== nextSha ? [green] : []),
+    ],
+  });
   const nextVersion = preNextVersion ?? versionAt(runner, nextSha);
   if (nextVersion !== beta.version && !onNpm(runner, nextVersion)) {
     return {
@@ -513,11 +674,16 @@ export function releaseDue({
     };
   }
   const changesets =
-    preChangesets ?? unreleasedChangesetsAt(runner, green, beta.version);
+    preChangesets ??
+    unreleasedChangesetsAt(runner, green, beta.version, {
+      tagSha: synced.tagSha,
+    });
   const prPinnedToGreen =
     prePrPinnedToGreen !== undefined
       ? prePrPinnedToGreen
-      : isPrPinnedToGreen(runner, pr, green);
+      : isPrPinnedToGreen(runner, pr, green, {
+          hasVersionBranch: synced.hasVersionBranch,
+        });
   const detailed = { ...facts, changesets, prPinnedToGreen };
   if (changesets.length === 0) {
     return {
@@ -547,8 +713,19 @@ export function releaseDue({
   };
 }
 
-const commonDir = (runner) =>
-  runner.git('rev-parse', '--path-format=absolute', '--git-common-dir');
+const commonDir = (runner) => {
+  if (runner.cwd) {
+    const fast = resolveGitCommonDirFs(runner.cwd);
+    if (fast) {
+      try {
+        return realpathSync(fast);
+      } catch {
+        return fast;
+      }
+    }
+  }
+  return runner.git('rev-parse', '--path-format=absolute', '--git-common-dir');
+};
 
 const usage = (message, error = console.error) => {
   error(`${message}\n${USAGE}`);

@@ -1,5 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,11 +30,43 @@ const resolveClipboardLockPath = () => {
 const CLIPBOARD_LOCK_RETRY_MS = 2;
 const CLIPBOARD_LOCK_TIMEOUT_MS = 30_000;
 const clipboardLockContext = new AsyncLocalStorage<boolean>();
+let sharedLockSeq = 0;
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
+
+const sharedWritersDir = (lockPath: string) => `${lockPath}.writers`;
+
+const hasActiveSharedClipboardWriters = (lockPath: string) => {
+  const dir = sharedWritersDir(lockPath);
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return false;
+  }
+  if (entries.length === 0) return false;
+  const now = Date.now();
+  let active = false;
+  for (const name of entries) {
+    const full = join(dir, name);
+    try {
+      const ageMs = now - statSync(full).mtimeMs;
+      if (ageMs > CLIPBOARD_LOCK_TIMEOUT_MS) {
+        unlinkSync(full);
+      } else {
+        active = true;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        active = true;
+      }
+    }
+  }
+  return active;
+};
 
 /** Run a callback while holding the shared clipboard access lock. */
 export const withExclusiveClipboardAccess = async <T>(
@@ -76,12 +115,83 @@ export const withExclusiveClipboardAccess = async <T>(
   }
 
   try {
+    while (
+      hasActiveSharedClipboardWriters(lockPath) &&
+      Date.now() - startedAt < CLIPBOARD_LOCK_TIMEOUT_MS
+    ) {
+      await sleep(CLIPBOARD_LOCK_RETRY_MS);
+    }
     return await clipboardLockContext.run(true, work);
   } finally {
     try {
       unlinkSync(lockPath);
     } catch {
       // Ignore lock cleanup races on process shutdown.
+    }
+  }
+};
+
+// Shared write-only lock for copy/cut event capture that only reads
+// event.clipboardData synchronously and never reads the OS pasteboard.
+// Concurrent shared copies proceed in parallel while staying strictly
+// mutually exclusive with withExclusiveClipboardAccess readers/pastes.
+const withSharedClipboardWriteAccess = async <T>(
+  work: () => Promise<T> | T
+) => {
+  if (clipboardLockContext.getStore()) {
+    return work();
+  }
+
+  const lockPath = resolveClipboardLockPath();
+  const writersDir = sharedWritersDir(lockPath);
+  mkdirSync(writersDir, { recursive: true });
+  sharedLockSeq += 1;
+  const markerPath = join(writersDir, `${process.pid}.${sharedLockSeq}`);
+  const startedAt = Date.now();
+  let marked = false;
+
+  while (Date.now() - startedAt < CLIPBOARD_LOCK_TIMEOUT_MS) {
+    if (existsSync(lockPath)) {
+      try {
+        if (
+          Date.now() - statSync(lockPath).mtimeMs >
+          CLIPBOARD_LOCK_TIMEOUT_MS
+        ) {
+          unlinkSync(lockPath);
+        }
+      } catch {
+        // Ignore race.
+      }
+      await sleep(CLIPBOARD_LOCK_RETRY_MS);
+      continue;
+    }
+
+    writeFileSync(markerPath, String(process.pid));
+    if (!existsSync(lockPath)) {
+      marked = true;
+      break;
+    }
+    try {
+      unlinkSync(markerPath);
+    } catch {
+      // Ignore cleanup race.
+    }
+    await sleep(CLIPBOARD_LOCK_RETRY_MS);
+  }
+
+  if (!marked) {
+    throw new Error(
+      `Timed out waiting for shared clipboard write access after ${CLIPBOARD_LOCK_TIMEOUT_MS}ms`
+    );
+  }
+
+  try {
+    return await work();
+  } finally {
+    try {
+      unlinkSync(markerPath);
+    } catch {
+      // Ignore cleanup race.
     }
   }
 };
@@ -216,7 +326,7 @@ const captureNativeClipboardPayload = async (
   const snapshotKey = `__EDITOR_NATIVE_CLIPBOARD_PAYLOAD_${eventName}_${Date.now()}_${Math.random()}`;
   let cleaned = false;
 
-  await root.evaluate(
+  const rootAlreadyFocused = await root.evaluate(
     (
       element: HTMLElement,
       { eventName: innerEventName, snapshotKey: innerSnapshotKey }
@@ -259,13 +369,21 @@ const captureNativeClipboardPayload = async (
       ownerWindow.addEventListener(innerEventName, capture.listener, {
         once: true,
       });
+      const active = element.ownerDocument.activeElement;
+      return Boolean(
+        active && (active === element || element.contains(active))
+      );
     },
     { eventName, snapshotKey }
   );
 
   try {
+    const shortcut =
+      eventName === 'copy' ? 'ControlOrMeta+C' : 'ControlOrMeta+X';
     await runPress(() =>
-      root.press(eventName === 'copy' ? 'ControlOrMeta+C' : 'ControlOrMeta+X')
+      rootAlreadyFocused
+        ? root.page().keyboard.press(shortcut)
+        : root.press(shortcut)
     );
 
     const retryDelays = [2, 5, 10, 20];
@@ -330,7 +448,7 @@ export const copyPayloadThroughNativeEvent = async (
   root: Locator,
   runPress?: (press: () => Promise<void>) => Promise<void>
 ) =>
-  withExclusiveClipboardAccess(() =>
+  withSharedClipboardWriteAccess(() =>
     captureNativeClipboardPayload(root, 'copy', runPress)
   );
 
@@ -339,7 +457,7 @@ export const cutPayloadThroughNativeEvent = async (
   root: Locator,
   runPress?: (press: () => Promise<void>) => Promise<void>
 ) =>
-  withExclusiveClipboardAccess(() =>
+  withSharedClipboardWriteAccess(() =>
     captureNativeClipboardPayload(root, 'cut', runPress)
   );
 

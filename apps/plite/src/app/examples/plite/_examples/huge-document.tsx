@@ -20,7 +20,6 @@ import React, {
   StrictMode,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -186,11 +185,13 @@ type SurfaceStatistics = {
 const useSurfaceStatistics = (
   rootRef: React.RefObject<HTMLDivElement | null>,
   renderingMode: Config['renderingMode'],
-  version: number
+  version: number,
+  isRendering: boolean
 ) => {
   const [statistics, setStatistics] = useState<SurfaceStatistics | null>(null);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
+    if (isRendering) return undefined;
     const root = rootRef.current;
 
     if (!root) return undefined;
@@ -199,13 +200,23 @@ const useSurfaceStatistics = (
       const mountedBlockCount = root.querySelectorAll(
         ':scope > [data-editor-node="element"]'
       ).length;
+      const boundaryCount = root.querySelectorAll(
+        '[data-editor-viewport-boundary]'
+      ).length;
+      const domNodeCount = root.querySelectorAll('*').length + 1;
 
-      setStatistics({
-        boundaryCount: root.querySelectorAll('[data-editor-viewport-boundary]')
-          .length,
-        domNodeCount: root.querySelectorAll('*').length + 1,
-        mountedBlockCount,
-      });
+      setStatistics((prev) =>
+        prev &&
+        prev.boundaryCount === boundaryCount &&
+        prev.domNodeCount === domNodeCount &&
+        prev.mountedBlockCount === mountedBlockCount
+          ? prev
+          : {
+              boundaryCount,
+              domNodeCount,
+              mountedBlockCount,
+            }
+      );
     };
     const observer = new MutationObserver(measure);
 
@@ -213,7 +224,7 @@ const useSurfaceStatistics = (
     observer.observe(root, { childList: true, subtree: true });
 
     return () => observer.disconnect();
-  }, [renderingMode, rootRef, version]);
+  }, [isRendering, renderingMode, rootRef, version]);
 
   return statistics;
 };
@@ -242,11 +253,6 @@ const HugeDocumentExample = () => {
   );
   const [editorVersion, setEditorVersion] = useState(0);
   const editableRef = useRef<HTMLDivElement>(null);
-  const surfaceStatistics = useSurfaceStatistics(
-    editableRef,
-    config.renderingMode,
-    editorVersion
-  );
 
   const setConfig = useCallback(
     (partialConfig: Partial<Config>) => {
@@ -316,6 +322,45 @@ const HugeDocumentExample = () => {
     [config.editorHeight]
   );
 
+  const domSpec = useMemo(
+    () => ({
+      element: ({ type }: { type: string }) =>
+        type === 'heading-one'
+          ? config.showSelectedHeadings
+            ? null
+            : { tag: 'h1' }
+          : { tag: 'p' },
+    }),
+    [config.showSelectedHeadings]
+  );
+
+  const stages = useMemo(
+    () =>
+      config.showSelectedHeadings
+        ? [
+            registryWidgetAdapter({
+              components: { 'heading-one': SelectedHeading },
+            }),
+          ]
+        : undefined,
+    [config.showSelectedHeadings]
+  );
+
+  const virtualized = useMemo(
+    () =>
+      config.renderingMode === 'virtualized'
+        ? {
+            estimatedBlockSize: config.virtualizedEstimatedBlockSize,
+            overscan: config.virtualizedOverscan,
+          }
+        : false,
+    [
+      config.renderingMode,
+      config.virtualizedEstimatedBlockSize,
+      config.virtualizedOverscan,
+    ]
+  );
+
   const editable = isRendering ? (
     <div>Rendering&hellip;</div>
   ) : (
@@ -330,33 +375,11 @@ const HugeDocumentExample = () => {
         id="huge-document-editor"
         placeholder="Enter some text…"
         ref={editableRef}
-        domSpec={{
-          element: ({ type }) =>
-            type === 'heading-one'
-              ? config.showSelectedHeadings
-                ? null
-                : { tag: 'h1' }
-              : { tag: 'p' },
-        }}
-        stages={
-          config.showSelectedHeadings
-            ? [
-                registryWidgetAdapter({
-                  components: { 'heading-one': SelectedHeading },
-                }),
-              ]
-            : undefined
-        }
+        domSpec={domSpec}
+        stages={stages}
         spellCheck
         style={editableStyle}
-        virtualized={
-          config.renderingMode === 'virtualized'
-            ? {
-                estimatedBlockSize: config.virtualizedEstimatedBlockSize,
-                overscan: config.virtualizedOverscan,
-              }
-            : false
-        }
+        virtualized={virtualized}
       />
     </EditorRoot>
   );
@@ -371,9 +394,11 @@ const HugeDocumentExample = () => {
     <>
       <PerformanceControls
         config={config}
+        editableRef={editableRef}
         editor={editor}
+        editorVersion={editorVersion}
+        isRendering={isRendering}
         setConfig={setConfig}
-        surfaceStatistics={surfaceStatistics}
       />
 
       {editableWithStrictMode}
@@ -391,16 +416,26 @@ const SelectedHeading = ({ attributes, children }: RenderElementProps) => {
 };
 
 const PerformanceControls = ({
+  editableRef,
   editor,
+  editorVersion,
+  isRendering,
   config,
   setConfig,
-  surfaceStatistics,
 }: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
   editor: Editor;
+  editorVersion: number;
+  isRendering: boolean;
   config: Config;
   setConfig: SetConfig;
-  surfaceStatistics: SurfaceStatistics | null;
 }) => {
+  const surfaceStatistics = useSurfaceStatistics(
+    editableRef,
+    config.renderingMode,
+    editorVersion,
+    isRendering
+  );
   const [configurationOpen, setConfigurationOpen] = useState(true);
   const [keyPressDurations, setKeyPressDurations] = useState<number[]>([]);
   const [lastLongAnimationFrameDuration, setLastLongAnimationFrameDuration] =

@@ -47,3 +47,7 @@
     height: auto;
   }
 }
+
+[data-editor-example='hidden-content-blocks'] [data-slot='accordion-content'] {
+  animation: none !important;
+}

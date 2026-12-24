@@ -26,6 +26,7 @@ export {
   type CaretVisibilitySnapshot,
 } from './caret-visibility';
 export { withExclusiveClipboardAccess } from './clipboard';
+export { registerWarmNewDocumentScript } from './warm-pool';
 export { BROWSER_HANDLE_KEY } from './constants';
 export { takeDisplayedSelectionSnapshotForRoot } from './displayed-selection';
 export {
@@ -379,10 +380,23 @@ export const openExample = async (
           if (isReady()) {
             return { ready: true, remounted: true };
           }
-          for (let tick = 0; tick < 2; tick += 1) {
-            await new Promise<void>((resolve) => {
-              setTimeout(resolve, 0);
+          const nextTask = () =>
+            new Promise<void>((resolve) => {
+              const channel = new MessageChannel();
+              channel.port1.addEventListener(
+                'message',
+                () => {
+                  channel.port1.close();
+                  channel.port2.close();
+                  resolve();
+                },
+                { once: true }
+              );
+              channel.port1.start();
+              channel.port2.postMessage(null);
             });
+          for (let tick = 0; tick < 2; tick += 1) {
+            await nextTask();
             if (isReady()) {
               return { ready: true, remounted: true };
             }

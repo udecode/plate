@@ -638,11 +638,7 @@ export const measureTrustedTyping = async ({
 
     const result = await root.evaluate(async (_element, innerTraceKey3) => {
       await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => resolve());
-          });
-        });
+        requestAnimationFrame(() => resolve());
       });
       const target = globalThis as Record<string, unknown>;
       const trace = target[innerTraceKey3] as {

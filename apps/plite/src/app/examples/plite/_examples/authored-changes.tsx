@@ -370,20 +370,25 @@ const ReviewEditable = ({
     [cmAdapter, external, label]
   );
 
+  const stages = useMemo(
+    () => [
+      registryWidgetAdapter({
+        components: {
+          code: Code,
+          media: ReviewVoid,
+          mention: ReviewVoid,
+        },
+      }),
+    ],
+    [Code]
+  );
+
   return (
     <EditorContent
       aria-label={label}
       className="min-h-44 rounded-lg border p-4 outline-none focus:ring-2 focus:ring-blue-500/30"
       domSpec={reviewDOM}
-      stages={[
-        registryWidgetAdapter({
-          components: {
-            code: Code,
-            media: ReviewVoid,
-            mention: ReviewVoid,
-          },
-        }),
-      ]}
+      stages={stages}
     />
   );
 };
@@ -603,6 +608,8 @@ const IndependentDocument = ({
   );
 };
 
+const acceptedPreview = { preview: 'accepted' } as const;
+
 const AuthoredChangesDocument = ({
   sample,
 }: {
@@ -679,7 +686,7 @@ const AuthoredChangesDocument = ({
             >
               <h2 className="font-semibold">Accepted content</h2>
               <EditorRoot
-                authored={{ preview: 'accepted' }}
+                authored={acceptedPreview}
                 editor={editor}
                 root={sample === 'named-root' ? 'notes' : undefined}
               >
@@ -753,8 +760,19 @@ const AuthoredChangesDocument = ({
   );
 };
 
+const SAMPLE_KEYS = new Set<string>(Object.keys(samples));
+
+const readInitialSample = (): keyof typeof samples => {
+  if (typeof window === 'undefined') return 'paragraphs';
+  const param = new URLSearchParams(window.location.search).get('sample');
+  if (param && SAMPLE_KEYS.has(param)) {
+    return param as keyof typeof samples;
+  }
+  return 'paragraphs';
+};
+
 const AuthoredChangesExample = () => {
-  const [sample, setSample] = useState<keyof typeof samples>('paragraphs');
+  const [sample, setSample] = useState<keyof typeof samples>(readInitialSample);
   return (
     <div className="grid gap-6">
       <label className="flex flex-wrap items-center gap-3">

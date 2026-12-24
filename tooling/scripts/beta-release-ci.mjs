@@ -24,6 +24,7 @@ import {
   makeRunner,
   missingTagStatus,
   PACKAGE,
+  primeReleaseBlobs,
   publishedFacts,
   releaseDue,
   REPO,
@@ -308,6 +309,10 @@ function planBetaRelease({
       target_sha: '',
     };
   }
+  primeReleaseBlobs(runner, {
+    preJsonRefs: synced.tagSha ? [green, synced.tagSha] : [],
+    versionRefs: green === headSha ? [] : [green],
+  });
   const greenVersion =
     green === headSha ? nextVersion : versionAt(runner, green);
   if (greenVersion !== publishedVersion) {
@@ -327,9 +332,17 @@ function planBetaRelease({
       : eventName === 'workflow_dispatch'
         ? inputMode || 'sync'
         : 'sync';
-  const prPinned = isPrPinnedToGreen(runner, pr, green);
-  const changesets = unreleasedChangesetsAt(runner, green, publishedVersion);
-  const commitsAhead = hasCommitsAhead(runner, green, publishedVersion);
+  const prPinned = isPrPinnedToGreen(runner, pr, green, {
+    hasVersionBranch: synced.hasVersionBranch,
+  });
+  const changesets = unreleasedChangesetsAt(runner, green, publishedVersion, {
+    tagSha: synced.tagSha,
+  });
+  let cachedCommitsAhead;
+  const commitsAhead = () =>
+    (cachedCommitsAhead ??=
+      changesets.length > 0 ||
+      hasCommitsAhead(runner, green, publishedVersion));
 
   if (requestedMode === 'auto') {
     const decision = releaseDue({
@@ -375,7 +388,7 @@ function planBetaRelease({
   }
 
   if (requestedMode === 'manual') {
-    if (changesets.length === 0 && !commitsAhead) {
+    if (changesets.length === 0 && !commitsAhead()) {
       return {
         action: 'noop',
         auto_merge: 'false',
@@ -406,7 +419,7 @@ function planBetaRelease({
       target_sha: '',
     };
   }
-  if (changesets.length === 0 && !commitsAhead) {
+  if (changesets.length === 0 && !commitsAhead()) {
     return {
       action: 'noop',
       auto_merge: 'false',
@@ -449,7 +462,10 @@ const configureBotGitUser = (runner) => {
 const remoteUrl = (repo, token) =>
   token ? `https://x-access-token:${token}@github.com/${repo}.git` : 'origin';
 
-const runStreaming = (command, args, { cwd, env }) => {
+const runStreaming = (command, args, { cwd, env, runner = null }) => {
+  if (runner?.stream) {
+    return runner.stream(command, args, { cwd, env });
+  }
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf-8',
@@ -521,7 +537,7 @@ function runBetaVersion({ env = process.env, runner = makeRunner() } = {}) {
   const prepared = runStreaming(
     process.execPath,
     ['tooling/scripts/prepare-release-changesets.mjs'],
-    { cwd: runner.cwd, env }
+    { cwd: runner.cwd, env, runner }
   );
   if (prepared.status !== 0) return prepared.status ?? 1;
 
@@ -538,6 +554,7 @@ function runBetaVersion({ env = process.env, runner = makeRunner() } = {}) {
   const versioned = runStreaming('pnpm', ['ci:version'], {
     cwd: runner.cwd,
     env: versionEnv,
+    runner,
   });
   if (versioned.status !== 0) return versioned.status ?? 1;
 
@@ -638,7 +655,7 @@ function runBetaVersion({ env = process.env, runner = makeRunner() } = {}) {
     const synced = runStreaming(
       process.execPath,
       [syncScript, '--pr', prNumber, '--from', 'v49'],
-      { cwd: runner.cwd, env }
+      { cwd: runner.cwd, env, runner }
     );
     if (synced.status !== 0) return synced.status ?? 1;
     const releaseIndex = 'apps/www/src/generated/release-index.json';
@@ -688,6 +705,7 @@ function runBetaPublish({ env = process.env, runner = makeRunner() } = {}) {
   const result = runStreaming('pnpm', ['ci:release'], {
     cwd: runner.cwd,
     env: { ...env, PLATE_RELEASE_CHANNEL: 'beta' },
+    runner,
   });
   const packages = parsePublishedTags(result.stdout ?? '');
   const published = packages.length > 0;

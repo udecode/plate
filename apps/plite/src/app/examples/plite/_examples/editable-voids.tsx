@@ -16,6 +16,7 @@ import {
   useCallback,
   useContext,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -64,6 +65,15 @@ const createEditableVoidBody = (): CustomValue => [
 
 const createEmptyEditableVoidBody = (): CustomValue => [paragraph('')];
 
+const EDITABLE_VOIDS_DOM_SPEC = {
+  element: ({ type }: { type?: string }) =>
+    type === 'editable-void'
+      ? null
+      : {
+          tag: type === 'block-quote' ? 'blockquote' : 'p',
+        },
+};
+
 const EditableVoidsExample = () => {
   const editableVoidIdRef = useRef(0);
   const nextEditableVoidRoot = useCallback(() => {
@@ -99,6 +109,15 @@ const EditableVoidsExample = () => {
     },
   });
 
+  const stages = useMemo(
+    () => [
+      registryWidgetAdapter({
+        components: { 'editable-void': EditableVoid },
+      }),
+    ],
+    []
+  );
+
   return (
     <EditableVoidIdContext.Provider value={nextEditableVoidRoot}>
       <EditorRoot editor={editor}>
@@ -108,19 +127,8 @@ const EditableVoidsExample = () => {
 
         <EditorContent
           placeholder="Enter some text..."
-          domSpec={{
-            element: ({ type }) =>
-              type === 'editable-void'
-                ? null
-                : {
-                    tag: type === 'block-quote' ? 'blockquote' : 'p',
-                  },
-          }}
-          stages={[
-            registryWidgetAdapter({
-              components: { 'editable-void': EditableVoid },
-            }),
-          ]}
+          domSpec={EDITABLE_VOIDS_DOM_SPEC}
+          stages={stages}
         />
       </EditorRoot>
     </EditableVoidIdContext.Provider>

@@ -95,15 +95,8 @@ const SyncedBlocksExample = () => {
         <EditorContent
           aria-label="Synced blocks editor"
           placeholder="Write around synced blocks..."
-          domSpec={{
-            element: (element) =>
-              element.type === 'synced-block' ? null : richTextBlock(element),
-          }}
-          stages={[
-            registryWidgetAdapter({
-              components: { 'synced-block': SyncedBlock },
-            }),
-          ]}
+          domSpec={SYNCED_BLOCKS_DOM_SPEC}
+          stages={SYNCED_BLOCKS_STAGES}
         />
       </EditorRoot>
     </CopyIdContext.Provider>
@@ -242,5 +235,16 @@ const InsertSyncedBlockButton = () => {
     </Button>
   );
 };
+
+const SYNCED_BLOCKS_DOM_SPEC = {
+  element: (element: Parameters<typeof richTextBlock>[0]) =>
+    element.type === 'synced-block' ? null : richTextBlock(element),
+};
+
+const SYNCED_BLOCKS_STAGES = [
+  registryWidgetAdapter({
+    components: { 'synced-block': SyncedBlock },
+  }),
+];
 
 export default SyncedBlocksExample;

@@ -46,6 +46,9 @@ export const readJsonSafe = (filePath, fallback = null) => {
   }
 };
 
+const ANCESTOR_SHA_RE = /^[0-9a-f]{40}$/u;
+const ancestorTrueCache = new Set();
+
 export const isGitAncestor = (
   cwd,
   ancestor,
@@ -55,13 +58,23 @@ export const isGitAncestor = (
 ) => {
   if (!ancestor || !descendant) return false;
   if (ancestor === descendant) return true;
-  return (
+  const cacheable =
+    ANCESTOR_SHA_RE.test(ancestor) && ANCESTOR_SHA_RE.test(descendant);
+  const key = cacheable
+    ? `${cwd}\0${gitArgs.join('\0')}\0${ancestor}\0${descendant}`
+    : '';
+  if (cacheable && ancestorTrueCache.has(key)) return true;
+  const ok =
     spawnSync(
       'git',
       [...gitArgs, 'merge-base', '--is-ancestor', ancestor, descendant],
       { cwd, env }
-    ).status === 0
-  );
+    ).status === 0;
+  if (ok && cacheable) {
+    if (ancestorTrueCache.size >= 2000) ancestorTrueCache.clear();
+    ancestorTrueCache.add(key);
+  }
+  return ok;
 };
 
 const DEFAULT_GREEN_REF_TIMEOUT_MS = 30_000;

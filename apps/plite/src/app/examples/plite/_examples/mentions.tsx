@@ -25,6 +25,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -101,6 +102,11 @@ const mentionVariants = cva('editor-mentions-mention', {
     },
   },
 });
+
+const MENTIONS_DOM_SPEC = {
+  element: (element: Parameters<typeof richTextBlock>[0]) =>
+    element.type === 'mention' ? null : richTextBlock(element),
+};
 
 const MentionExample = () => {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -224,6 +230,11 @@ const MentionExample = () => {
     }
   }, [chars.length, editor, index, search, target]);
 
+  const stages = useMemo(
+    () => [registryWidgetAdapter({ components: { mention: Mention } })],
+    []
+  );
+
   return (
     <EditorRoot
       editor={editor}
@@ -275,11 +286,8 @@ const MentionExample = () => {
       <EditorContent
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
-        domSpec={{
-          element: (element) =>
-            element.type === 'mention' ? null : richTextBlock(element),
-        }}
-        stages={[registryWidgetAdapter({ components: { mention: Mention } })]}
+        domSpec={MENTIONS_DOM_SPEC}
+        stages={stages}
       />
       {target && chars.length > 0 && (
         <Portal>

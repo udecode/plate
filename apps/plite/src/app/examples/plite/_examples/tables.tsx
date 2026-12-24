@@ -180,14 +180,16 @@ const TablesEditor = () => {
           event.preventDefault();
         }
       }}
-      domSpec={{
-        element: (node) =>
-          node.type === 'table'
-            ? { tag: 'table', className: 'editor-tables-table' }
-            : paragraphDOM.element(node),
-      }}
+      domSpec={TABLES_DOM_SPEC}
     />
   );
+};
+
+const TABLES_DOM_SPEC = {
+  element: (node: Parameters<typeof paragraphDOM.element>[0]) =>
+    node.type === 'table'
+      ? { tag: 'table', className: 'editor-tables-table' }
+      : paragraphDOM.element(node),
 };
 
 const TablesExample = () => {

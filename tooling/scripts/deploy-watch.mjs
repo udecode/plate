@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { isGitAncestor } from './local-ci-events.mjs';
+import { readOriginUrlFs } from './private-files.mjs';
 
 export const DEPLOY_BETA_STEP = 'deploy-beta';
 const DEPLOY_WORKFLOW = 'deploy.yml';
@@ -91,6 +92,10 @@ export const evaluateDeployRuns = ({
 };
 
 const isPlateOrigin = (cwd) => {
+  const url = readOriginUrlFs(cwd);
+  if (url !== undefined) {
+    return Boolean(url && /udecode\/plate(?:\.git)?$/u.test(url));
+  }
   const result = spawnSync('git', ['remote', 'get-url', 'origin'], {
     cwd,
     encoding: 'utf-8',

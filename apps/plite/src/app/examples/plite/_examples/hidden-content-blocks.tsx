@@ -352,21 +352,8 @@ const HiddenContentBlocksContent = () => {
           id="hidden-content-blocks-editor"
           placeholder="Write around hidden blocks..."
           ref={editableRef}
-          domSpec={{
-            element: ({ type }) =>
-              type === 'paragraph' || type === 'tab-panel'
-                ? { className: 'relative', tag: 'div' }
-                : null,
-          }}
-          stages={[
-            registryWidgetAdapter({
-              components: {
-                'accordion-block': AccordionBlock,
-                'collapsible-block': CollapsibleBlock,
-                'tabs-block': TabsBlock,
-              },
-            }),
-          ]}
+          domSpec={HIDDEN_CONTENT_DOM_SPEC}
+          stages={HIDDEN_CONTENT_STAGES}
           spellCheck
         />
 
@@ -662,5 +649,22 @@ const TabsBlock = ({
     </div>
   );
 };
+
+const HIDDEN_CONTENT_DOM_SPEC = {
+  element: ({ type }: { type: string }) =>
+    type === 'paragraph' || type === 'tab-panel'
+      ? { className: 'relative', tag: 'div' }
+      : null,
+};
+
+const HIDDEN_CONTENT_STAGES = [
+  registryWidgetAdapter({
+    components: {
+      'accordion-block': AccordionBlock,
+      'collapsible-block': CollapsibleBlock,
+      'tabs-block': TabsBlock,
+    },
+  }),
+];
 
 export default HiddenContentBlocksExample;

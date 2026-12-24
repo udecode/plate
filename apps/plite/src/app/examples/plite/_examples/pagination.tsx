@@ -667,8 +667,15 @@ const useLayoutSize = <T extends HTMLElement>(): [
   useEffect(() => {
     const element = ref.current;
     if (!element) return undefined;
-    const update = () =>
-      setSize({ height: element.offsetHeight, width: element.offsetWidth });
+    const update = () => {
+      const nextHeight = element.offsetHeight;
+      const nextWidth = element.offsetWidth;
+      setSize((prev) =>
+        prev.height === nextHeight && prev.width === nextWidth
+          ? prev
+          : { height: nextHeight, width: nextWidth }
+      );
+    };
     const observer = new ResizeObserver(update);
 
     update();
@@ -780,6 +787,53 @@ const PaginationSurfaceView = ({
       createPaginationComponents(controls.mediaHeight, controls.tableRowHeight),
     [controls.mediaHeight, controls.tableRowHeight]
   );
+  const domSpec = useMemo(
+    () => ({
+      element: (
+        element: Parameters<typeof paginationElement>[0],
+        path: number[]
+      ) =>
+        Object.hasOwn(components, element.type)
+          ? null
+          : paginationElement(element, path),
+      leaf: paginationLeaf,
+    }),
+    [components]
+  );
+  const stages = useMemo(
+    () => [registryWidgetAdapter({ components })],
+    [components]
+  );
+  const renderPage = useCallback(
+    ({ page: currentPage }: { page: PageLayoutSnapshot['pages'][number] }) => (
+      <div
+        className={cn(
+          'editor-pagination-page h-full w-full',
+          controls.debugFrames && 'editor-pagination-page-debug'
+        )}
+      >
+        {controls.debugFrames && (
+          <>
+            <div
+              className="editor-pagination-content-frame"
+              data-testid="pagination-content-frame"
+              style={{
+                height: currentPage.contentRect.height,
+                left: currentPage.contentRect.left,
+                top: currentPage.contentRect.top,
+                width: currentPage.contentRect.width,
+              }}
+            />
+            <div className="editor-pagination-page-label">
+              page {currentPage.index + 1} | {currentPage.width}x
+              {currentPage.height}px
+            </div>
+          </>
+        )}
+      </div>
+    ),
+    [controls.debugFrames]
+  );
 
   usePaginationLayoutProbe(layout);
   const onKeyDown = useCallback(
@@ -845,49 +899,17 @@ const PaginationSurfaceView = ({
                 enabled={controls.paged}
                 page={pageSettings}
                 pageGap={PAGE_GAP}
-                renderPage={({ page: currentPage }) => (
-                  <div
-                    className={cn(
-                      'editor-pagination-page h-full w-full',
-                      controls.debugFrames && 'editor-pagination-page-debug'
-                    )}
-                  >
-                    {controls.debugFrames && (
-                      <>
-                        <div
-                          className="editor-pagination-content-frame"
-                          data-testid="pagination-content-frame"
-                          style={{
-                            height: currentPage.contentRect.height,
-                            left: currentPage.contentRect.left,
-                            top: currentPage.contentRect.top,
-                            width: currentPage.contentRect.width,
-                          }}
-                        />
-                        <div className="editor-pagination-page-label">
-                          page {currentPage.index + 1} | {currentPage.width}x
-                          {currentPage.height}px
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
+                renderPage={renderPage}
               >
                 <EditorContent
                   className={cn(
                     'editor-pagination-editor',
                     controls.debugFrames && 'editor-pagination-debug'
                   )}
-                  domSpec={{
-                    element: (element, path) =>
-                      Object.hasOwn(components, element.type)
-                        ? null
-                        : paginationElement(element, path),
-                    leaf: paginationLeaf,
-                  }}
+                  domSpec={domSpec}
                   onKeyDown={onKeyDown}
                   ref={editableRef}
-                  stages={[registryWidgetAdapter({ components })]}
+                  stages={stages}
                   spellCheck
                 />
               </PaginationSurface>

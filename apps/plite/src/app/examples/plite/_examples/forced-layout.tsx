@@ -53,7 +53,7 @@ const ForcedLayoutExample = () => {
       <EditorContent
         autoFocus
         domSpec={paragraphDOM}
-        stages={[registryWidgetAdapter({ components: { title: Title } })]}
+        stages={FORCED_LAYOUT_STAGES}
         spellCheck
       />
     </EditorRoot>
@@ -80,5 +80,9 @@ const Title = ({ attributes, children }: RenderElementProps<TitleElement>) => {
     </h2>
   );
 };
+
+const FORCED_LAYOUT_STAGES = [
+  registryWidgetAdapter({ components: { title: Title } }),
+];
 
 export default ForcedLayoutExample;

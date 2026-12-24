@@ -1030,21 +1030,22 @@ const PeerPanelContent = ({
           className="min-h-28 rounded-md border border-border bg-muted/50 px-3 py-2 text-sm leading-6 outline-none focus:border-ring focus:bg-card"
           placeholder="Start typing"
           readOnly={!ready}
-          domSpec={{
-            element: ({ type }) =>
-              type === 'block-quote'
-                ? {
-                    tag: 'blockquote',
-                    className:
-                      'border-l-2 border-border pl-3 text-muted-foreground',
-                  }
-                : { tag: 'p' },
-          }}
+          domSpec={SYNC_COLLABORATION_DOM_SPEC}
           spellCheck={false}
         />
       </div>
     </section>
   );
+};
+
+const SYNC_COLLABORATION_DOM_SPEC = {
+  element: ({ type }: { type?: string }) =>
+    type === 'block-quote'
+      ? {
+          tag: 'blockquote',
+          className: 'border-l-2 border-border pl-3 text-muted-foreground',
+        }
+      : { tag: 'p' },
 };
 
 const PeerPanel = ({

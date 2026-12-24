@@ -30,8 +30,10 @@ export type WarmPageEntry = {
   openedCdpSessions: Set<CDPSession>;
   origEmulateMedia: Page['emulateMedia'];
   origGoto: Page['goto'];
+  origReload?: Page['reload'];
   page: Page;
   pageListeners: Map<string | symbol, Set<ListenerCallback>>;
+  pendingNewDocumentScripts: string[];
   resetPending: boolean;
   resetViewportSize: Page['setViewportSize'];
   tainted: boolean;
@@ -56,12 +58,37 @@ export const clearWarmResetPending = (page: Page): void => {
 export const getWarmCdpSession = (page: Page): CDPSession | null =>
   warmEntriesByPage.get(page)?.cdpSession ?? null;
 
+const flushPendingNewDocumentScripts = async (entry: WarmPageEntry) => {
+  if (!entry.cdpSession || entry.pendingNewDocumentScripts.length === 0) return;
+  const scripts = entry.pendingNewDocumentScripts.splice(0);
+  await Promise.all(
+    scripts.map(async (source) => {
+      try {
+        const result = (await entry.cdpSession!.send(
+          'Page.addScriptToEvaluateOnNewDocument',
+          { source }
+        )) as { identifier?: string };
+        if (typeof result?.identifier === 'string') {
+          entry.transientNewDocumentScriptIds.push(result.identifier);
+        }
+      } catch {
+        // Ignore detached sessions.
+      }
+    })
+  );
+};
+
 export const registerWarmNewDocumentScript = async (
   page: Page,
   source: string
 ): Promise<boolean> => {
   const entry = warmEntriesByPage.get(page);
   if (!entry?.cdpSession) return false;
+  const currentUrl = page.url();
+  if (currentUrl && currentUrl !== 'about:blank') {
+    entry.pendingNewDocumentScripts.push(source);
+    return true;
+  }
   try {
     const result = (await entry.cdpSession.send(
       'Page.addScriptToEvaluateOnNewDocument',
@@ -349,7 +376,14 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
     return origRoute(...args);
   }) as Page['route'];
 
-  const { origGoto } = entry;
+  const { origGoto, origReload } = entry;
+  if (origReload) {
+    entry.page.reload = async (options?: Parameters<Page['reload']>[0]) => {
+      await flushPendingNewDocumentScripts(entry);
+      entry.resetPending = false;
+      return origReload(options);
+    };
+  }
   entry.page.goto = async (
     url: string,
     options?: Parameters<Page['goto']>[1]
@@ -363,39 +397,89 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
     ) {
       const currentUrl = entry.page.url();
       let sameRoute = false;
+      let crossExampleSlug: string | null = null;
+      let targetHref = '';
       try {
         if (currentUrl && currentUrl !== 'about:blank') {
           const current = new URL(currentUrl);
           const target = new URL(url, current.origin);
+          targetHref = target.href;
           sameRoute =
             target.origin === current.origin &&
             target.pathname === current.pathname &&
             target.search === current.search &&
             target.hash === current.hash;
+          if (!sameRoute && target.origin === current.origin) {
+            const currentDir = current.pathname.slice(
+              0,
+              current.pathname.lastIndexOf('/') + 1
+            );
+            const targetDir = target.pathname.slice(
+              0,
+              target.pathname.lastIndexOf('/') + 1
+            );
+            if (
+              currentDir === targetDir &&
+              currentDir.startsWith('/examples/') &&
+              currentDir !== '/examples/'
+            ) {
+              const slug = target.pathname
+                .slice(targetDir.length)
+                .replace(/\/$/u, '');
+              if (slug && !slug.includes('/')) {
+                crossExampleSlug = slug;
+              }
+            }
+          }
         }
       } catch {
         sameRoute = false;
+        crossExampleSlug = null;
       }
-      if (sameRoute) {
+      if (sameRoute || crossExampleSlug) {
         const remounted = await entry.page
-          .evaluate(async () => {
-            const controller = (
-              window as {
-                __EDITOR_EXAMPLE_RESET__?: {
-                  isMounted?: () => boolean;
-                  mount?: (opts?: { url?: string }) => Promise<void> | void;
-                };
+          .evaluate(
+            async ({
+              exampleId,
+              href,
+            }: {
+              exampleId: string | null;
+              href: string;
+            }) => {
+              const controller = (
+                window as {
+                  __EDITOR_EXAMPLE_RESET__?: {
+                    isMounted?: () => boolean;
+                    mount?: (opts?: {
+                      exampleId?: string;
+                      url?: string;
+                    }) => Promise<void> | void;
+                    supportsExample?: (id: string) => boolean;
+                  };
+                }
+              ).__EDITOR_EXAMPLE_RESET__;
+              if (
+                typeof controller?.mount !== 'function' ||
+                controller.isMounted?.() === true
+              ) {
+                return false;
               }
-            ).__EDITOR_EXAMPLE_RESET__;
-            if (
-              typeof controller?.mount !== 'function' ||
-              controller.isMounted?.() === true
-            ) {
-              return false;
-            }
-            await controller.mount({ url: window.location.href });
-            return true;
-          })
+              if (
+                exampleId &&
+                typeof controller.supportsExample === 'function' &&
+                !controller.supportsExample(exampleId)
+              ) {
+                return false;
+              }
+              window.getSelection()?.removeAllRanges();
+              await controller.mount({
+                ...(exampleId ? { exampleId } : {}),
+                url: href || window.location.href,
+              });
+              return true;
+            },
+            { exampleId: crossExampleSlug, href: targetHref }
+          )
           .catch(() => false);
         if (remounted) {
           entry.resetPending = false;
@@ -407,6 +491,7 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
         }
       }
     }
+    await flushPendingNewDocumentScripts(entry);
     entry.resetPending = false;
     return origGoto(url, options);
   };
@@ -710,8 +795,11 @@ export const acquireWarmPageEntry = async ({
       openedCdpSessions: new Set(),
       origEmulateMedia: page.emulateMedia.bind(page),
       origGoto: page.goto.bind(page),
+      origReload:
+        typeof page.reload === 'function' ? page.reload.bind(page) : undefined,
       page,
       pageListeners: new Map(),
+      pendingNewDocumentScripts: [],
       resetPending: false,
       resetViewportSize: page.setViewportSize.bind(page),
       tainted: false,
@@ -992,6 +1080,7 @@ export const releaseWarmPageEntry = async ({
     restoreListeners(entry.context, entry.contextListeners);
     const lingeringSessions = [...entry.openedCdpSessions];
     entry.openedCdpSessions.clear();
+    entry.pendingNewDocumentScripts.length = 0;
     const transientScripts = entry.transientNewDocumentScriptIds.splice(0);
     const [clearResult] = await Promise.all([
       soleOrigin

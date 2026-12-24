@@ -35,6 +35,7 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'authored-changes',
   'check-lists',
   'code-highlighting',
+  'collaboration-demo',
   'comment-mode',
   'content-completion',
   'cross-editor-drag',
@@ -189,29 +190,29 @@ export function PliteExampleClient({
           if (urlChanged) {
             window.history.replaceState(null, '', nextRelative);
           }
-          // Dispatch popstate only when URL or nuqs query state could have
-          // pending updates; firing it unconditionally forces Next App Router
-          // reconciliation on every single warm test reset.
-          if (urlChanged || hasQueryActivity) {
-            window.dispatchEvent(new PopStateEvent('popstate'));
-          }
-
-          if (observedSearchRef.current !== targetSearch) {
-            await new Promise<void>((resolve) => {
-              const timer = window.setTimeout(() => {
-                if (pendingSearchWaiterRef.current?.target === targetSearch) {
-                  pendingSearchWaiterRef.current = null;
-                }
-                resolve();
-              }, 250);
-              pendingSearchWaiterRef.current = {
-                resolve: () => {
-                  window.clearTimeout(timer);
+          // Dispatch popstate and await SearchParamsMirror only for nuqs routes;
+          // non-nuqs examples read window.location.search directly on mount.
+          if (usesNuqs) {
+            if (urlChanged || hasQueryActivity) {
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            }
+            if (observedSearchRef.current !== targetSearch) {
+              await new Promise<void>((resolve) => {
+                const timer = window.setTimeout(() => {
+                  if (pendingSearchWaiterRef.current?.target === targetSearch) {
+                    pendingSearchWaiterRef.current = null;
+                  }
                   resolve();
-                },
-                target: targetSearch,
-              };
-            });
+                }, 250);
+                pendingSearchWaiterRef.current = {
+                  resolve: () => {
+                    window.clearTimeout(timer);
+                    resolve();
+                  },
+                  target: targetSearch,
+                };
+              });
+            }
           }
         }
 
