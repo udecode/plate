@@ -1,5 +1,37 @@
 # platejs
 
+## 54.0.0-beta.154
+
+### Patch Changes
+
+- [`f3bafb7`](https://github.com/udecode/plate/commit/f3bafb7ffb8407c537002e5bde0740bad6e07837) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add standalone tree-shakeable external JSON importers (`importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`) and `detectDocumentFormat` to `platejs/migrations` with located loss diagnostics, custom node/mark mappers, and URL/prototype/depth/node safety bounds.
+  - Mark `platejs/migrations` as edge-safe with zero external runtime dependencies.
+
+- [`0d86f41`](https://github.com/udecode/plate/commit/0d86f41d733a4666a68b0e938181834cc7a4977b) by [@zbeyens](https://github.com/zbeyens) – Preserve runtime node decoration attributes across IME composition block repairs and pin board shape slot wrappers to the board origin so relative `wrapNode` wrappers do not offset shapes.
+
+- [`5c9ee71`](https://github.com/udecode/plate/commit/5c9ee713166e46bd7be025bc8f27203259811975) by [@natamox](https://github.com/natamox) – Keep macOS Safari IME input active over node-selected blocks so Pinyin composition replaces the selected block cleanly without committing the first keystroke as raw ASCII.
+
+- [`89a9941`](https://github.com/udecode/plate/commit/89a9941ead7340eafcd75afc5f53c60f6e1a5044) by [@zbeyens](https://github.com/zbeyens) – Fix `SingleBlockPlugin` to insert `\n` on Enter and keep the first line break when collapsing pasted multi-block content, fix `SingleLinePlugin` to block Enter and Shift+Enter and join pasted blocks with spaces, preserve caret placement and single-step undo across root collapses, and prevent `TrailingBlockPlugin` from appending a second block when either constraint is active.
+
+- [`2628a15`](https://github.com/udecode/plate/commit/2628a150d8c2d1366597f990d0143c37cf659f42) by [@zbeyens](https://github.com/zbeyens) – Fix `InkContent` unmount cleanup so `readOnly` transitions keep `contenteditable` in sync instead of overwriting it with stale state.
+
+- [`209dac4`](https://github.com/udecode/plate/commit/209dac4dfa5ecff9f91a3d404dd9c54a6d3a74f8) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `BaseLiveMarkdownPlugin` (`platejs/markdown`) and `LiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` (`platejs/markdown/react`) for Bear 2 and Obsidian-style plain-text Markdown live preview with cursor-revealed syntax delimiters, list/task/quote `Enter` continuation and exit, `Tab`/`Shift+Tab` indentation and GFM table navigation, unit prefix `Backspace` in `live` mode, GFM column alignment, auto-closing code fences, and view-local `Live`, `Source`, and `Read` modes with scroll preservation.
+  - Unify `Decoration<TWidget>` and `ReactDecoration` with `ReplaceDecoration.atomic?: boolean`, move inline `mark`, `replace`, and `widget` composition into slot-loaded DOM decoration rendering with keyed opaque portal hosts, fix O(1) keyed decorator refresh and caret restoration, and unify coverage-filtered clipboard `copy` and `cut`.
+
+- [`cbf9d74`](https://github.com/udecode/plate/commit/cbf9d74d96de226004a1f16694c39748092d2e76) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Enforce fail-closed consecutive migration chains in `defineDocumentMigrations` and `migrateDocument` with and without `plugins`, and remove the legacy array overload (`DocumentMigrationStep`), 3-arg positional overload, implicit shorthand version envelopes, and raw anchor range bypasses.
+  - Remove deprecated `migrateV54ToVNext`, `isSafeMigrationUrl`, `MigrateV54Input.pendingChanges`, `MigrateV54Input.pendingSteps` (throwing a `TypeError` when callers pass removed pending fields), and all 31 `v4-*` lowering exports from `platejs/migrations`.
+  - Remove legacy v4 op-based SQLite entry replay from `platejs/sync/cloudflare` `sqliteStorage`, failing closed with a `TypeError` on non-vNext or corrupt `entries` rows above the latest checkpoint (covered legacy rows at or below the checkpoint are skipped; rooms with un-checkpointed legacy rows can recover via `loadCheckpoint` + `reset`).
+
+- [`94800ff`](https://github.com/udecode/plate/commit/94800ffa230c46c2a84ed0c29884f8efa49ad27f) by [@zbeyens](https://github.com/zbeyens) – Restore automatic per-block `dir` resolution from each text block's first strong character in live and SSR editor rendering while preserving document direction on empty and neutral blocks.
+
+- [`4f71893`](https://github.com/udecode/plate/commit/4f71893195d40fd22fb85ce3e36a669f8b4aba41) by [@zbeyens](https://github.com/zbeyens) – Fix `SyncPlugin` staging function `initialValue` initialization as a local outbound edit
+
 ## 54.0.0-beta.153
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.154
+
+### Patch Changes
+
+- [`494a383`](https://github.com/udecode/plate/commit/494a3832436862b392677e76c018acdb295c71ba) by [@zbeyens](https://github.com/zbeyens) – Trim Playwright warm-pool, browser-ops, and clipboard round-trips in `@platejs/test`.
+
 ## 54.0.0-beta.153
 
 ## 54.0.0-beta.152
