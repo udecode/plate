@@ -18,11 +18,12 @@ import {
 import {
   BoldRules,
   CodeRules,
+  type Descendant,
   HtmlPlugin,
   ItalicRules,
   StrikethroughRules,
   type Value,
-  nodeText,
+  isElementNode,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin } from 'platejs/mention';
@@ -54,7 +55,7 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { EmojiKit } from '@/registry/components/editor/emoji';
+import { EmojiCombobox, EmojiPlugin } from '@/registry/components/editor/emoji';
 import { EmojiToolbarButton } from '@/registry/components/editor/emoji-toolbar-button';
 import { LinkKit } from '@/registry/components/editor/link';
 import { LinkToolbarButton } from '@/registry/components/editor/link-toolbar-button';
@@ -93,6 +94,21 @@ const EMPTY_COMMENT_VALUE: Value = [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
 
+const serializeCommentNode = (node: Descendant): string => {
+  if (!isElementNode(node)) return node.text;
+  if (node.type === MentionPlugin.key) {
+    const label =
+      typeof node.label === 'string' && node.label
+        ? node.label
+        : typeof node.ref === 'string'
+          ? node.ref
+          : '';
+    return label ? `@${label}` : '';
+  }
+
+  return node.children.map(serializeCommentNode).join('');
+};
+
 const NARROW_QUERY = '(max-width: 639px)';
 
 const subscribeNarrow = (onChange: () => void) => {
@@ -112,7 +128,11 @@ const MentionSourcesContext = React.createContext<
 function CommentMentionCombobox(props: EditableSiblingProps) {
   const sources = React.useContext(MentionSourcesContext);
 
-  return <MentionCombobox {...props} sources={sources} />;
+  return <MentionCombobox {...props} placement="top-start" sources={sources} />;
+}
+
+function CommentEmojiCombobox(props: EditableSiblingProps) {
+  return <EmojiCombobox {...props} placement="top-start" />;
 }
 
 const CommentEditorKit = [
@@ -143,7 +163,9 @@ const CommentEditorKit = [
     component: MentionElement,
     slots: { afterEditable: CommentMentionCombobox },
   }),
-  ...EmojiKit,
+  EmojiPlugin.configure({
+    slots: { afterEditable: CommentEmojiCombobox },
+  }),
   HtmlPlugin,
 ] as const;
 
@@ -249,7 +271,9 @@ function CommentSubmitButton({
 }) {
   const hasText = useEditorSelector(
     (current) =>
-      current.read.children().some((node) => nodeText(node).trim().length > 0),
+      current.read
+        .children()
+        .some((node) => serializeCommentNode(node).trim().length > 0),
     { dependsOn: 'document' }
   );
 
@@ -310,7 +334,7 @@ export function CommentEditor({
   const handleSubmit = () => {
     const nodes = editor.read.children();
     const text = nodes
-      .map((node) => nodeText(node))
+      .map((node) => serializeCommentNode(node))
       .join('\n')
       .trim();
 
@@ -331,7 +355,7 @@ export function CommentEditor({
       <MentionSourcesContext value={mentionSources}>
         <div
           className={cn(
-            'flex w-full flex-col overflow-hidden rounded-xl border bg-background shadow-xs transition-colors focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20',
+            'flex w-full flex-col rounded-xl border bg-background shadow-xs transition-colors focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20',
             className
           )}
           data-slot="comment-editor"
@@ -340,7 +364,10 @@ export function CommentEditor({
           <input {...inputProps} />
           <EditorRoot editor={editor}>
             <EditorFrame>
-              <EditorContainer className="h-auto" variant="comment">
+              <EditorContainer
+                className="h-auto overflow-visible"
+                variant="comment"
+              >
                 <Editor
                   aria-label="Comment"
                   className="min-h-20 px-3.5 py-2.5 text-base sm:text-sm"
@@ -392,7 +419,7 @@ export function CommentEditor({
               </div>
             ) : null}
 
-            <div className="@container/comment-footer flex items-center justify-between gap-2 border-t bg-muted/25 px-2 py-1.5">
+            <div className="@container/comment-footer flex items-center justify-between gap-2 rounded-b-[11px] border-t bg-muted/25 px-2 py-1.5">
               <Toolbar className="flex min-w-0 flex-1 items-center gap-0.5">
                 <MarkToolbarButton
                   className={TOOL}

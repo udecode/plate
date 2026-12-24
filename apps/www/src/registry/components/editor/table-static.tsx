@@ -57,7 +57,7 @@ export function TableElementStatic({
         )}
       >
         <table
-          className="me-0 table h-px table-fixed border-collapse"
+          className="me-0 table h-px table-fixed border-separate border-spacing-0 [&_:is(thead,colgroup+tbody,tbody:first-child)>tr:first-child>:is(th,td):first-child]:rounded-ss-md [&_:is(thead,colgroup+tbody,tbody:first-child)>tr:first-child>:is(th,td):first-child]:before:rounded-ss-md [&_:is(thead,colgroup+tbody,tbody:first-child)>tr:first-child>:is(th,td):last-child]:rounded-se-md [&_:is(thead,colgroup+tbody,tbody:first-child)>tr:first-child>:is(th,td):last-child]:before:rounded-se-md [&_:is(thead,tbody):last-child>tr:last-child>:is(th,td):first-child]:rounded-es-md [&_:is(thead,tbody):last-child>tr:last-child>:is(th,td):first-child]:before:rounded-es-md [&_:is(thead,tbody):last-child>tr:last-child>:is(th,td):last-child]:rounded-ee-md [&_:is(thead,tbody):last-child>tr:last-child>:is(th,td):last-child]:before:rounded-ee-md"
           data-editor-repeat-header-rows={
             element.stickyHeader &&
             headerRowCount > 0 &&
@@ -72,7 +72,8 @@ export function TableElementStatic({
           data-table-sticky-header={element.stickyHeader || undefined}
           data-table-striped={element.striped || undefined}
           style={{
-            borderCollapse: 'collapse',
+            borderCollapse: 'separate',
+            borderSpacing: 0,
             minWidth: expanded ? '100%' : undefined,
             width: totalWidth ? `${totalWidth}px` : '100%',
           }}
@@ -166,7 +167,7 @@ export function TableCellElementStatic(
           ? 'bg-(--cellBackground)'
           : isHeader
             ? isFrozen
-              ? 'bg-muted'
+              ? 'bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]'
               : 'bg-muted/50'
             : isStriped
               ? isFrozen
@@ -179,7 +180,7 @@ export function TableCellElementStatic(
                   : 'bg-transparent',
         isLocked &&
           'bg-[length:12px_12px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat',
-        isHeader && 'text-start font-medium *:m-0',
+        isHeader && 'text-start font-semibold *:m-0',
         verticalAlign === 'top' && 'align-top',
         verticalAlign === 'middle' && 'align-middle',
         verticalAlign === 'bottom' && 'align-bottom',

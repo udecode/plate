@@ -52,7 +52,7 @@ const THREAD_MENTIONS: readonly MentionContextSource[] = [
     items: [
       { description: 'Deal Desk', label: 'Devon Brooks', ref: 'devon' },
       { description: 'CFO', label: 'Ana Ruiz', ref: 'ana' },
-      { description: 'Agent', label: 'Agent', ref: 'ai' },
+      { description: 'App', label: 'Agent', ref: 'ai' },
     ],
     label: 'People',
   },

@@ -828,11 +828,14 @@ const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
 export function MentionCombobox({
   editableRef,
   onCreateSubPage,
+  placement,
   searchTimeoutMs = DEFAULT_SEARCH_TIMEOUT_MS,
   sources,
 }: EditableSiblingProps & {
   /** Creates a sub-page titled with the query and links to it. */
   onCreateSubPage?: CreateSubPage;
+  /** Preferred Floating UI placement for the popover. */
+  placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
   /** Maximum milliseconds to wait for an async source search before aborting. */
   searchTimeoutMs?: number;
   /** Optional multi-source context groups (`Files`, `Diffs`, `Docs`, `People`). */
@@ -865,6 +868,7 @@ export function MentionCombobox({
       <MentionComboboxContent
         activeSourceRef={activeSourceRef}
         drillState={drillState}
+        placement={placement}
         queryRef={queryRef}
         searchTimeoutMs={searchTimeoutMs}
         setDrillState={setDrillState}
@@ -879,6 +883,7 @@ function MentionComboboxContent({
   activeSourceRef,
   drillState,
   onCreateSubPage,
+  placement,
   queryRef,
   searchTimeoutMs,
   setDrillState,
@@ -887,6 +892,7 @@ function MentionComboboxContent({
   activeSourceRef: React.RefObject<string | null>;
   onCreateSubPage?: CreateSubPage;
   drillState: { anchorKey: string; sourceId: string } | null;
+  placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
   queryRef: React.RefObject<string>;
   searchTimeoutMs: number;
   setDrillState: React.Dispatch<
@@ -1090,6 +1096,7 @@ function MentionComboboxContent({
         <InlineComboboxContent
           aria-busy={isSearching || undefined}
           className="my-1.5"
+          placement={placement}
         >
           <div className="flex items-center gap-1 border-b px-2 py-1.5 text-xs">
             <button
@@ -1236,7 +1243,7 @@ function MentionComboboxContent({
   }
 
   return (
-    <InlineComboboxContent className="my-1.5">
+    <InlineComboboxContent className="my-1.5" placement={placement}>
       <InlineComboboxEmpty>No results</InlineComboboxEmpty>
 
       {dateInstalled ? <MentionDateGroup /> : null}

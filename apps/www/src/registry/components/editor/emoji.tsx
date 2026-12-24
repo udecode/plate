@@ -49,7 +49,13 @@ const emojiShortcodeRule = defineInputRule({
   },
 });
 
-export function EmojiCombobox({ editableRef }: EditableSiblingProps) {
+export function EmojiCombobox({
+  editableRef,
+  placement,
+}: EditableSiblingProps & {
+  /** Preferred Floating UI placement for the popover. */
+  placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
+}) {
   const { status } = useEmojiSearch(null);
 
   return (
@@ -60,17 +66,21 @@ export function EmojiCombobox({ editableRef }: EditableSiblingProps) {
       queryPattern={EMOJI_QUERY_PATTERN}
       trigger=":"
     >
-      <EmojiComboboxContent />
+      <EmojiComboboxContent placement={placement} />
     </InlineCombobox>
   );
 }
 
-function EmojiComboboxContent() {
+function EmojiComboboxContent({
+  placement,
+}: {
+  placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
+}) {
   const query = useInlineComboboxQuery();
   const { results, status } = useEmojiSearch(query || null);
 
   return (
-    <InlineComboboxContent>
+    <InlineComboboxContent placement={placement}>
       <InlineComboboxEmpty role={status === 'loading' ? 'status' : undefined}>
         {status === 'loading'
           ? 'Loading emoji…'

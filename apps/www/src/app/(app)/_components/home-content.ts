@@ -342,6 +342,10 @@ export const homePagedValue: EditorDocumentValue = {
       'Provider will not use Customer Data, prompts, or outputs to train or fine-tune any model made available to another customer.'
     ),
     clause(
+      '9.3 Subprocessors.',
+      'Provider will maintain a current list of subprocessors and give thirty (30) days written notice before adding a new subprocessor.'
+    ),
+    clause(
       '9.4 Breach notice.',
       'Provider will notify Customer without undue delay, and in any event within seventy-two (72) hours, after becoming aware of a Security Incident affecting Customer Data.'
     ),
@@ -594,8 +598,12 @@ export const HOME_MSA_EXCERPT = [
         'Provider will not use Customer Data, prompts, or outputs to train any model offered to another customer.',
       ],
       [
+        '9.3 Subprocessors.',
+        'Provider will maintain a current list of subprocessors and give thirty (30) days written notice before adding a new subprocessor.',
+      ],
+      [
         '9.4 Breach notice.',
-        'Provider will notify Customer within seventy-two (72) hours of confirming a security incident affecting Customer Data.',
+        'Provider will notify Customer without undue delay after confirming a security incident affecting Customer Data.',
       ],
     ],
     heading: '9. Data Protection',
@@ -604,7 +612,7 @@ export const HOME_MSA_EXCERPT = [
     clauses: [
       [
         '12.1 Term.',
-        'This Agreement runs for thirty-six (36) months and renews for successive twelve (12) month terms.',
+        'This Agreement runs for thirty-six (36) months and renews for successive twenty-four (24) month terms.',
       ],
       [
         '12.2 Non-renewal.',
