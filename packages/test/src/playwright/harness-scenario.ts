@@ -10,7 +10,11 @@ import {
   getFastPollIntervals,
 } from './constants';
 import { dropHtml } from './dom-text';
-import { clickTextOffset, mutateTextDOM } from './dom-text-actions';
+import {
+  clickLocatorFast,
+  clickTextOffset,
+  mutateTextDOM,
+} from './dom-text-actions';
 import {
   getReactRenderProfilerSnapshot,
   resetReactRenderProfiler,
@@ -677,11 +681,11 @@ export const createEditorHarnessScenario = ({
             break;
           }
           case 'clickTestId': {
-            await page.getByTestId(step.testId).click();
+            await clickLocatorFast(page.getByTestId(step.testId));
             break;
           }
           case 'clickSelector': {
-            await page.locator(step.selector).first().click();
+            await clickLocatorFast(page.locator(step.selector).first());
             break;
           }
           case 'captureNodeKey': {

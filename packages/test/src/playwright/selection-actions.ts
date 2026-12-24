@@ -258,23 +258,11 @@ export const dragTextRange = async (
     endTextNodeIndex,
     settleMs = 0,
     startOffset,
-    steps = 16,
+    steps = 6,
     text,
     textNodeIndex = 0,
   }: BrowserDragTextRangeOptions
 ) => {
-  await root
-    .getByText(text, { exact: true })
-    .nth(textNodeIndex)
-    .scrollIntoViewIfNeeded();
-
-  if (endText && endText !== text) {
-    await root
-      .getByText(endText, { exact: true })
-      .nth(endTextNodeIndex ?? textNodeIndex)
-      .scrollIntoViewIfNeeded();
-  }
-
   const points = await resolveTextDragPoints(root, {
     endAffinity,
     endOffset,
@@ -301,8 +289,8 @@ export const doubleClickDragTextRange = async (
   {
     doubleClickOffset,
     endOffset,
-    gestureDelayMs = 35,
-    steps = 16,
+    gestureDelayMs = 15,
+    steps = 6,
     text,
     textNodeIndex = 0,
   }: BrowserDoubleClickDragTextRangeOptions

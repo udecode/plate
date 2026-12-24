@@ -10,6 +10,7 @@ import {
   locateBrowserText,
 } from './dom-locators';
 import {
+  clickLocatorFast,
   clickTextOffset,
   clickTextPathRange,
   collapseDOMAtTextPath,
@@ -398,7 +399,7 @@ export const createEditorHarness = (
       await focusAndReadState();
     },
     click: async () => {
-      await root.click();
+      await clickLocatorFast(root);
 
       const state = await evaluateBrowserOp(root, {
         op: 'clickSyncState',
@@ -440,9 +441,14 @@ export const createEditorHarness = (
       await page.keyboard.type(text);
     },
     press: async (key: string) => {
+      const syntheticShortcut = parseSyntheticShortcut(key, process.platform);
       const ensured = await evaluateBrowserOp(root, {
+        ...(syntheticShortcut ? { eventInit: syntheticShortcut } : {}),
         op: 'ensureInteractionState',
       }).catch(() => null);
+      if (ensured?.dispatched) {
+        return;
+      }
       let state: RootInteractionState;
 
       if (ensured?.done && ensured.interactionState) {
@@ -462,7 +468,6 @@ export const createEditorHarness = (
           (await focusAndReadState()) ?? (await readRootInteractionState(root));
       }
 
-      const syntheticShortcut = parseSyntheticShortcut(key, process.platform);
       const shouldUseSemanticKeyTransport =
         !syntheticShortcut &&
         !state.hasDOMSelection &&

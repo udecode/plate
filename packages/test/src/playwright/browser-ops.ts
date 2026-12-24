@@ -34,6 +34,7 @@ export type SelectionSyncState = {
 };
 
 type FastFocusResult = {
+  dispatched?: boolean;
   done: boolean;
   focused: boolean;
   interactionState: RootInteractionState | null;
@@ -68,7 +69,18 @@ type BrowserOpPayload =
   | { op: 'displayedSelection' }
   | { op: 'domSelection' }
   | { op: 'domSelectionLocation' }
-  | { op: 'ensureInteractionState' }
+  | {
+      eventInit?: {
+        altKey: boolean;
+        code?: string;
+        ctrlKey: boolean;
+        key: string;
+        metaKey: boolean;
+        shiftKey: boolean;
+        which?: number;
+      };
+      op: 'ensureInteractionState';
+    }
   | { op: 'focus' }
   | { op: 'focusOwner' }
   | { op: 'handleSelectionMatches'; selection: SelectionSnapshot }
@@ -902,9 +914,37 @@ export function runEditorBrowserOp(
       };
     }
     case 'ensureInteractionState': {
+      const maybeDispatch = (
+        state: RootInteractionState,
+        done: boolean
+      ): boolean => {
+        const { eventInit } = arg;
+        if (!done || !eventInit) return false;
+        const createKeyEvent = (type: 'keydown' | 'keyup') =>
+          new KeyboardEvent(type, {
+            altKey: eventInit.altKey,
+            bubbles: true,
+            cancelable: true,
+            code: eventInit.code,
+            ctrlKey: eventInit.ctrlKey,
+            key: eventInit.key,
+            metaKey: eventInit.metaKey,
+            shiftKey: eventInit.shiftKey,
+          });
+        const defineKeyCode = (event: KeyboardEvent) => {
+          if (eventInit.which == null) return event;
+          Object.defineProperty(event, 'keyCode', { value: eventInit.which });
+          Object.defineProperty(event, 'which', { value: eventInit.which });
+          return event;
+        };
+        element.dispatchEvent(defineKeyCode(createKeyEvent('keydown')));
+        element.dispatchEvent(defineKeyCode(createKeyEvent('keyup')));
+        return true;
+      };
       const currentState = readInteractionState(getSelection());
       if (currentState.hasDOMSelection && currentState.hasUsableKeyboardFocus) {
         return {
+          dispatched: maybeDispatch(currentState, true),
           done: true,
           focused: true,
           interactionState: currentState,
@@ -937,6 +977,7 @@ export function runEditorBrowserOp(
       const interactionState = readInteractionState(getSelection());
       if (!interactionState.hasDOMSelection) {
         return {
+          dispatched: maybeDispatch(interactionState, true),
           done: true,
           focused: true,
           interactionState,
@@ -945,6 +986,7 @@ export function runEditorBrowserOp(
       }
       const { synced } = readSelectionSyncState(false, undefined);
       return {
+        dispatched: synced ? maybeDispatch(interactionState, true) : false,
         done: synced,
         focused: true,
         interactionState: synced ? interactionState : null,

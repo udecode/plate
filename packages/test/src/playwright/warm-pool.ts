@@ -887,7 +887,9 @@ const clearCurrentOriginStorage = (page: Page) =>
       const active = document.activeElement;
       if (active instanceof HTMLElement) active.blur();
       window.getSelection()?.removeAllRanges();
-      window.scrollTo(0, 0);
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
     }
     if (window.localStorage.length > 0) window.localStorage.clear();
     if (window.sessionStorage.length > 0) window.sessionStorage.clear();

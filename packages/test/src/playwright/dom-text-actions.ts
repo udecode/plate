@@ -134,6 +134,37 @@ const toPagePoint = async (
   };
 };
 
+export const clickLocatorFast = async (locator: Locator): Promise<void> => {
+  const point = await locator
+    .evaluate((element: Element) => {
+      if (!(element instanceof HTMLElement)) return null;
+      if ((element as HTMLButtonElement).disabled) return null;
+      if (element.getAttribute('aria-disabled') === 'true') return null;
+      element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const doc = element.ownerDocument;
+      const view = doc.defaultView;
+      if (!view || view !== view.top) return null;
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      if (x <= 0 || y <= 0 || x >= view.innerWidth || y >= view.innerHeight) {
+        return null;
+      }
+      const hit = doc.elementFromPoint(x, y);
+      if (!hit || (hit !== element && !element.contains(hit))) return null;
+      return { x, y };
+    })
+    .catch(() => null);
+
+  if (point) {
+    await locator.page().mouse.click(point.x, point.y);
+    return;
+  }
+
+  await locator.click();
+};
+
 export const clickTextOffset = async (
   root: Locator,
   path: number[],

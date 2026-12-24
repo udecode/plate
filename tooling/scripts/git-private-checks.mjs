@@ -9,7 +9,6 @@ import {
   isSecretFile,
   isSplit,
   lacksList,
-  listedPublic,
   must,
   newPrivateFiles,
   NULL_COMMIT,
@@ -135,12 +134,16 @@ const unlistedPrivate = (root) => {
 /** What `pnpm check`'s private step refuses; its private-imports step runs crossingImports. */
 export const problems = (root) => {
   if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
+  const publicTracked = entries(must(root, ['ls-files', '-z']));
+  const hiddenPublic = privatePaths(root, publicTracked);
   const found = [
-    ...listedPublic(root).map(
-      (file) =>
-        `${file} is tracked by udecode/plate, but ${PRIVATE_LIST} makes it private; run git rm --cached on it`
-    ),
-    ...entries(must(root, ['ls-files', '-z']))
+    ...publicTracked
+      .filter((file) => hiddenPublic.has(file))
+      .map(
+        (file) =>
+          `${file} is tracked by udecode/plate, but ${PRIVATE_LIST} makes it private; run git rm --cached on it`
+      ),
+    ...publicTracked
       .filter(isSecretFile)
       .map(
         (file) =>
@@ -206,19 +209,19 @@ export const checkPrePush = (root, stdinText) => {
 };
 
 export const privateStatus = (root) => {
-  const work = unsaved(root);
-  if (!work) return [];
+  if (!isSplit(root)) return [];
+  const added = newPrivateFiles(root);
+  const ahead = privateGit(root, ['rev-list', '--count', `${UPSTREAM}..HEAD`]);
+  const unpushed = ahead.status === 0 ? Number(ahead.stdout.trim()) : 0;
   const lines = [
     ...privateMust(root, ['status', '--short'])
       .split('\n')
       .filter(Boolean)
       .map((line) => `private ${line}`),
-    ...work.added.map((file) => `private ?? ${file}`),
+    ...added.map((file) => `private ?? ${file}`),
   ];
-  if (work.unpushed > 0) {
-    lines.push(
-      `private: ${work.unpushed} commits not on plate-private's ${BRANCH}`
-    );
+  if (unpushed > 0) {
+    lines.push(`private: ${unpushed} commits not on plate-private's ${BRANCH}`);
   }
   return lines;
 };

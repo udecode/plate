@@ -60,7 +60,7 @@ export const readProjectClipboardTransport = ():
 };
 
 const PASTE_TRACKER_KEY = '__editorHarnessPasteTracker';
-const getPasteLockPollIntervals = () => [2, 5, 10, 20, 40];
+const getPasteLockPollIntervals = () => [2, 5, 10, 20];
 
 const preparePasteTracking = async (
   root: Locator,
@@ -275,6 +275,7 @@ const pasteThroughTransport = async ({
 
   try {
     let appliedInLock = false;
+    let remainingTimeoutMs = timeoutMs;
     let lastStatus: Awaited<ReturnType<typeof readPasteStatus>> | null = null;
 
     const waitForApplied = async () => {
@@ -290,7 +291,7 @@ const pasteThroughTransport = async ({
             {
               intervals: getFastPollIntervals(),
               message: `The ${transport} paste did not apply`,
-              timeout: timeoutMs,
+              timeout: Math.max(1, remainingTimeoutMs),
             }
           )
           .toBe(true);
@@ -308,32 +309,43 @@ const pasteThroughTransport = async ({
       await pastePayloadThroughEvent(root, payload);
     } else {
       await withExclusiveClipboardAccess(async () => {
+        const lockStartedAt = Date.now();
         await (payload.html
           ? writeClipboardHtml(surface, payload.html, payload.text)
           : writeClipboardText(surface, payload.text ?? ''));
         await page.keyboard.press('ControlOrMeta+V');
-        // Keep the OS clipboard locked only until Chromium delivers the paste
-        // event (or a short handoff cap for prevented pastes), so failing
-        // negative paste proofs never stall sibling workers for the full
-        // waitForApplied timeout.
-        await expect
-          .poll(
-            async () => {
-              const status = await readPasteStatus(root, before, true);
-              if (status.reached) listenerFired = true;
-              if (status.applied && status.reached) {
-                appliedInLock = true;
-                return true;
+        // Most native pastes apply synchronously during ControlOrMeta+V; check
+        // once immediately without expect.poll overhead before falling back.
+        const immediate = await readPasteStatus(root, before, true);
+        lastStatus = immediate;
+        if (immediate.reached) listenerFired = true;
+        if (immediate.applied && immediate.reached) {
+          appliedInLock = true;
+        } else if (!immediate.reached && !immediate.applied) {
+          await expect
+            .poll(
+              async () => {
+                const status = await readPasteStatus(root, before, true);
+                lastStatus = status;
+                if (status.reached) listenerFired = true;
+                if (status.applied && status.reached) {
+                  appliedInLock = true;
+                  return true;
+                }
+                return status.reached || status.applied;
+              },
+              {
+                intervals: getPasteLockPollIntervals(),
+                timeout: Math.min(timeoutMs, 60),
               }
-              return status.reached || status.applied;
-            },
-            {
-              intervals: getPasteLockPollIntervals(),
-              timeout: Math.min(timeoutMs, 150),
-            }
-          )
-          .toBe(true)
-          .catch(() => {});
+            )
+            .toBe(true)
+            .catch(() => {});
+        }
+        remainingTimeoutMs = Math.max(
+          1,
+          timeoutMs - (Date.now() - lockStartedAt)
+        );
       });
     }
     if (!appliedInLock) {

@@ -11,7 +11,7 @@ import {
   assertRenderedBlockText,
   assertRenderedDOMShape,
 } from './dom-shape';
-import { getBlockTexts, normalizeHtml } from './dom-text';
+import { getBlockTexts } from './dom-text';
 import { findBrowserKernelTraceEntry } from './scenario-kernel-trace';
 import { getFocusOwnerSnapshot } from './selection-geometry';
 import {
@@ -43,20 +43,73 @@ export const createEditorAssertions = (
     expectedHtml: string,
     options: HtmlNormalizationOptions = {}
   ) => {
-    const expected = await normalizeHtml(root, expectedHtml, options);
-    await expect
-      .poll(async () => {
-        const actual = await root.evaluate((el: HTMLElement) => el.innerHTML);
-
-        return {
-          actual: await normalizeHtml(root, actual, options),
-          expected,
-        };
-      }, FAST_POLL)
-      .toEqual({
-        actual: expected,
-        expected,
-      });
+    const normalizedOptions = {
+      ignoreClasses: options.ignoreClasses ?? false,
+      ignoreDir: options.ignoreDir ?? false,
+      ignoreInlineStyles: options.ignoreInlineStyles ?? false,
+    };
+    const lastPair: { current: { actual: string; expected: string } | null } = {
+      current: null,
+    };
+    try {
+      await expect
+        .poll(async () => {
+          const pair = await root.evaluate(
+            (
+              el: HTMLElement,
+              {
+                expectedMarkup,
+                opts,
+              }: {
+                expectedMarkup: string;
+                opts: {
+                  ignoreClasses: boolean;
+                  ignoreDir: boolean;
+                  ignoreInlineStyles: boolean;
+                };
+              }
+            ) => {
+              const normalize = (markup: string) => {
+                const container = el.ownerDocument.createElement('div');
+                container.innerHTML = markup;
+                if (
+                  opts.ignoreClasses ||
+                  opts.ignoreInlineStyles ||
+                  opts.ignoreDir
+                ) {
+                  for (const innerElement of Array.from(
+                    container.querySelectorAll('*')
+                  )) {
+                    if (opts.ignoreClasses) {
+                      innerElement.removeAttribute('class');
+                    }
+                    if (opts.ignoreInlineStyles) {
+                      innerElement.removeAttribute('style');
+                    }
+                    if (opts.ignoreDir) {
+                      innerElement.removeAttribute('dir');
+                    }
+                  }
+                }
+                return container.innerHTML;
+              };
+              return {
+                actual: normalize(el.innerHTML),
+                expected: normalize(expectedMarkup),
+              };
+            },
+            { expectedMarkup: expectedHtml, opts: normalizedOptions }
+          );
+          lastPair.current = pair;
+          return pair.actual === pair.expected;
+        }, FAST_POLL)
+        .toBe(true);
+    } catch (error) {
+      if (lastPair.current) {
+        expect(lastPair.current.actual).toEqual(lastPair.current.expected);
+      }
+      throw error;
+    }
   };
 
   return {

@@ -78,6 +78,17 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'widget-replace-decorations',
 ]);
 
+const NUQS_QUERY_EXAMPLES = new Set<PliteExampleId>([
+  'android-tests',
+  'check-lists',
+  'dom-coverage-boundaries',
+  'hidden-content-blocks',
+  'huge-document',
+  'images',
+  'pagination',
+  'search-highlighting',
+]);
+
 function SearchParamsMirror({
   onSearchChange,
 }: {
@@ -158,18 +169,32 @@ export function PliteExampleClient({
           });
         }
 
+        const previousExampleId = instanceRef.current.exampleId;
+        const usesNuqs =
+          NUQS_QUERY_EXAMPLES.has(previousExampleId) ||
+          NUQS_QUERY_EXAMPLES.has(nextExampleId);
+
         if (typeof resolvedOptions?.url === 'string') {
           const parsed = new URL(resolvedOptions.url, window.location.origin);
           const nextRelative = `${parsed.pathname}${parsed.search}${parsed.hash}`;
           const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
           const targetSearch = parsed.searchParams.toString();
+          const urlChanged = currentRelative !== nextRelative;
+          const hasQueryActivity =
+            usesNuqs ||
+            window.location.search !== '' ||
+            observedSearchRef.current !== '' ||
+            targetSearch !== '';
 
-          if (currentRelative !== nextRelative) {
+          if (urlChanged) {
             window.history.replaceState(null, '', nextRelative);
           }
-          // Always dispatch popstate so nuqs cancels any throttled query flush
-          // queued before unmount, even when window.location has not updated yet.
-          window.dispatchEvent(new PopStateEvent('popstate'));
+          // Dispatch popstate only when URL or nuqs query state could have
+          // pending updates; firing it unconditionally forces Next App Router
+          // reconciliation on every single warm test reset.
+          if (urlChanged || hasQueryActivity) {
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
 
           if (observedSearchRef.current !== targetSearch) {
             await new Promise<void>((resolve) => {
@@ -192,8 +217,10 @@ export function PliteExampleClient({
 
         await preloadPromise;
 
-        const nextTitle = exampleLabels.get(nextExampleId) ?? nextExampleId;
-        document.title = `${nextTitle} - Plite`;
+        const nextTitle = `${exampleLabels.get(nextExampleId) ?? nextExampleId} - Plite`;
+        if (document.title !== nextTitle) {
+          document.title = nextTitle;
+        }
         controller.exampleId = nextExampleId;
 
         flushSync(() => {
@@ -209,6 +236,7 @@ export function PliteExampleClient({
         });
       },
       unmount: () => {
+        const previousExampleId = instanceRef.current.exampleId;
         flushSync(() => {
           setInstance((current) => {
             const next = { ...current, mounted: false };
@@ -216,12 +244,18 @@ export function PliteExampleClient({
             return next;
           });
         });
-        window.dispatchEvent(new PopStateEvent('popstate'));
+        if (
+          NUQS_QUERY_EXAMPLES.has(previousExampleId) ||
+          window.location.search !== '' ||
+          observedSearchRef.current !== ''
+        ) {
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
         const main = mainRef.current;
         if (main) {
-          main.removeAttribute('style');
-          main.scrollTop = 0;
-          main.scrollLeft = 0;
+          if (main.hasAttribute('style')) main.removeAttribute('style');
+          if (main.scrollTop !== 0) main.scrollTop = 0;
+          if (main.scrollLeft !== 0) main.scrollLeft = 0;
         }
       },
     };

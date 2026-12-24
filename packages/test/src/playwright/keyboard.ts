@@ -170,5 +170,4 @@ export const dispatchSyntheticKey = async (
     },
     eventInit
   );
-  await root.page().waitForTimeout(0);
 };

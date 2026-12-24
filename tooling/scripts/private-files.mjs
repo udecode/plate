@@ -110,8 +110,33 @@ export const lacksList = (root, commit) =>
   !NULL_COMMIT.test(commit) &&
   run(root, ['cat-file', '-e', `${commit}:${PRIVATE_LIST}`]).status !== 0;
 
+const splitTaggedFiles = (output) => {
+  const cached = [];
+  const others = [];
+  for (const entry of entries(output)) {
+    if (entry.startsWith('? ')) others.push(entry.slice(2));
+    else cached.push(entry.slice(2));
+  }
+  return { cached, others };
+};
+
+export const filterNewPrivateCandidates = (root, candidates, trackedPublic) => {
+  const filtered = trackedPublic
+    ? candidates.filter((file) => !trackedPublic.has(file))
+    : candidates;
+  if (filtered.length === 0) return [];
+  const listed = ignoredPaths(root, path.join(root, PRIVATE_LIST), filtered);
+  if (listed.length === 0) return [];
+  const ignoredHere = new Set(ignoredPaths(root, devNull, listed));
+  return listed.filter((file) => !ignoredHere.has(file)).sort(byCodeUnit);
+};
+
 /** Private files on disk that neither repository tracks yet. */
-export const newPrivateFiles = (root, pathspecs = []) => {
+export const newPrivateFiles = (
+  root,
+  pathspecs = [],
+  { trackedPublic = null } = {}
+) => {
   if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
   // The private repository's own view skips what .gitignore and the user's
   // global excludes skip, and lists every public file as untracked, so those
@@ -129,15 +154,12 @@ export const newPrivateFiles = (root, pathspecs = []) => {
   const split = isSplit(root);
   const tracked =
     split &&
-    new Set(entries(must(root, ['ls-files', '-z', '--', ...pathspecs])));
+    (trackedPublic ??
+      new Set(entries(must(root, ['ls-files', '-z', '--', ...pathspecs]))));
   const candidates = entries(
     split ? privateMust(root, args) : must(root, args)
-  ).filter((file) => !tracked || !tracked.has(file));
-  if (candidates.length === 0) return [];
-  const listed = ignoredPaths(root, path.join(root, PRIVATE_LIST), candidates);
-  if (listed.length === 0) return [];
-  const ignoredHere = new Set(ignoredPaths(root, devNull, listed));
-  return listed.filter((file) => !ignoredHere.has(file)).sort(byCodeUnit);
+  );
+  return filterNewPrivateCandidates(root, candidates, tracked || null);
 };
 
 export const copyIndex = (from, to) => {
@@ -189,19 +211,59 @@ export const untrackedFiles = (root, pathspecs = []) => [
  */
 export const repoFiles = (root, { pathspecs = [], untracked = false } = {}) => {
   const scope = ['--', ...pathspecs];
-  const listed = entries(must(root, ['ls-files', '-z', ...scope]));
-  const newPublic = untracked ? newPublicFiles(root, pathspecs) : [];
-  const newPrivate = untracked ? newPrivateFiles(root, pathspecs) : [];
-  if (isSplit(root)) {
+  const hasList = existsSync(path.join(root, PRIVATE_LIST));
+  const split = isSplit(root);
+  let listed;
+  let newPublic;
+  if (untracked) {
+    const pub = splitTaggedFiles(
+      must(root, [
+        ...withList(root),
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-t',
+        ...scope,
+      ])
+    );
+    listed = pub.cached;
+    newPublic = pub.others;
+  } else {
+    listed = entries(must(root, ['ls-files', '-z', ...scope]));
+    newPublic = [];
+  }
+  if (split) {
+    if (untracked && hasList) {
+      const priv = splitTaggedFiles(
+        privateMust(root, [
+          'ls-files',
+          '-z',
+          '--cached',
+          '--others',
+          '--exclude-standard',
+          '-t',
+          ...scope,
+        ])
+      );
+      const newPrivate = filterNewPrivateCandidates(
+        root,
+        priv.others,
+        new Set(listed)
+      );
+      return {
+        private: [...priv.cached, ...newPrivate],
+        public: [...listed, ...newPublic],
+      };
+    }
     return {
-      private: [
-        ...entries(privateMust(root, ['ls-files', '-z', ...scope])),
-        ...newPrivate,
-      ],
+      private: entries(privateMust(root, ['ls-files', '-z', ...scope])),
       public: [...listed, ...newPublic],
     };
   }
-  if (!existsSync(path.join(root, PRIVATE_LIST))) {
+  const newPrivate = untracked ? newPrivateFiles(root, pathspecs) : [];
+  if (!hasList) {
     return { private: newPrivate, public: [...listed, ...newPublic] };
   }
   const hidden = new Set(listedPublic(root, pathspecs));

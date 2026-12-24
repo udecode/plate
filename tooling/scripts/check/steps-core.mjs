@@ -231,7 +231,7 @@ export const steps = [
     ...(shard.after?.length > 0 ? { after: shard.after } : {}),
     ...(shard.holds.length > 0 ? { holds: shard.holds } : {}),
     private: true,
-    run: `pnpm test:slow --shard ${shard.id}`,
+    run: `bun tooling/scripts/test-suite.mjs --slow --shard ${shard.id}`,
     key: [],
     affected: (files) => {
       const hit = reachesTests(files);

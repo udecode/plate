@@ -288,6 +288,26 @@ function ensurePrivateAppDeps(appRoot, appDir) {
   return false;
 }
 
+function snapshotFileBytes(baseDir, relPaths) {
+  const map = new Map();
+  for (const relPath of relPaths) {
+    const absPath = resolve(baseDir, relPath);
+    const stat = lstatSync(absPath, { throwIfNoEntry: false });
+    if (!stat || stat.isDirectory()) return null;
+    map.set(absPath, readFileSync(absPath));
+  }
+  return map;
+}
+
+function anyFileBytesChanged(before) {
+  if (!before) return true;
+  for (const [absPath, prev] of before) {
+    const cur = readFileSync(absPath);
+    if (!cur.equals(prev)) return true;
+  }
+  return false;
+}
+
 async function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   const appRoot = join(root, appDir);
   if (!ensurePrivateAppDeps(appRoot, appDir)) {
@@ -330,29 +350,19 @@ async function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
     lintStatus = lint.status;
   }
 
+  const beforeFmt = snapshotFileBytes(appRoot, appRelFiles);
   let fmt = await runInApp(
     [
       'bun',
       'fmt',
       '--no-script',
-      '--check',
+      '--write',
       '--no-error-on-unmatched-pattern',
       ...appRelFiles,
     ],
     { quiet: true }
   );
-  if (fmt.status !== 0) {
-    await runInApp(
-      [
-        'bun',
-        'fmt',
-        '--no-script',
-        '--write',
-        '--no-error-on-unmatched-pattern',
-        ...appRelFiles,
-      ],
-      { quiet: true }
-    );
+  if (fmt.status !== 0 || !/on (\d+) files? using/u.test(fmt.output)) {
     fmt = await runInApp([
       'bun',
       'fmt',
@@ -361,25 +371,30 @@ async function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
       '--no-error-on-unmatched-pattern',
       ...appRelFiles,
     ]);
-    if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
-      const recheck = await runInApp(
-        [
-          'bun',
-          'lint',
-          '--no-script',
-          '--no-error-on-unmatched-pattern',
-          '--',
-          ...lintTargets,
-        ],
-        { quiet: true }
-      );
-      if (recheck.status !== 0 && recheck.output) {
-        console.info(recheck.output);
-      }
-      lintStatus = recheck.status;
-    }
   } else if (fmt.output) {
     console.info(fmt.output);
+  }
+  if (
+    fmt.status === 0 &&
+    lintTargets.length > 0 &&
+    lintStatus === 0 &&
+    anyFileBytesChanged(beforeFmt)
+  ) {
+    const recheck = await runInApp(
+      [
+        'bun',
+        'lint',
+        '--no-script',
+        '--no-error-on-unmatched-pattern',
+        '--',
+        ...lintTargets,
+      ],
+      { quiet: true }
+    );
+    if (recheck.status !== 0 && recheck.output) {
+      console.info(recheck.output);
+    }
+    lintStatus = recheck.status;
   }
 
   const fmtCountMatch = fmt.output.match(/on (\d+) files? using/u)?.[1];
@@ -458,31 +473,20 @@ async function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
     }
   }
 
+  const beforeFmt = snapshotFileBytes(root, sharedRelFiles);
   let fmt = await runAtRoot(
     [
       'bun',
       'fmt',
       '--no-script',
       '--disable-nested-config',
-      '--check',
+      '--write',
       '--no-error-on-unmatched-pattern',
       ...sharedRelFiles,
     ],
     { quiet: true }
   );
-  if (fmt.status !== 0) {
-    await runAtRoot(
-      [
-        'bun',
-        'fmt',
-        '--no-script',
-        '--disable-nested-config',
-        '--write',
-        '--no-error-on-unmatched-pattern',
-        ...sharedRelFiles,
-      ],
-      { quiet: true }
-    );
+  if (fmt.status !== 0 || !/on (\d+) files? using/u.test(fmt.output)) {
     fmt = await runAtRoot([
       'bun',
       'fmt',
@@ -492,33 +496,38 @@ async function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
       '--no-error-on-unmatched-pattern',
       ...sharedRelFiles,
     ]);
-    if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
-      const rechecks = await Promise.all(
-        configs.map((config) =>
-          runAtRoot(
-            [
-              'bun',
-              'lint',
-              '--no-script',
-              '--no-error-on-unmatched-pattern',
-              '-c',
-              config,
-              '--',
-              ...lintTargets,
-            ],
-            { quiet: true }
-          )
-        )
-      );
-      for (const recheck of rechecks) {
-        if (recheck.status !== 0 && recheck.output) {
-          console.info(recheck.output);
-        }
-        if (recheck.status !== 0) lintStatus = recheck.status;
-      }
-    }
   } else if (fmt.output) {
     console.info(fmt.output);
+  }
+  if (
+    fmt.status === 0 &&
+    lintTargets.length > 0 &&
+    lintStatus === 0 &&
+    anyFileBytesChanged(beforeFmt)
+  ) {
+    const rechecks = await Promise.all(
+      configs.map((config) =>
+        runAtRoot(
+          [
+            'bun',
+            'lint',
+            '--no-script',
+            '--no-error-on-unmatched-pattern',
+            '-c',
+            config,
+            '--',
+            ...lintTargets,
+          ],
+          { quiet: true }
+        )
+      )
+    );
+    for (const recheck of rechecks) {
+      if (recheck.status !== 0 && recheck.output) {
+        console.info(recheck.output);
+      }
+      if (recheck.status !== 0) lintStatus = recheck.status;
+    }
   }
 
   const fmtCountMatch = fmt.output.match(/on (\d+) files? using/u)?.[1];
@@ -623,31 +632,20 @@ async function main() {
       '--',
       ...rootFiles,
     ]);
+    const beforeFmt = snapshotFileBytes(root, rootFiles);
     let check = await runRoot(
       [
         'bun',
         'fmt',
         '--no-script',
         '--disable-nested-config',
-        '--check',
+        '--write',
         '--no-error-on-unmatched-pattern',
         ...rootFiles,
       ],
       { quiet: true }
     );
-    if (check.status !== 0) {
-      await runRoot(
-        [
-          'bun',
-          'fmt',
-          '--no-script',
-          '--disable-nested-config',
-          '--write',
-          '--no-error-on-unmatched-pattern',
-          ...rootFiles,
-        ],
-        { quiet: true }
-      );
+    if (check.status !== 0 || !/on (\d+) files? using/u.test(check.output)) {
       check = await runRoot([
         'bun',
         'fmt',
@@ -657,28 +655,32 @@ async function main() {
         '--no-error-on-unmatched-pattern',
         ...rootFiles,
       ]);
-      if (check.status === 0 && typed.status === 0) {
-        const recheck = await runRoot(
-          [
-            'bun',
-            'lint',
-            '--no-script',
-            '--disable-nested-config',
-            '--type-aware',
-            '--report-unused-disable-directives-severity=error',
-            '--no-error-on-unmatched-pattern',
-            '--',
-            ...rootFiles,
-          ],
-          { quiet: true }
-        );
-        if (recheck.status !== 0 && recheck.output) {
-          console.info(recheck.output);
-        }
-        typed = recheck;
-      }
     } else if (check.output) {
       console.info(check.output);
+    }
+    if (
+      check.status === 0 &&
+      typed.status === 0 &&
+      anyFileBytesChanged(beforeFmt)
+    ) {
+      const recheck = await runRoot(
+        [
+          'bun',
+          'lint',
+          '--no-script',
+          '--disable-nested-config',
+          '--type-aware',
+          '--report-unused-disable-directives-severity=error',
+          '--no-error-on-unmatched-pattern',
+          '--',
+          ...rootFiles,
+        ],
+        { quiet: true }
+      );
+      if (recheck.status !== 0 && recheck.output) {
+        console.info(recheck.output);
+      }
+      typed = recheck;
     }
 
     const count = typed.output.match(
