@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.152
+
+### Patch Changes
+
+- [`bb7a713`](https://github.com/udecode/plate/commit/bb7a713c9b2015123d60626ca18a8624ac7eeb29) by [@natamox](https://github.com/natamox) – Add bounded BFS editor state-machine checker (`runBoundedStateMachineBfs` and `createEditorInteractionFsmSpec`)
+
 ## 54.0.0-beta.151
 
 ### Patch Changes
