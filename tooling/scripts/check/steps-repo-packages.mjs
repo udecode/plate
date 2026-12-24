@@ -110,7 +110,8 @@ export const steps = [
         'apps/plite/next.config.ts',
         'oxlint.config.ts',
         'pnpm-lock.yaml',
-        'tooling/scripts/check-react-compiler-contract'
+        'tooling/scripts/check-react-compiler-contract',
+        'tooling/scripts/react-compiler-contract-'
       )(files) ||
       files.some(
         (file) =>

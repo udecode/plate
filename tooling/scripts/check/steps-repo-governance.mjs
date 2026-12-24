@@ -122,6 +122,8 @@ export const steps = [
     affected: (files) =>
       touches(
         'tooling/scripts/check-ui-slop.mjs',
+        'tooling/scripts/check-ui-slop-classes.mjs',
+        'tooling/scripts/check-ui-slop-jsx.mjs',
         'tooling/scripts/check-ui-slop-void-flex.mjs',
         'tooling/scripts/check-ui-slop.test.mjs',
         ...PRIVATE_FILES_INPUTS
