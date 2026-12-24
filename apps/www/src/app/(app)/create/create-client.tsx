@@ -118,6 +118,9 @@ export function CreateClient({
   );
 }
 
+const isRadiusLockedStyle = (style: PlateCreateConfig['style']) =>
+  style === 'lyra' || style === 'sera';
+
 function CreateClientInner({
   initialConfig,
 }: {
@@ -133,6 +136,11 @@ function CreateClientInner({
   const [override, setOverride] = React.useState<CreatePatch | null>(null);
   const [pickedMenuAccent, setPickedMenuAccent] = React.useState(
     initialConfig.menuAccent
+  );
+  const [pickedRadius, setPickedRadius] = React.useState<
+    PlateCreateConfig['radius']
+  >(
+    isRadiusLockedStyle(initialConfig.style) ? 'default' : initialConfig.radius
   );
   const previewUrl = React.useMemo(
     () => getPlateCreatePreviewPath(initialConfig),
@@ -159,10 +167,11 @@ function CreateClientInner({
         ? createPlateCreateConfig({
             ...config,
             menuAccent: pickedMenuAccent,
+            radius: pickedRadius,
             ...override,
           })
         : config,
-    [config, override, pickedMenuAccent]
+    [config, override, pickedMenuAccent, pickedRadius]
   );
 
   React.useEffect(() => {
@@ -199,10 +208,14 @@ function CreateClientInner({
     const next = createPlateCreateConfig({
       ...config,
       menuAccent: pickedMenuAccent,
+      radius: pickedRadius,
       ...patch,
     });
 
     if (patch.menuAccent) setPickedMenuAccent(patch.menuAccent);
+    if (patch.radius && !(patch.style && isRadiusLockedStyle(patch.style))) {
+      setPickedRadius(patch.radius);
+    }
     setHistory((current) => {
       const prev = current.entries[current.index];
 
@@ -226,6 +239,7 @@ function CreateClientInner({
       current.index > 0 ? { ...current, index: current.index - 1 } : current
     );
     setPickedMenuAccent(target.menuAccent);
+    if (!isRadiusLockedStyle(target.style)) setPickedRadius(target.radius);
     window.history.replaceState(null, '', getPlateCreatePath(target));
   }
 
@@ -241,6 +255,7 @@ function CreateClientInner({
         : current
     );
     setPickedMenuAccent(target.menuAccent);
+    if (!isRadiusLockedStyle(target.style)) setPickedRadius(target.radius);
     window.history.replaceState(null, '', getPlateCreatePath(target));
   }
 

@@ -230,7 +230,7 @@ export function FontFamilyToolbarButton(props: {
       <ToolbarButton
         aria-label={`Font: ${defaultLabel}`}
         className={cn(
-          'w-auto max-w-[116px] text-xs font-medium [&>div]:min-w-0',
+          'min-w-0 w-auto max-w-[116px] gap-1 px-2 text-foreground [&>div]:min-w-0 [&_[data-icon]]:text-foreground/70',
           props.className
         )}
         disabled
@@ -376,7 +376,7 @@ function MountedFontFamilyToolbarButton({
         <ToolbarButton
           aria-label={`Font: ${activeLabel}`}
           className={cn(
-            'w-auto max-w-[116px] text-xs font-medium [&>div]:min-w-0',
+            'min-w-0 w-auto max-w-[116px] gap-1 px-2 text-foreground [&>div]:min-w-0 [&_[data-icon]]:text-foreground/70',
             className
           )}
           disabled={disabled}

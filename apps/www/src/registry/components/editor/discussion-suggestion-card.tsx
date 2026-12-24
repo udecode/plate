@@ -402,39 +402,6 @@ export function SuggestionDiscussionCard({
   return (
     <article className="relative" data-suggestion-review={group.id}>
       <CommentCardHeader
-        actions={
-          <>
-            <Button
-              aria-label="Accept suggestion"
-              className="extend-touch-target h-7 px-2.5 text-xs font-medium hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 md:h-6 md:px-2 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300 pointer-coarse:h-7 pointer-coarse:px-2.5"
-              data-ink-passthrough=""
-              disabled={!canAccept}
-              onClick={() => decide('accept')}
-              size="xs"
-              title="Accept suggestion"
-              type="button"
-              variant="outline"
-            >
-              <CheckIcon className="size-3.5" />
-              <span>Accept</span>
-            </Button>
-            <Button
-              aria-label="Reject suggestion"
-              className="extend-touch-target h-7 px-2.5 text-xs font-medium hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-6 md:px-2 dark:hover:border-destructive/35 dark:hover:bg-destructive/15 pointer-coarse:h-7 pointer-coarse:px-2.5"
-              data-ink-passthrough=""
-              disabled={!canReject}
-              onClick={() => decide('reject')}
-              size="xs"
-              title="Reject suggestion"
-              type="button"
-              variant="outline"
-            >
-              <XIcon className="size-3.5" />
-              <span>Reject</span>
-            </Button>
-          </>
-        }
-        actionsClassName="editor-suggestion-actions -my-2 -me-2.5 gap-1 md:my-0 md:me-0 pointer-coarse:-my-2 pointer-coarse:-me-2.5"
         as="header"
         authorAs="span"
         authorName={user?.name ?? group.authorId}
@@ -530,6 +497,36 @@ export function SuggestionDiscussionCard({
             )}
           </div>
         )}
+        <div className="editor-suggestion-actions flex flex-wrap items-center gap-1.5 pt-1">
+          <Button
+            aria-label="Accept suggestion"
+            className="extend-touch-target h-7 px-2.5 text-xs font-medium hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 md:h-6 md:px-2 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300 pointer-coarse:h-7 pointer-coarse:px-2.5"
+            data-ink-passthrough=""
+            disabled={!canAccept}
+            onClick={() => decide('accept')}
+            size="xs"
+            title="Accept suggestion"
+            type="button"
+            variant="outline"
+          >
+            <CheckIcon className="size-3.5" />
+            <span>Accept</span>
+          </Button>
+          <Button
+            aria-label="Reject suggestion"
+            className="extend-touch-target h-7 px-2.5 text-xs font-medium hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-6 md:px-2 dark:hover:border-destructive/35 dark:hover:bg-destructive/15 pointer-coarse:h-7 pointer-coarse:px-2.5"
+            data-ink-passthrough=""
+            disabled={!canReject}
+            onClick={() => decide('reject')}
+            size="xs"
+            title="Reject suggestion"
+            type="button"
+            variant="outline"
+          >
+            <XIcon className="size-3.5" />
+            <span>Reject</span>
+          </Button>
+        </div>
       </div>
 
       {threadIds.length > 0 && (
