@@ -69,6 +69,7 @@ const WWW_STEPS = new Set([
   'menu-ranking-invariants',
   'mobile-layout-invariants',
   'plate-brand',
+  'pricing-launch-invariants',
   'react-compiler-contract',
   'registry-changelog',
   'registry-icons',
