@@ -180,6 +180,51 @@ function isCollapsedTextSelection(sel: Selection | null): sel is TextSelection {
   );
 }
 
+function isPointObject(value: unknown): value is Point {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Array.isArray((value as { readonly path?: unknown }).path) &&
+    typeof (value as { readonly offset?: unknown }).offset === 'number'
+  );
+}
+
+function isSameExpandedTextSelection(
+  at: unknown,
+  sel: Selection | null
+): boolean {
+  if (
+    !sel ||
+    sel.kind !== 'text' ||
+    rangeIsCollapsed(sel) ||
+    typeof at !== 'object' ||
+    at === null
+  ) {
+    return false;
+  }
+  const range = at as {
+    readonly anchor?: unknown;
+    readonly focus?: unknown;
+    readonly root?: unknown;
+  };
+  if (!isPointObject(range.anchor) || !isPointObject(range.focus)) {
+    return false;
+  }
+  if (
+    range.root !== undefined &&
+    (typeof range.root !== 'string' ||
+      normalizeRoot(range.root) !== normalizeRoot(sel.root))
+  ) {
+    return false;
+  }
+  return (
+    range.anchor.offset === sel.anchor.offset &&
+    range.focus.offset === sel.focus.offset &&
+    pathEquals(range.anchor.path, sel.anchor.path) &&
+    pathEquals(range.focus.path, sel.focus.path)
+  );
+}
+
 function getEdgePoint(
   node: Descendant | null | undefined,
   nodePath: Path,
@@ -2238,19 +2283,27 @@ export const BaseDetailsPlugin = definePlugin({
         return next();
       }),
       around('delete', ({ editor: cmdEditor, input, next, tx: draft }) => {
+        const sel = draft ? draft.selection() : selectionGet(cmdEditor);
+        const inputRec =
+          input && typeof input === 'object'
+            ? (input as {
+                readonly at?: unknown;
+                readonly direction?: string;
+                readonly length?: unknown;
+                readonly offset?: unknown;
+              })
+            : undefined;
+        // DOM expanded-range deletes pass the active selection as `input.at`;
+        // keep bypassing explicit positional targets while still guarding selection deletes.
         if (
-          input &&
-          typeof input === 'object' &&
-          'at' in input &&
-          (input as { readonly at?: unknown }).at !== undefined
+          inputRec?.at !== undefined &&
+          (inputRec.offset !== undefined ||
+            inputRec.length !== undefined ||
+            !isSameExpandedTextSelection(inputRec.at, sel))
         ) {
           return next();
         }
-        const direction =
-          input && typeof input === 'object' && 'direction' in input
-            ? (input as { readonly direction?: string }).direction
-            : undefined;
-        const sel = draft ? draft.selection() : selectionGet(cmdEditor);
+        const direction = inputRec?.direction;
         if (
           sel?.kind === 'node' &&
           sel.paths.length === 1 &&

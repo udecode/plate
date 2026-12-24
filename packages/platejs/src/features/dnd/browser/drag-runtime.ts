@@ -2517,6 +2517,7 @@ export function attachDragRuntime(
         const trackedParents = sourceParents.map((p) => p.slice());
         for (const step of moves) {
           nodesMove(tx, {
+            adjusted: true,
             at: step.from,
             fromRoot: sourceRoot,
             to: step.to,
