@@ -2946,24 +2946,51 @@ function VaultGroundingDrawer({
 }
 
 type RawMarkdownByteMeta = Readonly<{
-  lineEnding: '\n' | '\r\n';
-  trailingNewline: boolean;
+  defaultEnding: '\n' | '\r\n';
+  lineEndings: ReadonlyArray<'\n' | '\r\n'>;
+  trailingEnding: '' | '\n' | '\r\n';
 }>;
 
 export function splitRawMarkdownPreservingBytes(source: string): Readonly<{
   blocks: ElementNode[];
   meta: RawMarkdownByteMeta;
 }> {
-  const lineEnding: '\n' | '\r\n' = source.includes('\r\n') ? '\r\n' : '\n';
-  const normalized =
-    lineEnding === '\r\n' ? source.replaceAll('\r\n', '\n') : source;
-  const trailingNewline = normalized.endsWith('\n');
-  const body = trailingNewline ? normalized.slice(0, -1) : normalized;
-  const lines = body.length === 0 && !trailingNewline ? [''] : body.split('\n');
+  const defaultEnding: '\n' | '\r\n' = source.includes('\r\n') ? '\r\n' : '\n';
+  if (source.length === 0) {
+    return {
+      blocks: [{ children: [{ text: '' }], type: 'paragraph' }],
+      meta: { defaultEnding: '\n', lineEndings: [], trailingEnding: '' },
+    };
+  }
+
+  const lines: string[] = [];
+  const endings: Array<'\n' | '\r\n'> = [];
+  let start = 0;
+
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source.charCodeAt(i);
+    if (ch === 13 && source.charCodeAt(i + 1) === 10) {
+      lines.push(source.slice(start, i));
+      endings.push('\r\n');
+      i += 1;
+      start = i + 1;
+    } else if (ch === 10) {
+      lines.push(source.slice(start, i));
+      endings.push('\n');
+      start = i + 1;
+    }
+  }
+
+  let trailingEnding: '' | '\n' | '\r\n' = '';
+  if (start < source.length) {
+    lines.push(source.slice(start));
+  } else if (endings.length > 0) {
+    trailingEnding = endings.pop() ?? '';
+  }
 
   return {
     blocks: lines.map((text) => ({ children: [{ text }], type: 'paragraph' })),
-    meta: { lineEnding, trailingNewline },
+    meta: { defaultEnding, lineEndings: endings, trailingEnding },
   };
 }
 
@@ -2971,9 +2998,22 @@ export function joinRawMarkdownPreservingBytes(
   blocks: readonly Descendant[],
   meta: RawMarkdownByteMeta
 ): string {
-  const body = blocks.map((block) => nodeText(block)).join(meta.lineEnding);
+  let out = '';
 
-  return meta.trailingNewline ? `${body}${meta.lineEnding}` : body;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const raw = nodeText(blocks[i]);
+    const text =
+      meta.defaultEnding === '\r\n' && raw.includes('\n')
+        ? raw.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n')
+        : raw;
+
+    out += text;
+    if (i < blocks.length - 1) {
+      out += meta.lineEndings[i] ?? meta.defaultEnding;
+    }
+  }
+
+  return meta.trailingEnding ? `${out}${meta.trailingEnding}` : out;
 }
 
 function VaultLiveMarkdownPane({

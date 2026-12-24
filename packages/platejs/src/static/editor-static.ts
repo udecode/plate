@@ -19,6 +19,7 @@ import {
   collectNoteTargets,
   type EditorStaticRenderContext,
   getDecoratorForRoot,
+  getNodeDecoratorForRoot,
   getReadEditorForRoot,
   renderStaticTextNode,
   resolveEditorStaticSlotsAndComponents,
@@ -216,6 +217,17 @@ function renderStaticDescendant(
           })
         : attrs
     );
+  }
+  const nodeDeco = getNodeDecoratorForRoot(
+    ctx,
+    currentRoot,
+    activeReadEditor
+  )?.(el, path);
+  if (nodeDeco) {
+    mergeAttributes(elementAttrs, {
+      ...nodeDeco.attrs,
+      ...(nodeDeco.className ? { className: nodeDeco.className } : {}),
+    });
   }
   key += `:${Object.keys(elementAttrs).join(',')}`;
   const readsDocument =
@@ -495,6 +507,7 @@ export function EditorStatic({
     afterSlots,
     componentRenderers,
     decorators: new Map(),
+    nodeDecorators: new Map(),
     dependencies: [
       activeKit,
       ...peers,

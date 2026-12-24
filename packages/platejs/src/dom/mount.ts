@@ -199,7 +199,7 @@ export function mountEditor(
     slotComp('runtimeDecorators')) as MountOptions['runtimeDecoratorOps'];
   const hasDeco = Boolean(decoOps && runtimeDecorators.length > 0);
   const decorateTextLeaf = hasDeco
-    ? decoOps?.createTextLeaf(editor)
+    ? decoOps?.createTextLeaf(editor, root)
     : undefined;
   const domSpec =
     (baseDomSpec && 'decorateTextLeaf' in baseDomSpec) || !decorateTextLeaf

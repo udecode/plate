@@ -1,10 +1,12 @@
 import {
   blockAt,
   blockCount,
+  type Commit,
   definePlugin,
   type Descendant,
   type Editor,
   type ElementNode,
+  getEditorReadOnlyState,
   getEditorViewingState,
   isEditorComposing,
   isElementNode,
@@ -20,12 +22,14 @@ import {
   selectionGet,
   setEditorViewing,
   type StateStore,
+  subscribeEditorViewState,
 } from '../../core';
 import type {
   Decoration,
   MarkDecoration,
   NodeDecoration,
   ReplaceDecoration,
+  WidgetDecoration,
 } from '../../core/public-types';
 
 /** Presentation mode for `BaseLiveMarkdownPlugin` and `LiveMarkdownPlugin`. */
@@ -102,9 +106,16 @@ type MarkPiece = Readonly<{
   start: number;
 }>;
 
+type EmptyCellWidget = Readonly<{
+  at: number;
+  colIdx: number;
+}>;
+
 type RevealToken = Readonly<{
   /** Delimiters that hide via `replace` when unrevealed and render muted when revealed. */
   delimiters: readonly DelimiterPiece[];
+  /** Optional zero-width cell widgets emitted only when unrevealed (empty table cells). */
+  emptyWidgets?: readonly EmptyCellWidget[];
   /** Exclusive end offset of the reveal trigger span in the block. */
   end: number;
   /** Optional marks applied only when unrevealed (e.g. task-done or hidden hr). */
@@ -163,15 +174,15 @@ const COMPOSING_REVEAL_CACHE = new WeakMap<
   Map<ElementNode, readonly [number, number] | null>
 >();
 
-const GFM_TABLE_DELIM_RE =
-  /^\s*(?:\|\s*:?-{3,}:?\s*\|?|:?-{3,}:?\s*\|)(?:\s*:?-{3,}:?\s*\|)*\s*$/;
+const GFM_TABLE_DELIM_CELL_RE = /^:?-+:?$/;
 const HEADING_RE = /^(#{1,6})([ \t]+)(.*)$/;
 const BLOCKQUOTE_RE = /^((?:[ \t]*>[ \t]?)+)(.*)$/;
 const TASK_RE = /^([ \t]*)([-*+])([ \t]+)\[([ xX])\]([ \t]+)(.*)$/;
 const UNORDERED_LIST_RE = /^([ \t]*)([-*+])([ \t]+)(.*)$/;
 const ORDERED_LIST_RE = /^([ \t]*)(\d+[.)])([ \t]+)(.*)$/;
 const HR_RE = /^[ \t]*((?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const FENCE_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*([^\s`~]*).*$/;
+const FENCE_OPEN_RE =
+  /^[ \t]*(?:(`{3,})[ \t]*([^\s`]*)(?:[ \t][^`]*)?|(~{3,})[ \t]*([^\s~]*).*)$/;
 const MATH_FENCE_RE = /^[ \t]*\$\$[ \t]*$/;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const SPACE_CHAR_RE = /\s/;
@@ -215,7 +226,7 @@ export const syncLiveMarkdownReadMode = (
   mode: LiveMarkdownMode
 ): void => {
   if (mode === 'read') {
-    if (!OWNED_VIEWING.get(editor) && !getEditorViewingState(editor)) {
+    if (!getEditorViewingState(editor)) {
       OWNED_VIEWING.set(editor, true);
       setEditorViewing(editor, true);
     }
@@ -223,9 +234,37 @@ export const syncLiveMarkdownReadMode = (
   }
   if (OWNED_VIEWING.get(editor)) {
     OWNED_VIEWING.set(editor, false);
-    setEditorViewing(editor, false);
+    if (!getEditorReadOnlyState(editor)) {
+      setEditorViewing(editor, false);
+    }
   }
 };
+
+/** Internal helper syncing a view's `viewStore` to its resolved mode on mount. */
+export const syncLiveMarkdownViewStore = (editor: Editor): LiveMarkdownMode => {
+  const resolved = liveMarkdownGetMode(editor);
+  const store = getViewStore(editor);
+  if (
+    store &&
+    !EXPLICIT_MODE_EDITORS.has(editor) &&
+    store.get('mode') !== resolved
+  ) {
+    store.set({ mode: resolved });
+  }
+  return resolved;
+};
+
+/** Internal helper keeping `'read'` viewing locked if host `readOnly` toggles off. */
+export const observeLiveMarkdownReadLock = (editor: Editor): (() => void) =>
+  subscribeEditorViewState(editor, () => {
+    if (
+      liveMarkdownGetMode(editor) === 'read' &&
+      !getEditorViewingState(editor)
+    ) {
+      OWNED_VIEWING.set(editor, true);
+      setEditorViewing(editor, true);
+    }
+  });
 
 const parentViewOf = (editor: Editor): Editor | undefined => {
   const parent = (editor as { readonly editor?: Editor }).editor;
@@ -390,7 +429,17 @@ function hasUnescapedPipe(line: string): boolean {
 }
 
 function isGfmTableDelimiterRow(line: string): boolean {
-  return line.includes('|') && GFM_TABLE_DELIM_RE.test(line);
+  if (!line.includes('|')) return false;
+  let trimmed = line.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  if (!trimmed) return false;
+  const cells = trimmed.split('|');
+  for (const raw of cells) {
+    if (!GFM_TABLE_DELIM_CELL_RE.test(raw.trim())) return false;
+  }
+  return cells.length > 0;
 }
 
 function advanceLineState(
@@ -433,9 +482,9 @@ function advanceLineState(
 
   const fenceMatch = FENCE_OPEN_RE.exec(line);
   if (fenceMatch) {
-    const run = fenceMatch[1];
+    const run = fenceMatch[1] ?? fenceMatch[3] ?? '';
     const fenceChar = run.startsWith('~') ? '~' : '`';
-    const fenceLang = fenceMatch[2] ?? '';
+    const fenceLang = fenceMatch[2] ?? fenceMatch[4] ?? '';
     return [
       'code-fence-open',
       {
@@ -565,9 +614,13 @@ function findMatchingDelim(
   from: number,
   end: number,
   delim: string,
-  isUnderscore: boolean
+  isUnderscore: boolean,
+  noCloseFrom?: Map<string, number>
 ): number {
+  const miss = noCloseFrom?.get(delim);
+  if (miss !== undefined && from >= miss) return -1;
   const len = delim.length;
+  const ch0 = delim[0];
   let i = from;
   while (i <= end - len) {
     const ch = text[i];
@@ -586,16 +639,31 @@ function findMatchingDelim(
       i += ticks;
       continue;
     }
-    if (
-      text.startsWith(delim, i) &&
-      (len > 1 || text[i + 1] !== delim) &&
-      (len > 1 || text[i - 1] !== delim) &&
-      canCloseFlank(text, i, i + len, isUnderscore)
-    ) {
-      return i;
+    if (ch === ch0 && text.startsWith(delim, i)) {
+      if (ch0 === '*' || ch0 === '_') {
+        let run = len;
+        while (i + run < end && text[i + run] === ch0) run += 1;
+        if (run === len && canCloseFlank(text, i, i + len, isUnderscore)) {
+          return i;
+        }
+        if (
+          run === 3 &&
+          (len === 2 || len === 1) &&
+          canCloseFlank(text, i, i + 3, isUnderscore)
+        ) {
+          const target = i + (3 - len);
+          if (target > from) return target;
+        }
+        i += run;
+        continue;
+      }
+      if (canCloseFlank(text, i, i + len, isUnderscore)) {
+        return i;
+      }
     }
     i += 1;
   }
+  noCloseFrom?.set(delim, from);
   return -1;
 }
 
@@ -690,7 +758,8 @@ function scanInline(
   to: number,
   baseOffset: number,
   syntax: ResolvedSyntax,
-  tokens: RevealToken[]
+  tokens: RevealToken[],
+  noCloseFrom = new Map<string, number>()
 ): void {
   let i = from;
   while (i < to) {
@@ -898,7 +967,14 @@ function scanInline(
       text[i + 1] === '~' &&
       canOpenFlank(text, i, i + 2, false)
     ) {
-      const close = findMatchingDelim(text, i + 2, to, '~~', false);
+      const close = findMatchingDelim(
+        text,
+        i + 2,
+        to,
+        '~~',
+        false,
+        noCloseFrom
+      );
       if (close !== -1 && close > i + 2) {
         tokens.push({
           delimiters: [
@@ -932,7 +1008,14 @@ function scanInline(
       text[i + 1] === '=' &&
       canOpenFlank(text, i, i + 2, false)
     ) {
-      const close = findMatchingDelim(text, i + 2, to, '==', false);
+      const close = findMatchingDelim(
+        text,
+        i + 2,
+        to,
+        '==',
+        false,
+        noCloseFrom
+      );
       if (close !== -1 && close > i + 2) {
         tokens.push({
           delimiters: [
@@ -973,7 +1056,8 @@ function scanInline(
           i + tryLen,
           to,
           delim,
-          isUnderscore
+          isUnderscore,
+          noCloseFrom
         );
         if (close !== -1 && close > i + tryLen) {
           const attrs: Record<string, string> =
@@ -1066,6 +1150,7 @@ function scanTablePipes(
   // Build cell segments between pipes, hiding each pipe + padding whitespace at rest.
   const delimiters: DelimiterPiece[] = [];
   const marks: MarkPiece[] = [];
+  const emptyWidgets: EmptyCellWidget[] = [];
   const rawBounds: Array<readonly [number, number]> = [];
   const firstPipe = pipes[0];
   const lastPipe = pipes.at(-1);
@@ -1101,26 +1186,56 @@ function scanTablePipes(
     ) {
       trimEnd -= 1;
     }
-    if (trimStart > cursor) {
-      delimiters.push({
-        end: baseOffset + trimStart,
-        kind: 'hide',
-        start: baseOffset + cursor,
-        tablePipe: idx === 0 ? 'start' : 'inner',
-      });
-    }
-    const cellStart = trimEnd > trimStart ? trimStart : segStart;
-    if (segEnd > cellStart) {
-      marks.push({
-        attrs: { 'data-live-markdown': 'table-cell' },
-        end: baseOffset + segEnd,
-        start: baseOffset + cellStart,
-      });
-      if (trimEnd > trimStart) {
-        scanInline(line, trimStart, trimEnd, baseOffset, syntax, tokens);
+    const pipeRole = idx === 0 ? 'start' : 'inner';
+    if (trimEnd > trimStart) {
+      if (trimStart > cursor) {
+        delimiters.push({
+          end: baseOffset + trimStart,
+          kind: 'hide',
+          start: baseOffset + cursor,
+          tablePipe: pipeRole,
+        });
       }
+      marks.push({
+        attrs: {
+          'data-live-markdown': 'table-cell',
+          'data-live-markdown-cell': String(idx),
+        },
+        end: baseOffset + segEnd,
+        start: baseOffset + trimStart,
+      });
+      scanInline(line, trimStart, trimEnd, baseOffset, syntax, tokens);
+      cursor = segEnd;
+    } else if (segEnd > segStart) {
+      if (segStart > cursor) {
+        delimiters.push({
+          end: baseOffset + segStart,
+          kind: 'hide',
+          start: baseOffset + cursor,
+          tablePipe: pipeRole,
+        });
+      }
+      marks.push({
+        attrs: {
+          'data-live-markdown': 'table-cell',
+          'data-live-markdown-cell': String(idx),
+        },
+        end: baseOffset + segEnd,
+        start: baseOffset + segStart,
+      });
+      cursor = segEnd;
+    } else {
+      if (segStart > cursor) {
+        delimiters.push({
+          end: baseOffset + segStart,
+          kind: 'hide',
+          start: baseOffset + cursor,
+          tablePipe: pipeRole,
+        });
+      }
+      emptyWidgets.push({ at: baseOffset + segStart, colIdx: idx });
+      cursor = segStart;
     }
-    cursor = segEnd;
   }
   if (cursor < line.length) {
     delimiters.push({
@@ -1133,6 +1248,7 @@ function scanTablePipes(
 
   tokens.push({
     delimiters,
+    ...(emptyWidgets.length ? { emptyWidgets } : {}),
     end: baseOffset + line.length,
     marks,
     start: baseOffset,
@@ -1555,7 +1671,9 @@ function propagateIncrementalScan(
     cache.nextLineHashes[i] = nextLook;
     if (nodeChanged || beforeChanged || lookChanged) {
       dirty.push(i);
-      cache.pendingDirtyIndices.add(i);
+      if (beforeChanged || lookChanged) {
+        cache.pendingDirtyIndices.add(i);
+      }
     }
     cur = nextAfter;
     if (
@@ -1570,11 +1688,32 @@ function propagateIncrementalScan(
   return dirty;
 }
 
+function commitChangedBlockIndices(commit: Commit): readonly number[] | null {
+  if (!commit.steps.length) return null;
+  const indices = new Set<number>();
+  for (const step of commit.steps) {
+    if (
+      step.kind === 'spliceText' ||
+      step.kind === 'setLeafMarks' ||
+      step.kind === 'setProps'
+    ) {
+      const p = (step as { readonly path?: Path }).path;
+      if (Array.isArray(p) && typeof p[0] === 'number') {
+        indices.add(p[0]);
+      }
+      continue;
+    }
+    if (step.kind === 'setSelection') continue;
+    return null;
+  }
+  return indices.size ? [...indices] : null;
+}
+
 function ensureDocScanCache(
   editor: Editor,
   root: string | undefined,
   options: ResolvedOptions,
-  changedKeys?: Iterable<NodeKey>
+  changedIndices?: readonly number[] | null
 ): readonly [DocScanCache, readonly number[]] {
   const rootKey = root ?? 'main';
   let byRoot = DOC_SCAN_CACHES.get(editor);
@@ -1602,15 +1741,15 @@ function ensureDocScanCache(
     cache &&
     cache.optionsKey === options.optionsKey &&
     cache.blockNodes.length === count &&
-    changedKeys
+    changedIndices &&
+    changedIndices.length > 0
   ) {
     let firstDiff = count;
     let lastDiff = -1;
-    for (const k of changedKeys) {
-      const p = nodesPath(editor, k, root);
-      if (p && typeof p[0] === 'number') {
-        if (p[0] < firstDiff) firstDiff = p[0];
-        if (p[0] > lastDiff) lastDiff = p[0];
+    for (const idx of changedIndices) {
+      if (idx >= 0 && idx < count) {
+        if (idx < firstDiff) firstDiff = idx;
+        if (idx > lastDiff) lastDiff = idx;
       }
     }
     if (lastDiff >= 0 && firstDiff <= lastDiff) {
@@ -1747,14 +1886,20 @@ function getBlockSelectionSpan(
     if (cached !== undefined) return cached;
   }
   const sel = selectionGet(editor);
-  if (!sel || sel.kind !== 'text') return null;
+  if (!sel || sel.kind !== 'text') {
+    COMPOSING_REVEAL_CACHE.get(editor)?.delete(block);
+    return null;
+  }
   const [startPt, endPt] =
     pathCompare(sel.anchor.path, sel.focus.path) < 0 ||
     (pathEquals(sel.anchor.path, sel.focus.path) &&
       sel.anchor.offset <= sel.focus.offset)
       ? [sel.anchor, sel.focus]
       : [sel.focus, sel.anchor];
-  if (blockIndex < startPt.path[0] || blockIndex > endPt.path[0]) return null;
+  if (blockIndex < startPt.path[0] || blockIndex > endPt.path[0]) {
+    COMPOSING_REVEAL_CACHE.get(editor)?.delete(block);
+    return null;
+  }
   const totalLen = nodeText(block).length;
   const selStart =
     blockIndex === startPt.path[0]
@@ -1794,12 +1939,20 @@ function activeSelectionBlockKeys(editor: Editor): Set<NodeKey> {
 
 function readBlockDecorations(
   editor: Editor,
-  entry: readonly [Descendant, Path]
+  entry: readonly [Descendant, Path],
+  isStatic = false
 ): readonly Decoration[] {
   const [node, path] = entry;
   if (!path.length) return EMPTY_DECORATIONS;
   const blockIndex = path[0];
-  const mode = liveMarkdownGetMode(editor);
+  const rawMode = liveMarkdownGetMode(editor);
+  const mode: LiveMarkdownMode =
+    isStatic && rawMode !== 'source' ? 'read' : rawMode;
+  const lastCommit = isStatic ? null : editor.lastCommit?.();
+  const commitIndices =
+    lastCommit && lastCommit.docChanged
+      ? commitChangedBlockIndices(lastCommit)
+      : null;
 
   if (isElementNode(node)) {
     if (path.length !== 1) return EMPTY_DECORATIONS;
@@ -1812,7 +1965,12 @@ function readBlockDecorations(
       return [dec];
     }
     const options = resolveOptions(editor);
-    const [cache] = ensureDocScanCache(editor, undefined, options);
+    const [cache] = ensureDocScanCache(
+      editor,
+      undefined,
+      options,
+      commitIndices
+    );
     const stateBefore = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
     const nextBlock = blockAt(editor, blockIndex + 1);
     const nextFirst =
@@ -1822,7 +1980,9 @@ function readBlockDecorations(
     const parsed = parseBlock(node, stateBefore, nextFirst, options);
     const selSpan =
       mode === 'read' ? null : getBlockSelectionSpan(editor, node, blockIndex);
-    const active = Boolean(selSpan !== null || options.reveal === 'always');
+    const active = Boolean(
+      selSpan !== null || (mode !== 'read' && options.reveal === 'always')
+    );
     const dec: NodeDecoration = {
       at: path,
       attributes: {
@@ -1840,7 +2000,7 @@ function readBlockDecorations(
   const block = blockAt(editor, blockIndex);
   if (!block || !isElementNode(block)) return EMPTY_DECORATIONS;
   const options = resolveOptions(editor);
-  const [cache] = ensureDocScanCache(editor, undefined, options);
+  const [cache] = ensureDocScanCache(editor, undefined, options, commitIndices);
   const stateBefore = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
   const nextBlock = blockAt(editor, blockIndex + 1);
   const nextFirst =
@@ -1925,6 +2085,23 @@ function readBlockDecorations(
       }
     }
 
+    if (!revealed && token.emptyWidgets) {
+      for (const ew of token.emptyWidgets) {
+        if (ew.at < leafStart || ew.at > leafEnd) continue;
+        const w: WidgetDecoration = {
+          at: { offset: ew.at - leafStart, path },
+          attributes: {
+            'data-live-markdown': 'table-cell',
+            'data-live-markdown-cell': String(ew.colIdx),
+          },
+          key: `lmd-ec-${blockIndex}-${ew.colIdx}-${ew.at}`,
+          kind: 'widget',
+          side: 0,
+        };
+        decorations.push(w);
+      }
+    }
+
     for (const m of token.marks) {
       const a = Math.max(m.start, leafStart) - leafStart;
       const b = Math.min(m.end, leafEnd) - leafStart;
@@ -1966,10 +2143,11 @@ export const BaseLiveMarkdownPlugin = definePlugin({
   activate: ({ editor, options, viewStore }) => {
     const ed = editor as Editor;
     const vs = viewStore as StateStore<LiveMarkdownViewState> | undefined;
-    const initialMode =
-      vs?.get('mode') ??
-      (options as LiveMarkdownOptions | undefined)?.defaultMode ??
-      'live';
+    const configuredDefault = (options as LiveMarkdownOptions | undefined)
+      ?.defaultMode;
+    const initialMode = EXPLICIT_MODE_EDITORS.has(ed)
+      ? liveMarkdownGetMode(ed)
+      : (configuredDefault ?? vs?.get('mode') ?? 'live');
     if (vs && vs.get('mode') !== initialMode) {
       vs.set({ mode: initialMode });
     }
@@ -1977,11 +2155,15 @@ export const BaseLiveMarkdownPlugin = definePlugin({
     const stopView = vs?.subscribe(() => {
       syncLiveMarkdownReadMode(ed, liveMarkdownGetMode(ed));
     });
+    const stopReadLock = observeLiveMarkdownReadLock(ed);
     return () => {
       stopView?.();
+      stopReadLock();
       if (OWNED_VIEWING.get(ed)) {
         OWNED_VIEWING.set(ed, false);
-        setEditorViewing(ed, false);
+        if (!getEditorReadOnlyState(ed)) {
+          setEditorViewing(ed, false);
+        }
       }
     };
   },
@@ -2003,6 +2185,7 @@ export const BaseLiveMarkdownPlugin = definePlugin({
       readonly refresh: (opts?: unknown) => void;
     }) => {
       let prevKeys = activeSelectionBlockKeys(editor);
+      let prevWasLarge = false;
       let prevSelKey = '';
       let deferredKeys: Set<NodeKey> | 'all' | null = null;
 
@@ -2054,18 +2237,17 @@ export const BaseLiveMarkdownPlugin = definePlugin({
         const dirty = new Set<NodeKey>();
         let forceAll = false;
 
+        let commitIndices: readonly number[] | null = null;
         if (commit.docChanged) {
           if (!isEditorComposing(editor)) {
             COMPOSING_REVEAL_CACHE.get(editor)?.clear();
           }
-          const commitKeys = commit.changed.has('structure')
-            ? undefined
-            : commit.changed.nodeKeys?.();
+          commitIndices = commitChangedBlockIndices(commit);
           const [scanCache] = ensureDocScanCache(
             editor,
             undefined,
             options,
-            commitKeys
+            commitIndices
           );
           const changedIndices = [...scanCache.pendingDirtyIndices];
           scanCache.pendingDirtyIndices.clear();
@@ -2083,14 +2265,18 @@ export const BaseLiveMarkdownPlugin = definePlugin({
         const nextSelKey = selectionSignature();
         if (nextSelKey !== prevSelKey) {
           prevSelKey = nextSelKey;
+          if (!isEditorComposing(editor)) {
+            COMPOSING_REVEAL_CACHE.get(editor)?.clear();
+          }
           const nextKeys = activeSelectionBlockKeys(editor);
+          const sel = selectionGet(editor);
+          const spansLarge = Boolean(
+            sel?.kind === 'text' &&
+            Math.abs(sel.focus.path[0] - sel.anchor.path[0]) >
+              MAX_KEYED_DIRTY_BLOCKS
+          );
           if (mode === 'live' && options.reveal !== 'always') {
-            const sel = selectionGet(editor);
-            const spansLarge =
-              sel?.kind === 'text' &&
-              Math.abs(sel.focus.path[0] - sel.anchor.path[0]) >
-                MAX_KEYED_DIRTY_BLOCKS;
-            if (spansLarge) {
+            if (spansLarge || prevWasLarge) {
               forceAll = true;
             } else {
               for (const k of prevKeys) {
@@ -2099,7 +2285,16 @@ export const BaseLiveMarkdownPlugin = definePlugin({
               for (const k of nextKeys) dirty.add(k);
             }
           }
+          prevWasLarge = spansLarge;
           prevKeys = nextKeys;
+        }
+
+        if (commit.docChanged && commitIndices && !forceAll && dirty.size > 0) {
+          for (const idx of commitIndices) {
+            const blk = blockAt(editor, idx);
+            const bk = blk ? nodeKey(editor, blk) : null;
+            if (bk !== null) dirty.delete(bk);
+          }
         }
 
         if (forceAll) {
@@ -2124,13 +2319,17 @@ export const BaseLiveMarkdownPlugin = definePlugin({
     read: ({
       editor,
       entry,
+      static: isStatic,
     }: {
       readonly editor: Editor;
       readonly entry: readonly [Descendant, Path];
-    }) => readBlockDecorations(editor, entry),
+      readonly static?: boolean;
+    }) => readBlockDecorations(editor, entry, Boolean(isStatic)),
     static: true,
   },
-  initialViewState: (): LiveMarkdownViewState => ({ mode: 'live' }),
+  initialViewState: (opts?: LiveMarkdownOptions): LiveMarkdownViewState => ({
+    mode: opts?.defaultMode ?? 'live',
+  }),
   key: 'live_markdown',
   options: defaultLiveMarkdownOptions,
   stateFields: (): LiveMarkdownViewState => ({ mode: 'live' }),

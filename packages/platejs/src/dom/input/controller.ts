@@ -1010,15 +1010,18 @@ export function attachInputController(
   });
 
   const edit = (
-    sel: TextSelection,
+    rawSel: TextSelection,
     text: string,
     origin: string,
     provisional = false
   ) => {
+    const collapsed = isCollapsedSelection(rawSel);
+    const sel = collapsed
+      ? rawSel
+      : (getDeco()?.del(blockEl, getBlock, rawSel, true, false) ?? rawSel);
     if (readOnly || destroyed || locked(sel)) return false;
     const typing =
       origin === 'input:insertText' || origin === 'input:compositionEnd';
-    const collapsed = isCollapsedSelection(sel);
     if (typing && collapsed && applyRules(sel.focus, 'beforeInsert', text)) {
       sync();
       return true;
@@ -1391,9 +1394,8 @@ export function attachInputController(
     const forward = type.endsWith('Forward');
     const word = type.startsWith('deleteWord');
     const origin = `input:${type}`;
-    const target = getDeco()?.del(blockEl, getBlock, sel, forward, word);
-    if (target || !isCollapsedSelection(sel)) {
-      edit(target ?? sel, '', origin);
+    if (!isCollapsedSelection(sel)) {
+      edit(sel, '', origin);
       return;
     }
     if (type === 'deleteByCut' || type === 'deleteByDrag') return;
@@ -1456,6 +1458,11 @@ export function attachInputController(
       p = other;
       leaf = atNode(p.path);
       if (!isTextNode(leaf)) return;
+    }
+    const target = getDeco()?.del(blockEl, getBlock, range(p), forward, word);
+    if (target) {
+      edit(target, '', origin);
+      return;
     }
     let offset = word
       ? wordDeleteOffset(leaf.text, p.offset, forward)

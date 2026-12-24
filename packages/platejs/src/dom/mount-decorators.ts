@@ -482,6 +482,7 @@ const docsWithInlinePortals = new WeakSet<Document>();
 
 type InternalInlineHostStore = InlineDecorationHostStore & {
   readonly active: Map<string, InlineDecorationHostEntry>;
+  readonly byBlock: Map<HTMLElement, Set<string>>;
   readonly clear: () => void;
   readonly publish: () => void;
 };
@@ -493,6 +494,7 @@ function getOrCreateInlineHostStore(
 ): InternalInlineHostStore {
   return getOrInit(inlineHostStores, editable, () => {
     const active = new Map<string, InlineDecorationHostEntry>();
+    const byBlock = new Map<HTMLElement, Set<string>>();
     const listeners = new Set<() => void>();
     let snap: readonly InlineDecorationHostEntry[] = EMPTY_INLINE_HOSTS;
     const notify = () => {
@@ -524,9 +526,11 @@ function getOrCreateInlineHostStore(
     };
     return {
       active,
+      byBlock,
       clear() {
         if (!active.size && snap === EMPTY_INLINE_HOSTS) return;
         active.clear();
+        byBlock.clear();
         snap = EMPTY_INLINE_HOSTS;
         notify();
       },
@@ -560,16 +564,13 @@ export function syncInlineDecorationPortals(
   ) {
     return;
   }
-  const { active } = inlineStore;
+  const { active, byBlock } = inlineStore;
   if (dirtyIndices && getBlockElement) {
-    for (const [k, entry] of active) {
-      if (!entry.element.isConnected || !editable.contains(entry.element)) {
-        active.delete(k);
-      }
-    }
+    let touched = false;
     for (const i of dirtyIndices) {
       const blockEl = getBlockElement(i);
       if (!blockEl) continue;
+      const prev = byBlock.get(blockEl);
       const found = new Set<string>();
       for (const el of blockEl.querySelectorAll<EditorDomElement>(
         '[data-editor-decoration-portal="true"]'
@@ -579,16 +580,31 @@ export function syncInlineDecorationPortals(
         const render = el.__edDr;
         if (!k || typeof render !== 'function') continue;
         found.add(k);
-        active.set(k, { element: el, key: k, render });
-      }
-      for (const [k, entry] of active) {
-        if (blockEl.contains(entry.element) && !found.has(k)) {
-          active.delete(k);
+        const existing = active.get(k);
+        if (
+          !existing ||
+          existing.element !== el ||
+          existing.render !== render
+        ) {
+          active.set(k, { element: el, key: k, render });
+          touched = true;
         }
       }
+      if (prev) {
+        for (const k of prev) {
+          if (!found.has(k)) {
+            active.delete(k);
+            touched = true;
+          }
+        }
+      }
+      if (found.size) byBlock.set(blockEl, found);
+      else byBlock.delete(blockEl);
     }
+    if (!touched) return;
   } else {
     active.clear();
+    byBlock.clear();
     for (const el of editable.querySelectorAll<EditorDomElement>(
       '[data-editor-decoration-portal="true"]'
     )) {
@@ -597,6 +613,12 @@ export function syncInlineDecorationPortals(
       const render = el.__edDr;
       if (!k || typeof render !== 'function') continue;
       active.set(k, { element: el, key: k, render });
+      const ownerBlock = el.closest<HTMLElement>(
+        '[data-editor-node="element"]'
+      );
+      if (ownerBlock) {
+        getOrInit(byBlock, ownerBlock, () => new Set()).add(k);
+      }
     }
   }
   inlineStore.publish();
@@ -1743,9 +1765,60 @@ export function renderDecoratedLeaf(
     }
   };
 
+  const groupTableCells = (sourceFrag: DocumentFragment): DocumentFragment => {
+    const cellSpans = markRanges.filter(
+      (r) => r.span.attrs?.['data-live-markdown-cell'] !== undefined
+    );
+    if (!cellSpans.length) return sourceFrag;
+    const grouped = doc.createDocumentFragment();
+    const cellsByKey = new Map<string, HTMLElement>();
+    const cellForRange = (s: number, e: number) =>
+      cellSpans.find((c) => s >= c.start && e <= c.end);
+    for (const child of [...sourceFrag.childNodes]) {
+      let cellKey: string | undefined;
+      if (child.nodeType === 1) {
+        const el = child as HTMLElement;
+        const directCell = el.getAttribute('data-live-markdown-cell');
+        if (directCell !== null) {
+          cellKey = directCell;
+          el.removeAttribute('data-live-markdown-cell');
+          if (el.getAttribute('data-live-markdown') === 'table-cell') {
+            el.removeAttribute('data-live-markdown');
+          }
+        } else {
+          const sAttr =
+            el.getAttribute('data-editor-slice-start') ??
+            el.getAttribute('data-editor-replace-start');
+          const eAttr =
+            el.getAttribute('data-editor-slice-end') ??
+            el.getAttribute('data-editor-replace-end');
+          if (sAttr !== null && eAttr !== null) {
+            const hit = cellForRange(Number(sAttr), Number(eAttr));
+            cellKey = hit?.span.attrs?.['data-live-markdown-cell'];
+          }
+        }
+      }
+      if (cellKey !== undefined) {
+        let cellEl = cellsByKey.get(cellKey);
+        if (!cellEl) {
+          cellEl = doc.createElement('span');
+          cellEl.setAttribute('data-editor-decoration', 'true');
+          cellEl.setAttribute('data-live-markdown', 'table-cell');
+          cellEl.setAttribute('data-live-markdown-cell', cellKey);
+          cellsByKey.set(cellKey, cellEl);
+          grouped.append(cellEl);
+        }
+        cellEl.append(child);
+      } else {
+        grouped.append(child);
+      }
+    }
+    return grouped;
+  };
+
   if (!hasInlineItems) {
     emitMarkSegment(0, text.length, false);
-    return frag;
+    return groupTableCells(frag);
   }
 
   const widgetsByOffset = new Map<number, Array<(typeof widgets)[number]>>();
@@ -1804,7 +1877,7 @@ export function renderDecoratedLeaf(
     emitGapWithWidgets(cursor, text.length);
     emitWidgetsAt(text.length, () => true);
   }
-  return frag;
+  return groupTableCells(frag);
 }
 
 export const runtimeDecoratorOps = {

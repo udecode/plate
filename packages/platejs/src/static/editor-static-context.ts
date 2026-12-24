@@ -17,7 +17,10 @@ import {
   sanitizeTag,
   VOID_TAGS,
 } from '../html/core-html';
-import { createStaticDecorateTextLeaf } from './decorate';
+import {
+  createStaticDecorateNode,
+  createStaticDecorateTextLeaf,
+} from './decorate';
 import {
   collectPresentationComponents,
   createStaticElement,
@@ -53,6 +56,10 @@ export interface EditorStaticRenderContext {
   readonly decorators: Map<
     string,
     ReturnType<typeof createStaticDecorateTextLeaf>
+  >;
+  readonly nodeDecorators: Map<
+    string,
+    ReturnType<typeof createStaticDecorateNode>
   >;
   readonly dependencies: readonly unknown[];
   readonly docForRead: DocumentValue;
@@ -100,6 +107,20 @@ export function getReadEditorForRoot(
         );
   ctx.scopedEditorsByRoot.set(targetRoot, resolved);
   return resolved;
+}
+
+export function getNodeDecoratorForRoot(
+  ctx: EditorStaticRenderContext,
+  name: string,
+  reader: Editor
+) {
+  if (!ctx.nodeDecorators.has(name)) {
+    ctx.nodeDecorators.set(
+      name,
+      createStaticDecorateNode(reader, ctx.effectiveKit, ctx.presentationKit)
+    );
+  }
+  return ctx.nodeDecorators.get(name);
 }
 
 export function getDecoratorForRoot(

@@ -29,9 +29,11 @@ import {
   liveMarkdownSetMode,
   type LiveMarkdownSyntaxOptions,
   type LiveMarkdownViewState,
+  observeLiveMarkdownReadLock,
   setLiveMarkdownPointerDragging,
   subscribeLiveMarkdownMode,
   syncLiveMarkdownReadMode,
+  syncLiveMarkdownViewStore,
 } from '../../../markdown/live/BaseLiveMarkdownPlugin';
 import {
   type EditableSiblingProps,
@@ -56,14 +58,17 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
 
   useIsomorphicLayoutEffect(() => {
-    syncLiveMarkdownReadMode(editor, liveMarkdownGetMode(editor));
+    const resolved = syncLiveMarkdownViewStore(editor);
+    syncLiveMarkdownReadMode(editor, resolved);
     const stopView = subscribeLiveMarkdownMode(editor, () => {
       syncLiveMarkdownReadMode(editor, liveMarkdownGetMode(editor));
     });
+    const stopReadLock = observeLiveMarkdownReadLock(editor);
     const host = editableRef.current;
     if (!host) {
       return () => {
         stopView?.();
+        stopReadLock();
         syncLiveMarkdownReadMode(editor, 'live');
       };
     }
@@ -77,6 +82,7 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
     win?.addEventListener('pointercancel', onPointerEnd);
     return () => {
       stopView?.();
+      stopReadLock();
       host.removeEventListener('pointerdown', onPointerDown);
       host.removeEventListener('compositionend', onCompositionEnd);
       win?.removeEventListener('pointerup', onPointerEnd);

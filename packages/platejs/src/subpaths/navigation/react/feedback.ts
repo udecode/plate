@@ -17,7 +17,6 @@ import {
 } from '../../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../../core/edit-only';
-import { renderDecoratedLeaf } from '../../../dom/mount-decorators';
 import { viewRangeDecorations } from '../../../react/plate-view-shared';
 import { compareAnchorPoints } from '../../anchors/react/tracking';
 import {
@@ -44,6 +43,53 @@ function navigationMount(editor: CoreEditor) {
   if (!EDITOR_INTERNALS.get(editor)?.isView) return undefined;
   const el = getEditableElement(editor);
   return el && NAV_MOUNTS.get(el);
+}
+
+function renderRangeFlashLeaf(
+  doc: Document,
+  text: string,
+  spans: ReadonlyArray<{
+    readonly anchorOffset: number;
+    readonly attrs?: Readonly<Record<string, string | undefined>>;
+    readonly focusOffset: number;
+  }>
+): DocumentFragment {
+  const frag = doc.createDocumentFragment();
+  if (!text) return frag;
+  const cuts = new Set([0, text.length]);
+  for (const s of spans) {
+    const a = Math.max(0, Math.min(text.length, s.anchorOffset, s.focusOffset));
+    const b = Math.min(text.length, Math.max(s.anchorOffset, s.focusOffset));
+    if (b > a) {
+      cuts.add(a);
+      cuts.add(b);
+    }
+  }
+  const pts = [...cuts].sort((a, b) => a - b);
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const start = pts[i];
+    const end = pts[i + 1];
+    const active = spans.filter(
+      (s) =>
+        Math.min(s.anchorOffset, s.focusOffset) <= start &&
+        Math.max(s.anchorOffset, s.focusOffset) >= end
+    );
+    const slice = text.slice(start, end);
+    if (!active.length) {
+      frag.append(doc.createTextNode(slice));
+      continue;
+    }
+    const span = doc.createElement('span');
+    span.setAttribute('data-editor-decoration', 'true');
+    for (const s of active) {
+      for (const [k, v] of Object.entries(s.attrs ?? {})) {
+        if (v !== undefined) span.setAttribute(k, v);
+      }
+    }
+    span.append(doc.createTextNode(slice));
+    frag.append(span);
+  }
+  return frag;
 }
 
 const NAV_FEEDBACK_BY_ROOT =
@@ -392,7 +438,7 @@ export function navigationFeedbackFlashTarget(
             ? [{ anchorOffset, focusOffset, attrs }]
             : [];
         },
-        { render: renderDecoratedLeaf }
+        { render: renderRangeFlashLeaf }
       )
     );
     handle.flush();

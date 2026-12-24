@@ -23,6 +23,7 @@ import {
 } from '../html/core-html';
 import { sanitizeHtmlFragment } from '../html/static-html';
 import {
+  createStaticDecorateNode,
   createStaticDecorateTextLeaf,
   renderStaticDecoratedHtml,
 } from './decorate';
@@ -53,6 +54,7 @@ type StaticSerializeContext = Readonly<{
   options: SerializeStaticOptions;
   sanitizeCustomHtml: (raw: string) => string;
   source: Editor | DocumentValue | readonly Descendant[];
+  staticDecorateNode: ReturnType<typeof createStaticDecorateNode>;
   staticDecorateTextLeaf: HtmlRenderSpec['decorateTextLeaf'];
   wrapChildrenSlots: ReturnType<CompiledKit['slots']['get']>;
 }>;
@@ -377,7 +379,7 @@ function renderStaticNode(
         insideInline,
         schema,
       });
-  const spec =
+  const injectedSpec =
     ctx.kitWithoutWrapSlots && ctx.kitWithoutWrapSlots.injects.length > 0
       ? applyKitInjectsToSpec(
           baseSpec,
@@ -387,6 +389,20 @@ function renderStaticNode(
           ctx.editorRef
         )
       : baseSpec;
+  const nodeDeco = ctx.staticDecorateNode?.(el, path);
+  const spec = nodeDeco
+    ? {
+        ...injectedSpec,
+        attrs: { ...injectedSpec.attrs, ...nodeDeco.attrs },
+        ...(nodeDeco.className
+          ? {
+              className: injectedSpec.className
+                ? `${injectedSpec.className} ${nodeDeco.className}`
+                : nodeDeco.className,
+            }
+          : {}),
+      }
+    : injectedSpec;
 
   const fallbackTag =
     insideInline || schema?.isInline(el.type) ? 'span' : 'div';
@@ -481,14 +497,48 @@ export function serializeToHtml(
     ? (raw: string) => sanitizeHtmlFragment(raw, { inertRemoteMedia: true })
     : sanitizeHtmlFragment;
   const staticDecorateTextLeaf = createStaticDecorateTextLeaf(editorRef, kit);
-  const staticDomSpec: HtmlRenderSpec | undefined = staticDecorateTextLeaf
-    ? {
-        decorateTextLeaf: staticDecorateTextLeaf,
-        renderText: renderStaticDecoratedHtml,
-      }
-    : undefined;
-
+  const staticDecorateNode = createStaticDecorateNode(editorRef, kit);
   const staticKit = stripEditOnlyInjects(kit);
+  const staticDomSpec: HtmlRenderSpec | undefined =
+    staticDecorateTextLeaf || staticDecorateNode
+      ? {
+          ...(staticDecorateTextLeaf
+            ? {
+                decorateTextLeaf: staticDecorateTextLeaf,
+                renderText: renderStaticDecoratedHtml,
+              }
+            : {}),
+          ...(staticDecorateNode
+            ? {
+                element: (el, path) => {
+                  const base =
+                    staticKit?.domElementSpecs.get(el.type)?.(el, path) ??
+                    defaultElementSpec(el, {
+                      includeEditorAttrs: options.includeEditorAttrs === true,
+                      insideInline: Boolean(
+                        staticKit?.schema.isInline(el.type)
+                      ),
+                      schema: staticKit?.schema,
+                    });
+                  const nodeDeco = staticDecorateNode(el, path);
+                  if (!nodeDeco) return base;
+                  return {
+                    ...base,
+                    attrs: { ...base.attrs, ...nodeDeco.attrs },
+                    ...(nodeDeco.className
+                      ? {
+                          className: base.className
+                            ? `${base.className} ${nodeDeco.className}`
+                            : nodeDeco.className,
+                        }
+                      : {}),
+                  };
+                },
+              }
+            : {}),
+        }
+      : undefined;
+
   const markRenderConfigs = collectStaticMarkRenderConfigs(staticKit);
   if (
     componentRenderers.size === 0 &&
@@ -529,6 +579,7 @@ export function serializeToHtml(
     options,
     sanitizeCustomHtml,
     source,
+    staticDecorateNode,
     staticDecorateTextLeaf,
     wrapChildrenSlots,
   };

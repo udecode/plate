@@ -42,6 +42,7 @@ import {
 import type { InputClipboardContext } from '../dom/input/clipboard-types';
 import { inputFeatures } from '../dom/input/features';
 import type { InputHandlers } from '../dom/input/handler-types';
+import { isExcludedCopyBlock } from '../dom/input/points';
 import { FORM_CONTROL_TAGS } from '../dom/selection-writes';
 import {
   listKind,
@@ -335,28 +336,29 @@ export function serializeCopyPlainText(
   return serList(nodes, null, []);
 }
 
+const CP_ATTR = 'data-editor-dom-coverage-copy-policy';
+const EDGE_ATTR = 'data-editor-dom-coverage-edge';
+
 function isBlockExcludedFromCopy(
-  slotView: InputClipboardContext['slotView'],
+  ctx: InputClipboardContext,
   blockIdx: number
 ): boolean {
-  const el = slotView.getBlockElement(blockIdx);
+  if (isExcludedCopyBlock(ctx.editor, ctx.root, blockIdx)) {
+    return true;
+  }
+  const el = ctx.slotView.getBlockElement(blockIdx);
   if (!el) return false;
   if (
-    el.getAttribute('data-editor-dom-coverage-copy-policy') === 'exclude' ||
-    el.querySelector(
-      '[data-editor-dom-coverage-edge="owner"][data-editor-dom-coverage-copy-policy="exclude"]'
-    ) !== null
+    el.getAttribute(CP_ATTR) === 'exclude' ||
+    el.querySelector(`[${EDGE_ATTR}="owner"][${CP_ATTR}="exclude"]`)
   ) {
     return true;
   }
   const owner =
-    el.getAttribute('data-editor-dom-coverage-edge') === 'owner'
+    el.getAttribute(EDGE_ATTR) === 'owner'
       ? el
-      : el.querySelector('[data-editor-dom-coverage-edge="owner"]');
-  return (
-    Boolean(owner) &&
-    owner?.getAttribute('data-editor-dom-coverage-copy-policy') !== 'model'
-  );
+      : el.querySelector(`[${EDGE_ATTR}="owner"]`);
+  return Boolean(owner && owner.getAttribute(CP_ATTR) !== 'model');
 }
 
 export function collectIncludedCutRanges(
@@ -370,7 +372,7 @@ export function collectIncludedCutRanges(
   let anyExcluded = false;
   const excluded: boolean[] = [];
   for (let i = start; i <= end; i += 1) {
-    const ex = isBlockExcludedFromCopy(ctx.slotView, i);
+    const ex = isBlockExcludedFromCopy(ctx, i);
     excluded.push(ex);
     if (ex) anyExcluded = true;
   }

@@ -63,6 +63,7 @@ import {
   isCollapsedSelection,
   orderedSelectionPoints,
 } from '../../../dom/input-helpers';
+import { setExcludedCopyBlocks } from '../../../dom/input/points';
 import {
   buildRuntimeDecoratorPluginCtx,
   createRuntimeDecorateTextLeaf,
@@ -563,7 +564,10 @@ function compileStructuralDecorations(
     () => new Map()
   );
   if (!sources.length) {
-    if (updateCache) editorCache.delete(cacheKey);
+    if (updateCache) {
+      editorCache.delete(cacheKey);
+      setExcludedCopyBlocks(editor, root, null);
+    }
     return EMPTY_STRUCTURAL_DECORATIONS;
   }
   const totalBlocks = blockCount(editor, root);
@@ -889,6 +893,7 @@ function compileStructuralDecorations(
         sources,
         version,
       });
+      setExcludedCopyBlocks(editor, root, null);
     }
     return EMPTY_STRUCTURAL_DECORATIONS;
   }
@@ -949,6 +954,11 @@ function compileStructuralDecorations(
       sources,
       version,
     });
+    const excluded = new Set<number>();
+    for (const [idx, fold] of foldByBlockIndex) {
+      if (fold.copyPolicy === 'exclude') excluded.add(idx);
+    }
+    setExcludedCopyBlocks(editor, root, excluded);
   }
   return compiled;
 }

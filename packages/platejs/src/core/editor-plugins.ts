@@ -181,8 +181,8 @@ export const resolveCommandName = (cmd: unknown): string => {
   );
 };
 
-const initObj = (raw: unknown): Record<string, unknown> => {
-  const v = isFn(raw) ? raw() : raw;
+const initObj = (raw: unknown, arg?: unknown): Record<string, unknown> => {
+  const v = isFn(raw) ? raw(arg) : raw;
   return isObj(v) ? v : {};
 };
 const pushUnique = <T>(list: T[], item: T, same: (x: T) => boolean): void => {
@@ -579,10 +579,10 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       return getOrInit(map, getPluginLineage(h), () =>
         createStateStore({
           ...(isView
-            ? initObj(resolveViewStateSpec(h))
+            ? initObj(resolveViewStateSpec(h), opts)
             : isFn(h.spec.stateFields)
               ? h.spec.stateFields()
-              : initObj(h.spec.initialState)),
+              : initObj(h.spec.initialState, opts)),
           ...initObj(isView ? opts?.initialViewState : opts?.initialState),
         })
       );

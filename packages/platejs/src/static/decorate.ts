@@ -149,13 +149,34 @@ export function renderStaticDecoratedHtml(
 }
 
 export function decorationHost(item: StaticDecoration) {
+  const attrs: Record<string, unknown> = {
+    'data-editor-decoration-key': item.key,
+    'data-editor-decoration-side': item.side ?? 1,
+    [`data-editor-decoration-${item.kind}`]: true,
+  };
+  const rawAttrs = item as {
+    readonly attributes?: Readonly<Record<string, unknown>>;
+    readonly attrs?: Readonly<Record<string, unknown>>;
+    readonly className?: string;
+  };
+  const extra = rawAttrs.attributes ?? rawAttrs.attrs;
+  if (extra && typeof extra === 'object') {
+    for (const [k, v] of Object.entries(extra)) {
+      if (
+        k !== 'className' &&
+        v !== undefined &&
+        !/^data-editor(?:-|$)/i.test(k)
+      ) {
+        attrs[k] = coerceStaticString(v);
+      }
+    }
+  }
+  if (typeof rawAttrs.className === 'string' && rawAttrs.className) {
+    attrs.className = rawAttrs.className;
+  }
   return createStaticElement(
     item.block ? 'div' : 'span',
-    {
-      'data-editor-decoration-key': item.key,
-      'data-editor-decoration-side': item.side ?? 1,
-      [`data-editor-decoration-${item.kind}`]: true,
-    },
+    attrs,
     item.render ? createStaticElement(item.render, {}) : null,
     item.key
   );
@@ -262,6 +283,7 @@ export function createStaticDecorateTextLeaf(
             readonly read?: (ctx: {
               readonly editor: Editor | undefined;
               readonly entry: readonly [Descendant, Path];
+              readonly static?: boolean;
               readonly store?: unknown;
               readonly viewStore?: unknown;
             }) => readonly unknown[];
@@ -276,6 +298,7 @@ export function createStaticDecorateTextLeaf(
           rawRanges = dec.read({
             editor,
             entry: [leaf, path],
+            static: true,
             store: portal?.store,
             viewStore: portal?.viewStore,
           });
@@ -460,6 +483,129 @@ export function createStaticDecorateTextLeaf(
       }
     }
     return spans;
+  };
+}
+
+export function createStaticDecorateNode(
+  editor: Editor | undefined,
+  kit: CompiledKit | undefined,
+  presentation?: CompiledKit
+):
+  | ((
+      node: Descendant,
+      path: Path
+    ) => { attrs: Record<string, string>; className?: string } | undefined)
+  | undefined {
+  const collected: Array<{
+    readonly decorate: unknown;
+    readonly pluginKey: string;
+  }> = [];
+  const seen = new Set<unknown>();
+  const activeKit = kit ?? editor?.kit;
+  for (const entry of activeKit?.pluginsOrdered ?? []) {
+    if (editOnly(entry, 'decorate')) continue;
+    const peer = presentation?.pluginsByKey.get(entry.key);
+    if (presentation && !peer) continue;
+    const base = entry.handle.spec.decorate;
+    const opts = entry.options.decorate;
+    const peerDec = peer?.options.decorate ?? peer?.handle.spec.decorate;
+    if (
+      peerDec &&
+      typeof peerDec === 'object' &&
+      'static' in peerDec &&
+      peerDec.static === false
+    ) {
+      continue;
+    }
+    const dec =
+      base && typeof base === 'object' && opts && typeof opts === 'object'
+        ? { ...base, ...opts }
+        : (opts ?? base);
+    if (!dec || (typeof dec !== 'function' && typeof dec !== 'object')) {
+      continue;
+    }
+    if (
+      typeof dec === 'object' &&
+      ((dec as { readonly static?: unknown }).static === false ||
+        typeof (dec as { readonly read?: unknown }).read !== 'function')
+    ) {
+      continue;
+    }
+    if (seen.has(dec)) continue;
+    seen.add(dec);
+    collected.push({ decorate: dec, pluginKey: entry.key });
+  }
+  if (!collected.length) return undefined;
+
+  return (node: Descendant, path: Path) => {
+    let attrs: Record<string, string> | undefined;
+    const classes: string[] = [];
+    for (const entry of collected) {
+      const dec = entry.decorate as
+        | ((n: Descendant, p: Path, ctx: unknown) => readonly unknown[])
+        | {
+            readonly read?: (ctx: {
+              readonly editor: Editor | undefined;
+              readonly entry: readonly [Descendant, Path];
+              readonly static?: boolean;
+              readonly store?: unknown;
+              readonly viewStore?: unknown;
+            }) => readonly unknown[];
+          };
+      let raw: readonly unknown[] | undefined;
+      try {
+        if (typeof dec === 'function') {
+          raw = dec(node, path, { editor, static: true });
+        } else if (typeof dec.read === 'function') {
+          const plugin = activeKit?.pluginsByKey.get(entry.pluginKey);
+          const portal = plugin ? editor?.plugin(plugin.handle) : undefined;
+          raw = dec.read({
+            editor,
+            entry: [node, path],
+            static: true,
+            store: portal?.store,
+            viewStore: portal?.viewStore,
+          });
+        }
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(raw)) continue;
+      for (const item of raw) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        if (rec.kind !== 'node') continue;
+        if (Array.isArray(rec.at) && !pathEquals(rec.at as Path, path)) {
+          continue;
+        }
+        if (typeof rec.className === 'string' && rec.className) {
+          classes.push(rec.className);
+        }
+        const rawAttrs = (rec.attributes ?? rec.attrs) as
+          | Record<string, unknown>
+          | undefined;
+        if (rawAttrs && typeof rawAttrs === 'object') {
+          for (const [k, v] of Object.entries(rawAttrs)) {
+            if (
+              k === 'className' ||
+              v === undefined ||
+              /^data-editor(?:-|$)/i.test(k)
+            ) {
+              continue;
+            }
+            const s = coerceStaticString(v);
+            if (s !== undefined) {
+              (attrs ??= {})[k] = s;
+            }
+          }
+        }
+      }
+    }
+    if (!attrs && !classes.length) return undefined;
+    return {
+      attrs: attrs ?? {},
+      ...(classes.length ? { className: classes.join(' ') } : {}),
+    };
   };
 }
 
