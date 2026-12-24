@@ -25,7 +25,16 @@ export {
   UnderlinePlugin,
   UnderlinePlugin as BaseUnderlinePlugin,
 } from '../../features/basic';
-export { type ListType } from '../../features/list/markers';
+export {
+  type IndentChangeOptions,
+  type ParagraphIndentInput,
+} from '../../features/list/indent-commands';
+export {
+  type ListMarker,
+  type ListStyle,
+  type ListStyleScheme,
+  type ListType,
+} from '../../features/list/markers';
 export {
   type ParagraphBorderStyle,
   type ParagraphBorderSide,

@@ -466,7 +466,7 @@ export function TurnIntoToolbarButton({
   const [open, setOpen] = React.useState(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const mouseOpenedRef = React.useRef(false);
-  const leafValue = useSelectionFragmentProp({
+  const leafValue = useSelectionFragmentProp<LeafFormat>({
     defaultValue: 'text',
     getProp: (node) =>
       isElementNode(node) ? getLeafFormat(editor, node) : undefined,

@@ -8,9 +8,8 @@ import {
   type NodeKey,
   type Path,
   pathEquals,
-  type Selection as CoreSelection,
 } from '../../core';
-import { getSelectionRoot, setBlockProps } from '../basic-styles/selection';
+import { getSelectionRoot } from '../basic-styles/selection';
 import { ParagraphPlugin as BaseParagraphPlugin } from '../basic/paragraph';
 import { exitListOnBackwardDelete } from './commands';
 import type { BlockCorrection } from './indent-commands';
@@ -22,9 +21,10 @@ import {
   type DefaultListStyleScheme,
   isPlainListLevels,
   isSafeListOrdinal,
+  type ListMarker,
+  type ListStyle,
   type ListType,
   normalizeElementListKind,
-  type ResolvedListMarker,
 } from './markers';
 import { advanceListIndex, listMarkerCache, readListMarker } from './numbering';
 
@@ -37,108 +37,6 @@ export const BaseListPlugin =
     afterPublish: ({ commit }) => {
       const change = commit as Commit;
       if (change?.docChanged) advanceListIndex(change);
-    },
-    commands: ({ editor }) => {
-      const normalizeListTypeArg = (
-        rawType?: string
-      ): 'bulleted' | 'numbered' | 'task' =>
-        rawType === 'task' || rawType === 'todo'
-          ? 'task'
-          : rawType === 'numbered' || rawType === 'decimal'
-            ? 'numbered'
-            : 'bulleted';
-      return {
-        clear: () =>
-          setBlockProps(editor, (block) =>
-            block.listStyleType !== undefined ||
-            block.listType !== undefined ||
-            block.type === 'list'
-              ? {
-                  checked: undefined,
-                  indent: undefined,
-                  listId: undefined,
-                  listLevels: undefined,
-                  listRestart: undefined,
-                  listStart: undefined,
-                  listStyle: undefined,
-                  listStyleType: undefined,
-                  listType: undefined,
-                  ...(block.type === 'list' ? { type: 'paragraph' } : {}),
-                }
-              : {}
-          ),
-        toggle: (opts?: {
-          readonly at?: Path | CoreSelection;
-          readonly type?: string;
-        }) => {
-          const listType = normalizeListTypeArg(opts?.type);
-          let batchListId: string | undefined;
-          const getBatchListId = (): string => {
-            if (!batchListId) {
-              const raw = globalThis.crypto?.randomUUID?.().replace(/-/g, '');
-              batchListId = raw
-                ? raw.slice(0, 10)
-                : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-            }
-            return batchListId;
-          };
-          return setBlockProps(editor, (block) => {
-            const curKind = normalizeElementListKind(block);
-            if (curKind === listType) {
-              return {
-                checked: undefined,
-                indent: undefined,
-                listId: undefined,
-                listLevels: undefined,
-                listRestart: undefined,
-                listStart: undefined,
-                listStyle: undefined,
-                listStyleType: undefined,
-                listType: undefined,
-                ...(block.type === 'list' ? { type: 'paragraph' } : {}),
-              };
-            }
-            const existingListId =
-              typeof block.listId === 'string' && block.listId.length > 0
-                ? block.listId
-                : getBatchListId();
-            return {
-              ...(listType === 'task'
-                ? { checked: Boolean(block.checked) }
-                : { checked: undefined }),
-              indent:
-                typeof block.indent === 'number' && block.indent > 0
-                  ? block.indent
-                  : 1,
-              listId: existingListId,
-              listType,
-            };
-          });
-        },
-        toggleList: (listType: ListType = 'disc') =>
-          setBlockProps(editor, (block) =>
-            block.type === 'list' && block.listType === listType
-              ? {
-                  checked: undefined,
-                  listStyleType: undefined,
-                  listType: undefined,
-                  type: 'paragraph',
-                }
-              : {
-                  indent: num(block.indent, 1),
-                  listStyleType: listType,
-                  listType,
-                  type: 'list',
-                }
-          ),
-        toggleTodo: () =>
-          setBlockProps(editor, (block) => ({
-            checked: !block.checked,
-            listStyleType: 'todo',
-            listType: 'todo',
-            type: 'list',
-          })),
-      };
     },
     corrections: [
       {
@@ -177,24 +75,12 @@ export const BaseListPlugin =
       },
     ],
     dependencies: [BaseIndentPlugin, BaseParagraphPlugin],
-    dom: {
-      element: (el: ElementNode) => ({
-        attrs: {
-          ...(el.checked !== undefined
-            ? { 'data-checked': String(Boolean(el.checked)) }
-            : {}),
-          'data-list-type':
-            typeof el.listType === 'string' ? el.listType : 'disc',
-        },
-        tag: 'li',
-      }),
-    },
     key: 'list',
     read: ({ editor, state, store }) => {
       const computeMarkerForTarget = (
         at: unknown,
         root?: string
-      ): ResolvedListMarker | undefined => {
+      ): ListMarker | undefined => {
         let targetEl: ElementNode | null = null;
         if (Array.isArray(at)) {
           const n = editor.read.node(at as Path, root);
@@ -221,33 +107,72 @@ export const BaseListPlugin =
         return readListMarker(children, targetEl, defaultLevelStyles);
       };
       return {
-        isActive: (opts?: { readonly type?: string }) => {
+        isActive: (opts?: {
+          readonly style?: ListStyle;
+          readonly type?: ListType | (string & {});
+        }) => {
           const sel = editor.read.selection();
+          if (!sel) return false;
           const root = getSelectionRoot(sel);
-          const blockPath =
-            sel?.kind === 'text' && sel.anchor.path.length > 0
-              ? sel.anchor.path.length > 1
-                ? sel.anchor.path.slice(0, -1)
-                : [sel.anchor.path[0]]
-              : sel?.kind === 'node' && sel.paths.length > 0
-                ? sel.paths[0]
-                : [0];
-          const block = editor.read.node(blockPath, root);
-          if (!block || !isElementNode(block)) return false;
-          const kind = normalizeElementListKind(block);
-          if (!opts?.type) return Boolean(kind);
-          const t = opts.type;
-          if (t === 'task' || t === 'todo') return kind === 'task';
-          if (t === 'bulleted' || t === 'disc') return kind === 'bulleted';
-          if (t === 'numbered' || t === 'decimal') return kind === 'numbered';
-          return (block.listStyleType ?? block.listType) === t;
+          const blocks: readonly ElementNode[] =
+            sel.kind === 'node'
+              ? sel.paths
+                  .map((p) => editor.read.node(p, root))
+                  .filter((n): n is ElementNode =>
+                    Boolean(n && isElementNode(n))
+                  )
+              : editor.read.nodes
+                  .blocks({
+                    at: sel,
+                    mode: 'lowest',
+                    root,
+                  })
+                  .map(([block]) => block)
+                  .filter((n): n is ElementNode => isElementNode(n));
+          if (blocks.length === 0) return false;
+          const wantedType = opts?.type
+            ? opts.type === 'task' || opts.type === 'todo'
+              ? 'task'
+              : opts.type === 'numbered' || opts.type === 'decimal'
+                ? 'numbered'
+                : opts.type === 'bulleted' || opts.type === 'disc'
+                  ? 'bulleted'
+                  : opts.type
+            : undefined;
+          return blocks.some((block) => {
+            const kind = normalizeElementListKind(block);
+            if (!kind) return false;
+            if (wantedType) {
+              if (
+                wantedType === 'task' ||
+                wantedType === 'bulleted' ||
+                wantedType === 'numbered'
+              ) {
+                if (kind !== wantedType) return false;
+              } else if (
+                (block.listStyleType ?? block.listType) !== wantedType
+              ) {
+                return false;
+              }
+            }
+            if (opts?.style !== undefined) {
+              const marker = computeMarkerForTarget(block, root);
+              if (
+                marker?.style !== opts.style &&
+                block.listStyle !== opts.style &&
+                block.listStyleType !== opts.style
+              ) {
+                return false;
+              }
+            }
+            return true;
+          });
         },
         marker: computeMarkerForTarget,
         ordinal: (at: unknown) => computeMarkerForTarget(at)?.ordinal,
       };
     },
     schema: {
-      elements: { list: {} },
       properties: {
         listStart: { kind: 'number', validate: isSafeListOrdinal },
         listRestart: { kind: 'number', validate: isSafeListOrdinal },

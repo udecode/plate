@@ -158,9 +158,9 @@ interface TxBlocksHelper extends ExtraRec {
   readonly insert: (
     nodes: Descendant | readonly Descendant[],
     opts?: ExtraRec & {
-      readonly after?: Path | NodeKey | string;
+      readonly after?: BlockTarget;
       readonly at?: BlockTarget;
-      readonly before?: Path | NodeKey | string;
+      readonly before?: BlockTarget;
       readonly replaceEmpty?: boolean;
       readonly root?: string;
       readonly select?: boolean;

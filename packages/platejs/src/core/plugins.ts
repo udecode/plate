@@ -299,6 +299,16 @@ export type PluginShortcutBinding<
 
 type PluginCommandMap = Record<string, (...args: any[]) => any>;
 type EmptyRecord = Record<string, never>;
+type MergePluginCommands<
+  TCommands extends PluginCommandMap,
+  TUpdate extends Record<string, unknown>,
+> = [TCommands[keyof TCommands]] extends [never]
+  ? string extends keyof TUpdate
+    ? TCommands
+    : TUpdate extends PluginCommandMap
+      ? TUpdate
+      : TCommands
+  : TCommands;
 type StateInit =
   | Readonly<Record<string, unknown>>
   | (() => Readonly<Record<string, unknown>>);
@@ -311,6 +321,7 @@ export interface PluginSpec<
   TCommands extends PluginCommandMap = EmptyRecord,
   TApi extends object = EmptyRecord,
   TState extends object = EmptyRecord,
+  TUpdate extends Record<string, unknown> = Record<string, unknown>,
 > {
   readonly __nodeType?: TNode;
   readonly activate?: (ctx: Record<string, unknown>) => unknown;
@@ -375,7 +386,7 @@ export interface PluginSpec<
   readonly stateFields?: () => TState;
   readonly surfaces?: readonly Surface[];
   readonly targetPlugins?: readonly unknown[];
-  readonly update?: (ctx: Record<string, unknown>) => Record<string, unknown>;
+  readonly update?: (ctx: Record<string, unknown>) => TUpdate;
   readonly viewState?: StateInit;
 }
 
@@ -1242,11 +1253,30 @@ export function definePlugin<
   TCommands extends PluginCommandMap = EmptyRecord,
   TApi extends object = EmptyRecord,
   TState extends object = EmptyRecord,
+  TUpdate extends Record<string, unknown> = Record<string, unknown>,
 >(
-  spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
+  spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState, TUpdate>,
   named = false
-): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
-  return defineLeafPlugin(spec, named, getFullPluginHooks(named));
+): PluginHandle<
+  TKey,
+  TOptions,
+  TNode,
+  MergePluginCommands<TCommands, TUpdate>,
+  TApi,
+  TState
+> {
+  return defineLeafPlugin(
+    spec as PluginSpec<
+      TKey,
+      TOptions,
+      TNode,
+      MergePluginCommands<TCommands, TUpdate>,
+      TApi,
+      TState
+    >,
+    named,
+    getFullPluginHooks(named)
+  );
 }
 
 /** Resolved plugin handle and merged options stored inside a CompiledKit. */

@@ -438,8 +438,6 @@ function TurnIntoSubContent({
 
 const LEAF_FORMAT_SEARCH_TERMS: Record<LeafFormat, readonly string[]> = {
   bulleted: ['Bullet', 'Bulleted list', 'ul'],
-  decimal: ['Numbered list', 'Ordered list', 'ol'],
-  disc: ['Bullet', 'Bulleted list', 'ul'],
   'heading-1': ['Heading 1', 'h1'],
   'heading-2': ['Heading 2', 'h2'],
   'heading-3': ['Heading 3', 'h3'],
@@ -449,7 +447,6 @@ const LEAF_FORMAT_SEARCH_TERMS: Record<LeafFormat, readonly string[]> = {
   numbered: ['Numbered list', 'Ordered list', 'ol'],
   task: ['To-do list', 'Todo', 'Checklist', 'Task'],
   text: ['Text', 'Paragraph', 'p'],
-  todo: ['To-do list', 'Todo', 'Checklist', 'Task'],
 };
 
 function TurnIntoSearchItems({

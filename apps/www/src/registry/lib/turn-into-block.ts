@@ -118,7 +118,9 @@ export const getLeafFormat = (
   const heading = editor.plugin(BaseHeadingPlugin);
   const level = heading.installed ? heading.read.level(node) : undefined;
 
-  return level === undefined ? 'text' : `heading-${level}`;
+  return level !== undefined && level >= 1 && level <= 6
+    ? `heading-${level as 1 | 2 | 3 | 4 | 5 | 6}`
+    : 'text';
 };
 
 export const isLeafFormatActive = (editor: Editor, value: LeafFormat) => {

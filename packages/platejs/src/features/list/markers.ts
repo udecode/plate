@@ -9,15 +9,36 @@ import {
 
 export { isPlainListLevels, isSafeListOrdinal, type ResolvedListLevels };
 
-/** List style identifier such as disc, decimal, todo, or a custom marker name. */
-export type ListType = 'decimal' | 'disc' | 'todo' | (string & {});
+/** Semantic list kind stored on list item blocks. */
+export type ListType = 'bulleted' | 'numbered' | 'task';
 
-export interface ResolvedListMarker {
+/** CSS list marker style or task strikethrough mode. */
+export type ListStyle =
+  | 'circle'
+  | 'decimal'
+  | 'decimal-leading-zero'
+  | 'disc'
+  | 'lower-alpha'
+  | 'lower-roman'
+  | 'no-strikethrough'
+  | 'square'
+  | 'strikethrough'
+  | 'upper-alpha'
+  | 'upper-roman'
+  | (string & {});
+
+/** Editor-wide default bullet and number styles per nesting depth. */
+export type ListStyleScheme = Readonly<
+  Partial<Record<'bulleted' | 'numbered', readonly ListStyle[]>>
+>;
+
+/** Resolved display marker returned by `ListPlugin.read.marker`. */
+export interface ListMarker {
   readonly cssStyle: string;
   readonly label: string | undefined;
   readonly ordinal: number | undefined;
-  readonly style: string;
-  readonly type: 'bulleted' | 'numbered' | 'task';
+  readonly style: ListStyle;
+  readonly type: ListType;
 }
 
 const BULLET_ONLY_LIST_STYLES = new Set(['disc', 'circle', 'square']);
@@ -187,7 +208,7 @@ export const resolveExplicitListStyle = (
 };
 
 export type DefaultListStyleScheme = Readonly<
-  Record<string, readonly string[]>
+  Partial<Record<string, readonly string[]>>
 >;
 
 export const resolveDefaultListStyle = (
@@ -211,7 +232,7 @@ export const buildMarkerFromOrdinal = (
     { readonly element: ElementNode; readonly ordinal: number }
   >,
   defaultLevelStyles?: DefaultListStyleScheme
-): ResolvedListMarker => {
+): ListMarker => {
   if (kind === 'task') {
     return {
       cssStyle: 'none',

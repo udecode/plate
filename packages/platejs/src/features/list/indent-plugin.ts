@@ -31,32 +31,6 @@ import { readListMarker } from './numbering';
 export const BaseIndentPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
-    commands: ({ editor, state }) => {
-      const run =
-        <TArgs extends readonly unknown[]>(
-          pick: (
-            actions: ReturnType<typeof createIndentTxActions>
-          ) => (...args: TArgs) => boolean
-        ) =>
-        (...args: TArgs): boolean => {
-          let ok = false;
-          const committed = editor.tx((tx) => {
-            ok = pick(createIndentTxActions(tx, state.snapshot()))(...args);
-          });
-          return committed !== null && ok;
-        };
-
-      return {
-        clear: run((a) => a.clear),
-        decrease: run((a) => a.decrease),
-        increase: run((a) => a.increase),
-        indent: run((a) => a.indent),
-        outdent: run((a) => a.outdent),
-        set: run((a) => a.set),
-        setParagraphIndent: run((a) => a.setParagraphIndent),
-        setTabStops: run((a) => a.setTabStops),
-      };
-    },
     inject: {
       nodeProps: {
         nodeKey: 'indent',

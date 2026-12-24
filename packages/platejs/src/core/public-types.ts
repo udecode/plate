@@ -401,7 +401,12 @@ export interface InsertDataInputRuleReadContext {
   readonly text: string;
 }
 /** Visual marker style and optional label for a single list nesting depth. */
-export type ListLevel = { readonly label?: string; readonly style: string };
+export type ListLevel = Readonly<{
+  label?: string;
+  restartAfter?: number;
+  start?: number;
+  style?: string;
+}>;
 /** Indexed map of list level definitions by depth. */
 export type ListLevels = Readonly<Record<string, ListLevel>> & {
   readonly [index: number]: ListLevel;

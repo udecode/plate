@@ -49,6 +49,11 @@ const parseNonNegativePtToPx = (raw: string): number | null | undefined => {
   return Math.round(pt * PX_PER_PT * 100) / 100;
 };
 
+const getColdOpenTargetPath = (editor: Editor) =>
+  editor.read.selection()
+    ? undefined
+    : editor.read.nodes.blocks({ at: [0], mode: 'lowest' })[0]?.[1];
+
 const getTargetBlocks = (editor: Editor) =>
   editor.read.selection()
     ? editor.read.nodes.blocks({ mode: 'lowest' })
@@ -63,47 +68,38 @@ const ensureSelection = (editor: Editor) => {
   if (point) editor.update.selection.set(point);
 };
 
-const useCanShiftIndent = (direction: 'decrease' | 'increase') =>
-  useEditorSelector(
+const noopSubscribe = () => () => undefined;
+
+const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
+  const editor = useEditor();
+  const indentStore = editor.plugin(IndentPlugin).store;
+  const indentMax = React.useSyncExternalStore(
+    indentStore?.subscribe ?? noopSubscribe,
+    () => indentStore?.get?.()?.indentMax,
+    () => indentStore?.get?.()?.indentMax
+  );
+
+  return useEditorSelector(
     (current) => {
       if (!current.plugin(IndentPlugin).installed) return false;
+      void indentMax;
 
-      const blocks = getTargetBlocks(current)
-        .map(([node]) => node)
-        .filter((node) => isElementNode(node));
+      const at = getColdOpenTargetPath(current);
+      const opts = at ? { at } : undefined;
 
-      if (blocks.length === 0) return false;
-
-      if (direction === 'decrease') {
-        return blocks.some(
-          (node) =>
-            Boolean(node.listType) ||
-            (typeof node.indent === 'number' && node.indent > 0) ||
-            (typeof node.indentStart === 'number' && node.indentStart > 0)
-        );
-      }
-
-      const { indentMax, offset = 24 } = current
-        .plugin(IndentPlugin)
-        .store.get();
-
-      if (indentMax == null) return true;
-
-      return blocks.some((node) => {
-        const level =
-          typeof node.indent === 'number'
-            ? node.indent
-            : typeof node.indentStart === 'number'
-              ? node.indentStart / offset
-              : 0;
-
-        return level < indentMax;
+      return current.can((tx) => {
+        if (direction === 'decrease') {
+          tx.plugin(IndentPlugin).decrease(opts);
+        } else {
+          tx.plugin(IndentPlugin).increase(opts);
+        }
       });
     },
     {
       dependsOn: ['selection', 'structure', 'properties', 'readOnly'],
     }
   );
+};
 
 export function IndentToolbarButton(
   props: React.ComponentProps<typeof ToolbarSplitButtonPrimary>
@@ -156,11 +152,12 @@ export function IndentToolbarButton(
         !isList && typeof sample.firstLineIndent === 'number'
           ? sample.firstLineIndent
           : undefined;
+      const at = getColdOpenTargetPath(current);
       const canClear =
         open &&
         !readOnly &&
         current.can((tx) => {
-          tx.plugin(IndentPlugin).clear();
+          tx.plugin(IndentPlugin).clear(at ? { at } : undefined);
         });
 
       return { canClear, firstLineIndent, indentEnd, indentStartPx, isList };

@@ -6,6 +6,8 @@ import {
   getNodeAtDoc,
   getPluginLineage,
   isElementNode,
+  type Location,
+  type NodeKey,
   type Path,
   pathEquals,
   sameValue,
@@ -40,6 +42,23 @@ const freshListId = (): string => {
     : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 };
 
+const assignInsertedListId = (
+  tx: Transaction,
+  path: Path,
+  listType: 'bulleted' | 'numbered' | 'task',
+  root: string | undefined
+) => {
+  const siblings = indentSiblings(tx, path, root);
+  const previous = siblings[(path.at(-1) ?? 0) - 1];
+  const id =
+    previous &&
+    isElementNode(previous) &&
+    normalizeElementListKind(previous) === listType
+      ? previous.listId
+      : freshListId();
+  if (id !== undefined) tx.setNodeProps(path, { listId: id }, root);
+};
+
 export function createListUpdateActions(ctx: Record<string, unknown>) {
   const tx = ctx.tx as Transaction;
   return {
@@ -47,6 +66,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
       const sel = tx.selection();
       const root = getSelectionRoot(sel);
       const blocks = resolveListTargetBlocks(tx, options?.at ?? sel, root);
+      let changed = false;
       for (const [node, path] of blocks) {
         if (lockedIndentTarget(node)) continue;
         const el = node;
@@ -74,9 +94,10 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
             },
             root
           );
+          changed = true;
         }
       }
-      return true;
+      return changed;
     },
     continue: (opts?: { readonly at?: unknown }) => {
       const sel = tx.selection();
@@ -88,7 +109,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
       );
       let changed = false;
       for (const [node, path] of blocks) {
-        if (!isElementNode(node)) continue;
+        if (!isElementNode(node) || lockedIndentTarget(node)) continue;
         if (normalizeElementListKind(node) !== 'numbered') continue;
         const siblings = indentSiblings(tx, path, root);
         const idx = path.at(-1) ?? 0;
@@ -111,13 +132,14 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
               ) {
                 break;
               }
+              if (lockedIndentTarget(next)) continue;
               tx.setNodeProps(
                 [...path.slice(0, -1), j],
                 { listId: prev.listId },
                 root
               );
+              changed = true;
             }
-            changed = true;
           }
           break;
         }
@@ -140,9 +162,9 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         readonly [key: string]: unknown;
       },
       opts?: {
-        readonly after?: Path;
-        readonly at?: Path;
-        readonly before?: Path;
+        readonly after?: Location | NodeKey;
+        readonly at?: Location | NodeKey;
+        readonly before?: Location | NodeKey;
         readonly replaceEmpty?: boolean;
         readonly root?: string;
         readonly select?: boolean;
@@ -170,13 +192,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         root,
       });
       if (!Array.isArray(path)) return false;
-      const siblings = indentSiblings(tx, path, root);
-      const previous = siblings[(path.at(-1) ?? 0) - 1];
-      const id =
-        previous && isElementNode(previous) && previous.listType === listType
-          ? previous.listId
-          : crypto.randomUUID();
-      if (id !== undefined) tx.setNodeProps(path, { listId: id }, root);
+      assignInsertedListId(tx, path, listType, root);
       return true;
     },
     ordinal: (node: ElementNode) =>
@@ -195,6 +211,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         if (!isElementNode(node)) continue;
         if (normalizeElementListKind(node) !== 'numbered') continue;
         if (
+          lockedIndentTarget(node) ||
           (ctx.editor as Editor).kit.pluginsOrdered.some(({ handle }) =>
             handle.spec.contributions?.some((raw) => {
               const contribution = raw as {
@@ -208,7 +225,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
             })
           )
         ) {
-          return false;
+          continue;
         }
         if (node.listRestart !== startVal) {
           tx.setNodeProps(path, { listRestart: startVal }, root);
@@ -587,9 +604,9 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         readonly [key: string]: unknown;
       },
       opts?: {
-        readonly after?: Path;
-        readonly at?: Path;
-        readonly before?: Path;
+        readonly after?: Location | NodeKey;
+        readonly at?: Location | NodeKey;
+        readonly before?: Location | NodeKey;
         readonly replaceEmpty?: boolean;
         readonly root?: string;
         readonly select?: boolean;
@@ -612,16 +629,42 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         listType,
         type: 'paragraph',
       };
+      const selRoot = getSelectionRoot(tx.selection());
+      const root = opts?.root ?? selRoot;
       const currentBlock =
-        !opts?.after && !opts?.before && !opts?.at
+        !opts?.after &&
+        !opts?.before &&
+        !opts?.at &&
+        (opts?.root === undefined || opts.root === selRoot)
           ? tx.nodes.block()
           : undefined;
+      if (
+        currentBlock &&
+        isElementNode(currentBlock[0]) &&
+        normalizeElementListKind(currentBlock[0]) === listType
+      ) {
+        if (opts?.select) {
+          const point = tx.points.start(currentBlock[1], root);
+          if (point) {
+            tx.setSelection({
+              anchor: point,
+              focus: point,
+              kind: 'text',
+              ...(root ? { root } : {}),
+            });
+          }
+        }
+        return true;
+      }
       const inserted = tx.blocks.insert(newNode, {
         ...(currentBlock ? { after: currentBlock[1] } : {}),
         replaceEmpty: true,
         ...opts,
+        root,
       });
-      return inserted !== false && inserted !== undefined;
+      if (!Array.isArray(inserted)) return false;
+      assignInsertedListId(tx, inserted, listType, root);
+      return true;
     },
   };
 }

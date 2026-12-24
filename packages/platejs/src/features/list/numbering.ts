@@ -17,7 +17,7 @@ import {
   readAncestorEntries,
 } from './lib/listNumbering.internal';
 import {
-  type ResolvedListMarker,
+  type ListMarker,
   normalizeElementListKind,
   isStruckListElement,
   readListLevelsObj,
@@ -34,7 +34,7 @@ type ListIndex = {
   lanes: Map<string, ListLanes<RankedListNode>>;
   ranks: Map<Descendant, number>;
   flat: boolean;
-  markers: Map<ElementNode, ResolvedListMarker>;
+  markers: Map<ElementNode, ListMarker>;
 };
 export const listMarkerCache = new WeakMap<readonly Descendant[], ListIndex>();
 const compareRank = (a: NumberedEntry, b: NumberedEntry) =>

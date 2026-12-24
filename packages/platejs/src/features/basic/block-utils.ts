@@ -3,6 +3,8 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
+  type Location,
+  type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
@@ -14,9 +16,9 @@ import { resolveSelectionRoot } from '../../core/selection-root';
 export type BlockEntry = readonly [ElementNode, Path];
 
 export interface BlockUpsertOptions {
-  readonly after?: Path;
-  readonly at?: Path;
-  readonly before?: Path;
+  readonly after?: Location | NodeKey;
+  readonly at?: Location | NodeKey;
+  readonly before?: Location | NodeKey;
   readonly replaceEmpty?: boolean;
   readonly reuse?: boolean;
   readonly root?: string;
