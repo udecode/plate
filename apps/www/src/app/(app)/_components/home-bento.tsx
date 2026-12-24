@@ -161,6 +161,9 @@ const PRO_GLIMPSES: Record<TemplateAppId, React.ReactNode> = {
   space: <SpaceGlimpse />,
 };
 
+const isScrolledToBottom = (el: HTMLElement) =>
+  el.scrollHeight - el.scrollTop - el.clientHeight <= 8;
+
 export function HomeBento({
   expanded,
   locale,
@@ -173,6 +176,32 @@ export function HomeBento({
 }) {
   const copy = COPY[locale];
   const docs = starter('docs');
+  const docsWrapperRef = React.useRef<HTMLDivElement>(null);
+  const [docsAtBottom, setDocsAtBottom] = React.useState(false);
+
+  const syncDocsAtBottom = React.useCallback((target?: HTMLElement | null) => {
+    const scroller =
+      target ??
+      docsWrapperRef.current?.querySelector<HTMLElement>(
+        '[data-slot="editor-container"]'
+      );
+
+    setDocsAtBottom(scroller ? isScrolledToBottom(scroller) : false);
+  }, []);
+
+  React.useEffect(() => {
+    syncDocsAtBottom();
+
+    const wrapper = docsWrapperRef.current;
+
+    if (!wrapper || typeof ResizeObserver === 'undefined') return undefined;
+
+    const observer = new ResizeObserver(() => syncDocsAtBottom());
+
+    observer.observe(wrapper);
+
+    return () => observer.disconnect();
+  }, [expanded, syncDocsAtBottom]);
 
   const docsTile = (
     <article
@@ -198,16 +227,27 @@ export function HomeBento({
         </button>
       )}
       <div
-        // The document runs past the frame; fade it out at rest instead of
-        // cutting a row in half, and lift the fade while the editor has focus
-        // so typed lines stay full contrast.
+        ref={docsWrapperRef}
+        // Keep the bottom fade while focused so typing never slices the last
+        // visible line in half; lift it only when scrolled to the bottom.
         className={cn(
-          'min-h-0 flex-1 focus-within:[mask-image:none]',
-          expanded
-            ? '[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]'
-            : '[mask-image:linear-gradient(to_bottom,black_calc(100%-3.5rem),transparent_calc(100%-0.5rem))]'
+          'min-h-0 flex-1',
+          !docsAtBottom &&
+            (expanded
+              ? '[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]'
+              : '[mask-image:linear-gradient(to_bottom,black_calc(100%-3.5rem),transparent_calc(100%-0.5rem))]')
         )}
         data-slot={expanded ? 'home-starter-canvas' : 'home-docs-live'}
+        onScrollCapture={(event) => {
+          const { target } = event;
+
+          if (
+            target instanceof HTMLElement &&
+            target.dataset.slot === 'editor-container'
+          ) {
+            syncDocsAtBottom(target);
+          }
+        }}
       >
         <LazyDocsEditor compact={!expanded} />
       </div>

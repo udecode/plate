@@ -33,6 +33,7 @@ import {
   ToolbarButton,
   ToolbarInput,
 } from '@/registry/components/editor/toolbar';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   getOwnerWindow,
@@ -90,6 +91,43 @@ function readBlockSizes(
   }
 
   return next;
+}
+
+function observeBlockTypography(
+  editor: ReturnType<typeof useEditor>,
+  block: ElementNode,
+  inputEl: HTMLElement | null,
+  onChange: () => void
+) {
+  const firstDom = editor.api.dom.resolveDOMNode(block);
+  const editorRoot = firstDom?.closest<HTMLElement>('[data-editor="true"]');
+  const stopResize = observeResize(
+    [
+      inputEl,
+      firstDom,
+      editorRoot && editorRoot !== firstDom ? editorRoot : null,
+    ],
+    onChange
+  );
+  const mutationObserver =
+    editorRoot && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(onChange)
+      : null;
+
+  if (mutationObserver && editorRoot) {
+    mutationObserver.observe(editorRoot, {
+      attributeFilter: ['class', 'style'],
+      attributes: true,
+    });
+  }
+
+  return {
+    attachedBlock: Boolean(firstDom),
+    disconnect: () => {
+      stopResize();
+      mutationObserver?.disconnect();
+    },
+  };
 }
 
 function sameBlockSizes(
@@ -300,18 +338,43 @@ function MountedFontSizeToolbarButton() {
       return next.size;
     };
 
-    if (sync() >= blocks.length) return undefined;
+    const synced = sync();
 
-    // Toolbar layout effects run before later-sibling <EditorContent> attaches
-    // refs for replaced block tags (e.g. <p> or <summary> -> <h2>), so re-read
-    // once the commit's refs and layout effects settle.
+    if (blocks.length === 0) return undefined;
+
     let cancelled = false;
-    queueMicrotask(() => {
+    const onLiveChange = () => {
       if (!cancelled) sync();
-    });
+    };
+    let observation = observeBlockTypography(
+      editor,
+      blocks[0],
+      inputRef.current,
+      onLiveChange
+    );
+
+    if (synced < blocks.length || !observation.attachedBlock) {
+      // Toolbar layout effects run before later-sibling <EditorContent> attaches
+      // refs for replaced block tags (e.g. <p> or <summary> -> <h2>), so re-read
+      // once the commit's refs and layout effects settle.
+      queueMicrotask(() => {
+        if (cancelled) return;
+        sync();
+        if (!observation.attachedBlock) {
+          observation.disconnect();
+          observation = observeBlockTypography(
+            editor,
+            blocks[0],
+            inputRef.current,
+            onLiveChange
+          );
+        }
+      });
+    }
 
     return () => {
       cancelled = true;
+      observation.disconnect();
     };
   }, [editor, sources]);
 
