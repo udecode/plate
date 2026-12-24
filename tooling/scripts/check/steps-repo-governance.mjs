@@ -348,6 +348,8 @@ export const steps = [
         'tooling/scripts/fix-red-first.mjs',
         'tooling/scripts/notify.mjs',
         'tooling/scripts/playtest.mjs',
+        'tooling/scripts/playtest.catalog.mjs',
+        'tooling/scripts/playtest.specs-runner.mjs',
         'tooling/scripts/private-files.mjs',
         'tooling/scripts/radar/radar.mjs',
         'tooling/scripts/registry-copies.mjs',
@@ -447,6 +449,8 @@ export const steps = [
         'tooling/scripts/ceo/verification-index.test.mjs',
         'tooling/scripts/page-health.mjs',
         'tooling/scripts/playtest.mjs',
+        'tooling/scripts/playtest.catalog.mjs',
+        'tooling/scripts/playtest.specs-runner.mjs',
         'tooling/scripts/scenario-coverage-allowlist.json',
         ...ENSURE_PLATEJS_DIST_INPUTS
       )(files) || files.some(isContractProofScanFile),

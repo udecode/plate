@@ -1,14 +1,23 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { runContractReachabilityAudit } from './check-contract-reachability.mjs';
+import { runPackageKitExportAudit } from './check-package-kit-exports.mjs';
+import { runPlateDocCodeContractAudit } from './check-plate-doc-code-contracts.mjs';
+
 // TypeScript 7 exposes its parser only under `typescript/unstable/*`, so this
-// check uses the pinned TypeScript 6 compiler API.
+// check lazy-loads the pinned TypeScript 6 compiler API only when a test file
+// contains `declare`.
 const require = createRequire(import.meta.url);
-const ts = require('@typescript/typescript6');
+let cachedTs = null;
+const getTs = () => {
+  cachedTs ??= require('@typescript/typescript6');
+  return cachedTs;
+};
 
 const compareStrings = (left, right) => {
   if (left < right) return -1;
@@ -22,7 +31,7 @@ const TEST_FILE_RE = /\.(?:spec|test)\.[cm]?[tj]sx?$/;
 const CONTRACT_FILE_RE = /-contract(?:\.(?:spec|test))?\.[cm]?[tj]sx?$/;
 const DECLARE_KEYWORD_RE = /\bdeclare\b/;
 
-const isAmbientValueStatement = (statement) =>
+const isAmbientValueStatement = (ts, statement) =>
   (ts.isVariableStatement(statement) ||
     ts.isFunctionDeclaration(statement) ||
     ts.isClassDeclaration(statement)) &&
@@ -35,6 +44,7 @@ const isAmbientValueStatement = (statement) =>
 const hasTopLevelAmbientValueDeclaration = (file, source) => {
   if (!DECLARE_KEYWORD_RE.test(source)) return false;
 
+  const ts = getTs();
   const sourceFile = ts.createSourceFile(
     file,
     source,
@@ -42,7 +52,9 @@ const hasTopLevelAmbientValueDeclaration = (file, source) => {
     false
   );
 
-  return sourceFile.statements.some(isAmbientValueStatement);
+  return sourceFile.statements.some((statement) =>
+    isAmbientValueStatement(ts, statement)
+  );
 };
 
 const packageSlugs = ['platejs', 'test', 'cli'];
@@ -58,17 +70,43 @@ const packageTestTargets = packageSlugs.map((slug) => {
   };
 });
 
-const run = (label, command, args) => {
-  console.info(`\n[check:core] ${label}`);
-
-  const result = spawnSync(command, args, {
-    cwd: root,
-    stdio: 'inherit',
+const spawnAsync = (command, args) =>
+  new Promise((resolvePromise, reject) => {
+    const child = spawn(command, args, {
+      cwd: root,
+      stdio: 'inherit',
+    });
+    child.once('error', reject);
+    child.once('close', (status, signal) => {
+      resolvePromise(status ?? (signal ? 128 : 1));
+    });
   });
 
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
+const resolveTypecheckCommand = (configRelPath) => {
+  const localBun = join(root, 'node_modules', '.bin', 'bun');
+  if (existsSync(localBun)) {
+    const force =
+      process.env.PLATE_CHECK_NO_CACHE === '1' ||
+      process.env.PLATE_CHECK_NO_CACHE === 'true' ||
+      process.env.TURBO_FORCE === '1' ||
+      process.env.TURBO_FORCE === 'true';
+    return {
+      args: [
+        'check',
+        '--no-script',
+        force ? '-f' : '-i',
+        '-p',
+        configRelPath,
+        '--noEmit',
+        '--no-pretty',
+      ],
+      command: localBun,
+    };
   }
+  return {
+    args: ['exec', 'tsc', '-p', configRelPath, '--noEmit'],
+    command: 'pnpm',
+  };
 };
 
 const toPosixPath = (path) => path.split(sep).join('/');
@@ -226,11 +264,27 @@ export const collectPackageTestFiles = (target, genericTypeFiles = new Set()) =>
     })
     .sort();
 
-const main = () => {
+const main = async () => {
   const genericTypeConfigs = discoverGenericTypeConfigs(root);
   const genericTypeFiles = new Set(
     genericTypeConfigs.flatMap((config) => config.files)
   );
+
+  // Start type-contract checking concurrently with the in-process JS audits.
+  const typeContractsCmd = resolveTypecheckCommand(
+    'packages/platejs/tsconfig.type-tests.json'
+  );
+  const typeContractsPromise = spawnAsync(
+    typeContractsCmd.command,
+    typeContractsCmd.args
+  );
+  const genericGatePromises = createGenericTypecheckGates(
+    root,
+    genericTypeConfigs
+  ).map((gate) => ({
+    label: gate.label,
+    promise: spawnAsync(gate.command, gate.args),
+  }));
 
   // Collecting each package's runtime test files refuses an ambient value
   // declaration that no generic type config owns; plitejs-test, platejs-test,
@@ -239,24 +293,31 @@ const main = () => {
     collectPackageTestFiles(target, genericTypeFiles);
   }
 
-  run('package kit export audit', 'node', [
-    'tooling/scripts/check-package-kit-exports.mjs',
-  ]);
-  run('contract reachability audit', 'node', [
-    'tooling/scripts/check-contract-reachability.mjs',
-  ]);
-  run('Plate docs code contract audit', 'node', [
-    'tooling/scripts/check-plate-doc-code-contracts.mjs',
-  ]);
-  run('type contracts', 'pnpm', [
-    'exec',
-    'tsc',
-    '-p',
-    'packages/platejs/tsconfig.type-tests.json',
-    '--noEmit',
-  ]);
-  for (const gate of createGenericTypecheckGates(root, genericTypeConfigs)) {
-    run(gate.label, gate.command, gate.args);
+  console.info('\n[check:core] package kit export audit');
+  runPackageKitExportAudit(root);
+
+  console.info('\n[check:core] contract reachability audit');
+  if (!runContractReachabilityAudit(root)) {
+    process.exit(1);
+  }
+
+  console.info('\n[check:core] Plate docs code contract audit');
+  if (!runPlateDocCodeContractAudit()) {
+    process.exit(1);
+  }
+
+  console.info('\n[check:core] type contracts');
+  const typeContractsStatus = await typeContractsPromise;
+  if (typeContractsStatus !== 0) {
+    process.exit(typeContractsStatus);
+  }
+
+  for (const gate of genericGatePromises) {
+    console.info(`\n[check:core] ${gate.label}`);
+    const status = await gate.promise;
+    if (status !== 0) {
+      process.exit(status);
+    }
   }
 };
 
@@ -264,5 +325,5 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  main();
+  await main();
 }

@@ -1,3 +1,4 @@
+import { privatePackageNamePattern } from '../scripts/finalize-plate-declarations.mjs';
 import {
   lineIdentity,
   mergeBaselines,
@@ -117,18 +118,23 @@ const PLATE_INFERRED_CALLBACK_RE =
   /\.(?:read|transaction|update)\b|\b(?:useEditorSelector|useElementSelector|usePluginOption)\b/u;
 const PLATE_TS_SUPPRESSION_RE = /@ts-(?:ignore|nocheck|expect-error)/iu;
 const PLATE_EQUALS_RE = /equals/iu;
+const PLATE_HOOK_NAME_RE = /\buse[A-Z]/u;
 
 const PLATE_TEXT_GUARDS = {
   'client-passive-event-listeners': (t) => t.includes('addEventListener'),
   'effect-listener-cleanup-mismatch': (t) => t.includes('addEventListener'),
   'effect-observer-needs-disconnect': (t) => t.includes('Observer'),
   'effect-raf-loop-needs-cancel': (t) => t.includes('requestAnimationFrame'),
+  'exception-format': (t) =>
+    t.includes('plate/') &&
+    (t.includes('oxlint-disable') || t.includes('eslint-disable')),
   'js-hoist-intl': (t) => t.includes('Intl'),
   'mock-spreads-module': (t) => t.includes('mock'),
   'no-annotated-inferred-callback': (t) => PLATE_INFERRED_CALLBACK_RE.test(t),
   'no-as-never': (t) => t.includes('never'),
   'no-bare-peer-delivery': (t) => PLATE_PEER_DELIVERY_RE.test(t),
   'no-branded-value': (t) => PLATE_BRAND_RE.test(t),
+  'no-builder-satisfies': (t) => t.includes('satisfies'),
   'no-clone-on-value-change': (t) =>
     t.includes('onValueChange') && t.includes('structuredClone'),
   'no-dom-window-timer': (t) => PLATE_TIMER_RE.test(t),
@@ -137,12 +143,16 @@ const PLATE_TEXT_GUARDS = {
     t.includes('toBeDefined') || t.includes('toBeTruthy'),
   'no-fixed-sleep': (t) =>
     t.includes('waitForTimeout') || t.includes('setTimeout'),
+  'no-hookless-use-function': (t) => PLATE_HOOK_NAME_RE.test(t),
   'no-inline-hydration-flag': (t) => t.includes('useSyncExternalStore'),
   'no-list-landing-copy': (t) => t.includes('listType'),
+  'no-low-value-comments': (t) => t.includes('//') || t.includes('/*'),
   'no-one-off-editor-type': (t) => t.includes('Editor'),
   'no-only-or-unconditional-skip': (t) =>
     t.includes('.only') || t.includes('.skip'),
   'no-parameters-typeof': (t) => t.includes('Parameters'),
+  'no-plite-jsdoc': (t) =>
+    t.includes('/**') && privatePackageNamePattern.test(t),
   'no-raised-test-timeout': (t) =>
     t.includes('timeout') ||
     t.includes('setDefaultTimeout') ||
@@ -153,17 +163,25 @@ const PLATE_TEXT_GUARDS = {
   'no-resolved-point-equals': (t) => PLATE_EQUALS_RE.test(t),
   'no-schema-placement-copy': (t) =>
     t.includes('schema') || t.includes('getEditorSchema'),
+  'no-second-name': (t) => t.includes('export') || t.includes('@deprecated'),
   'no-selection-root-copy': (t) => t.includes('root'),
   'no-snapshot': (t) => t.includes('Snapshot'),
   'no-source-text-test': (t) => t.includes('readFile'),
   'no-ts-suppression': (t) => PLATE_TS_SUPPRESSION_RE.test(t),
   'no-unguarded-keyboard-event-key': (t) => PLATE_DOT_KEY_RE.test(t),
   'no-unjustified-prevent-default': (t) => t.includes('preventDefault'),
+  'no-unreasoned-state-sync': (t) =>
+    (t.includes('useEffect') || t.includes('useLayoutEffect')) &&
+    (t.includes('useState') || t.includes('useReducer')),
   'no-unscoped-has': (t) => t.includes(':has(') || t.includes('has-['),
   'no-unscoped-heavy-selector': (t) => t.includes('useEditorSelector'),
   'no-wall-clock-bound': (t) =>
     t.includes('performance') || t.includes('Date.now') || t.includes('hrtime'),
   'radix-state-variant': (t) => t.includes('radix-ui'),
+  'require-suppression-reason': (t) =>
+    t.includes('oxlint-disable') ||
+    t.includes('eslint-disable') ||
+    t.includes('@ts-'),
 };
 
 const withTextGuard = (ruleName, rule) => {
@@ -257,7 +275,7 @@ export default {
       'effect-raf-loop-needs-cancel',
       effectRafLoopNeedsCancel
     ),
-    'exception-format': exceptionFormat,
+    'exception-format': withTextGuard('exception-format', exceptionFormat),
     'js-hoist-intl': withBaseline('js-hoist-intl', jsHoistIntl),
     'mock-spreads-module': withBaseline(
       'mock-spreads-module',

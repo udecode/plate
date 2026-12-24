@@ -256,17 +256,24 @@ export const visit = (node, callback, ancestors = []) => {
   if (!node || typeof node !== 'object') return;
 
   callback(node, ancestors);
-  const nextAncestors = [...ancestors, node];
+  ancestors.push(node);
 
-  for (const [key, value] of Object.entries(node)) {
+  for (const key in node) {
     if (SKIPPED_AST_KEYS.has(key)) continue;
+    const value = node[key];
 
     if (Array.isArray(value)) {
-      for (const child of value) visit(child, callback, nextAncestors);
+      for (const child of value) {
+        if (child && typeof child === 'object' && child.type) {
+          visit(child, callback, ancestors);
+        }
+      }
     } else if (value && typeof value === 'object' && value.type) {
-      visit(value, callback, nextAncestors);
+      visit(value, callback, ancestors);
     }
   }
+
+  ancestors.pop();
 };
 
 export const collectStaticDocValueBindings = (ast) => {
@@ -355,6 +362,12 @@ export const resolveStaticDocObjectProperties = (node, bindings) =>
 export const isFullyResolvedStaticDocObject = (node, bindings) =>
   walkStaticDocObject(node, bindings, { unwrapFunctions: false }).complete;
 
+const EMPTY_CALLABLE_NAMES = Object.freeze({
+  hasCall: () => false,
+  hasUnnamedCall: () => false,
+  names: new Set(),
+});
+
 export const collectLocalModuleCallableNames = (
   ast,
   {
@@ -364,6 +377,13 @@ export const collectLocalModuleCallableNames = (
     trackAssignments = false,
   }
 ) => {
+  const hasMatchingImport = ast.program.body.some(
+    (statement) =>
+      statement.type === 'ImportDeclaration' &&
+      modulePattern.test(statement.source.value)
+  );
+  if (!hasMatchingImport) return EMPTY_CALLABLE_NAMES;
+
   const callables = new Set();
   const namespaces = new Set();
   const valueCandidates = [];

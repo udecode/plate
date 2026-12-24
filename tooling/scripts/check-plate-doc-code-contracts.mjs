@@ -1,8 +1,18 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { commonDir } from './check-steps.mjs';
 import {
   collectFenceNames,
   collectStaticDocValueBindings,
@@ -222,23 +232,114 @@ const collectCurrentDocs = () => [
     .filter(existsSync),
 ];
 
+const DOC_CONTRACT_CACHE_VERSION = 'v1';
+const DOC_CONTRACT_SALT_FILES = [
+  'tooling/scripts/check-plate-doc-code-contracts.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-ast.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-makers.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-plugins.mjs',
+  'tooling/scripts/plite-internal-symbols.mjs',
+  'packages/platejs/src/subpaths/react/editor.ts',
+];
+
+const isDocContractCacheDisabled = (env = process.env) =>
+  env.PLATE_CHECK_NO_CACHE === '1' ||
+  env.PLATE_CHECK_NO_CACHE === 'true' ||
+  env.TURBO_FORCE === '1' ||
+  env.TURBO_FORCE === 'true' ||
+  env.FAST_CHECK_SEED === 'random';
+
+const computeDocContractSalt = (root) => {
+  const hasher = createHash('sha256');
+  hasher.update(`${DOC_CONTRACT_CACHE_VERSION}\0`);
+  for (const relPath of DOC_CONTRACT_SALT_FILES) {
+    const abs = join(root, relPath);
+    if (!existsSync(abs)) return null;
+    hasher.update(`${relPath}\0`);
+    hasher.update(readFileSync(abs));
+    hasher.update('\0');
+  }
+  return hasher.digest('hex').slice(0, 24);
+};
+
+const resolveDocContractCacheFile = (root) => {
+  if (isDocContractCacheDisabled()) return null;
+  const common = commonDir(root);
+  if (!common) return null;
+  const salt = computeDocContractSalt(root);
+  if (!salt) return null;
+  return join(common, 'plate-doc-contracts-cache', `${salt}.json`);
+};
+
+const readCleanFileCache = (cacheFile) => {
+  if (!cacheFile || !existsSync(cacheFile)) return new Map();
+  try {
+    const parsed = JSON.parse(readFileSync(cacheFile, 'utf-8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return new Map(Object.entries(parsed));
+    }
+  } catch {
+    // Ignore corrupt cache files and recompute.
+  }
+  return new Map();
+};
+
+const writeCleanFileCache = (cacheFile, entries) => {
+  if (!cacheFile) return;
+  try {
+    mkdirSync(resolve(cacheFile, '..'), { recursive: true });
+    const tmp = `${cacheFile}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(entries)));
+    renameSync(tmp, cacheFile);
+  } catch {
+    // Cache writes are best-effort; never fail a passing audit on cache I/O.
+  }
+};
+
 function auditPlateDocCodeContracts() {
   const files = collectCurrentDocs();
   const uncheckedMakerCalls = [];
+  const cacheFile = resolveDocContractCacheFile(repoRoot);
+  const cachedCleanHashes = readCleanFileCache(cacheFile);
+  const nextCleanHashes = new Map();
+  let cacheMutated = false;
+
   const issues = files.flatMap((filePath) => {
     const file = toPosixPath(relative(repoRoot, filePath));
+    const source = readFileSync(filePath, 'utf-8');
+    const contentHash = cacheFile
+      ? createHash('sha256').update(source).digest('hex').slice(0, 24)
+      : null;
 
-    return auditPlateDocCode(
-      readFileSync(filePath, 'utf-8'),
-      file,
-      uncheckedMakerCalls
-    );
+    if (contentHash && cachedCleanHashes.get(file) === contentHash) {
+      nextCleanHashes.set(file, contentHash);
+      return [];
+    }
+
+    const beforeNotes = uncheckedMakerCalls.length;
+    const fileIssues = auditPlateDocCode(source, file, uncheckedMakerCalls);
+    if (
+      contentHash &&
+      fileIssues.length === 0 &&
+      uncheckedMakerCalls.length === beforeNotes
+    ) {
+      nextCleanHashes.set(file, contentHash);
+      cacheMutated = true;
+    }
+    return fileIssues;
   });
+
+  if (
+    cacheFile &&
+    (cacheMutated || nextCleanHashes.size !== cachedCleanHashes.size)
+  ) {
+    writeCleanFileCache(cacheFile, nextCleanHashes);
+  }
 
   return { fileCount: files.length, issues, uncheckedMakerCalls };
 }
 
-function runAudit() {
+export function runPlateDocCodeContractAudit() {
   const { fileCount, issues, uncheckedMakerCalls } =
     auditPlateDocCodeContracts();
 
@@ -261,17 +362,19 @@ function runAudit() {
     console.error(
       'Fix: update the flagged docs code fence to the live API and rerun node tooling/scripts/check-plate-doc-code-contracts.mjs.'
     );
-    process.exit(1);
+    return false;
   }
 
   console.log(
     `Plate docs code contract audit passed (${fileCount} current docs files).`
   );
+  return true;
 }
 
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
+  import.meta.url === pathToFileURL(process.argv[1]).href &&
+  !runPlateDocCodeContractAudit()
 ) {
-  runAudit();
+  process.exit(1);
 }

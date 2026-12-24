@@ -35,7 +35,10 @@ const collectPackageSources = (directory, files) => {
   }
 };
 
+const kitCandidatePattern = /Kit|\\u(?:\{?(?:0*4[bB]|0*69|0*74)\}?)/u;
+
 const exportedKitNames = (source) => {
+  if (!kitCandidatePattern.test(source)) return [];
   const ast = parse(source, {
     plugins: ['typescript', 'jsx'],
     sourceType: 'module',
@@ -87,8 +90,9 @@ const findPackageKitExports = (repoRoot) => {
   return findings.sort();
 };
 
-const main = () => {
-  const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+export const runPackageKitExportAudit = (
+  repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
+) => {
   const findings = findPackageKitExports(repoRoot);
 
   if (findings.length > 0) {
@@ -107,5 +111,5 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  main();
+  runPackageKitExportAudit();
 }

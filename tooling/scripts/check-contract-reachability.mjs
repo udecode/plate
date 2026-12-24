@@ -23,7 +23,7 @@ const walk = (dir) => {
   });
 };
 
-const resolveImport = (from, specifier) => {
+const resolveImport = (from, specifier, fileSet) => {
   const base = path.resolve(path.dirname(from), specifier);
   const candidates = [
     base,
@@ -32,15 +32,27 @@ const resolveImport = (from, specifier) => {
       path.join(base, name)
     ),
   ];
+  if (fileSet) {
+    for (const candidate of candidates) {
+      if (fileSet.has(candidate)) return candidate;
+    }
+    return undefined;
+  }
   return candidates.find((file) => existsSync(file) && statSync(file).isFile());
 };
 
-const importsOf = (file) =>
-  [...readFileSync(file, 'utf-8').matchAll(RELATIVE_IMPORT_RE)]
-    .map((match) => resolveImport(file, match[1] ?? match[2]))
-    .filter(Boolean);
+const importsOf = (file, fileSet) => {
+  const source = readFileSync(file, 'utf-8');
+  if (!source.includes('import') && !source.includes('export')) return [];
+  const results = [];
+  for (const match of source.matchAll(RELATIVE_IMPORT_RE)) {
+    const resolved = resolveImport(file, match[1] ?? match[2], fileSet);
+    if (resolved) results.push(resolved);
+  }
+  return results;
+};
 
-const findUnreachableContracts = (roots) => {
+const findUnreachableContracts = (roots, root) => {
   const files = roots.flatMap(walk);
   const fileSet = new Set(files);
   const reached = new Set();
@@ -49,30 +61,45 @@ const findUnreachableContracts = (roots) => {
     const file = queue.pop();
     if (reached.has(file)) continue;
     reached.add(file);
-    queue.push(...importsOf(file).filter((imported) => fileSet.has(imported)));
+    for (const imported of importsOf(file, fileSet)) {
+      if (!reached.has(imported)) queue.push(imported);
+    }
   }
   return files
     .filter((file) => CONTRACT_RE.test(file) && !reached.has(file))
     .filter((file) => RUNTIME_TEST_RE.test(readFileSync(file, 'utf-8')))
-    .map((file) => path.relative(repoRoot, file))
+    .map((file) => path.relative(root, file))
     .sort();
 };
 
-const packagesDir = path.join(repoRoot, 'packages');
-const roots = readdirSync(packagesDir).flatMap((name) => [
-  path.join(packagesDir, name, 'src'),
-  path.join(packagesDir, name, 'test'),
-]);
-const unreachable = findUnreachableContracts(roots);
+export const runContractReachabilityAudit = (root = repoRoot) => {
+  const packagesDir = path.join(root, 'packages');
+  const roots = readdirSync(packagesDir).flatMap((name) => [
+    path.join(packagesDir, name, 'src'),
+    path.join(packagesDir, name, 'test'),
+  ]);
+  const unreachable = findUnreachableContracts(roots, root);
 
-if (unreachable.length > 0) {
-  console.error(unreachable.join('\n'));
-  console.error(
-    'Invariant: every contract file declaring runtime tests must be imported by a *.spec or *.test runner so it actually executes.'
+  if (unreachable.length > 0) {
+    console.error(unreachable.join('\n'));
+    console.error(
+      'Invariant: every contract file declaring runtime tests must be imported by a *.spec or *.test runner so it actually executes.'
+    );
+    console.error(
+      'Fix: import each listed contract file from a sibling *.spec.ts(x) or *.test.ts(x) runner (or remove dead contract files), then rerun node tooling/scripts/check-contract-reachability.mjs.'
+    );
+    return false;
+  }
+  console.info(
+    'Every contract file with runtime tests is reached by a runner.'
   );
-  console.error(
-    'Fix: import each listed contract file from a sibling *.spec.ts(x) or *.test.ts(x) runner (or remove dead contract files), then rerun node tooling/scripts/check-contract-reachability.mjs.'
-  );
+  return true;
+};
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) &&
+  !runContractReachabilityAudit(repoRoot)
+) {
   process.exit(1);
 }
-console.info('Every contract file with runtime tests is reached by a runner.');

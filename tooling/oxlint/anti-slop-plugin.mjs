@@ -125,6 +125,60 @@ const wrapContext = (context, shouldSuppress) => {
   });
 };
 
+const TS_FILE_RE = /\.[cm]?tsx?$/u;
+const HAS_TYPE_ASSERTION_TOKEN_RE = /\bas\b|</u;
+
+const ANTI_SLOP_FILE_GUARDS = {
+  'no-chained-type-assertions': (text, filename) =>
+    TS_FILE_RE.test(filename) && HAS_TYPE_ASSERTION_TOKEN_RE.test(text),
+  'no-module-mocking': (text) => text.includes('mock') || text.includes('Mock'),
+  'no-unknown-type-aliases': (text, filename) =>
+    TS_FILE_RE.test(filename) && text.includes('unknown'),
+  'no-unsafe-dictionary-type': (text, filename) =>
+    TS_FILE_RE.test(filename) &&
+    (text.includes('Record') || text.includes('[')),
+  'no-widen-then-assert': (text, filename) =>
+    TS_FILE_RE.test(filename) && HAS_TYPE_ASSERTION_TOKEN_RE.test(text),
+};
+
+const EMPTY_VISITORS = Object.freeze({});
+
+const withGuard = (ruleName, rule) => {
+  const guard = ANTI_SLOP_FILE_GUARDS[ruleName];
+  if (!guard) return rule;
+  return {
+    ...rule,
+    create: (context) => {
+      const text = context.sourceCode?.text;
+      if (typeof text === 'string' && !guard(text, context.filename ?? '')) {
+        return EMPTY_VISITORS;
+      }
+      return rule.create(context);
+    },
+    ...(typeof rule.createOnce === 'function'
+      ? {
+          createOnce: (context) => {
+            const visitor = rule.createOnce(context);
+            const upstreamBefore = visitor.before;
+            return {
+              ...visitor,
+              before() {
+                const text = context.sourceCode?.text;
+                if (
+                  typeof text === 'string' &&
+                  !guard(text, context.filename ?? '')
+                ) {
+                  return false;
+                }
+                return upstreamBefore ? upstreamBefore.call(this) : undefined;
+              },
+            };
+          },
+        }
+      : {}),
+  };
+};
+
 const refineRule = (rule, shouldSuppress, description) => ({
   ...rule,
   meta: {
@@ -139,7 +193,7 @@ const refineRule = (rule, shouldSuppress, description) => ({
     rule.createOnce(wrapContext(context, shouldSuppress)),
 });
 
-const rules = {
+const baseRules = {
   ...upstreamPlugin.rules,
   'no-chained-type-assertions': refineRule(
     upstreamPlugin.rules['no-chained-type-assertions'],
@@ -152,6 +206,10 @@ const rules = {
     'Disallow unchecked open dictionary contracts while preserving type-safe unknown values, local runtime assertions, explicit any propagation, and JSX host declarations.'
   ),
 };
+
+const rules = Object.fromEntries(
+  Object.entries(baseRules).map(([name, rule]) => [name, withGuard(name, rule)])
+);
 
 export default {
   ...upstreamPlugin,
