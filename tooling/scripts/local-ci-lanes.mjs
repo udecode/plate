@@ -123,6 +123,7 @@ const PACKAGES_STEPS = new Set([
   'docx-import-report',
   'docx-round-trip',
   'editing-ranges-invariants',
+  'editor-fsm-bfs',
   'entrypoint-graph',
   'entrypoint-owners',
   'events-handlers-invariants',

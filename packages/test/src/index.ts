@@ -39,6 +39,17 @@ export {
   voidChildren,
 } from 'platejs/testing';
 
+export {
+  createEditorInteractionFsmSpec,
+  type EditorInteractionFsmAction,
+  type EditorInteractionFsmState,
+  runBoundedStateMachineBfs,
+  type StateMachineBfsReport,
+  type StateMachineCounterexample,
+  type StateMachineInvariant,
+  type StateMachineSpec,
+} from './laws/state-machine-bfs';
+
 /**
  * Create a headless Plate editor initialized from a hyperscript test fixture.
  */
