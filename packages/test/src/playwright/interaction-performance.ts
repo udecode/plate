@@ -372,6 +372,7 @@ export const measureTrustedTyping = async ({
           row.domSelectionInsertionMatched
         );
       };
+      let pendingWaiter: (() => void) | null = null;
       const markReadyIfExact = (row: (typeof rows)[number]) => {
         if (row.paintScheduled || row.paint !== undefined) return;
         if (insertionIsExact(row)) {
@@ -380,8 +381,17 @@ export const measureTrustedTyping = async ({
           requestAnimationFrame(() => {
             requestAnimationFrame(() => {
               row.paintScheduled = false;
-              if (insertionIsExact(row)) row.paint = performance.now();
-              else row.domReady = undefined;
+              if (insertionIsExact(row)) {
+                row.paint = performance.now();
+                pendingWaiter?.();
+              } else {
+                row.domReady = undefined;
+                if (pendingWaiter) {
+                  requestAnimationFrame(() => {
+                    pendingWaiter?.();
+                  });
+                }
+              }
             });
           });
         }
@@ -532,7 +542,50 @@ export const measureTrustedTyping = async ({
         waitForLatestReady: (expectedRowCount: number, expectedKey: string) =>
           new Promise<void>((resolve, reject) => {
             const startedAt = performance.now();
+            let settled = false;
+            let fallbackFrame = 0;
+            const done = (error?: Error) => {
+              if (settled) return;
+              settled = true;
+              pendingWaiter = null;
+              if (fallbackFrame) cancelAnimationFrame(fallbackFrame);
+              clearTimeout(deadlineTimer);
+              if (error) reject(error);
+              else resolve();
+            };
+            const failWithTimeout = () => {
+              const row = rows[expectedRowCount - 1];
+              const renderProfile = (globalThis as Record<string, unknown>)
+                .__EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__ as
+                | (() => unknown)
+                | undefined;
+              const domTextHosts = Array.from(
+                element.ownerDocument.querySelectorAll<HTMLElement>(
+                  '[data-editor-node="text"]'
+                )
+              ).map((textHost) => ({
+                editorRootId:
+                  textHost.closest('[data-editor]')?.getAttribute('id') ?? null,
+                insideMeasuredRoot: element.contains(textHost),
+                nodeKey: textHost.getAttribute('data-editor-node-key'),
+                path: readTextHostPath(textHost),
+                text: textHost.textContent?.replaceAll('\uFEFF', '') ?? null,
+              }));
+
+              done(
+                new Error(
+                  `Trusted typing row did not become exact: ${JSON.stringify({
+                    domTextHosts,
+                    kernelTrace: handle?.getKernelTrace().slice(-8) ?? [],
+                    renderProfile: renderProfile?.(),
+                    row,
+                  })}`
+                )
+              );
+            };
+            const deadlineTimer = setTimeout(failWithTimeout, 1000);
             const check = () => {
+              if (settled) return;
               const row = rows[expectedRowCount - 1];
 
               if (
@@ -542,43 +595,19 @@ export const measureTrustedTyping = async ({
                 markReadyIfExact(row);
               }
               if (row?.key === expectedKey && row.paint !== undefined) {
-                resolve();
+                done();
                 return;
               }
               if (performance.now() - startedAt >= 1000) {
-                const renderProfile = (globalThis as Record<string, unknown>)
-                  .__EDITOR_REACT_RENDER_PROFILER_SNAPSHOT__ as
-                  | (() => unknown)
-                  | undefined;
-                const domTextHosts = Array.from(
-                  element.ownerDocument.querySelectorAll<HTMLElement>(
-                    '[data-editor-node="text"]'
-                  )
-                ).map((textHost) => ({
-                  editorRootId:
-                    textHost.closest('[data-editor]')?.getAttribute('id') ??
-                    null,
-                  insideMeasuredRoot: element.contains(textHost),
-                  nodeKey: textHost.getAttribute('data-editor-node-key'),
-                  path: readTextHostPath(textHost),
-                  text: textHost.textContent?.replaceAll('\uFEFF', '') ?? null,
-                }));
-
-                reject(
-                  new Error(
-                    `Trusted typing row did not become exact: ${JSON.stringify({
-                      domTextHosts,
-                      kernelTrace: handle?.getKernelTrace().slice(-8) ?? [],
-                      renderProfile: renderProfile?.(),
-                      row,
-                    })}`
-                  )
-                );
+                failWithTimeout();
                 return;
               }
-              requestAnimationFrame(check);
+              if (!row?.paintScheduled) {
+                fallbackFrame = requestAnimationFrame(check);
+              }
             };
 
+            pendingWaiter = check;
             check();
           }),
         finish: () => {
@@ -598,6 +627,8 @@ export const measureTrustedTyping = async ({
             ),
           };
         },
+        hasFinalPaint: () =>
+          rows.length > 0 && rows.at(-1)?.paint !== undefined,
       };
     },
     { handleKey: BROWSER_HANDLE_KEY, traceKey }
@@ -637,13 +668,16 @@ export const measureTrustedTyping = async ({
     }
 
     const result = await root.evaluate(async (_element, innerTraceKey3) => {
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve());
-      });
       const target = globalThis as Record<string, unknown>;
       const trace = target[innerTraceKey3] as {
         finish(): TrustedTypingResult;
+        hasFinalPaint?(): boolean;
       };
+      if (!trace.hasFinalPaint?.()) {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        });
+      }
       const value = trace.finish();
       delete target[innerTraceKey3];
       return value;

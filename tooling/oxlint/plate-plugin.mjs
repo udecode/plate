@@ -106,9 +106,81 @@ const wrapReportContext = (context, report) =>
     },
   });
 
+const EMPTY_VISITORS = Object.freeze({});
+const PLATE_TIMER_RE = /\b(?:set|clear)(?:Timeout|Interval)\b/u;
+const PLATE_DOT_KEY_RE = /\.key\b/u;
+const PLATE_BRAND_RE = /plite|plate/iu;
+const PLATE_PEER_DELIVERY_RE =
+  /(?:deliver|postMessage|send|client|connection|peer|sink|socket)/iu;
+const PLATE_ROOTS_RE = /roots/iu;
+const PLATE_INFERRED_CALLBACK_RE =
+  /\.(?:read|transaction|update)\b|\b(?:useEditorSelector|useElementSelector|usePluginOption)\b/u;
+const PLATE_TS_SUPPRESSION_RE = /@ts-(?:ignore|nocheck|expect-error)/u;
+
+const PLATE_TEXT_GUARDS = {
+  'client-passive-event-listeners': (t) => t.includes('addEventListener'),
+  'effect-listener-cleanup-mismatch': (t) => t.includes('addEventListener'),
+  'effect-observer-needs-disconnect': (t) => t.includes('Observer'),
+  'effect-raf-loop-needs-cancel': (t) => t.includes('requestAnimationFrame'),
+  'js-hoist-intl': (t) => t.includes('Intl'),
+  'mock-spreads-module': (t) => t.includes('mock'),
+  'no-annotated-inferred-callback': (t) => PLATE_INFERRED_CALLBACK_RE.test(t),
+  'no-as-never': (t) => t.includes('never'),
+  'no-bare-peer-delivery': (t) => PLATE_PEER_DELIVERY_RE.test(t),
+  'no-branded-value': (t) => PLATE_BRAND_RE.test(t),
+  'no-clone-on-value-change': (t) =>
+    t.includes('onValueChange') && t.includes('structuredClone'),
+  'no-dom-window-timer': (t) => PLATE_TIMER_RE.test(t),
+  'no-editor-pick': (t) => t.includes('Pick'),
+  'no-existence-only-test': (t) =>
+    t.includes('toBeDefined') || t.includes('toBeTruthy'),
+  'no-fixed-sleep': (t) =>
+    t.includes('waitForTimeout') || t.includes('setTimeout'),
+  'no-inline-hydration-flag': (t) => t.includes('useSyncExternalStore'),
+  'no-list-landing-copy': (t) => t.includes('listType'),
+  'no-one-off-editor-type': (t) => t.includes('Editor'),
+  'no-only-or-unconditional-skip': (t) =>
+    t.includes('.only') || t.includes('.skip'),
+  'no-parameters-typeof': (t) => t.includes('Parameters'),
+  'no-raised-test-timeout': (t) =>
+    t.includes('timeout') ||
+    t.includes('setDefaultTimeout') ||
+    t.includes('setTimeout'),
+  'no-raw-resize-observer': (t) => t.includes('ResizeObserver'),
+  'no-raw-root-lookup': (t) => PLATE_ROOTS_RE.test(t),
+  'no-relative-plite-source': (t) => t.includes('plitejs/src'),
+  'no-resolved-point-equals': (t) => t.includes('equals'),
+  'no-schema-placement-copy': (t) =>
+    t.includes('schema') || t.includes('getEditorSchema'),
+  'no-selection-root-copy': (t) => t.includes('root'),
+  'no-snapshot': (t) => t.includes('Snapshot'),
+  'no-source-text-test': (t) => t.includes('readFile'),
+  'no-ts-suppression': (t) => PLATE_TS_SUPPRESSION_RE.test(t),
+  'no-unguarded-keyboard-event-key': (t) => PLATE_DOT_KEY_RE.test(t),
+  'no-unjustified-prevent-default': (t) => t.includes('preventDefault'),
+  'no-unscoped-has': (t) => t.includes(':has(') || t.includes('has-['),
+  'no-unscoped-heavy-selector': (t) => t.includes('useEditorSelector'),
+  'no-wall-clock-bound': (t) =>
+    t.includes('performance') || t.includes('Date.now') || t.includes('hrtime'),
+  'radix-state-variant': (t) => t.includes('radix-ui'),
+};
+
+const withTextGuard = (ruleName, rule) => {
+  const guard = PLATE_TEXT_GUARDS[ruleName];
+  if (!guard || typeof rule?.create !== 'function') return rule;
+  return {
+    ...rule,
+    create(context) {
+      const text = context.sourceCode?.text;
+      if (typeof text === 'string' && !guard(text)) return EMPTY_VISITORS;
+      return rule.create(context);
+    },
+  };
+};
+
 export const withBaseline = (ruleName, rule, entries = baseline) => {
   const ruleEntries = entries[`plate/${ruleName}`];
-  return {
+  return withTextGuard(ruleName, {
     ...rule,
     baselined: true,
     create(context) {
@@ -154,7 +226,7 @@ export const withBaseline = (ruleName, rule, entries = baseline) => {
         },
       };
     },
-  };
+  });
 };
 
 export { noAsNever };
@@ -190,7 +262,10 @@ export default {
       'mock-spreads-module',
       mockSpreadsModule
     ),
-    'no-annotated-inferred-callback': noAnnotatedInferredCallback,
+    'no-annotated-inferred-callback': withTextGuard(
+      'no-annotated-inferred-callback',
+      noAnnotatedInferredCallback
+    ),
     'no-as-never': withBaseline('no-as-never', noAsNever),
     'no-bare-peer-delivery': withBaseline(
       'no-bare-peer-delivery',
@@ -201,8 +276,14 @@ export default {
       'no-builder-satisfies',
       noBuilderSatisfies
     ),
-    'no-clone-on-value-change': noCloneOnValueChange,
-    'no-dom-window-timer': noDOMWindowTimer,
+    'no-clone-on-value-change': withTextGuard(
+      'no-clone-on-value-change',
+      noCloneOnValueChange
+    ),
+    'no-dom-window-timer': withTextGuard(
+      'no-dom-window-timer',
+      noDOMWindowTimer
+    ),
     'no-editor-pick': withBaseline('no-editor-pick', noEditorPick),
     'no-existence-only-test': withBaseline(
       'no-existence-only-test',
@@ -213,7 +294,10 @@ export default {
       'no-hookless-use-function',
       noHooklessUseFunction
     ),
-    'no-inline-hydration-flag': noInlineHydrationFlag,
+    'no-inline-hydration-flag': withTextGuard(
+      'no-inline-hydration-flag',
+      noInlineHydrationFlag
+    ),
     'no-list-landing-copy': withBaseline(
       'no-list-landing-copy',
       noListLandingCopy
@@ -247,7 +331,7 @@ export default {
       'no-raw-resize-observer',
       noRawResizeObserver
     ),
-    'no-raw-root-lookup': noRawRootLookup,
+    'no-raw-root-lookup': withTextGuard('no-raw-root-lookup', noRawRootLookup),
     'no-relative-plite-source': withBaseline(
       'no-relative-plite-source',
       noRelativePliteSource
@@ -275,7 +359,10 @@ export default {
       noStructuralMarkCopy
     ),
     'no-ts-suppression': withBaseline('no-ts-suppression', noTsSuppression),
-    'no-unguarded-keyboard-event-key': noUnguardedKeyboardEventKey,
+    'no-unguarded-keyboard-event-key': withTextGuard(
+      'no-unguarded-keyboard-event-key',
+      noUnguardedKeyboardEventKey
+    ),
     'no-unjustified-prevent-default': withBaseline(
       'no-unjustified-prevent-default',
       noUnjustifiedPreventDefault
@@ -285,13 +372,19 @@ export default {
       noUnreasonedStateSync
     ),
     'no-unscoped-has': withBaseline('no-unscoped-has', noUnscopedHas),
-    'no-unscoped-heavy-selector': noUnscopedHeavySelector,
+    'no-unscoped-heavy-selector': withTextGuard(
+      'no-unscoped-heavy-selector',
+      noUnscopedHeavySelector
+    ),
     'no-wall-clock-bound': withBaseline(
       'no-wall-clock-bound',
       noWallClockBound
     ),
     'plite-example-history': pliteExampleHistory,
-    'radix-state-variant': radixStateVariant,
+    'radix-state-variant': withTextGuard(
+      'radix-state-variant',
+      radixStateVariant
+    ),
     'require-suppression-reason': withBaseline(
       'require-suppression-reason',
       requireSuppressionReason

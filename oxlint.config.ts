@@ -136,6 +136,12 @@ const plateReactOwnedSourcePatterns = Object.entries(
   );
 
 const reactDoctorPlugin = selectJsPlugins(['react-doctor']);
+const reactDoctorLocalJsPlugin = {
+  name: 'react-doctor',
+  specifier: fileURLToPath(
+    new URL('tooling/oxlint/react-doctor-plugin.mjs', import.meta.url)
+  ),
+};
 const reactDoctorDisabledRules = new Set([
   'react-doctor/async-await-in-loop',
   'react-doctor/client-passive-event-listeners',
@@ -263,7 +269,7 @@ const config = defineConfig({
     coreWithoutJsdoc,
     react,
     {
-      jsPlugins: reactDoctorPlugin.jsPlugins,
+      jsPlugins: [reactDoctorLocalJsPlugin],
     },
     plateJsPlugins,
     {
