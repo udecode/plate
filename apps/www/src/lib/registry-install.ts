@@ -54,8 +54,20 @@ export function toShellPackageArguments(dependencies: readonly string[]) {
     .join(' ');
 }
 
-export function getRegistryInstallCommand(name: string) {
-  return `npx shadcn@latest add ${getRegistryItemSpecifier(name)}`;
+export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn';
+
+const packageManagerRunners: Record<PackageManager, string> = {
+  bun: 'bunx --bun',
+  npm: 'npx',
+  pnpm: 'pnpm dlx',
+  yarn: 'yarn dlx',
+};
+
+export function getRegistryInstallCommand(
+  name: string,
+  packageManager: PackageManager = 'npm'
+) {
+  return `${packageManagerRunners[packageManager]} shadcn@latest add ${getRegistryItemSpecifier(name)}`;
 }
 
 export function getRegistryClipboardInstallCommand(name: string) {

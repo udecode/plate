@@ -2,8 +2,10 @@
 title: AI
 description: Inline AI writing assistance, sidebar agent chat, and WebMCP editor tools.
 docs:
-  - route: /pricing
-    title: Pro & Business
+  - route: /docs/ai-agents
+    title: AI & Editor Agents
+  - route: /docs/copilot
+    title: Copilot
 ---
 
 <ComponentPreview name="ai-demo" height="580px" mobileHeight="504px" caption="Press Cmd+J or space in an empty block to open the AI menu, or open Agent chat to edit the document." />
@@ -27,9 +29,13 @@ docs:
 
 ### Installation
 
+```bash
+npx shadcn@latest add @plate/ai
+```
+
 Add inline Ask AI with `AIKit`. It pairs `AIPlugin` with `AIMenu`, `AILoadingBar`, `AIChatEditor`, `useInlineAIChat`, and the shared `/api/ai/command` route.
 
-<ComponentSource name="ai" />
+<ComponentSource name="ai" internal />
 
 - [`AIMenu`](#components): Floating command menu for prompts, built-in actions, and draft or suggestion review.
 - [`AILoadingBar`](#components): Streaming status bar with a Stop control while detached drafts or comments stream.
@@ -270,7 +276,7 @@ export async function POST(req: NextRequest) {
 
 Customize the copied client modules directly when changing prompts, transports, or approval rules:
 
-- `use-chat.ts` serializes the visible selection on the client, starts `AIPlugin.api.start(...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
+- `use-chat.ts` serializes the visible selection on the client, starts `aiStart(editor, ...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
 - `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through the host editor via `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />`), and `AILoadingBar`.
 - `agent-chat.tsx` calls `agent.execute(...)` directly, sends validated capability flags to `/api/ai/command`, renders active selection and comment chips, jumps to comment threads or suggestions from tool markers, and publishes live agent presence (`Thinking`/`Reviewing ink`/`Reading`/`Writing`). Pass `browserWebMCP={{ allow }}` to opt into external browser `modelContext` registration, which stays confined to `'suggest'`.
 - `ai-caret.tsx` renders a standalone AI caret and status pill in solo (non-sync) editors (mapping neutral `meta.tool === 'read_ink'` to `'Reviewing ink'`) and suppresses itself automatically whenever a connected sync overlay already displays that AI actor.
@@ -911,23 +917,23 @@ Key runtime contracts:
 
 <ApiReference entrypoint="platejs/ai/react" runtimeOnly />
 
-### `AIPlugin` store and methods
+### `AIPlugin` store and helpers
 
 `AIPlugin` (`platejs/ai/react`) stores `anchorKey`, `authorId` (default `'ai'`), `changeId`, `draftNodes`, `error`, `mode` (`'detached' | 'suggestion' | null`), `open` (default `false`), and `status` (`'idle' | 'streaming' | 'reviewing'`).
 
-Access commands through `const ai = editor.plugin(AIPlugin)`:
+Import standalone helpers from `platejs/ai/react`:
 
-| Method | Purpose |
+| Helper | Purpose |
 | --- | --- |
-| `ai.api.show()` / `ai.api.hide()` | Open the menu (capturing `anchorKey`) or close it and discard unaccepted drafts. |
-| `ai.api.start(options)` | Start a draft session on the invoking root with `status: 'streaming'`. |
-| `ai.api.push(delta)` / `ai.api.set(markdown)` | Append a Markdown delta or replace accumulated Markdown. |
-| `ai.api.pushTableCell(record)` | Apply one `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
-| `ai.api.finish()` / `ai.api.stop()` | Finalize or halt streaming and enter `'reviewing'` when output remains. |
-| `ai.api.apply(options?)` | Commit a detached draft (`'insert-below'` or `'replace'`) and close on `'applied'`. |
-| `ai.api.accept()` / `ai.api.reject()` / `ai.api.discard()` | Accept, reject, or discard the active draft or suggestion. |
-| `ai.api.setError(message)` / `ai.api.reset()` | Store or clear an error, or dispose the session and reset all store fields. |
-| `ai.api.findCommentRange(match)` | Locate a `{ content, blockRef? }` quote range inside the captured selection. |
+| `aiShow(editor)` / `aiHide(editor)` | Open the menu (capturing `anchorKey`) or close it and discard unaccepted drafts. |
+| `aiStart(editor, options)` | Start a draft session on the invoking root with `status: 'streaming'`. |
+| `aiPush(editor, delta)` / `aiSet(editor, markdown)` | Append a Markdown delta or replace accumulated Markdown. |
+| `aiPushTableCell(editor, record)` | Apply one `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
+| `aiFinish(editor)` / `aiStop(editor)` | Finalize or halt streaming and enter `'reviewing'` when output remains. |
+| `aiApply(editor, options?)` | Commit a detached draft (`'insert-below'` or `'replace'`) and close on `'applied'`. |
+| `aiAccept(editor)` / `aiReject(editor)` / `aiDiscard(editor)` | Accept, reject, or discard the active draft or suggestion. |
+| `aiSetError(editor, message)` / `aiReset(editor)` | Store or clear an error, or dispose the session and reset all store fields. |
+| `aiFindCommentRange(editor, match)` | Locate a `{ content, blockRef? }` quote range inside the captured selection. |
 
 ## Customization
 

@@ -4,6 +4,7 @@ import { Check, Terminal } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useConfig } from '@/hooks/use-config';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { cn } from '@/lib/utils';
@@ -28,9 +29,13 @@ export function ComponentSource({
   title?: string;
 }) {
   const full = initialFull ?? false;
+  const [config] = useConfig();
+  const packageManager = config.packageManager || 'pnpm';
 
   const displaySrc = title ?? src?.split('/').pop() ?? `${name}.tsx`;
-  const installCommand = name ? getRegistryInstallCommand(name) : null;
+  const installCommand = name
+    ? getRegistryInstallCommand(name, packageManager)
+    : null;
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   return (

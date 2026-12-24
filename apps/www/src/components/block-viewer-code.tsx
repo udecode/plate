@@ -137,7 +137,7 @@ function BlockViewerFileTree({ size }: { size?: 'default' | 'sm' }) {
   }
 
   return (
-    <div className={cn('shrink-0 sm:w-72', size === 'sm' && 'sm:w-60')}>
+    <div className={cn('shrink-0 sm:w-72', size === 'sm' && 'sm:w-64')}>
       <SidebarProvider className="flex min-h-full! flex-col border-b sm:border-r sm:border-b-0">
         <Sidebar
           className="min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto"
@@ -148,7 +148,7 @@ function BlockViewerFileTree({ size }: { size?: 'default' | 'sm' }) {
           </SidebarGroupLabel>
           <SidebarGroup className="p-0">
             <SidebarGroupContent>
-              <SidebarMenu className="translate-x-0 gap-1.5">
+              <SidebarMenu className="translate-x-0 gap-1">
                 {tree.map((file) => (
                   <Tree key={file.name} index={1} item={file} />
                 ))}
@@ -169,19 +169,18 @@ function Tree({ index, item }: { index: number; item: FileTree }) {
       <SidebarMenuItem>
         <SidebarMenuButton
           className={cn(
-            'whitespace-nowrap rounded-none pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15'
+            'gap-1.5 whitespace-nowrap rounded-none pr-2 pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15'
           )}
           style={
             {
-              '--index': `${index * (index === 2 ? 1.2 : 1.3)}rem`,
+              '--index': `${1 + (index - 1) * 0.75}rem`,
             } as React.CSSProperties
           }
           onClick={() => item.path && setActiveFile(item.path)}
           data-index={index}
           isActive={item.path === activeFile}
         >
-          <ChevronRight className="invisible shrink-0" />
-          <File className="size-4 shrink-0" />
+          <File className="size-4 shrink-0 text-muted-foreground" />
           <MiddleTruncate>{item.name}</MiddleTruncate>
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -197,16 +196,16 @@ function Tree({ index, item }: { index: number; item: FileTree }) {
         <CollapsibleTrigger asChild>
           <SidebarMenuButton
             className={cn(
-              'whitespace-nowrap rounded-none pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15 data-[state=open]:hover:bg-muted-foreground/15'
+              'gap-1.5 whitespace-nowrap rounded-none pr-2 pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15 data-[state=open]:hover:bg-muted-foreground/15'
             )}
             style={
               {
-                '--index': `${index * (index === 1 ? 1 : 1.2)}rem`,
+                '--index': `${0.5 + (index - 1) * 0.75}rem`,
               } as React.CSSProperties
             }
           >
-            <ChevronRight className="size-4 shrink-0 transition-transform" />
-            <Folder className="size-4 shrink-0" />
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform" />
+            <Folder className="size-4 shrink-0 text-muted-foreground" />
             <MiddleTruncate>{item.name}</MiddleTruncate>
           </SidebarMenuButton>
         </CollapsibleTrigger>

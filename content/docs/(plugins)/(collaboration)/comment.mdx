@@ -41,7 +41,7 @@ npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/c
 
 `DiscussionKit` supplies comment styling, block buttons, and the floating thread view. Add `SuggestionKit` only when the editor reviews authored changes. The example uses comments without suggestions.
 
-<ComponentSource name="discussion" />
+<ComponentSource name="discussion" internal />
 
 ### Add Kit
 
@@ -102,7 +102,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 }
 ```
 
-`initialComments` initializes each editor once. Pass the `CommentAnchors` saved with `value` (or from an earlier revision whose blocks carry permanent element IDs and matching quotes). Updating initial props does not replace live records; push live remote updates with `api.applyRemote`.
+`initialComments` initializes each editor once. Pass the `CommentAnchors` saved with `value` (or from an earlier revision whose blocks carry permanent element IDs and matching quotes). Updating initial props does not replace live records; push live remote updates with `commentsApplyRemote`.
 
 </Steps>
 
@@ -155,7 +155,6 @@ Thread records and private anchors belong to the shared editor model. Each view 
 Read placement through the exact view's plugin API. In this example, `editor` is the view that will use the returned coordinates; React UI can obtain its mounted editor with `useEditor()`:
 
 ```ts
-import { CommentsPlugin } from "platejs/comments/react";
 import { selectionSet } from 'platejs';
 import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
@@ -178,7 +177,7 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 An unavailable attachment does not prove deletion. It can also mean that a projection hides the target, a historical revision lacks the target, or an anchor is still waiting for collaborative hydration. Keep conversation data visible independently of inline placement.
 
-A thread on a suggestion keeps its `{ type: 'change', id, incarnation?, members? }` target after the change stops being pending. `api.attachment(id)` resolves whether the suggestion is `pending`, `accepted`, `rejected`, `contested`, `deleted`, or `unavailable`, along with `activeChangeId`, `groupId`, `ranges`, and `locations`, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
+A thread on a suggestion keeps its `{ type: 'change', id, incarnation?, members? }` target after the change stops being pending. `commentsAttachment(editor, id)` resolves whether the suggestion is `pending`, `accepted`, `rejected`, `contested`, `deleted`, or `unavailable`, along with `activeChangeId`, `groupId`, `ranges`, and `locations`, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
 
 A thread can sit in a named root, such as the text of a [board](/docs/board) note. The page's view reads it with the note's root on both points of its range. A note's view reads a thread in any other root, the page's included, as unavailable.
 
@@ -187,7 +186,6 @@ A thread can sit in a named root, such as the text of a [board](/docs/board) not
 A thread and each of its messages can carry `data`, a JSON object your application owns, such as reactions or the model that wrote a comment. Comments checks that it is JSON, stores a frozen copy with the record, and never reads its keys. Set it when you create a thread or reply, and change it with `setData`:
 
 ```ts
-import { CommentsPlugin } from "platejs/comments/react";
 import { commentsCreateThread, commentsReply, commentsSetData } from 'platejs/comments';
 
 await commentsCreateThread(editor, { body, data: { priority: "high" }, target });
@@ -209,10 +207,9 @@ Only the mounted page resolves targets. **Show in document** works only for an a
 
 ### Save and load
 
-Comments keeps each conversation in two parts. The thread row holds what people wrote. Store it in your own tables and change it through `mutate`. The anchor describes where the thread sits using stable block IDs, character offsets, quote text with surrounding context, and the document revision. Save `api.anchors()` alongside the document revision:
+Comments keeps each conversation in two parts. The thread row holds what people wrote. Store it in your own tables and change it through `mutate`. The anchor describes where the thread sits using stable block IDs, character offsets, quote text with surrounding context, and the document revision. Save `commentsAnchors(editor)` alongside the document revision:
 
 ```ts
-import { CommentsPlugin } from "platejs/comments/react";
 import { valueGet } from 'platejs';
 import { commentsAnchors } from 'platejs/comments';
 
@@ -272,14 +269,13 @@ A load throws only when `threads` is not an array or `anchors` is not a record.
 
 An orphan is a saved anchor with no loaded thread. It maps with the document (or waits in unresolved state), `anchors()` saves it again, and it paints nothing. A thread missing from one load, such as one whose query failed, keeps its anchor this way, and so does a create whose `mutate` threw. The orphan attaches when its thread arrives through `applyRemote` or a committed create.
 
-When your server says the thread was rejected or deleted, call `api.discardOrphan(id)`. It returns `'discarded'`, or `'not-orphan'` when the ID holds no orphan. A thrown `mutate` keeps the create's anchor as an orphan, because the server may have stored the create. A create that `mutate` rejects drops only the anchor that attempt added. An orphan an earlier attempt kept stays, so a retry the server rejects because it already stored the thread keeps its anchor.
+When your server says the thread was rejected or deleted, call `commentsDiscardOrphan(editor, id)`. It returns `'discarded'`, or `'not-orphan'` when the ID holds no orphan. A thrown `mutate` keeps the create's anchor as an orphan, because the server may have stored the create. A create that `mutate` rejects drops only the anchor that attempt added. An orphan an earlier attempt kept stays, so a retry the server rejects because it already stored the thread keeps its anchor.
 
 #### Save on change
 
-Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` alone misses it. An app that autosaves also schedules a save from `api.subscribeAnchors(listener)`. The listener runs when a thread gains or loses its saved anchor or saves a different one, and never for document mapping:
+Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` alone misses it. An app that autosaves also schedules a save from `commentsSubscribeAnchors(editor, listener)`. The listener runs when a thread gains or loses its saved anchor or saves a different one, and never for document mapping:
 
 ```tsx
-import { CommentsPlugin } from "platejs/comments/react";
 import * as React from "react";
 import { commentsSubscribeAnchors } from 'platejs/comments';
 
@@ -368,7 +364,6 @@ Comments records each thread, reply, edit, and resolution as the author of the e
 
 ```ts
 import { createEditorView } from "platejs";
-import { CommentsPlugin } from "platejs/comments/react";
 import { commentsCreateThread } from 'platejs/comments';
 
 const ai = createEditorView(editor, { authorId: "ai" });
@@ -407,10 +402,12 @@ Restoring a version creates a new application revision under a document-head che
 
 ### Remote synchronization
 
-Push live server updates into a mounted editor with `api.applyRemote({ upserts, deletes })`:
+Push live server updates into a mounted editor with `commentsApplyRemote(editor, { upserts, deletes })`:
 
 ```ts
-comments.applyRemote({
+import { commentsApplyRemote } from 'platejs/comments';
+
+commentsApplyRemote(editor, {
   upserts: [{ anchor, mutationId, thread }],
   deletes: [{ id: deletedId, mutationId, version: 4 }],
 });
@@ -552,6 +549,7 @@ npx shadcn@latest add @plate/comment
 ```
 
 <ComponentProps name="comment" />
+
 ## Pro and Business
 
 <TemplateSpotlight id="comment" />
