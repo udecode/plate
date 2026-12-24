@@ -467,7 +467,7 @@ export function buildFloatingDiscussionHoverRule(
   if (item.kind === 'comment') {
     return `[data-comment-id="${escaped}"]{border-bottom-color:var(--color-highlight)!important;background-color:color-mix(in oklab,var(--color-highlight) 30%,transparent)!important}`;
   }
-  return `[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]{--suggestion-bg:var(--suggestion-hover)!important;--suggestion-fg:var(--suggestion-active)!important}`;
+  return `[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]{--suggestion-bg:var(--suggestion-hover)!important}`;
 }
 
 export type FloatingDiscussionCommentsApi = Readonly<{
