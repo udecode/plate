@@ -51,7 +51,7 @@ const COPY = {
       description:
         'Copy-owned shadcn UI on ui-sdk (default), Base UI, or Radix.',
       openBuilder: 'Open builder',
-      title: 'Registry & bases',
+      title: 'Registry & Bases',
     },
     closing: {
       compare: 'Compare editor architectures',
@@ -103,8 +103,8 @@ const CAPABILITIES: ReadonlyArray<{
   {
     demo: '/blocks/collaboration-demo',
     description: {
-      cn: '可自托管的原生同步、在线光标、离线重放、Cloudflare DO 房间与端到端加密中继。',
-      en: 'Self-hostable native sync, presence cursors, offline replay, Cloudflare DO rooms, and end-to-end encrypted relays.',
+      cn: 'MIT 原生同步、在线光标与离线重放，另含 Pro Cloudflare DO 房间与端到端加密中继。',
+      en: 'MIT native sync, presence cursors, offline replay, plus Pro Cloudflare DO rooms and E2EE relays.',
     },
     docs: [
       { path: '/docs/sync' },
@@ -126,10 +126,13 @@ const CAPABILITIES: ReadonlyArray<{
   {
     demo: '/blocks/emailpress-demo',
     description: {
-      cn: '一次编写，输出 Outlook/Gmail 邮件 HTML、DOCX、Markdown 与可验证的合规 PDF。',
-      en: 'Write once and export to Outlook/Gmail HTML, DOCX, Markdown, and signed compliance PDFs.',
+      cn: '一次编写，输出 Outlook/Gmail 邮件 HTML、DOCX、Markdown 与 Business 合规 PDF。',
+      en: 'Write once and export to Outlook/Gmail HTML, DOCX, Markdown, and Business compliance PDFs.',
     },
-    docs: [{ path: '/docs/serializing' }],
+    docs: [
+      { path: '/docs/serializing' },
+      { label: 'Compliance PDF', path: '/docs/business/compliance-pdf' },
+    ],
     id: 'export',
     title: {
       cn: 'EmailPress 与多格式导出',

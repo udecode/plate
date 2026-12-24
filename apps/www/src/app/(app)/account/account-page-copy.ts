@@ -206,7 +206,8 @@ export const COPY = {
     keyScopeVerify: '仅 CI 验证（verify:run）',
     keyScopeVerifyShort: '仅 CI 验证',
     keysHeading: '组织 API 密钥与 60 秒设置',
-    keysLead: '用于私有注册表与 plate verify。以哈希存储，仅显示一次。',
+    keysLead: '用于私有注册表。以哈希存储，仅显示一次。',
+    keysLeadVerify: '用于私有注册表与 plate verify。以哈希存储，仅显示一次。',
     lastUsed: '最后使用',
     linkGitHub: '关联 GitHub',
     linkGitHubToClaimSeat: '关联 GitHub 以领取你的开发者席位。',
@@ -248,7 +249,7 @@ export const COPY = {
     signInFounding: 'Founding Plus：请使用购买时的 GitHub 账号。',
     signInHeading: '登录 Plate',
     signInLead: '管理方案、API 密钥与组织 GitHub 席位。',
-    signInManagers: '管理者：使用 Google 即可付款、签发密钥并邀请开发者。',
+    signInManagers: '管理者：使用 Google 即可管理账单、签发密钥并邀请开发者。',
     signOut: '退出登录',
     signingOut: '正在退出...',
     soloNote:
@@ -333,6 +334,8 @@ export const COPY = {
     keyScopeVerifyShort: 'CI verify only',
     keysHeading: 'Org API keys & 60-second setup',
     keysLead:
+      'Authenticate private registries. Keys are hashed at rest and shown once.',
+    keysLeadVerify:
       'Authenticate private registries and plate verify. Keys are hashed at rest and shown once.',
     lastUsed: 'Last used',
     linkGitHub: 'Link GitHub',
@@ -377,7 +380,7 @@ export const COPY = {
     signInHeading: 'Sign in to Plate',
     signInLead: 'Manage your plan, API keys, and org GitHub seats.',
     signInManagers:
-      'Managers can use Google alone to pay, mint keys, and invite developers.',
+      'Managers can use Google alone to manage billing, mint keys, and invite developers.',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     soloNote:

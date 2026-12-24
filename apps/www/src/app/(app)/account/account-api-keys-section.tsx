@@ -80,7 +80,9 @@ export function AccountApiKeysSection({
           <h2 className="text-base font-semibold tracking-tight">
             {t.keysHeading}
           </h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">{t.keysLead}</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {entitlement.hasPlateVerifyCi ? t.keysLeadVerify : t.keysLead}
+          </p>
         </div>
         {!visibleCreatedToken && (
           <Button

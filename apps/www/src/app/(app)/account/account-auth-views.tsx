@@ -413,7 +413,7 @@ export function AccountSignedOutCard({
       </div>
       <SignInCues locale={locale} />
       <div className="space-y-1.5 border-t bg-muted/30 px-6 py-4 text-xs leading-relaxed text-muted-foreground">
-        <p>{t.signInManagers}</p>
+        {providers.google && <p>{t.signInManagers}</p>}
         <p>{t.signInFounding}</p>
       </div>
     </div>

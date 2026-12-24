@@ -20,8 +20,8 @@ const SPACE_PAGES = [
 ] as const;
 
 const SPACE_TASKS = [
-  { label: 'Type / to insert blocks' },
-  { label: 'Turn on Suggest edits' },
+  { label: 'Type / for blocks' },
+  { label: 'Toggle Suggest edits' },
 ] as const;
 
 export function SpaceGlimpse({
@@ -35,7 +35,7 @@ export function SpaceGlimpse({
         'grid h-full',
         comfortable
           ? 'grid-cols-[8.25rem_minmax(0,1fr)]'
-          : 'grid-cols-[5.75rem_minmax(0,1fr)]'
+          : 'grid-cols-[5.75rem_minmax(0,1fr)] sm:max-xl:grid-cols-1'
       )}
     >
       <div
@@ -43,7 +43,7 @@ export function SpaceGlimpse({
           'flex flex-col gap-0.5 border-r bg-muted/40 whitespace-nowrap text-muted-foreground dark:bg-muted/15',
           comfortable
             ? 'px-2 py-2.5 text-xs leading-none'
-            : 'px-1 py-1.5 text-[10.5px] leading-none'
+            : 'px-1 py-1.5 text-[10.5px] leading-none sm:max-xl:hidden'
         )}
       >
         <span className="flex h-5 items-center gap-1 px-1 font-semibold text-foreground">
@@ -61,12 +61,12 @@ export function SpaceGlimpse({
                 'bg-background font-medium text-foreground shadow-xs ring-1 ring-border'
             )}
           >
-            <Icon className="size-3 shrink-0" />
+            {comfortable && <Icon className="size-3 shrink-0" />}
             <span className="truncate">{label}</span>
           </span>
         ))}
       </div>
-      <div className={cn('min-w-0', comfortable ? 'p-3' : 'p-2')}>
+      <div className={cn('min-w-0', comfortable ? 'p-3' : 'px-1.5 py-2')}>
         <p
           className={cn(
             'truncate font-semibold tracking-tight',
@@ -84,7 +84,7 @@ export function SpaceGlimpse({
           <span className="inline-flex h-4 items-center rounded-[5px] bg-muted px-1.5 text-foreground">
             Local
           </span>
-          <span className="inline-flex items-center gap-1 sm:max-md:hidden lg:max-xl:hidden">
+          <span className="inline-flex items-center gap-1">
             <span className="size-1.5 rounded-full bg-emerald-500" />
             Live sync
           </span>
@@ -108,7 +108,7 @@ export function SpaceGlimpse({
             'leading-none',
             comfortable
               ? 'mt-2.5 space-y-2 text-xs'
-              : 'mt-1.5 space-y-1.5 text-[10.5px] sm:max-lg:hidden lg:[@container(max-height:140px)]:hidden'
+              : 'mt-1.5 space-y-1.5 text-[10.5px] lg:[@container(max-height:140px)]:hidden'
           )}
         >
           {SPACE_TASKS.map(({ label }) => (
@@ -195,8 +195,8 @@ export function PaperGlimpse({
 }
 
 const AGENT_TIERS = [
-  { price: '$15', tier: 'Starter' },
-  { price: '$39', tier: 'Pro' },
+  { price: '$15', tier: 'Standard' },
+  { price: '$39', tier: 'Growth' },
 ] as const;
 
 export function AgentGlimpse({
@@ -283,7 +283,10 @@ export function AgentGlimpse({
             comfortable ? 'text-xs' : 'text-[10px]'
           )}
         >
-          <span className="truncate">Pro · $39/seat</span>
+          <span className="truncate">
+            Growth · $39
+            <span className="sm:max-md:hidden lg:max-xl:hidden">/seat</span>
+          </span>
           <span className="shrink-0">
             <span
               className={cn(
