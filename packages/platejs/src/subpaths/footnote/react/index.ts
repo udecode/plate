@@ -174,7 +174,7 @@ export function resolveFootnoteTargetDOMNode(
   const isEditorArg =
     typeof editorOrId === 'object' &&
     editorOrId !== null &&
-    'api' in editorOrId;
+    ('state' in editorOrId || '~state' in editorOrId);
   if (isEditorArg && key !== undefined) {
     const hostEditor = getPagedFootnoteHostEditor(editorOrId);
     const projected = getProjectedFootnoteTarget(hostEditor, String(key));

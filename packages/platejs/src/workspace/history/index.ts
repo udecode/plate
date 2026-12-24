@@ -11,6 +11,7 @@ import {
   nodesInsert,
   nodesReplaceChildren,
 } from '../../core';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import type {
   DocUrl,
   Workspace,
@@ -231,7 +232,21 @@ export function createWorkspaceBranch<TEditor = Editor>(
       baseSnapshots.set(docId, cloneValue(clonedInitial));
     }
     const plugins = parentEd ? parentEd.state.plugins.rawPlugins : [];
+    const readIds = (ed: Editor | null) =>
+      ed ? EDITOR_INTERNALS.get(ed)?.idService : undefined;
+    const idService =
+      readIds(parentEd) ??
+      (workspace
+        ? Object.keys(clonedBase)
+            .map((id) =>
+              readIds(
+                workspace.doc(id as DocId).editor() as unknown as Editor | null
+              )
+            )
+            .find(Boolean)
+        : undefined);
     const isolated = createEditor({
+      elementIdServices: idService,
       plugins,
       value: cloneValue(clonedInitial),
     }) as unknown as TEditor;

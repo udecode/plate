@@ -84,16 +84,33 @@ export function buildElementSpecFn(
     ) ?? {
       tag: editor.state.schema.isInline(elNode.type) ? 'span' : 'div',
     };
+    const rawAttrs =
+      typeof facet(editor, componentFacet).get(elNode.type) === 'string'
+        ? facet(editor, reactRenderFacet).find(
+            (r) => r.type === elNode.type || r.pluginKey === elNode.type
+          )?.render?.attributes
+        : undefined;
+    const sa =
+      rawAttrs && typeof rawAttrs === 'object'
+        ? markAttributes(rawAttrs as Record<string, unknown>)
+        : undefined;
     const cls = `editor-${elNode.type.replaceAll('_', '-')}`;
+    const style =
+      spec.style || sa?.style ? { ...spec.style, ...sa?.style } : undefined;
     return {
       ...spec,
-      attrs: spec.attrs,
-      className: spec.className?.split(' ').includes(cls)
-        ? spec.className
-        : [cls, spec.className].filter(Boolean).join(' '),
+      attrs:
+        spec.attrs || sa?.attrs ? { ...spec.attrs, ...sa?.attrs } : undefined,
+      className: [
+        spec.className?.split(' ').includes(cls) ? undefined : cls,
+        spec.className,
+        sa?.className,
+      ]
+        .filter(Boolean)
+        .join(' '),
       style: editor.state.schema.isInline(elNode.type)
-        ? spec.style
-        : { position: 'relative', ...spec.style },
+        ? style
+        : { position: 'relative', ...style },
     };
   };
 }
@@ -147,6 +164,11 @@ export function isRegistryWidgetElement(
   const renderEntry = facet(editor, reactRenderFacet).find(
     (r) => r.type === nodeEl.type || r.pluginKey === nodeEl.type
   );
+  const renderAttrs = renderEntry?.render?.attributes;
+  const needsRenderAttrsWidget = Boolean(
+    renderAttrs &&
+    (typeof regComp !== 'string' || typeof renderAttrs === 'function')
+  );
   const hasSelectionRule = facet(editor, editingRuleFacet).some(
     (r) => r.type === nodeEl.type && Boolean(r.selection)
   );
@@ -154,7 +176,7 @@ export function isRegistryWidgetElement(
     nodeEl.childRoots ||
     nodeEl.contentRoots ||
     editOnly(facet(editor, editOnlyFacet), nodeEl.type, 'render') ||
-    renderEntry?.render?.attributes ||
+    needsRenderAttrsWidget ||
     hasSelectionRule ||
     facet(editor, injectFacet).some(
       ({ inject, pluginKey, targetPlugins }) =>

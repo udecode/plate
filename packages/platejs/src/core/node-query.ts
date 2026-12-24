@@ -13,8 +13,12 @@ import {
   type TextNode,
 } from './types';
 
-export const collectNodeText = (node: Descendant): string =>
-  isElementNode(node) ? node.children.map(collectNodeText).join('') : node.text;
+export const collectNodeText = (node: Descendant | null | undefined): string =>
+  !node
+    ? ''
+    : isElementNode(node)
+      ? node.children.map(collectNodeText).join('')
+      : node.text;
 
 export function queryBounds(at: unknown): readonly [Path, Path] | null {
   if (isRangeLike(at)) {

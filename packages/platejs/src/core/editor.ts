@@ -2263,6 +2263,7 @@ export function createEditor(
       activeTxRunner ? (activeTxRunner.emittedEffects?.length ?? 0) : undefined,
     admissionChecks,
     admitStandaloneChange,
+    idService,
     getActiveTransaction: getActiveTx,
     getCapabilities: () => runtime.capabilities,
     getHookMask: () => runtime.hookMask,

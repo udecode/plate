@@ -340,6 +340,7 @@ export function tryPasteTableRectangle(
   const finalColCount = Math.max(existingColCount, neededCols);
   const tablePathFinal = targetTablePath;
 
+  let applied = false;
   const committed = ctx.editor.tx(
     (tx) => {
       if (finalColCount > existingColCount) {
@@ -462,6 +463,7 @@ export function tryPasteTableRectangle(
           tablePath: tablePathFinal,
           ...(ctx.root !== undefined ? { root: ctx.root } : {}),
         } as unknown as Selection);
+        applied = true;
       }
     },
     {
@@ -470,8 +472,8 @@ export function tryPasteTableRectangle(
       tags: ['paste', 'semantic-command'],
     }
   );
-  if (committed !== null) {
-    ctx.syncSelectionToDOM();
+  if (committed !== null || applied) {
+    if (committed !== null) ctx.syncSelectionToDOM();
     return true;
   }
   return false;

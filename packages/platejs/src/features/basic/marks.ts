@@ -328,19 +328,15 @@ const defineMarkPlugin = <const TKey extends string>(
   defineBuiltinPlugin<BasicMarkPluginOptions>({
     build: ({ options }) => [
       markSchema(key),
-      ...(shortcut
-        ? [
-            keymap(key, {
-              toggle: {
-                handler: ({ editor }) => {
-                  toggleBasicMark(editor, key);
-                  return true;
-                },
-                keys: shortcut,
-              },
-            }),
-          ]
-        : []),
+      keymap(key, {
+        toggle: {
+          handler: ({ editor }) => {
+            toggleBasicMark(editor, key);
+            return true;
+          },
+          keys: shortcut,
+        },
+      }),
       ...(options.shortcuts ? [keymap(key, options.shortcuts)] : []),
       ...(options.inputRules ?? []).map((rule) =>
         provide(inputRuleFacet, {

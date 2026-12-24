@@ -41,15 +41,13 @@ export function paragraphToggle(target: Editor | Transaction): boolean {
   const root = resolveSelectionRoot(sel);
   const doc = target.getValue();
   const sc = target.schema;
+  const at = (p: Path) => getNodeAtDoc(doc, p, root);
   const isBlk = (n: Descendant): n is ElementNode =>
     isElementNode(n) && !sc.isInline(n);
   let ok = false;
   const apply = (block: ElementNode, path: Path) => {
     const sum = block.type === 'summary';
-    const par =
-      !sum && path.length > 1
-        ? getNodeAtDoc(doc, path.slice(0, -1), root)
-        : null;
+    const par = !sum && path.length > 1 && at(path.slice(0, -1));
     if (
       sum ||
       sc.canInsert(isElementNode(par) ? par.type : 'root', 'paragraph', root)
@@ -64,15 +62,14 @@ export function paragraphToggle(target: Editor | Transaction): boolean {
   };
   if (sel.kind === 'node') {
     for (const p of sel.paths) {
-      const n = getNodeAtDoc(doc, p, root);
+      const n = at(p);
       if (n && isBlk(n)) apply(n, p);
     }
     return ok;
   }
-  const [a, b] =
-    pathCompare(sel.anchor.path, sel.focus.path) <= 0
-      ? [sel.anchor.path, sel.focus.path]
-      : [sel.focus.path, sel.anchor.path];
+  const ap = sel.anchor.path;
+  const fp = sel.focus.path;
+  const [a, b] = pathCompare(ap, fp) <= 0 ? [ap, fp] : [fp, ap];
   const walk = (nodes: readonly Descendant[], pre: Path) => {
     const d = pre.length + 1;
     const lo = a.slice(0, d);

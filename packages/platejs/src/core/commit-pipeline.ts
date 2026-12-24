@@ -131,6 +131,7 @@ export interface EditorInternalControls {
   readonly activeEffectCount?: () => number | undefined;
   readonly admissionChecks: Set<EditorAdmissionCheck>;
   readonly admitStandaloneChange?: (meta: CommitMeta) => boolean;
+  readonly idService?: typeof import('./element-ids').elementIdServices;
   readonly getActiveProjectionMode?: () => 'accepted' | 'proposed' | undefined;
   readonly getActiveTransaction?: () => Transaction | null;
   readonly getCapabilities?: () => ReadonlyArray<CapabilitySlot<any, any>>;

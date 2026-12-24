@@ -25,6 +25,7 @@ import {
   override,
   type Path,
   type PluginInputRule,
+  type PluginShortcutBinding,
   pointsStart,
   provide,
   selectionRoot,
@@ -318,6 +319,7 @@ export const BlockquotePlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<{
     readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+    readonly shortcuts?: Readonly<Record<string, PluginShortcutBinding>>;
   }>({
     build: ({ options }) => [
       nodeSchema({ content: 'block+', type: 'blockquote' }, 'blockquote'),
@@ -382,12 +384,17 @@ export const BlockquotePlugin =
         value: true,
       }),
       keymap('blockquote', {
+        toggle: {
+          handler: ({ editor }) => blockquoteToggle(editor),
+          keys: undefined,
+        },
         untab: {
           handler: ({ editor }) => blockquoteUntab(editor),
           keys: 'shift+tab',
           priority: -1,
         },
       }),
+      ...(options.shortcuts ? [keymap('blockquote', options.shortcuts)] : []),
       override(InsertBreak, ({ next, tx }) => {
         const block = nodesBlock(tx);
         if (
@@ -419,6 +426,6 @@ export const BlockquotePlugin =
       }),
     ],
     key: 'blockquote',
-    options: { inputRules: undefined },
+    options: { inputRules: undefined, shortcuts: undefined },
     requires: [ParagraphPlugin],
   });

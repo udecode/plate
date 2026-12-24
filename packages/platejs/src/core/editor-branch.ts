@@ -177,11 +177,12 @@ export function createCoreBranch(
     }
 
     branchEditor = createEditor({
+      elementIdServices: srcControls?.idService ?? rootControls?.idService,
       id,
       plugins: branchPlugins,
       session: branchSession,
       skipPluginActivation: true,
-      ...(userId ? { userId } : {}),
+      userId,
     });
     copyPluginStores(editorOrId, branchEditor);
     if (!explicit && rawSession) {

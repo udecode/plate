@@ -736,13 +736,8 @@ export const slotFacet: Facet<
     for (const { component, name, pluginKey } of values) {
       if (component == null) continue;
       const list = getOrInit(map, name, () => []);
-      if (
-        !list.some(
-          (e) => e.pluginKey === pluginKey && e.component === component
-        )
-      ) {
-        list.push({ component, pluginKey });
-      }
+      const idx = list.findIndex((e) => e.pluginKey === pluginKey);
+      list[idx === -1 ? list.length : idx] = { component, pluginKey };
     }
     return map;
   });

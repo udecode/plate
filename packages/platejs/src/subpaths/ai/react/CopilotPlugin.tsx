@@ -2397,9 +2397,20 @@ const BaseCopilotCorePlugin = definePlugin({
         keys: 'tab',
         priority: 20,
       },
+      acceptNextWord: {
+        handler: ({ editor }) => copilotAcceptNextWord(editor) !== false,
+        keys: undefined,
+      },
       reject: {
         handler: ({ editor }) => copilotReject(editor) !== false,
         keys: 'escape',
+      },
+      triggerSuggestion: {
+        handler: ({ editor }) => {
+          void copilotTriggerSuggestion(editor);
+          return true;
+        },
+        keys: undefined,
       },
     }),
     provide(lifecycleFacet, {

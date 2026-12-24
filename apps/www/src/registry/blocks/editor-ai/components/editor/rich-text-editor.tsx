@@ -155,15 +155,11 @@ function RichTextSettingsToolbar() {
 
 const RichTextSettingsToolbarPlugin = [
   FixedToolbarPlugin,
-  provide(
-    slotFacet,
-    {
-      component: RichTextSettingsToolbar,
-      name: 'beforeContainer',
-      pluginKey: FixedToolbarPlugin.key,
-    },
-    { precedence: 'high' }
-  ),
+  provide(slotFacet, {
+    component: RichTextSettingsToolbar,
+    name: 'beforeContainer',
+    pluginKey: FixedToolbarPlugin.key,
+  }),
 ] as const;
 
 export function RichTextEditor({

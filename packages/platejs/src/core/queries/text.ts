@@ -44,8 +44,7 @@ export function textString(
         .map(collectNodeText)
         .join('');
     }
-    const n = nodeGet(reader, at, normRoot);
-    return n ? collectNodeText(n) : '';
+    return collectNodeText(nodeGet(reader, at, normRoot));
   }
   if (isRangeLike(at)) {
     const r = normRoot ?? explicitRootOf(at) ?? trySelectionRoot(at);

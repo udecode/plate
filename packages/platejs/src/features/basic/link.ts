@@ -611,7 +611,13 @@ export const LinkPlugin =
       }),
       provide(domElementSpecFacet, {
         renderer: (el) => {
-          const safe = typeof el.url === 'string' ? admitLinkUrl(el.url) : null;
+          const safe =
+            typeof el.url === 'string'
+              ? admitLinkUrl(
+                  el.url,
+                  resolveLinkAllowedSchemes(undefined, options)
+                )
+              : null;
           return {
             attrs: {
               'data-semantic-link': 'true',

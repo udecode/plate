@@ -472,6 +472,10 @@ export const CodeBlockPlugin =
           handler: ({ editor }) => codeBlockTab(editor),
           keys: 'tab',
         },
+        toggle: {
+          handler: ({ editor }) => codeBlockToggle(editor),
+          keys: undefined,
+        },
         untab: {
           handler: ({ editor }) => codeBlockUntab(editor),
           keys: 'shift+tab',

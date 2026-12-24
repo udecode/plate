@@ -37,6 +37,7 @@ import {
   getSurfaceRuntime,
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
+import { collectNodeText } from '../../core/node-query';
 import { explicitRootOf } from '../../core/selection-root';
 import { mapPath, mapPoint } from '../../core/step-mapping';
 import { normalizeRoot } from '../../core/step-validate';
@@ -276,9 +277,10 @@ export function attachInputController(
     children: [{ text }],
     type: paraType(),
   });
-  const insertPara = (tx: Transaction, i: number, text = '', id?: string) => {
-    tx.insertNodes([], i, [mkPara(text, id)], root);
-    setCaret(tx, { offset: text.length, path: [i, 0] });
+  const insertPara = (tx: Transaction, p: number | Path, text = '') => {
+    const at = typeof p === 'number' ? [p] : p;
+    tx.insertNodes(parentOf(at), at.at(-1) ?? 0, [mkPara(text)], root);
+    setCaret(tx, { offset: text.length, path: [...at, 0] });
   };
   const firstLeaf = (nodes: readonly Descendant[], p: Path = []): Point => ({
     offset: 0,
@@ -637,7 +639,7 @@ export function attachInputController(
       ...(opts?.save === false ? { save: false } : {}),
     });
     if (committed) sync(undefined, opts?.force);
-    return Boolean(committed);
+    return !!committed;
   };
 
   const canImportSelection = (active = activeEl(), liveDom = domSel()) =>
@@ -1226,7 +1228,7 @@ export function attachInputController(
     const pt = selection()?.focus;
     if (committed && pt && name === 'insertText') applyRules(pt, 'insert', '');
     sync();
-    return Boolean(committed);
+    return !!committed;
   };
 
   const runInputSurface = (
@@ -1307,7 +1309,7 @@ export function attachInputController(
       semOpts(origin, merge)
     );
     sync();
-    return Boolean(committed);
+    return !!committed;
   };
 
   const insert = (
@@ -1781,7 +1783,7 @@ export function attachInputController(
   const removeNodeSel = (
     tx: Transaction,
     paths: readonly Path[],
-    replacement?: Descendant
+    text?: string
   ) => {
     const sorted = paths
       .filter((p) => p.length)
@@ -1789,25 +1791,16 @@ export function attachInputController(
     const first = sorted.at(-1);
     if (!first) return;
     for (const p of sorted) dropAt(tx, p);
-    if (replacement) {
-      tx.insertNodes(parentOf(first), first.at(-1) ?? 0, [replacement], root);
-      const ins = txNode(tx, first);
-      setCaret(
-        tx,
-        isElementNode(ins)
-          ? findLastLeafPoint(ins, first)
-          : { offset: 0, path: [...first, 0] }
-      );
+    if (text !== undefined) {
+      insertPara(tx, first, text);
       return;
     }
     const rem = tx.children(root);
-    if (!rem.length && schema().rootMin !== 0) {
-      insertPara(tx, 0);
-    } else if (rem.length) {
+    if (rem.length) {
       const idx = Math.min(first[0], rem.length - 1);
       const pt = blockLeaf(rem[idx], [idx]);
       if (pt) setCaret(tx, pt);
-    }
+    } else if (schema().rootMin !== 0) insertPara(tx, 0);
   };
 
   const handleSpecialEdit = (
@@ -1826,17 +1819,23 @@ export function attachInputController(
         return;
       }
       if (current?.kind === 'node') {
-        if (!text) {
-          if (fromKey) removeNodeSel(tx, current.paths);
-        } else if (
+        const rep =
+          text &&
           canReplaceNode(current) &&
           !(event as InputEvent).isComposing &&
           (type === 'insertText' ||
             type === 'insertReplacementText' ||
-            type === 'compositionEnd')
-        ) {
-          removeNodeSel(tx, current.paths, mkPara(text));
-        }
+            type === 'compositionEnd');
+        if (!rep && (text || !fromKey)) return;
+        const cmd = builtinCmd(rep ? 'replaceSlice' : 'removeNodes');
+        if (cmd) {
+          (tx.run as (c: unknown, i: unknown) => unknown)(
+            cmd,
+            rep
+              ? { root, slice: { content: [mkPara(text)] } }
+              : { options: { at: current } }
+          );
+        } else removeNodeSel(tx, current.paths, rep ? text : undefined);
         return;
       }
       if (!fromKey || !sel) return;
@@ -2183,8 +2182,8 @@ export function attachInputController(
     const del = key === 'Delete';
     const delType = (fwd: boolean) =>
       fwd ? 'deleteContentForward' : 'deleteContentBackward';
-    const voidFocus = Boolean(sel && voidAt(sel.focus));
-    const collapsed = Boolean(sel && isCollapsedSelection(sel));
+    const voidFocus = !!(sel && voidAt(sel.focus));
+    const collapsed = !!(sel && isCollapsedSelection(sel));
     if (back || del) {
       if (readOnly || (sel && locked(sel))) {
         prevent(event);
@@ -2387,23 +2386,20 @@ export function attachInputController(
       !isPlainTextPaste(data) &&
       data.files?.length &&
       feats().getUploadSubmitFn?.(editor);
-    const pastePlain = (dt: any): boolean => {
-      const nextText =
-        typeof dt?.getData === 'function'
-          ? String(dt.getData('text/plain') ?? '')
-          : typeof dt?.text === 'string'
-            ? dt.text
-            : '';
+    const pastePlain = (dt: any) => {
+      const nextText = dt?.getData
+        ? String(dt.getData('text/plain') ?? '')
+        : typeof dt?.text === 'string'
+          ? dt.text
+          : '';
       if (!nextText) return false;
-      if (!sel && blockCount(editor, root) === 0) {
-        return Boolean(
-          editor.tx(
-            (tx) => {
-              tx.tags.add('paste');
-              insertPara(tx, 0, nextText);
-            },
-            { merge: false, origin: 'clipboard:paste' }
-          )
+      if (!sel && !blockCount(editor, root)) {
+        return editor.tx(
+          (tx) => {
+            tx.tags.add('paste');
+            insertPara(tx, 0, nextText);
+          },
+          { merge: false, origin: 'clipboard:paste' }
         );
       }
       if (
@@ -2413,7 +2409,7 @@ export function attachInputController(
       ) {
         return true;
       }
-      return Boolean(
+      return (
         sel &&
         edit(
           sel,
@@ -2421,15 +2417,13 @@ export function attachInputController(
           'clipboard:paste',
           !isCollapsedSelection(sel) &&
             !dt?.types &&
-            Boolean(dt?.getData?.('text/html'))
+            !!dt?.getData?.('text/html')
         )
       );
     };
-    const inserted = Boolean(
-      upload
-        ? upload(data.files, { replaceEmpty: true })
-        : command('insertData', data, 'clipboard:paste', pastePlain)
-    );
+    const inserted = !!(upload
+      ? upload(data.files, { replaceEmpty: true })
+      : command('insertData', data, 'clipboard:paste', pastePlain));
     liveOpts.onPasteResult?.({ diagnostics: [], inserted });
     sync();
   };
@@ -2439,7 +2433,7 @@ export function attachInputController(
     const current = curSel();
     const rawSel = activeSel();
     const nodeSelection =
-      current?.kind === 'node' && current.paths.length > 0 ? current : null;
+      current?.kind === 'node' && current.paths.length ? current : null;
     if (
       !data ||
       event.defaultPrevented ||
@@ -2471,11 +2465,9 @@ export function attachInputController(
         commitSelection(nodeSelection, undefined, 'input:clipboard-scope');
       }
     } else if (keptNodePaths) {
-      const nodePlain = (n: Descendant | null): string =>
-        !n ? '' : isTextNode(n) ? n.text : n.children.map(nodePlain).join('');
       data.setData(
         'text/plain',
-        keptNodePaths.map((p) => nodePlain(atNode(p))).join('\n')
+        keptNodePaths.map((p) => collectNodeText(atNode(p))).join('\n')
       );
     } else if (sel) {
       const [a, b] = orderedSelectionPoints(sel);
@@ -2502,7 +2494,7 @@ export function attachInputController(
       data.setData('text/plain', out);
     }
     if (event.type === 'cut' && !readOnly) {
-      if (nodeSelection && keptNodePaths) {
+      if (keptNodePaths) {
         txSync((tx) => removeNodeSel(tx, keptNodePaths), 'clipboard:cut');
       } else if (sel) edit(sel, '', 'clipboard:cut');
     }

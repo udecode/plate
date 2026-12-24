@@ -123,7 +123,12 @@ export function compileKeymap(
   const out = new Map<string, CompiledShortcutEntry[]>();
   for (const [pluginKey, map] of byPlugin) {
     for (const [rawKey, b] of Object.entries(map)) {
-      if (!b || isFunction(b) || b.keys === null || !isFunction(b.handler)) {
+      if (
+        !b ||
+        isFunction(b) ||
+        ('keys' in b && !b.keys) ||
+        !isFunction(b.handler)
+      ) {
         continue;
       }
       const list = Array.isArray(b.keys)
