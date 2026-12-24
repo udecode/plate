@@ -26,6 +26,7 @@ const CONTRACT_PROOF_SCAN_ROOTS = [
   'private-apps/space/apps/web/src/',
   'private-apps/paper/tests/',
   'private-apps/paper/src/',
+  'private-apps/agent/tests/',
   'private-apps/agent/src/',
 ];
 const CONTRACT_PROOF_FILE_RE =
