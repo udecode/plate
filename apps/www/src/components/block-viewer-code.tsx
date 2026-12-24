@@ -36,7 +36,7 @@ import type { FileTree } from '@/lib/rehype-utils';
 import { cn } from '@/lib/utils';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
-import { useBlockViewer } from './block-viewer';
+import { useBlockViewer } from './block-viewer-context';
 
 export function BlockViewerCode({
   inline,

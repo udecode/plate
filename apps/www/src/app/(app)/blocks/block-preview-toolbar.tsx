@@ -22,6 +22,7 @@ import {
   getRegistryClipboardInstallCommand,
   getRegistryInstallCommand,
 } from '@/lib/registry-install';
+import { cn } from '@/lib/utils';
 
 const COPY = {
   cn: {
@@ -90,6 +91,30 @@ export function BlockPreviewToolbar({
   onViewportChange: (viewport: BlockViewport) => void;
 }) {
   const copy = COPY[locale];
+  const isCode = view === 'code';
+  const openLink = (
+    <Button
+      asChild
+      className={cn(
+        'extend-touch-target text-muted-foreground hover:text-foreground',
+        isCode
+          ? 'size-8 rounded-lg shadow-none pointer-coarse:size-10'
+          : 'size-6 rounded-sm p-0 pointer-coarse:size-8'
+      )}
+      size="icon"
+      title={copy.open}
+      variant={isCode ? 'outline' : 'ghost'}
+    >
+      <Link
+        href={{ pathname: `/blocks/${slug}` }}
+        prefetch={false}
+        target="_blank"
+      >
+        <Fullscreen />
+        <span className="sr-only">{copy.open}</span>
+      </Link>
+    </Button>
+  );
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -114,56 +139,39 @@ export function BlockPreviewToolbar({
       </Tabs>
 
       <div className="ml-auto flex min-w-0 items-center gap-2">
-        <div className="flex h-8 shrink-0 items-center gap-1 rounded-lg border p-[3px] pointer-coarse:h-10">
-          {view === 'preview' && (
-            <>
-              <ToggleGroup
-                aria-label={copy.viewport}
-                className="hidden lg:flex"
-                spacing={1}
-                type="single"
-                value={viewport}
-                onValueChange={(value) => {
-                  const next = VIEWPORTS.find((item) => item.value === value);
+        {isCode ? (
+          openLink
+        ) : (
+          <div className="flex h-8 shrink-0 items-center gap-1 rounded-lg border p-[3px] pointer-coarse:h-10">
+            <ToggleGroup
+              aria-label={copy.viewport}
+              className="hidden lg:flex"
+              spacing={1}
+              type="single"
+              value={viewport}
+              onValueChange={(value) => {
+                const next = VIEWPORTS.find((item) => item.value === value);
 
-                  if (next) onViewportChange(next.value);
-                }}
-              >
-                {VIEWPORTS.map(({ icon: Icon, value }) => (
-                  <ToggleGroupItem
-                    key={value}
-                    aria-label={copy[value]}
-                    className="extend-touch-target size-6 rounded-sm p-0 text-muted-foreground hover:text-foreground data-[state=on]:bg-muted data-[state=on]:text-foreground pointer-coarse:size-8"
-                    title={copy[value]}
-                    value={value}
-                  >
-                    <Icon />
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              <Separator
-                className="mx-0.5 hidden h-4! lg:block"
-                orientation="vertical"
-              />
-            </>
-          )}
-          <Button
-            asChild
-            className="extend-touch-target size-6 rounded-sm p-0 text-muted-foreground hover:text-foreground pointer-coarse:size-8"
-            size="icon"
-            title={copy.open}
-            variant="ghost"
-          >
-            <Link
-              href={{ pathname: `/blocks/${slug}` }}
-              prefetch={false}
-              target="_blank"
+                if (next) onViewportChange(next.value);
+              }}
             >
-              <Fullscreen />
-              <span className="sr-only">{copy.open}</span>
-            </Link>
-          </Button>
-          {view === 'preview' && (
+              {VIEWPORTS.map(({ icon: Icon, value }) => (
+                <ToggleGroupItem
+                  key={value}
+                  aria-label={copy[value]}
+                  className="extend-touch-target size-6 rounded-sm p-0 text-muted-foreground hover:text-foreground data-[state=on]:bg-muted data-[state=on]:text-foreground pointer-coarse:size-8"
+                  title={copy[value]}
+                  value={value}
+                >
+                  <Icon />
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <Separator
+              className="mx-0.5 hidden h-4! lg:block"
+              orientation="vertical"
+            />
+            {openLink}
             <Button
               className="extend-touch-target size-6 rounded-sm p-0 text-muted-foreground hover:text-foreground pointer-coarse:size-8"
               size="icon"
@@ -175,8 +183,8 @@ export function BlockPreviewToolbar({
               <RotateCw />
               <span className="sr-only">{copy.refresh}</span>
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         {canInstall && <InstallCommandButton locale={locale} slug={slug} />}
       </div>

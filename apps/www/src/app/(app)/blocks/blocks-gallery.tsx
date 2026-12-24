@@ -1,11 +1,9 @@
 'use client';
 
-import { ArrowRightIcon, SearchIcon, XIcon } from 'lucide-react';
-import Link from 'next/link';
+import { SearchIcon, XIcon } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
 import {
   InputGroup,
   InputGroupAddon,
@@ -14,7 +12,6 @@ import {
 } from '@/components/ui/input-group';
 import { isEditableEventTarget } from '@/lib/is-editable-target';
 import { getRetiredDemoAlias } from '@/lib/retired-demo-aliases';
-import { hrefWithLocale } from '@/lib/withLocale';
 
 import {
   BLOCKS,
@@ -23,6 +20,7 @@ import {
   isBlockTab,
 } from './blocks-catalog';
 import { BLOCKS_GALLERY_COPY, type BlocksLocale } from './blocks-gallery-copy';
+import { BlocksGalleryHeader } from './blocks-gallery-header';
 import {
   type DemoTopicFilterValue,
   FilteredBlocks,
@@ -211,45 +209,7 @@ function BlocksGalleryContent({
   return (
     <div className="container-wrapper flex-1 px-0" data-slot="blocks-gallery">
       <div className="container mx-auto flex max-w-screen-xl flex-col px-4 sm:px-6">
-        <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 pt-4 pb-3 md:gap-x-10 md:pt-7 md:pb-5">
-          <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-            {copy.heading}
-          </h1>
-          <p className="col-span-2 row-start-2 max-w-2xl text-sm text-pretty text-muted-foreground md:col-span-1 md:text-base">
-            {copy.subtitle}
-          </p>
-          <div className="col-start-2 row-start-1 -mr-2.5 flex items-center gap-1 md:row-span-2 md:-mb-1 md:self-end">
-            <Button
-              asChild
-              className="extend-touch-target shadow-none"
-              size="sm"
-              variant="outline"
-            >
-              <Link
-                aria-label={copy.builder}
-                href={hrefWithLocale('/create', locale)}
-              >
-                <span className="sm:hidden">{copy.builderShort}</span>
-                <span className="max-sm:hidden">{copy.builder}</span>
-              </Link>
-            </Button>
-            <Button
-              asChild
-              className="extend-touch-target gap-1 text-muted-foreground hover:text-foreground"
-              size="sm"
-              variant="ghost"
-            >
-              <Link
-                aria-label={copy.pricing}
-                href={hrefWithLocale('/pricing?from=blocks', locale)}
-              >
-                <span className="sm:hidden">{copy.pricingShort}</span>
-                <span className="max-sm:hidden">{copy.pricing}</span>
-                <ArrowRightIcon className="size-3.5" />
-              </Link>
-            </Button>
-          </div>
-        </header>
+        <BlocksGalleryHeader locale={locale} />
 
         <nav
           ref={navRef}
@@ -318,7 +278,7 @@ function BlocksGalleryContent({
 
         <div
           ref={panelRef}
-          className="pt-4 pb-16 md:pt-5 md:pb-24"
+          className="pt-3.5 pb-16 md:pt-4 md:pb-24"
           role={filtering ? undefined : 'tabpanel'}
         >
           {filtering ? (

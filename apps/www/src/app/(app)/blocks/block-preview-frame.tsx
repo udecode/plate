@@ -4,62 +4,39 @@ import { ArrowUpRight, RotateCw } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
-import { LabelPill } from '@/components/label-pill';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import {
   BLOCK_FRAME_HEIGHT_CLASSES,
   BLOCK_FRAME_HEIGHT_PX,
-  type BlockPreviewHeightTier,
   resolveBlockPreviewHeightTier,
 } from '@/lib/block-frame-height';
 import { cn } from '@/lib/utils';
-import { hrefWithLocale } from '@/lib/withLocale';
 import { isAppPreview } from '@/previews/manifest';
 
+import {
+  type BlockFrameItem,
+  BlockPreviewHeader,
+} from './block-preview-header';
 import {
   BlockPreviewToolbar,
   type BlockView,
   type BlockViewport,
 } from './block-preview-toolbar';
 import { BlockSourceView } from './block-source-view';
-import type { BlockTier } from './blocks-catalog';
-
-export type BlockFrameItem = {
-  createHref?: string;
-  description: string;
-  docHref: string;
-  previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
-  proPack?: string;
-  slug: string;
-  tier?: BlockTier;
-  title: string;
-};
 
 const COPY = {
   cn: {
-    builder: '构建器',
-    docs: '文档',
     open: '在新标签页打开',
     previewFailed: '预览加载失败。',
     previewTimeout: '预览 12 秒后仍未加载，可能被网络或浏览器扩展拦截。',
-    proPackClose: '）',
-    proPackLead: 'MIT 前端演示免费安装 · 自托管后端包',
-    proPackOpen: '（',
-    proPackPlan: 'Plate Pro',
     retry: '重试',
   },
   en: {
-    builder: 'Builder',
-    docs: 'Docs',
     open: 'Open in new tab',
     previewFailed: 'The preview failed to load.',
     previewTimeout:
       'The preview has not loaded after 12 seconds. The network or a browser extension may be blocking it.',
-    proPackClose: ')',
-    proPackLead: 'MIT UI demo installs free · Self-hosted pack',
-    proPackOpen: ' (',
-    proPackPlan: 'Plate Pro',
     retry: 'Retry',
   },
 } as const;
@@ -71,9 +48,6 @@ const VIEWPORT_WIDTHS: Record<BlockViewport, string> = {
 };
 
 const PREVIEW_TIMEOUT_MS = 12_000;
-
-const HEADER_LINK_CLASS =
-  'extend-touch-target inline-flex shrink-0 items-center gap-0.5 rounded-sm text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 export function BlockPreviewFrame({
   block,
@@ -172,68 +146,7 @@ export function BlockPreviewFrame({
       data-slot="block-preview-frame"
       id={block.slug}
     >
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <div className="flex min-w-0 items-baseline justify-between gap-4">
-          <div className="min-w-0 leading-6 text-balance break-words">
-            <h3 className="mr-2 inline text-base font-semibold tracking-tight">
-              <a
-                className="underline-offset-4 hover:underline"
-                href={`#${block.slug}`}
-              >
-                {block.title}
-              </a>
-            </h3>
-            {block.tier && (
-              <LabelPill
-                className="relative -top-px align-middle"
-                label={block.tier}
-              />
-            )}
-          </div>
-          <div className="flex shrink-0 items-baseline gap-3">
-            {block.createHref && (
-              <Link
-                className={HEADER_LINK_CLASS}
-                href={hrefWithLocale(block.createHref, locale)}
-              >
-                {copy.builder}
-                <ArrowUpRight className="size-3.5" />
-              </Link>
-            )}
-            <Link
-              className={HEADER_LINK_CLASS}
-              href={hrefWithLocale(block.docHref, locale)}
-            >
-              {copy.docs}
-              <ArrowUpRight className="size-3.5" />
-            </Link>
-          </div>
-        </div>
-        <p className="max-w-4xl text-sm text-pretty text-muted-foreground">
-          {block.description}
-        </p>
-        {block.proPack && (
-          <p className="text-xs text-pretty text-muted-foreground">
-            {copy.proPackLead}{' '}
-            <Link
-              className="font-mono whitespace-nowrap text-foreground/80 underline decoration-border underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground"
-              href={hrefWithLocale(block.docHref, locale)}
-            >
-              {`@plate-pro/${block.proPack}`}
-            </Link>
-            <span className="whitespace-nowrap">
-              {copy.proPackOpen}
-              <Link
-                className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground"
-                href={hrefWithLocale('/pricing', locale)}
-              >
-                {copy.proPackPlan}
-              </Link>
-              {copy.proPackClose}
-            </span>
-          </p>
-        )}
-      </div>
+      <BlockPreviewHeader block={block} locale={locale} />
 
       <BlockPreviewToolbar
         canInstall={showInstallCommand ?? !isAppPreview(block.slug)}

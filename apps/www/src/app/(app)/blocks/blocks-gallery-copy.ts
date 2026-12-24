@@ -13,8 +13,8 @@ export const BLOCKS_GALLERY_COPY = {
     noMatches: (query: string) => `没有区块、演示或模板匹配 "${query}"。`,
     pricing: 'Pro 与 Business 定价',
     pricingShort: '定价',
-    subtitle:
-      '开源 Plate 编辑器起步模板、UI 区块、演示与应用模板。注册表区块一条命令安装，概念演示附源码。',
+    subtitle: '开源 Plate 编辑器起步模板、UI 区块、演示与应用模板。',
+    subtitleDetail: '注册表区块一条命令安装，概念演示附源码。',
     tabs: '区块分类',
     templateDocs: '模板文档',
     templatePricing: 'Pro 定价',
@@ -33,7 +33,9 @@ export const BLOCKS_GALLERY_COPY = {
     pricing: 'Pro & Business pricing',
     pricingShort: 'Pricing',
     subtitle:
-      'Open-source Plate editor starters, UI blocks, demos, and app templates. Install registry blocks with one command, or inspect concept source.',
+      'Open-source Plate editor starters, UI blocks, demos, and app templates.',
+    subtitleDetail:
+      'Install registry blocks with one command, or inspect concept source.',
     tabs: 'Block categories',
     templateDocs: 'Template docs',
     templatePricing: 'Pro pricing',

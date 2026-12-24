@@ -48,7 +48,7 @@ export function TabBlocks({
   const description = TAB_DESCRIPTIONS[locale][tab];
 
   return (
-    <div className="flex flex-col gap-5 md:gap-6">
+    <div className="flex flex-col gap-4 md:gap-5">
       {description && (
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
           <p className="max-w-2xl text-sm text-pretty text-muted-foreground">
@@ -91,7 +91,7 @@ function DemoTopicFilter({
   return (
     <div
       aria-label={BLOCKS_GALLERY_COPY[locale].demoTopics}
-      className="-mx-4 -my-1 no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain px-4 py-1 sm:-mx-6 sm:gap-1.5 sm:px-6 lg:mx-0 lg:shrink-0 lg:px-0"
+      className="-mx-4 -my-1 no-scrollbar flex scroll-px-4 flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain px-4 py-1 sm:-mx-6 sm:scroll-px-6 sm:gap-1.5 sm:px-6 lg:mx-0 lg:shrink-0 lg:scroll-px-0 lg:px-0"
       role="group"
     >
       {DEMO_TOPIC_OPTIONS.map((option) => (
