@@ -214,7 +214,7 @@ function BlocksGalleryContent({
         <nav
           ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col gap-1 border-b bg-background/95 px-4 pt-2 backdrop-blur-xs supports-backdrop-filter:bg-background/85 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-4 md:px-0 md:pt-0"
+          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col gap-1 border-b bg-background px-4 pt-2 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-4 md:px-0 md:pt-0"
         >
           <BlocksTabRail
             filtering={filtering}

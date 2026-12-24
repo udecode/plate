@@ -250,7 +250,11 @@ export default function TemplateHost({
                 <Button
                   key={tab.id}
                   aria-selected={selected}
-                  className="h-7 px-2.5 text-xs"
+                  className={
+                    selected
+                      ? 'h-7 px-2.5 text-xs'
+                      : 'h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground'
+                  }
                   role="tab"
                   size="sm"
                   type="button"

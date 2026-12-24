@@ -281,7 +281,11 @@ function RecordsPortalsPanel() {
               <Button
                 key={item.id}
                 aria-selected={selected}
-                className="h-7 gap-1.5 px-2.5 text-xs"
+                className={
+                  selected
+                    ? 'h-7 gap-1.5 px-2.5 text-xs'
+                    : 'h-7 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground'
+                }
                 role="tab"
                 size="sm"
                 type="button"
@@ -611,7 +615,11 @@ export default function RecordsHost({
                   <Button
                     key={tab.id}
                     aria-selected={selected}
-                    className="h-7 shrink-0 px-2.5 text-xs whitespace-nowrap"
+                    className={
+                      selected
+                        ? 'h-7 shrink-0 px-2.5 text-xs whitespace-nowrap'
+                        : 'h-7 shrink-0 px-2.5 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground'
+                    }
                     role="tab"
                     size="sm"
                     type="button"

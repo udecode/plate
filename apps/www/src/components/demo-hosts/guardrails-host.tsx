@@ -1003,20 +1003,27 @@ export default function GuardrailsHost({
       className="inline-flex h-8 max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border bg-muted/40 px-0.5 py-px"
       role="tablist"
     >
-      {TABS.map((tab) => (
-        <Button
-          key={tab.id}
-          aria-selected={activeTab === tab.id}
-          className="h-7 px-2.5"
-          role="tab"
-          size="xs"
-          type="button"
-          variant={activeTab === tab.id ? 'secondary' : 'ghost'}
-          onClick={() => setActiveTab(tab.id)}
-        >
-          {tab.label}
-        </Button>
-      ))}
+      {TABS.map((tab) => {
+        const selected = activeTab === tab.id;
+        return (
+          <Button
+            key={tab.id}
+            aria-selected={selected}
+            className={
+              selected
+                ? 'h-7 px-2.5'
+                : 'h-7 px-2.5 text-muted-foreground hover:text-foreground'
+            }
+            role="tab"
+            size="xs"
+            type="button"
+            variant={selected ? 'secondary' : 'ghost'}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </Button>
+        );
+      })}
     </div>
   );
 
