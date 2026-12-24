@@ -1335,16 +1335,26 @@ export const buildSharedBrowserPrewarmSpecs = (
   }
 
   if (projects.includes('firefox')) {
-    specs.push({
-      browserName: 'firefox',
-      launchOptions: {
-        env: {
-          ...env,
-          MOZ_APP_DATA: path.join(tmpdirPath, 'playwright-firefox-app-data'),
-        },
-      },
-      options: { scope: 'www' },
+    const shardCount = resolveSharedBrowserShardCount('firefox', {
+      env,
+      platform,
     });
+    const scopes =
+      shardCount > 1
+        ? Array.from({ length: shardCount }, (_, index) => `www-s${index}`)
+        : ['www'];
+    for (const scope of scopes) {
+      specs.push({
+        browserName: 'firefox',
+        launchOptions: {
+          env: {
+            ...env,
+            MOZ_APP_DATA: path.join(tmpdirPath, 'playwright-firefox-app-data'),
+          },
+        },
+        options: { scope },
+      });
+    }
   }
 
   return specs;

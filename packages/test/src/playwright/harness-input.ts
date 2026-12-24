@@ -65,19 +65,22 @@ const getPasteLockPollIntervals = () => [2, 5, 10, 20];
 const preparePasteTracking = async (
   root: Locator,
   watchRoot: boolean,
-  tryFastFocus: boolean
+  tryFastFocus: boolean,
+  writePayload?: { html?: string; text?: string }
 ) =>
   root.evaluate(
-    (
+    async (
       element: HTMLElement,
       {
         focusIfNeeded,
         handleKey,
+        payload,
         trackerKey,
         watch,
       }: {
         focusIfNeeded: boolean;
         handleKey: string;
+        payload?: { html?: string; text?: string };
         trackerKey: string;
         watch: boolean;
       }
@@ -144,11 +147,31 @@ const preparePasteTracking = async (
         });
       }
 
+      if (payload) {
+        if (payload.html) {
+          const plain =
+            payload.text ??
+            (() => {
+              const container = document.createElement('div');
+              container.innerHTML = payload.html!;
+              return container.textContent ?? '';
+            })();
+          const item = new ClipboardItem({
+            'text/html': new Blob([payload.html], { type: 'text/html' }),
+            'text/plain': new Blob([plain], { type: 'text/plain' }),
+          });
+          await navigator.clipboard.write([item]);
+        } else {
+          await navigator.clipboard.writeText(payload.text ?? '');
+        }
+      }
+
       return { before: before as number | undefined, focused };
     },
     {
       focusIfNeeded: tryFastFocus,
       handleKey: BROWSER_HANDLE_KEY,
+      payload: writePayload,
       trackerKey: PASTE_TRACKER_KEY,
       watch: watchRoot,
     }
@@ -251,20 +274,23 @@ const pasteThroughTransport = async ({
 
   const harness = getHarness();
   const checkReached = transport !== 'handle';
+  const fuseNativePrepare = transport === 'native' && surface === page;
 
   // Clipboard inserts commit under the paste tag, and an applied paste changes
   // the document; a traced insert-data command only shows that the kernel
   // planned one, and a handler can still cancel it or only move the selection.
-  const prepared = await preparePasteTracking(root, checkReached, true);
-  if (!prepared.focused) {
-    await harness.focus();
-  }
-  const { before } = prepared;
-
-  if (before === undefined) {
-    throw new Error(
-      "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
-    );
+  let before: number | undefined;
+  if (!fuseNativePrepare) {
+    const prepared = await preparePasteTracking(root, checkReached, true);
+    if (!prepared.focused) {
+      await harness.focus();
+    }
+    ({ before } = prepared);
+    if (before === undefined) {
+      throw new Error(
+        "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
+      );
+    }
   }
   // A handler can apply part of a paste and then throw.
   const pageErrors: Error[] = [];
@@ -283,7 +309,7 @@ const pasteThroughTransport = async ({
         await expect
           .poll(
             async () => {
-              const status = await readPasteStatus(root, before, checkReached);
+              const status = await readPasteStatus(root, before!, checkReached);
               lastStatus = status;
               if (status.reached) listenerFired = true;
               return status.applied && status.reached;
@@ -310,13 +336,31 @@ const pasteThroughTransport = async ({
     } else {
       await withExclusiveClipboardAccess(async () => {
         const lockStartedAt = Date.now();
-        await (payload.html
-          ? writeClipboardHtml(surface, payload.html, payload.text)
-          : writeClipboardText(surface, payload.text ?? ''));
+        if (fuseNativePrepare) {
+          const prepared = await preparePasteTracking(
+            root,
+            true,
+            true,
+            payload
+          );
+          if (!prepared.focused) {
+            await harness.focus();
+          }
+          ({ before } = prepared);
+          if (before === undefined) {
+            throw new Error(
+              "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
+            );
+          }
+        } else {
+          await (payload.html
+            ? writeClipboardHtml(surface, payload.html, payload.text)
+            : writeClipboardText(surface, payload.text ?? ''));
+        }
         await page.keyboard.press('ControlOrMeta+V');
         // Most native pastes apply synchronously during ControlOrMeta+V; check
         // once immediately without expect.poll overhead before falling back.
-        const immediate = await readPasteStatus(root, before, true);
+        const immediate = await readPasteStatus(root, before!, true);
         lastStatus = immediate;
         if (immediate.reached) listenerFired = true;
         if (immediate.applied && immediate.reached) {
@@ -325,7 +369,7 @@ const pasteThroughTransport = async ({
           await expect
             .poll(
               async () => {
-                const status = await readPasteStatus(root, before, true);
+                const status = await readPasteStatus(root, before!, true);
                 lastStatus = status;
                 if (status.reached) listenerFired = true;
                 if (status.applied && status.reached) {

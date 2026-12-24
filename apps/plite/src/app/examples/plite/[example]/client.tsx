@@ -32,6 +32,7 @@ const exampleLabels = new Map(
 );
 
 const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
+  'android-tests',
   'authored-changes',
   'check-lists',
   'code-highlighting',
@@ -64,6 +65,7 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
   'paste-html',
   'persistent-annotation-anchors',
   'plaintext',
+  'plate-dnd-cross-editor',
   'plate-schema-descriptors',
   'read-only',
   'render-contract',

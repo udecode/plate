@@ -127,21 +127,22 @@ const defaultWorkerArgs =
   !hasExplicitWorkers && projects.length > 1
     ? [`--workers=${projects.length}`]
     : [];
-// Single shared Chromium processes serialize browser/GPU/network work when
-// 10+ Chromium workers run concurrently, while per-worker Chromium leaks
-// WindowServer Mach ports on macOS 27.x. Shard high-worker Chromium runs
-// across a small pool (3 long-lived servers, collapsing to 1 under watchdog
-// WindowServer pressure) so workers stay parallel without per-wave churn.
-const chromiumShardCount = resolveSharedBrowserShardCount('chromium', {
-  env: process.env,
-  requestedWorkers:
-    projects.includes('chromium') && requestedWorkers !== null
-      ? Math.ceil(requestedWorkers / projects.length)
-      : null,
-});
+// Single shared Chromium/Firefox processes serialize browser/GPU/Gecko work
+// when 4+ workers run concurrently, while per-worker browsers leak WindowServer
+// Mach ports on macOS 27.x. Shard high-worker runs across a small pool (2
+// workers per server, collapsing to 1 under watchdog WindowServer pressure) so
+// workers stay parallel without per-wave churn.
+const sharedBrowserShardCount = Math.max(
+  ...projects.map((project) =>
+    resolveSharedBrowserShardCount(project, {
+      env: process.env,
+      requestedWorkers,
+    })
+  )
+);
 const sharedShardEnv =
-  chromiumShardCount > 1
-    ? { [SHARED_BROWSER_SHARDS_ENV_VAR]: String(chromiumShardCount) }
+  sharedBrowserShardCount > 1
+    ? { [SHARED_BROWSER_SHARDS_ENV_VAR]: String(sharedBrowserShardCount) }
     : {};
 
 const playwrightCacheDir = path.join(
@@ -157,6 +158,9 @@ const runPlaywright = (env, extraArgs = playwrightArgs) => {
   const childEnv = {
     ...env,
     ...sharedShardEnv,
+    ...(projects.length > 1
+      ? { PLATE_WWW_PROJECT_ORDER: projects.join(',') }
+      : {}),
     PWTEST_CACHE_DIR: env.PWTEST_CACHE_DIR || playwrightCacheDir,
   };
   return runChild(
@@ -438,10 +442,9 @@ try {
     console.error(error);
   }
 } finally {
-  await managedServer?.close();
+  await Promise.all([managedServer?.close(), sharedBrowserPool?.close()]);
   managedServer = null;
   serverChild = null;
-  await sharedBrowserPool?.close();
   sharedBrowserPool = null;
 
   if (holdsSharedDistLock) {

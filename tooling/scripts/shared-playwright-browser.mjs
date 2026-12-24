@@ -68,7 +68,7 @@ export const resolveSharedBrowserShardCount = (
     requestedWorkers = null,
   } = {}
 ) => {
-  if (browserName !== 'chromium') return 1;
+  if (browserName !== 'chromium' && browserName !== 'firefox') return 1;
   if (readWindowServerPressure({ env, platform }).forceSharedBrowser) return 1;
   const raw = env[SHARED_BROWSER_SHARDS_ENV_VAR]?.trim();
   if (raw) {
