@@ -7,14 +7,14 @@ import {
 import { extractLeafMarks } from '../kernel-read';
 import { findFirstRangeLeaf } from '../node-query';
 import { isFunction } from '../plugin-utils';
-import { type Reader, readStateOf } from '../reader';
+import { type Reader, readStateOf } from '../read-state';
 import {
   gridPaths,
   rectanglePaths,
   selectedCells,
   validPaths,
 } from '../selected-cells';
-import { explicitRootOf, resolveSelectionRoot } from '../selection-root';
+import { explicitRootOf } from '../selection-root';
 import { isPointLike, isRangeLike, orderRangePoints } from '../tx-delete';
 import {
   type Descendant,
@@ -24,27 +24,9 @@ import {
   type Selection,
 } from '../types';
 import { edgePointAtPath, nodeGet, nodesEntries } from './nodes';
+import { selectionGet, selectionIsValid } from './selection-basic';
 
-/** Returns the active selection visible to `reader` (already projected/clamped in views). */
-export function selectionGet(reader: Reader):
-  | (Selection & {
-      readonly anchor: Point;
-      readonly focus: Point;
-      readonly root?: string;
-    })
-  | null {
-  const state = readStateOf(reader);
-  const sel = state.destroyed ? null : state.selection;
-  return sel &&
-    (state.root === undefined ||
-      (resolveSelectionRoot(sel) ?? 'main') === state.root)
-    ? (sel as Selection & {
-        readonly anchor: Point;
-        readonly focus: Point;
-        readonly root?: string;
-      })
-    : null;
-}
+export { selectionGet, selectionIsValid };
 
 /** Returns the `{ anchor, focus }` pair when `reader` holds a text selection, else `null`. */
 export const selectionRange = (
@@ -96,19 +78,6 @@ export const selectionIsCollapsed = (reader: Reader): boolean => {
 /** Returns true when `reader` has an expanded text selection. */
 export const selectionIsExpanded = (reader: Reader): boolean =>
   !selectionIsCollapsed(reader);
-
-/** Returns true when `reader` has a non-null visible selection (or when `sel` points to existing nodes). */
-export const selectionIsValid = (
-  reader: Reader,
-  sel?: Selection | null
-): boolean => {
-  if (sel === undefined) return selectionGet(reader) !== null;
-  if (sel?.kind !== 'text') return Boolean(sel);
-  return (
-    isTextNode(nodeGet(reader, sel.anchor.path, sel.root)) &&
-    isTextNode(nodeGet(reader, sel.focus.path, sel.root))
-  );
-};
 
 /** Returns the node selection mode (`'block'` / `'inline'`) when in node selection, else `null`. */
 export const selectionNodeMode = (reader: Reader): string | null => {

@@ -1,78 +1,21 @@
-import { type ChunkedList, snapshotDocument } from './chunk-list';
+import { snapshotDocument } from './chunk-list';
 import {
   DESTROYED_DOC_VALUE,
   DESTROYED_READ_VIEW,
-  type EditorSurfaceRuntime,
   READ_NODE_LOOKUPS,
 } from './commit-pipeline';
-import type { Editor, EditorRead } from './editor-types';
+import type { EditorRead } from './editor-types';
 import { SET_EXTENSIONS_SYMBOL } from './extension-core';
-import type { CompiledSchema } from './schema';
-import type {
-  Descendant,
-  DocumentValue,
-  NodeKey,
-  Path,
-  Selection,
-} from './types';
+import {
+  type EditorState,
+  type Reader,
+  type ReadState,
+  readStateOf,
+} from './read-state';
+import type { EditorSurfaceRuntime } from './surface-runtime';
+import type { NodeKey, Selection } from './types';
 
-/** Snapshot of readable editor state carried by every `Reader` (`Editor`, `EditorView`, `Tx`, `EditorState`). */
-export interface ReadState {
-  readonly destroyed: boolean;
-  readonly doc: DocumentValue;
-  readonly docVersion: number;
-  readonly findNodeEntry?: (
-    at: unknown,
-    root?: string,
-    idOnly?: boolean
-  ) =>
-    | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
-    | undefined;
-  readonly getChunks?: (root?: string) => ChunkedList<Descendant> | null;
-  readonly getFacet?: <Out>(token: {
-    readonly combine: (values: readonly any[]) => Out;
-  }) => Out;
-  readonly getField?: <T>(field: { readonly initial: () => T }) => T;
-  readonly getNodeKey?: (node: object) => NodeKey;
-  readonly isProjected: boolean;
-  readonly readOnly: boolean;
-  readonly root?: string;
-  readonly schema: CompiledSchema;
-  readonly selection: Selection | null;
-  readonly selectionVersion: number;
-  readonly storedMarks: Readonly<Record<string, unknown>> | null;
-  readonly version: number;
-}
-
-/** Shared read-only contract implemented by `Editor`, `EditorView`, `Tx`, and `EditorState`. */
-export interface Reader {
-  readonly '~state': ReadState;
-}
-
-/** Immutable snapshot of editor state implementing `Reader`. */
-export interface EditorState extends Reader {
-  readonly destroyed: boolean;
-  readonly doc: DocumentValue;
-  readonly docVersion: number;
-  readonly isProjected: boolean;
-  readonly readOnly: boolean;
-  readonly root?: string;
-  readonly schema: CompiledSchema;
-  readonly selection: Selection | null;
-  readonly selectionVersion: number;
-  readonly storedMarks: Readonly<Record<string, unknown>> | null;
-  readonly version: number;
-}
-
-/** Scoped or lensed editor view implementing `Editor` and `Reader`. */
-export interface EditorView extends Editor {
-  readonly options?: Readonly<Record<string, unknown>>;
-}
-
-/** Extracts the `ReadState` backing any `Reader` (`Editor`, `EditorView`, `Tx`, or `EditorState`). */
-export function readStateOf(reader: Reader): ReadState {
-  return reader['~state'];
-}
+export { type EditorState, type Reader, type ReadState, readStateOf };
 
 /** Creates a frozen `EditorState` snapshot implementing `Reader`. */
 export function createEditorState(state: ReadState): EditorState {

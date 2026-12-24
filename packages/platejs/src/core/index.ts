@@ -5,10 +5,8 @@ export type {
 export {
   autoScrollEditorDrag,
   autoScrollUpdate,
-  blurEditor,
   deselectEditor,
   findEventRange,
-  focusEditor,
   getEditableElement,
   getEditorRootElement,
   hasEditorDrag,
@@ -38,6 +36,22 @@ export {
   toPath,
   visibleRect,
 } from './api-dom';
+export {
+  blurEditor,
+  focusEditor,
+  isEditorFocused,
+  isEditorViewing,
+} from './dom-focus';
+export {
+  historyClear,
+  historyNewBatch,
+  historyRecord,
+  historyRegister,
+  historyRevert,
+  historySkip,
+  historyWithoutMerging,
+  historyWithoutSaving,
+} from './history-effects';
 export * from './api-html';
 export {
   type ClipboardDataReader,
@@ -182,20 +196,10 @@ export {
   chunksGet,
   hasHistory,
   hasPlugin,
-  historyClear,
-  historyNewBatch,
   historyPending,
-  historyRecord,
-  historyRegister,
-  historyRevert,
-  historySkip,
   historySnapshot,
-  historyWithoutMerging,
-  historyWithoutSaving,
   indexGet,
-  isEditorFocused,
   isEditorProjected,
-  isEditorViewing,
   lastCommitGet,
   persistedGet,
   reconfigurePlugins,
@@ -210,7 +214,22 @@ export {
 export * from './queries/points';
 export * from './queries/ranges';
 export * from './queries/schema';
-export * from './queries/selection';
+export {
+  marksGet,
+  selectionContains,
+  selectionGridCells,
+  selectionIntersects,
+  selectionIsAcrossBlocks,
+  selectionIsAtBlockEnd,
+  selectionIsAtBlockStart,
+  selectionIsCollapsed,
+  selectionIsExpanded,
+  selectionNodeEntries,
+  selectionNodeMode,
+  selectionRange,
+  selectionRanges,
+} from './queries/selection';
+export { selectionGet, selectionIsValid } from './queries/selection-basic';
 export * from './queries/slice';
 export * from './queries/text';
 export {
@@ -259,13 +278,13 @@ export { textDeleteAt, textInsertAt } from './verbs/text-at';
 export { valueRepair, valueReplace } from './verbs/value';
 export { nodesUnwrap, nodesWrap } from './verbs/wrap';
 export {
-  createEditorState,
   type EditorState,
   type EditorView,
   type Reader,
   type ReadState,
   readStateOf,
-} from './reader';
+} from './read-state';
+export { createEditorState } from './reader';
 export * from './steps';
 export {
   elementMatches,

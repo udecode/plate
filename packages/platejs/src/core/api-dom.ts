@@ -1,4 +1,4 @@
-import { getSurfaceRuntime } from './commit-pipeline';
+import { blurEditor, domPortOf, focusEditor } from './dom-focus';
 import type {
   DOMRectLike,
   Editor,
@@ -6,21 +6,16 @@ import type {
   ResolvedDOMRange,
 } from './editor-types';
 import { revealTarget } from './plugin-points';
-import { isFunction, isObj } from './plugin-utils';
-import { DOMHostPort, type DOMHostPortApi } from './ports';
+import { isObj } from './plugin-utils';
+import type { DOMHostPortApi } from './ports';
+import { getSurfaceRuntime } from './surface-runtime';
 import type { Range } from './tree-api';
 import type { Transaction } from './tx-types';
 import type { Descendant, Path, Point, Selection } from './types';
 
-const NOOP = () => {};
+export { blurEditor, domPortOf, focusEditor };
 
-export const domPortOf = (
-  editor: Editor,
-  rt = editor ? getSurfaceRuntime(editor) : undefined
-): DOMHostPortApi | undefined =>
-  !editor || rt?.isDestroyed() || !isFunction(editor.getPort)
-    ? undefined
-    : editor.getPort(DOMHostPort);
+const NOOP = () => {};
 
 export const domCall = <T>(
   editor: Editor,
@@ -49,25 +44,6 @@ interface DOMDragPort {
 
 const domDragOf = (editor: Editor): DOMDragPort | undefined =>
   domPortOf(editor)?.drag as DOMDragPort | undefined;
-
-/** Focuses the mounted editable surface for `editor`. */
-export const focusEditor = (
-  editor: Editor,
-  options?: Record<string, unknown>
-): boolean => {
-  const rt = getSurfaceRuntime(editor);
-  if (rt?.isDestroyed()) return false;
-  const ok = domPortOf(editor, rt)?.focus(options) ?? true;
-  if (ok) rt?.setFocused(true);
-  return ok;
-};
-
-/** Blurs the mounted editable surface for `editor`. */
-export const blurEditor = (editor: Editor): void => {
-  const rt = getSurfaceRuntime(editor);
-  domPortOf(editor, rt)?.blur();
-  rt?.setFocused(false);
-};
 
 /** Clears the active selection on `editor`. */
 export const deselectEditor = (editor: Editor): void => {

@@ -1,10 +1,7 @@
 import type { ChunkedList } from '../chunk-list';
 import { pathCompare, sameValue } from '../clone';
-import {
-  EDITOR_INTERNALS,
-  type EditorSurfaceRuntime,
-  getSurfaceRuntime,
-} from '../commit-pipeline';
+import { EDITOR_INTERNALS } from '../commit-pipeline';
+import { isEditorFocused, isEditorViewing } from '../dom-focus';
 import {
   getEditorHistoryCoordinator,
   reconfigureEditorPlugins,
@@ -12,13 +9,26 @@ import {
 import { CMD_STATE_TX } from '../editor-plugins';
 import { evaluateTransferPlan, getSurfaceNodeLookup } from '../editor-read';
 import type { Editor, EditorRead } from '../editor-types';
+import {
+  historyBlocked,
+  historyClear,
+  historyRecord,
+  historyRegister,
+  historyRevert,
+  runHistoryMeta,
+} from '../history-effects';
 import { readMiddleware } from '../kernel-read';
 import { getOrInit, isFunction, isObj, isString } from '../plugin-utils';
-import { countWork, DOMHostPort, ReactInputPort } from '../ports';
-import { type Reader, readStateOf } from '../reader';
+import { countWork, ReactInputPort } from '../ports';
+import { type Reader, readStateOf } from '../read-state';
 import type { SchemaIdentity } from '../schema';
 import { explicitRootOf } from '../selection-root';
 import { normalizeMappedRoot as normRoot } from '../step-mapping';
+import {
+  type EditorSurfaceRuntime,
+  getSurfaceRuntime,
+  writableSurface,
+} from '../surface-runtime';
 import { dedupeNodeSelectionPaths } from '../tx';
 import { getTxDraft, TX_DRAFT } from '../tx-internal';
 import type { Transaction } from '../tx-types';
@@ -28,9 +38,7 @@ import {
   type Descendant,
   type DocumentValue,
   type ElementNode,
-  type HistoryEffectRegistration,
   type HistoryReadSnapshot,
-  type HistoryRecordResult,
   type HistoryResult,
   isElementNode,
   type NodeKey,
@@ -39,19 +47,23 @@ import {
 } from '../types';
 import { nodeGet, nodeKey, nodesBlocks, nodesEntries } from './nodes';
 import { valueGet } from './roots';
-import { selectionGet, selectionNodeEntries } from './selection';
+import { selectionNodeEntries } from './selection';
+import { selectionGet } from './selection-basic';
+
+export {
+  historyClear,
+  historyRecord,
+  historyRegister,
+  historyRevert,
+  isEditorFocused,
+  isEditorViewing,
+  runHistoryMeta,
+};
 
 const NOOP = () => {};
 
 const historySourceOf = (editor: Editor, rt = getSurfaceRuntime(editor)) =>
   getEditorHistoryCoordinator(editor) ?? rt?.getHistoryPort();
-
-const historyBlocked = (
-  rt: EditorSurfaceRuntime | undefined
-): HistoryResult => ({
-  reason: rt?.isDestroyed() ? 'destroyed' : 'read-only',
-  status: 'blocked',
-});
 
 /** Runs a dry-run transaction against `editor` and discards all writes. */
 export function canUpdate<T>(
@@ -82,15 +94,6 @@ export function canUpdate<T>(
 /** Returns the most recent committed transaction on `editor`, or `null`. */
 export const lastCommitGet = (editor: Editor): Commit | null =>
   getSurfaceRuntime(editor)?.getLastCommit() ?? null;
-
-/** Returns true when `editor`'s active view holds focus. */
-export const isEditorFocused = (editor: Editor): boolean =>
-  getSurfaceRuntime(editor)?.isFocused() ??
-  Boolean(editor.getPort(DOMHostPort)?.isFocused());
-
-/** Returns true when `editor`'s active view is in viewing mode. */
-export const isEditorViewing = (editor: Editor): boolean =>
-  getSurfaceRuntime(editor)?.isViewing() ?? false;
 
 /** Returns true when `editor` is backed by a projected view or lens. */
 export const isEditorProjected = (editor: Editor): boolean =>
@@ -323,11 +326,6 @@ export const transferNodes = (
   );
 };
 
-const writableSurface = (editor: Editor): EditorSurfaceRuntime | undefined => {
-  const rt = getSurfaceRuntime(editor);
-  return rt && !rt.isWriteBlocked() ? rt : undefined;
-};
-
 /** Returns true when a history controller is active on `editor`. */
 export const hasHistory = (editor: Editor): boolean =>
   Boolean(historySourceOf(editor));
@@ -396,84 +394,6 @@ export const HISTORY_QUERY_FNS = {
   hasUndo: canUndo,
   pending: historyPending,
 };
-
-const writableHistoryPort = (editor: Editor) =>
-  writableSurface(editor)?.getHistoryPort() as Record<string, any> | undefined;
-
-export const runHistoryMeta = (
-  editor: Editor,
-  meta: { merge?: boolean; save?: boolean },
-  fn?: () => void
-): void => {
-  const rt = writableSurface(editor);
-  if (!rt) return;
-  const ov =
-    fn && (meta.merge === false ? rt.withoutMerging : rt.withoutSaving);
-  if (ov) {
-    ov(fn);
-    return;
-  }
-  rt.historyMetaStack?.push(meta);
-  if (fn) {
-    try {
-      fn();
-    } finally {
-      rt.historyMetaStack?.pop();
-    }
-  }
-};
-
-/** Clears history stacks on `editor`. */
-export const historyClear = (editor: Editor): void => {
-  writableHistoryPort(editor)?.clear();
-};
-
-/** Records an effect entry into `editor`'s history stack. */
-export const historyRecord = (
-  editor: Editor,
-  effect: unknown,
-  payload?: unknown,
-  options?: Readonly<Record<string, unknown>>
-): HistoryRecordResult =>
-  writableHistoryPort(editor)?.record?.(effect, payload, options) ?? {
-    status: 'skipped',
-  };
-
-/** Registers a history effect handler on `editor`. */
-export const historyRegister = <T = any>(
-  editor: Editor,
-  effect: unknown,
-  options: HistoryEffectRegistration<T>
-): (() => void) =>
-  writableHistoryPort(editor)?.register?.(effect, options) ?? NOOP;
-
-/** Reverts a recorded history entry or target on `editor`. */
-export const historyRevert = (
-  editor: Editor,
-  target: unknown,
-  options?: Readonly<Record<string, unknown>>
-): HistoryResult => {
-  const port = writableHistoryPort(editor);
-  return port
-    ? (port.revert?.(target, options) ?? { status: 'empty' })
-    : historyBlocked(getSurfaceRuntime(editor));
-};
-
-/** Runs `fn` without merging commits into the previous history batch. */
-export const historyWithoutMerging = (editor: Editor, fn: () => void): void =>
-  runHistoryMeta(editor, { merge: false }, fn);
-
-/** Runs `fn` without recording commits into the history stack. */
-export const historyWithoutSaving = (editor: Editor, fn: () => void): void =>
-  runHistoryMeta(editor, { save: false }, fn);
-
-/** Marks the next commit on `editor` to start a new history batch. */
-export const historyNewBatch = (editor: Editor): void =>
-  runHistoryMeta(editor, { merge: false });
-
-/** Marks the next commit on `editor` to skip history recording. */
-export const historySkip = (editor: Editor): void =>
-  runHistoryMeta(editor, { save: false });
 
 /** Reconfigures an installed plugin compartment or slot on `editor`. */
 export const reconfigurePlugins = (

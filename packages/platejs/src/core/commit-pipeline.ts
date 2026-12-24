@@ -19,10 +19,9 @@ import {
   validateStepsSchemaPropsRich,
 } from './plugins-rich';
 import {
-  type CapabilitySlot,
-  type HistoryReplayPortApi,
-  HOOK_PROJECT_READ,
   AuthoredPolicyPort,
+  type CapabilitySlot,
+  HOOK_PROJECT_READ,
   type PortToken,
 } from './ports';
 import { valueGet } from './queries/roots';
@@ -30,15 +29,14 @@ import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
 import { type InternalSession, isDocumentSession } from './session';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
+import { walkProto } from './surface-runtime';
 import type { RootVisitor, Transaction, TxDraft } from './tx-types';
 import type {
   Commit,
   CommitDraft,
-  CommitMeta,
   Descendant,
   DocumentValue,
   ElementNode,
-  HistoryReplayExtensions,
   NodeKey,
   Path,
   ReadView,
@@ -187,52 +185,11 @@ export const localAnnotationChecks =
   /*#__PURE__*/
   new WeakMap<Editor, (draft: CommitDraft) => boolean>();
 
-export interface EditorSurfaceRuntime {
-  readonly allowReadOnlyLensTx?: boolean;
-  readonly canAnnotate?: () => boolean;
-  readonly getDocValue: () => DocumentValue;
-  readonly getEditor: () => Editor;
-  readonly getHistoryPort: () =>
-    | (HistoryReplayPortApi & HistoryReplayExtensions)
-    | undefined;
-  readonly getLastCommit: () => Commit | null;
-  readonly getLastRefusal?: () => unknown;
-  readonly getProjectedRead: () => ReadView;
-  readonly getSession: () => InternalSession;
-  readonly hasReadMiddleware: (readName: string) => boolean;
-  readonly historyMetaStack?: Array<{
-    readonly merge?: boolean;
-    readonly save?: boolean;
-  }>;
-  readonly isDestroyed: () => boolean;
-  readonly isFocused: () => boolean;
-  readonly isProjected: () => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly isViewing: () => boolean;
-  readonly isWriteBlocked: () => boolean;
-  readonly resolveInstalledPluginApi: (
-    keys: readonly string[]
-  ) => Record<string, unknown> | undefined;
-  readonly rootName: () => string | undefined;
-  readonly runWithCommandMiddleware: <T>(
-    cmdName: string,
-    initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
-  ) => T;
-  readonly runWithReadMiddleware: <T>(
-    readName: string,
-    initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
-  ) => T;
-  readonly scopedRoot?: string;
-  readonly setFocused: (focused: boolean) => void;
-  readonly tx: (
-    fn: (t: Transaction) => void,
-    meta?: CommitMeta
-  ) => Commit | null;
-  readonly withoutMerging?: (fn: () => void) => void;
-  readonly withoutSaving?: (fn: () => void) => void;
-}
+export {
+  type EditorSurfaceRuntime,
+  getSurfaceRuntime,
+  SURFACE_RUNTIMES,
+} from './surface-runtime';
 
 export const commandTransactions =
   /*#__PURE__*/
@@ -240,27 +197,6 @@ export const commandTransactions =
 export const EDITOR_INTERNALS =
   /*#__PURE__*/
   new WeakMap<Editor, EditorInternalControls>();
-
-export const SURFACE_RUNTIMES =
-  /*#__PURE__*/
-  new WeakMap<object, EditorSurfaceRuntime>();
-
-const walkProto = <T>(
-  map: WeakMap<object, T>,
-  target: object | null | undefined
-): T | undefined => {
-  for (let cur = target; cur; cur = Object.getPrototypeOf(cur)) {
-    const hit = map.get(cur);
-    if (hit) return hit;
-  }
-  return undefined;
-};
-
-export function getSurfaceRuntime(
-  target: object | null | undefined
-): EditorSurfaceRuntime | undefined {
-  return walkProto(SURFACE_RUNTIMES, target);
-}
 
 export const READ_NODE_LOOKUPS =
   /*#__PURE__*/
