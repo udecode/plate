@@ -356,7 +356,7 @@ function buildDomSpec(
       get() {
         const base =
           getProps().domSpec?.decorateTextLeaf ??
-          (rtCache ??= ops()?.createTextLeaf(editor) ?? null);
+          (rtCache ??= ops()?.createTextLeaf(editor, getProps().root) ?? null);
         const tr = viewRangeDecorations.get(editor);
         return base || tr
           ? (leaf: TextNode, path: Path) => {

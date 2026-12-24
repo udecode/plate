@@ -482,7 +482,7 @@ const docsWithInlinePortals = new WeakSet<Document>();
 
 type InternalInlineHostStore = InlineDecorationHostStore & {
   readonly active: Map<string, InlineDecorationHostEntry>;
-  readonly byBlock: Map<HTMLElement, Set<string>>;
+  readonly byBlock: Map<number, Set<string>>;
   readonly clear: () => void;
   readonly publish: () => void;
 };
@@ -494,7 +494,7 @@ function getOrCreateInlineHostStore(
 ): InternalInlineHostStore {
   return getOrInit(inlineHostStores, editable, () => {
     const active = new Map<string, InlineDecorationHostEntry>();
-    const byBlock = new Map<HTMLElement, Set<string>>();
+    const byBlock = new Map<number, Set<string>>();
     const listeners = new Set<() => void>();
     let snap: readonly InlineDecorationHostEntry[] = EMPTY_INLINE_HOSTS;
     const notify = () => {
@@ -568,26 +568,27 @@ export function syncInlineDecorationPortals(
   if (dirtyIndices && getBlockElement) {
     let touched = false;
     for (const i of dirtyIndices) {
+      const prev = byBlock.get(i);
       const blockEl = getBlockElement(i);
-      if (!blockEl) continue;
-      const prev = byBlock.get(blockEl);
       const found = new Set<string>();
-      for (const el of blockEl.querySelectorAll<EditorDomElement>(
-        '[data-editor-decoration-portal="true"]'
-      )) {
-        if (el.closest('[data-editor]') !== editable) continue;
-        const k = el.getAttribute('data-editor-decoration-key');
-        const render = el.__edDr;
-        if (!k || typeof render !== 'function') continue;
-        found.add(k);
-        const existing = active.get(k);
-        if (
-          !existing ||
-          existing.element !== el ||
-          existing.render !== render
-        ) {
-          active.set(k, { element: el, key: k, render });
-          touched = true;
+      if (blockEl) {
+        for (const el of blockEl.querySelectorAll<EditorDomElement>(
+          '[data-editor-decoration-portal="true"]'
+        )) {
+          if (el.closest('[data-editor]') !== editable) continue;
+          const k = el.getAttribute('data-editor-decoration-key');
+          const render = el.__edDr;
+          if (!k || typeof render !== 'function') continue;
+          found.add(k);
+          const existing = active.get(k);
+          if (
+            !existing ||
+            existing.element !== el ||
+            existing.render !== render
+          ) {
+            active.set(k, { element: el, key: k, render });
+            touched = true;
+          }
         }
       }
       if (prev) {
@@ -598,13 +599,21 @@ export function syncInlineDecorationPortals(
           }
         }
       }
-      if (found.size) byBlock.set(blockEl, found);
-      else byBlock.delete(blockEl);
+      if (found.size) byBlock.set(i, found);
+      else byBlock.delete(i);
     }
     if (!touched) return;
   } else {
     active.clear();
     byBlock.clear();
+    const topBlockIndex = new Map<Element, number>();
+    let blockOrd = 0;
+    for (const ch of editable.children) {
+      if (ch.getAttribute('data-editor-node') === 'element') {
+        topBlockIndex.set(ch, blockOrd);
+        blockOrd += 1;
+      }
+    }
     for (const el of editable.querySelectorAll<EditorDomElement>(
       '[data-editor-decoration-portal="true"]'
     )) {
@@ -613,11 +622,17 @@ export function syncInlineDecorationPortals(
       const render = el.__edDr;
       if (!k || typeof render !== 'function') continue;
       active.set(k, { element: el, key: k, render });
-      const ownerBlock = el.closest<HTMLElement>(
-        '[data-editor-node="element"]'
-      );
-      if (ownerBlock) {
-        getOrInit(byBlock, ownerBlock, () => new Set()).add(k);
+      let topBlock: Element | null = null;
+      for (
+        let cur: Element | null = el.parentElement;
+        cur && cur !== editable;
+        cur = cur.parentElement
+      ) {
+        if (cur.getAttribute('data-editor-node') === 'element') topBlock = cur;
+      }
+      const idx = topBlock ? topBlockIndex.get(topBlock) : undefined;
+      if (idx !== undefined) {
+        getOrInit(byBlock, idx, () => new Set()).add(k);
       }
     }
   }
@@ -1100,8 +1115,56 @@ function resolveSlicePartOffset(part: Element, atEnd: boolean): number {
   if (hasAttr(part, ATTR_DECORATION_WIDGET)) {
     return numAttr(part, 'data-editor-widget-offset');
   }
+  if (hasAttr(part, 'data-live-markdown-cell')) {
+    const kids = part.childNodes;
+    if (atEnd) {
+      for (let i = kids.length - 1; i >= 0; i -= 1) {
+        const ch = kids[i];
+        if (ch.nodeType === 1) {
+          const v = resolveSlicePartOffset(ch as Element, true);
+          if (v >= 0) return v;
+        }
+      }
+    } else {
+      for (const ch of kids) {
+        if (ch.nodeType === 1) {
+          const v = resolveSlicePartOffset(ch as Element, false);
+          if (v >= 0) return v;
+        }
+      }
+    }
+  }
   if (isZeroWidth(part)) return 0;
   return -1;
+}
+
+function collectLeafParts(host: HTMLElement): ChildNode[] {
+  const out: ChildNode[] = [];
+  for (const ch of host.childNodes) {
+    if (
+      ch.nodeType === 1 &&
+      hasAttr(ch as Element, 'data-live-markdown-cell') &&
+      !hasAttr(ch as Element, ATTR_DECORATION_WIDGET)
+    ) {
+      for (const inner of ch.childNodes) out.push(inner);
+    } else {
+      out.push(ch);
+    }
+  }
+  return out;
+}
+
+function domBoundaryPoint(
+  el: Element,
+  after: boolean,
+  fallbackHost: HTMLElement
+): readonly [Node, number] {
+  const parent = el.parentNode ?? fallbackHost;
+  let idx = 0;
+  for (let cur = parent.firstChild; cur && cur !== el; cur = cur.nextSibling) {
+    idx += 1;
+  }
+  return [parent, after ? idx + 1 : idx];
 }
 
 function fromSliceHost(
@@ -1109,8 +1172,14 @@ function fromSliceHost(
   node: Node,
   offset: number
 ): number | null {
-  if (node === host) {
-    const kids = host.childNodes;
+  if (
+    node === host ||
+    (node.nodeType === 1 &&
+      hasAttr(node as Element, 'data-live-markdown-cell') &&
+      !hasAttr(node as Element, ATTR_DECORATION_WIDGET) &&
+      host.contains(node))
+  ) {
+    const kids = node.childNodes;
     if (!kids.length) return 0;
     if (offset < kids.length) {
       const at = kids[offset];
@@ -1158,7 +1227,7 @@ function toSliceHost(
   offset: number,
   preferAfter: boolean
 ): readonly [Node, number] | null {
-  const kids = host.childNodes;
+  const kids = collectLeafParts(host);
   let fallback: readonly [Node, number] | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
   const noteFallback = (dist: number, pt: readonly [Node, number]) => {
@@ -1175,10 +1244,7 @@ function toSliceHost(
     if (bufSide) {
       const bo = numAttr(el, 'data-editor-slice-offset');
       if (bo >= 0) {
-        const pt: readonly [Node, number] = [
-          host,
-          bufSide === 'after' ? i + 1 : i,
-        ];
+        const pt = domBoundaryPoint(el, bufSide === 'after', host);
         if (offset === bo) {
           const nextEl =
             kids[i + 1]?.nodeType === 1 ? (kids[i + 1] as Element) : null;
@@ -1248,7 +1314,7 @@ function toSliceHost(
       if (rs >= 0 && re >= 0) {
         noteFallback(
           offset < rs ? rs - offset : offset > re ? offset - re : 0,
-          [host, offset <= rs ? i : i + 1]
+          domBoundaryPoint(el, offset > rs, host)
         );
       }
       continue;

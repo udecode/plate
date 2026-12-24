@@ -224,10 +224,10 @@ function renderStaticDescendant(
     activeReadEditor
   )?.(el, path);
   if (nodeDeco) {
-    mergeAttributes(elementAttrs, {
-      ...nodeDeco.attrs,
-      ...(nodeDeco.className ? { className: nodeDeco.className } : {}),
-    });
+    mergeAttributes(
+      elementAttrs,
+      toStaticReactProps(nodeDeco.attrs, nodeDeco.className, undefined)
+    );
   }
   key += `:${Object.keys(elementAttrs).join(',')}`;
   const readsDocument =

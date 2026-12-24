@@ -29,6 +29,7 @@ import {
   DRAG_SESSION_MIME,
   hasActiveDragSession,
 } from '../../../dom/drag-registry';
+import { setExcludedCopyBlocks } from '../../../dom/input/points';
 import {
   getInlineDecorationHostStore,
   syncInlineDecorationPortals,
@@ -372,6 +373,7 @@ function useOverlayState(session: ViewSession) {
   const compiledDecorations = useMemo(() => {
     void docVersionForDecos;
     if (!overlays || decorationSources.length === 0) {
+      setExcludedCopyBlocks(editor, root, null);
       return EMPTY_STRUCTURAL_DECORATIONS;
     }
     return overlays.compileStructuralDecorations(
@@ -390,6 +392,10 @@ function useOverlayState(session: ViewSession) {
     root,
     overlays,
   ]);
+  useEffect(
+    () => () => setExcludedCopyBlocks(editor, root, null),
+    [editor, root]
+  );
   compiledDecorationsRef.current ??= compiledDecorations;
   const nonNullDecoRef = compiledDecorationsRef as React.RefObject<
     import('../../../react/plate-view-shared').CompiledStructuralDecorations
@@ -715,7 +721,7 @@ function useOverlayState(session: ViewSession) {
     const getRt = () =>
       (rtCache ??=
         overlays?.createPlateRuntimeDecorateTextLeaf(editor, root) ??
-        getSlotOps()?.createTextLeaf(editor) ??
+        getSlotOps()?.createTextLeaf(editor, root) ??
         null);
     const getMarks = () =>
       (isLive

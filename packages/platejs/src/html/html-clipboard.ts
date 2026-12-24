@@ -57,6 +57,7 @@ import type {
   InputClipboardController,
 } from '../dom/input/clipboard-types';
 import { inputFeatures } from '../dom/input/features';
+import { getDeco } from '../dom/input/points';
 import { isOwnedBlockVoidContentNode } from '../dom/selection-writes';
 import {
   collectIncludedCutRanges,
@@ -69,6 +70,7 @@ import {
   extractCoverageFilteredCopySlice,
   handleRichHtmlPaste,
   hasFormControlAncestor,
+  isBlockExcludedFromCopy,
   isForeignWidgetClipboardTargetRich,
   isPlainHtmlPayload,
   normalizeBuiltInPasteSliceRich,
@@ -450,19 +452,40 @@ export function createInputClipboardController(
     if (selectionRoot(rawSel) !== targetRoot) return null;
     if (rawSel.kind === 'node') {
       return copySlice(
-        dedupeNodeSelectionPaths(rawSel.paths).flatMap((p) => {
-          const n = nodeGet(editor, p, targetRoot);
-          return n ? [stripReviewMarks(n)] : [];
-        })
+        dedupeNodeSelectionPaths(rawSel.paths)
+          .filter(
+            (p) =>
+              !(
+                targetRoot === root &&
+                p.length === 1 &&
+                isBlockExcludedFromCopy(ctx, p[0])
+              )
+          )
+          .flatMap((p) => {
+            const n = nodeGet(editor, p, targetRoot);
+            return n ? [stripReviewMarks(n)] : [];
+          })
       );
     }
     if (rawSel.kind !== 'text') return null;
-    const sel = targetRoot === root ? getActiveSelection() : rawSel;
-    if (!sel) return null;
-    if (isCollapsedSelection(sel)) {
-      return extractCollapsedVoidCopySliceRich(ctx, sel, targetRoot) ?? null;
+    const rawTextSel = targetRoot === root ? getActiveSelection() : rawSel;
+    if (!rawTextSel) return null;
+    if (isCollapsedSelection(rawTextSel)) {
+      return (
+        extractCollapsedVoidCopySliceRich(ctx, rawTextSel, targetRoot) ?? null
+      );
     }
     const rootChildren = childrenGet(editor, targetRoot);
+    const sel =
+      targetRoot === root
+        ? (getDeco()?.del(
+            (i) => ctx.slotView.getBlockElement(i),
+            (i) => rootChildren[i] ?? null,
+            rawTextSel,
+            true,
+            false
+          ) ?? rawTextSel)
+        : rawTextSel;
     const [from, to] = orderedSelectionPoints(sel);
     if (targetRoot === root && (to.path[0] ?? 0) >= (from.path[0] ?? 0)) {
       const cov = extractCoverageFilteredCopySlice(
@@ -607,7 +630,28 @@ export function createInputClipboardController(
   const handleCut = (event: ClipboardEvent) => {
     if (blockReadOnly(event)) return;
     const rawSel = selectionGet(editor);
-    const sel = rawSel?.kind === 'node' ? rawSel : getActiveSelection();
+    const baseSel = rawSel?.kind === 'node' ? rawSel : getActiveSelection();
+    const sel =
+      baseSel?.kind === 'text' && !isCollapsedSelection(baseSel)
+        ? (getDeco()?.del(
+            (i) => ctx.slotView.getBlockElement(i),
+            (i) => childrenGet(editor, root)[i] ?? null,
+            baseSel,
+            true,
+            false
+          ) ?? baseSel)
+        : baseSel;
+    const keptNodePaths =
+      sel?.kind === 'node'
+        ? dedupeNodeSelectionPaths(sel.paths).filter(
+            (p) => !(p.length === 1 && isBlockExcludedFromCopy(ctx, p[0]))
+          )
+        : null;
+    if (keptNodePaths !== null && !keptNodePaths.length) {
+      // native-override: entirely excluded node selection leaves excluded content untouched
+      event.preventDefault();
+      return;
+    }
     const includedRanges = getIncludedCutRanges(sel);
     if (includedRanges !== null && !includedRanges.length) {
       // native-override: entirely excluded selection leaves excluded content untouched and prevents fallback cut
@@ -618,6 +662,23 @@ export function createInputClipboardController(
     // native-override: editor wrote canonical cut clipboard payload and owns model deletion transaction
     event.preventDefault();
     if (!sel) return;
+    if (keptNodePaths !== null) {
+      runTx((tx) => {
+        const first = keptNodePaths[0];
+        const before = first ? pointsBefore(tx, first, root) : null;
+        nodesRemove(tx, {
+          at: {
+            ...sel,
+            paths: keptNodePaths,
+          },
+          root,
+        });
+        const caret = before ?? (first ? pointsStart(tx, first, root) : null);
+        if (caret) ctx.commitCollapsedSelection(tx, caret);
+      }, 'clipboard:cut');
+      syncSelectionToDOM();
+      return;
+    }
     if (includedRanges !== null) {
       runTx((tx) => {
         for (let i = includedRanges.length - 1; i >= 0; i -= 1) {

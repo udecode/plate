@@ -108,7 +108,7 @@ type MarkPiece = Readonly<{
 
 type EmptyCellWidget = Readonly<{
   at: number;
-  colIdx: number;
+  cellKey: string;
 }>;
 
 type RevealToken = Readonly<{
@@ -220,11 +220,24 @@ const getViewStore = (
     | undefined;
 };
 
+const releaseParentOwnedViewing = (editor: Editor): void => {
+  for (const cur of viewChainOf(editor)) {
+    if (cur === editor) continue;
+    if (OWNED_VIEWING.get(cur)) {
+      OWNED_VIEWING.set(cur, false);
+      if (!getEditorReadOnlyState(cur)) {
+        setEditorViewing(cur, false);
+      }
+    }
+  }
+};
+
 /** Internal helper keeping view-local read-only synced with `'read'` mode. */
 export const syncLiveMarkdownReadMode = (
   editor: Editor,
   mode: LiveMarkdownMode
 ): void => {
+  releaseParentOwnedViewing(editor);
   if (mode === 'read') {
     if (!getEditorViewingState(editor)) {
       OWNED_VIEWING.set(editor, true);
@@ -242,6 +255,7 @@ export const syncLiveMarkdownReadMode = (
 
 /** Internal helper syncing a view's `viewStore` to its resolved mode on mount. */
 export const syncLiveMarkdownViewStore = (editor: Editor): LiveMarkdownMode => {
+  releaseParentOwnedViewing(editor);
   const resolved = liveMarkdownGetMode(editor);
   const store = getViewStore(editor);
   if (
@@ -1187,6 +1201,7 @@ function scanTablePipes(
       trimEnd -= 1;
     }
     const pipeRole = idx === 0 ? 'start' : 'inner';
+    const cellKey = `${baseOffset}:${idx}`;
     if (trimEnd > trimStart) {
       if (trimStart > cursor) {
         delimiters.push({
@@ -1198,8 +1213,7 @@ function scanTablePipes(
       }
       marks.push({
         attrs: {
-          'data-live-markdown': 'table-cell',
-          'data-live-markdown-cell': String(idx),
+          'data-live-markdown-cell': cellKey,
         },
         end: baseOffset + segEnd,
         start: baseOffset + trimStart,
@@ -1217,8 +1231,7 @@ function scanTablePipes(
       }
       marks.push({
         attrs: {
-          'data-live-markdown': 'table-cell',
-          'data-live-markdown-cell': String(idx),
+          'data-live-markdown-cell': cellKey,
         },
         end: baseOffset + segEnd,
         start: baseOffset + segStart,
@@ -1233,7 +1246,7 @@ function scanTablePipes(
           tablePipe: pipeRole,
         });
       }
-      emptyWidgets.push({ at: baseOffset + segStart, colIdx: idx });
+      emptyWidgets.push({ at: baseOffset + segStart, cellKey });
       cursor = segStart;
     }
   }
@@ -2085,16 +2098,16 @@ function readBlockDecorations(
       }
     }
 
-    if (!revealed && token.emptyWidgets) {
+    if (token.emptyWidgets) {
       for (const ew of token.emptyWidgets) {
         if (ew.at < leafStart || ew.at > leafEnd) continue;
         const w: WidgetDecoration = {
           at: { offset: ew.at - leafStart, path },
           attributes: {
             'data-live-markdown': 'table-cell',
-            'data-live-markdown-cell': String(ew.colIdx),
+            'data-live-markdown-cell': ew.cellKey,
           },
-          key: `lmd-ec-${blockIndex}-${ew.colIdx}-${ew.at}`,
+          key: `lmd-ec-${blockIndex}-${ew.cellKey}-${ew.at}`,
           kind: 'widget',
           side: 0,
         };
@@ -2151,14 +2164,20 @@ export const BaseLiveMarkdownPlugin = definePlugin({
     if (vs && vs.get('mode') !== initialMode) {
       vs.set({ mode: initialMode });
     }
-    syncLiveMarkdownReadMode(ed, initialMode);
+    if (parentViewOf(ed)) {
+      syncLiveMarkdownReadMode(ed, initialMode);
+    }
     const stopView = vs?.subscribe(() => {
-      syncLiveMarkdownReadMode(ed, liveMarkdownGetMode(ed));
+      if (parentViewOf(ed)) {
+        syncLiveMarkdownReadMode(ed, liveMarkdownGetMode(ed));
+      }
     });
-    const stopReadLock = observeLiveMarkdownReadLock(ed);
+    const stopReadLock = parentViewOf(ed)
+      ? observeLiveMarkdownReadLock(ed)
+      : undefined;
     return () => {
       stopView?.();
-      stopReadLock();
+      stopReadLock?.();
       if (OWNED_VIEWING.get(ed)) {
         OWNED_VIEWING.set(ed, false);
         if (!getEditorReadOnlyState(ed)) {
@@ -2185,7 +2204,12 @@ export const BaseLiveMarkdownPlugin = definePlugin({
       readonly refresh: (opts?: unknown) => void;
     }) => {
       let prevKeys = activeSelectionBlockKeys(editor);
-      let prevWasLarge = false;
+      const initSel = selectionGet(editor);
+      let prevWasLarge = Boolean(
+        initSel?.kind === 'text' &&
+        Math.abs(initSel.focus.path[0] - initSel.anchor.path[0]) >
+          MAX_KEYED_DIRTY_BLOCKS
+      );
       let prevSelKey = '';
       let deferredKeys: Set<NodeKey> | 'all' | null = null;
 

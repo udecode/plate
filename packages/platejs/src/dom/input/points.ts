@@ -84,7 +84,12 @@ export const setDeco = (ops: InlineDecoOps) => {
   decoOps = ops;
 };
 
-const EXCLUDED_COPY = new WeakMap<object, Map<string, ReadonlySet<number>>>();
+const EXCLUDED_COPY =
+  /*#__PURE__*/
+  new WeakMap<object, Map<string, ReadonlySet<number>>>();
+
+const normExcludedRoot = (root: string | undefined): string =>
+  !root || root === 'main' ? '' : root;
 
 /** Registers view-scoped excluded block indices so virtualized folds stay excluded on copy/cut. */
 export function setExcludedCopyBlocks(
@@ -92,7 +97,7 @@ export function setExcludedCopyBlocks(
   root: string | undefined,
   indices: ReadonlySet<number> | null
 ): void {
-  const k = root ?? '';
+  const k = normExcludedRoot(root);
   let m = EXCLUDED_COPY.get(editor);
   if (!indices?.size) {
     m?.delete(k);
@@ -109,9 +114,7 @@ export const isExcludedCopyBlock = (
   blockIdx: number
 ): boolean =>
   Boolean(
-    EXCLUDED_COPY.get(editor)
-      ?.get(root ?? '')
-      ?.has(blockIdx)
+    EXCLUDED_COPY.get(editor)?.get(normExcludedRoot(root))?.has(blockIdx)
   );
 
 function elementIndex(children: readonly Descendant[], ordinal: number) {

@@ -121,7 +121,7 @@ import { historyKey, replayHistory, watchKeyboard } from './android';
 import { inputFeatures } from './features';
 import { insertMarkedText } from './marks';
 import { isObjectBlock } from './object-selection';
-import { fromDOMPoint, getDeco } from './points';
+import { fromDOMPoint, getDeco, isExcludedCopyBlock } from './points';
 import type { Transfer, TransferMount } from './transfer';
 
 export { fromDOMPoint, type InputBackend };
@@ -2350,7 +2350,17 @@ export function attachInputController(
     prevent(event);
     if (readOnly) return;
     const clipboard = surfaceClipboard();
-    const sel = activeSel();
+    const rawSel = activeSel();
+    const sel =
+      rawSel && !isCollapsedSelection(rawSel)
+        ? (getDeco()?.del(blockEl, getBlock, rawSel, true, false) ?? rawSel)
+        : rawSel;
+    if (clipboard && sel && sel !== rawSel) {
+      editor.tx((tx) => tx.setSelection(sel), {
+        origin: 'input:atomic-expand',
+        save: false,
+      });
+    }
     const text = data.getData('text/plain');
     const upload =
       !isPlainTextPaste(data) &&
@@ -2388,20 +2398,51 @@ export function attachInputController(
   const copy = (event: Event) => {
     const data = (event as ClipboardEvent).clipboardData;
     const current = curSel();
-    const sel = activeSel();
-    const nodeSel = current?.kind === 'node' && current.paths.length > 0;
+    const rawSel = activeSel();
+    const nodeSelection =
+      current?.kind === 'node' && current.paths.length > 0 ? current : null;
     if (
       !data ||
       event.defaultPrevented ||
       isForeignEvent(event) ||
-      (!nodeSel && (!sel || isCollapsedSelection(sel)))
+      (!nodeSelection && (!rawSel || isCollapsedSelection(rawSel)))
     ) {
       return;
     }
     prevent(event);
+    const keptNodePaths = nodeSelection
+      ? nodeSelection.paths.filter(
+          (p) => !(p.length === 1 && isExcludedCopyBlock(editor, root, p[0]))
+        )
+      : null;
+    if (keptNodePaths && !keptNodePaths.length) return;
+    const sel =
+      !nodeSelection && rawSel && !isCollapsedSelection(rawSel)
+        ? (getDeco()?.del(blockEl, getBlock, rawSel, true, false) ?? rawSel)
+        : rawSel;
     const cb = surfaceClipboard();
-    if (cb) cb.writeSelection(data);
-    else if (sel) {
+    if (cb) {
+      const filteredNode =
+        nodeSelection &&
+        keptNodePaths &&
+        keptNodePaths.length !== nodeSelection.paths.length
+          ? { ...nodeSelection, paths: keptNodePaths }
+          : null;
+      const nextSel = filteredNode ?? (sel && sel !== rawSel ? sel : null);
+      if (nextSel) {
+        editor.tx((tx) => tx.setSelection(nextSel), {
+          origin: 'input:clipboard-scope',
+          save: false,
+        });
+      }
+      cb.writeSelection(data);
+      if (filteredNode && nodeSelection && event.type !== 'cut') {
+        editor.tx((tx) => tx.setSelection(nodeSelection), {
+          origin: 'input:clipboard-scope',
+          save: false,
+        });
+      }
+    } else if (sel) {
       const [a, b] = orderedSelectionPoints(sel);
       let out = '';
       for (
@@ -2426,9 +2467,15 @@ export function attachInputController(
       data.setData('text/plain', out);
     }
     if (event.type === 'cut' && !readOnly) {
-      if (nodeSel) {
+      if (nodeSelection && keptNodePaths) {
         txSync(
-          (tx) => es()?.nodesRemove?.(tx, { at: current }),
+          (tx) =>
+            es()?.nodesRemove?.(tx, {
+              at:
+                keptNodePaths.length === nodeSelection.paths.length
+                  ? nodeSelection
+                  : { ...nodeSelection, paths: keptNodePaths },
+            }),
           'clipboard:cut'
         );
       } else if (sel) edit(sel, '', 'clipboard:cut');

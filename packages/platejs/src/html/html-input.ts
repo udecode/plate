@@ -42,7 +42,7 @@ import {
 import type { InputClipboardContext } from '../dom/input/clipboard-types';
 import { inputFeatures } from '../dom/input/features';
 import type { InputHandlers } from '../dom/input/handler-types';
-import { isExcludedCopyBlock } from '../dom/input/points';
+import { getDeco, isExcludedCopyBlock } from '../dom/input/points';
 import { FORM_CONTROL_TAGS } from '../dom/selection-writes';
 import {
   listKind,
@@ -200,7 +200,30 @@ export function replaceClipboardSlice(
       >;
       const nextSlice = rec && 'slice' in rec ? rec.slice : slice;
       return editor.tx((tx) => {
-        if (targetSelection) tx.setSelection(targetSelection);
+        const curSel = targetSelection ?? selectionGet(editor);
+        const expanded =
+          curSel?.kind === 'text' &&
+          !(
+            curSel.anchor.offset === curSel.focus.offset &&
+            curSel.anchor.path.length === curSel.focus.path.length &&
+            curSel.anchor.path.every((v, i) => v === curSel.focus.path[i])
+          )
+            ? getDeco()?.del(
+                (i) => ctx.slotView.getBlockElement(i),
+                (i) => childrenGet(editor, root)[i] ?? null,
+                curSel,
+                true,
+                false
+              )
+            : null;
+        if (expanded) {
+          tx.setSelection({
+            ...expanded,
+            ...(root !== undefined ? { root } : {}),
+          });
+        } else if (targetSelection) {
+          tx.setSelection(targetSelection);
+        }
         sliceReplace(tx, nextSlice, root !== undefined ? { root } : undefined);
       }, opts);
     });
@@ -339,7 +362,7 @@ export function serializeCopyPlainText(
 const CP_ATTR = 'data-editor-dom-coverage-copy-policy';
 const EDGE_ATTR = 'data-editor-dom-coverage-edge';
 
-function isBlockExcludedFromCopy(
+export function isBlockExcludedFromCopy(
   ctx: InputClipboardContext,
   blockIdx: number
 ): boolean {

@@ -148,12 +148,25 @@ export function renderStaticDecoratedHtml(
   return out;
 }
 
+function serializeStaticStyleValue(v: unknown): string | undefined {
+  if (typeof v === 'string') return v;
+  if (v && typeof v === 'object') {
+    const css = Object.entries(v as Record<string, unknown>)
+      .filter(([, sv]) => sv !== undefined && sv !== null && sv !== '')
+      .map(([sk, sv]) => {
+        const prop = sk.startsWith('--')
+          ? sk
+          : sk.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+        return `${prop}:${String(sv)}`;
+      })
+      .join(';');
+    return css || undefined;
+  }
+  return undefined;
+}
+
 export function decorationHost(item: StaticDecoration) {
-  const attrs: Record<string, unknown> = {
-    'data-editor-decoration-key': item.key,
-    'data-editor-decoration-side': item.side ?? 1,
-    [`data-editor-decoration-${item.kind}`]: true,
-  };
+  const cleanAttrs: Record<string, string | undefined> = {};
   const rawAttrs = item as {
     readonly attributes?: Readonly<Record<string, unknown>>;
     readonly attrs?: Readonly<Record<string, unknown>>;
@@ -163,17 +176,33 @@ export function decorationHost(item: StaticDecoration) {
   if (extra && typeof extra === 'object') {
     for (const [k, v] of Object.entries(extra)) {
       if (
-        k !== 'className' &&
-        v !== undefined &&
-        !/^data-editor(?:-|$)/i.test(k)
+        k === 'className' ||
+        v === undefined ||
+        /^data-editor(?:-|$)/i.test(k)
       ) {
-        attrs[k] = coerceStaticString(v);
+        continue;
+      }
+      if (k === 'style') {
+        const css = serializeStaticStyleValue(v);
+        if (css) cleanAttrs.style = css;
+      } else {
+        cleanAttrs[k] = coerceStaticString(v);
       }
     }
   }
-  if (typeof rawAttrs.className === 'string' && rawAttrs.className) {
-    attrs.className = rawAttrs.className;
-  }
+  const reactProps = toStaticReactProps(
+    cleanAttrs,
+    typeof rawAttrs.className === 'string' && rawAttrs.className
+      ? rawAttrs.className
+      : undefined,
+    undefined
+  );
+  const attrs: Record<string, unknown> = {
+    ...reactProps,
+    'data-editor-decoration-key': item.key,
+    'data-editor-decoration-side': item.side ?? 1,
+    [`data-editor-decoration-${item.kind}`]: true,
+  };
   return createStaticElement(
     item.block ? 'div' : 'span',
     attrs,
@@ -591,6 +620,11 @@ export function createStaticDecorateNode(
               v === undefined ||
               /^data-editor(?:-|$)/i.test(k)
             ) {
+              continue;
+            }
+            if (k === 'style') {
+              const css = serializeStaticStyleValue(v);
+              if (css) (attrs ??= {}).style = css;
               continue;
             }
             const s = coerceStaticString(v);
