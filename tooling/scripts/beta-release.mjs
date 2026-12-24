@@ -4,8 +4,8 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { appendLocalCiEvent, readLocalCiEvents } from './local-ci-events.mjs';
 import { GREEN_LANE_REFS, LEGACY_GREEN_REF } from './local-ci-lanes.mjs';
+import { appendLocalCiEvent, readLocalCiEvents } from './local-ci-store.mjs';
 import { readRefFs, resolveGitCommonDirFs } from './private-files.mjs';
 
 const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>

@@ -192,8 +192,9 @@ jobs:
 
           # Keep the workflow's own release helpers in RUNNER_TEMP so checking out
           # an older green commit never loses the current runner script.
+          rm -rf "$RUNNER_TEMP/release-scripts"
           mkdir -p "$RUNNER_TEMP/release-scripts"
-          cp tooling/scripts/*.mjs "$RUNNER_TEMP/release-scripts/"
+          cp -R tooling/scripts/. "$RUNNER_TEMP/release-scripts/"
 
           node "$RUNNER_TEMP/release-scripts/beta-release-ci.mjs" plan
 
