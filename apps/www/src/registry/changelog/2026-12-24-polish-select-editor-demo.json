@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-polish-select-editor-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-polish-select-editor-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish select editor chips, read-only state, and demo",
+  "targets": [
+    {
+      "name": "select-editor",
+      "files": ["apps/www/src/registry/components/editor/select-editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-static",
+      "files": ["apps/www/src/registry/components/editor/editor-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "select-editor-demo",
+      "files": ["apps/www/src/registry/examples/select-editor-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-select-editor-polish-chips-state-demo-eebbd37a",
+      "kind": "fix",
+      "summary": "Focus the field when `readOnly` turns off, keep the menu below the field when chips or a long search wrap, show an arrow on read-only linked chips, keep each chip the same width in both modes, truncate labels wider than the field, and show about six options before the menu scrolls.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["select-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-select-editor-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-polish-select-editor-demo-2",
+      "kind": "behavior",
+      "summary": "Keep the `select` variant at full width with the same border and padding when it is read-only, use `text-sm` on desktop, and show a destructive border when invalid.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor", "editor-static"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-select-editor-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-polish-select-editor-demo-3",
+      "kind": "behavior",
+      "summary": "Replace the component names with an issue label form that has one `Save labels` or `Edit` button, a label count, and the validation error below the field.",
+      "details": [],
+      "migrationNotes": [
+        "Replace the component names with an issue label form that has one `Save labels` or `Edit` button, a label count, and the validation error below the field."
+      ],
+      "targets": ["select-editor-demo"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-select-editor-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

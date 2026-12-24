@@ -39,7 +39,8 @@ export const editorVariants = cva(
         fullWidth:
           'size-full px-3 pt-2 pb-72 text-base sm:px-[clamp(24px,15%,96px)] sm:pt-4 max-lg:pointer-coarse:px-3 max-lg:pointer-coarse:pt-2 lg:pointer-coarse:px-6 print:pb-0',
         none: '',
-        select: 'px-3 py-2 text-base data-readonly:w-fit',
+        select:
+          'min-h-10 px-2.5 py-1.5 text-base leading-7 data-readonly:cursor-default md:text-sm',
       },
     },
   }

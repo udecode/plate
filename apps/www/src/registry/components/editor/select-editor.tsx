@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { Fzf } from 'fzf';
-import { PlusIcon, XIcon } from 'lucide-react';
+import { ArrowUpRightIcon, PlusIcon, XIcon } from 'lucide-react';
 import {
   BaseLinkPlugin,
   type Descendant,
@@ -247,29 +247,53 @@ export const TagPlugin = definePlugin('tag', {
   },
 });
 
-function TagLink({
-  children,
-  href,
-}: {
-  children: React.ReactNode;
-  href: string | undefined;
-}) {
-  if (href === undefined) return children;
-
-  return <a href={href}>{children}</a>;
+function TagBadge({ className, ...props }: React.ComponentProps<'span'>) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-6 min-w-0 items-center gap-1 rounded-full border border-border/60 bg-secondary/80 pr-1.5 pl-2.5 text-[13px]/4 font-medium text-secondary-foreground transition-colors',
+        'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-offset-0',
+        className
+      )}
+      {...props}
+    />
+  );
 }
 
-function ConfiguredTagLink({
-  children,
-  url,
+function ReadOnlyTag({
+  href,
+  value,
 }: {
-  children: React.ReactNode;
-  url: string;
+  href: string | undefined;
+  value: string;
 }) {
+  // Without a trailing icon, wider padding keeps the chip as wide as it is while editing.
+  if (href === undefined) {
+    return (
+      <TagBadge className="px-4.5">
+        <span className="truncate">{value}</span>
+      </TagBadge>
+    );
+  }
+
+  return (
+    <a
+      className="group/link flex min-w-0 rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      href={href}
+    >
+      <TagBadge className="group-hover/link:border-border group-hover/link:bg-secondary">
+        <span className="truncate">{value}</span>
+        <ArrowUpRightIcon className="m-0.5 size-3 shrink-0 text-muted-foreground transition-colors group-hover/link:text-foreground" />
+      </TagBadge>
+    </a>
+  );
+}
+
+function ConfiguredReadOnlyTag({ url, value }: { url: string; value: string }) {
   const allowedSchemes = usePluginStore(BaseLinkPlugin, 'allowedSchemes');
 
   return (
-    <TagLink href={getLinkHref(url, { allowedSchemes })}>{children}</TagLink>
+    <ReadOnlyTag href={getLinkHref(url, { allowedSchemes })} value={value} />
   );
 }
 
@@ -691,16 +715,10 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
   const { editor, element } = props;
   const readOnly = useEditorReadOnly();
 
-  const badge = (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1 break-normal rounded-full border px-2.5 py-0.5 align-middle font-semibold text-sm transition-colors focus:outline-none in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-offset-0',
-        'border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/60',
-        !readOnly && 'pr-1.5'
-      )}
-    >
-      <span>{element.value}</span>
-      {!readOnly && element.id ? (
+  const editableTag = (
+    <TagBadge className={cn(!element.id && 'px-4.5')}>
+      <span className="truncate">{element.value}</span>
+      {element.id ? (
         <button
           aria-label={`Remove ${element.value}`}
           className="relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-1 hover:bg-foreground/10 hover:text-foreground focus:outline-none"
@@ -733,28 +751,32 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
           <XIcon className="size-3" />
         </button>
       ) : null}
-    </span>
+    </TagBadge>
   );
 
   return (
     <EditorElement
       {...props}
-      className="group/selected m-0.5 inline-flex cursor-pointer select-none"
+      className={cn(
+        'group/selected mx-0.5 inline-flex max-w-[calc(100%-4px)] select-none',
+        readOnly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+      )}
       attributes={{
         ...props.attributes,
         'data-tag-id': element.id,
         draggable: !readOnly,
       }}
     >
-      <span contentEditable={false}>
-        {readOnly && element.url ? (
-          editor.plugin(BaseLinkPlugin).installed ? (
-            <ConfiguredTagLink url={element.url}>{badge}</ConfiguredTagLink>
-          ) : (
-            <TagLink href={getLinkHref(element.url)}>{badge}</TagLink>
-          )
+      <span className="flex min-w-0" contentEditable={false}>
+        {!readOnly ? (
+          editableTag
+        ) : element.url && editor.plugin(BaseLinkPlugin).installed ? (
+          <ConfiguredReadOnlyTag url={element.url} value={element.value} />
         ) : (
-          badge
+          <ReadOnlyTag
+            href={element.url ? getLinkHref(element.url) : undefined}
+            value={element.value}
+          />
         )}
       </span>
       {props.children}
@@ -972,6 +994,7 @@ function SelectEditorField({
 }) {
   const editor = useEditor();
   const containerRef = useEditorContainerRef();
+  const [anchor, setAnchor] = React.useState<HTMLDivElement | null>(null);
   const draggedTagIdRef = React.useRef<string | null>(null);
   const lastDropIndexRef = React.useRef<number | null>(null);
   const listId = React.useId();
@@ -996,9 +1019,11 @@ function SelectEditorField({
   const activeIsDefault = activeFound < 0;
   const optionId = (index: number) => `${listId}-${index}`;
 
-  const prevReadOnlyRef = React.useRef(readOnly);
+  // The editable accepts focus only once the editor applies the readOnly prop, one commit later.
+  const appliedReadOnly = useEditorReadOnly();
+  const prevReadOnlyRef = React.useRef(appliedReadOnly);
   React.useEffect(() => {
-    if (prevReadOnlyRef.current && !readOnly) {
+    if (prevReadOnlyRef.current && !appliedReadOnly) {
       const end = pointsEnd(editor, []);
       if (end) {
         editor.update((tx) => {
@@ -1007,8 +1032,8 @@ function SelectEditorField({
       }
       focusEditor(editor);
     }
-    prevReadOnlyRef.current = readOnly;
-  }, [editor, readOnly]);
+    prevReadOnlyRef.current = appliedReadOnly;
+  }, [appliedReadOnly, editor]);
 
   React.useLayoutEffect(() => {
     if (value === undefined) return;
@@ -1050,16 +1075,9 @@ function SelectEditorField({
       ?.scrollIntoView({ block: 'nearest' });
   }, [activeIsDefault, listId, menuOpen, options]);
 
-  const anchor = React.useMemo(
-    () => ({
-      getBoundingClientRect: () =>
-        containerRef.current?.getBoundingClientRect() ?? new DOMRect(),
-    }),
-    [containerRef]
-  );
-
   return (
     <EditorContainer
+      ref={setAnchor}
       variant="select"
       onDragOverCapture={(event) => {
         if (readOnly || !draggedTagIdRef.current) {
@@ -1248,7 +1266,7 @@ function SelectEditorField({
             {options.length > 0 ? (
               <div
                 id={listId}
-                className="max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto p-1 text-foreground"
+                className="max-h-[200px] scroll-py-1 overflow-x-hidden overflow-y-auto p-1 text-foreground"
                 role="listbox"
               >
                 {options.map((option, index) => (

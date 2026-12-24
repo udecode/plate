@@ -37,8 +37,8 @@ const editorContainerVariants = cva(
         ),
         default: 'min-h-0 flex-1',
         select: cn(
-          'group rounded-md border border-input ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2',
-          'has-data-readonly:w-fit has-data-readonly:cursor-default has-data-readonly:border-transparent has-data-readonly:focus-within:[box-shadow:none]'
+          'group rounded-md border border-input ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 has-aria-invalid:border-destructive',
+          'has-data-readonly:cursor-default has-data-readonly:border-border/70 has-data-readonly:bg-muted/30 has-data-readonly:focus-within:ring-0 has-data-readonly:focus-within:ring-offset-0'
         ),
       },
     },
@@ -138,7 +138,8 @@ const editorVariants = cva(
         fullWidth:
           'min-h-full w-full px-3 pt-2 pb-72 text-base sm:pt-4 sm:ps-[clamp(24px,15%,96px)] sm:pe-[clamp(52px,15%,96px)] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-9 lg:pointer-coarse:ps-6 lg:pointer-coarse:pe-9 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
         none: '',
-        select: 'px-3 py-2 text-base data-readonly:w-fit',
+        select:
+          'min-h-10 px-2.5 py-1.5 text-base leading-7 data-readonly:cursor-default md:text-sm',
       },
     },
   }
