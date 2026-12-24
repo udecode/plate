@@ -1198,6 +1198,77 @@
         }
       ]
     },
+    "live-markdown": {
+      "count": 14,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "LMD-01",
+              "text": "Verifies caret/reveal, pointer drag, links, mode scroll/caret preservation, task undo, clipboard, IME, and mobile"
+            },
+            {
+              "id": "LMD-09",
+              "text": "Verifies Enter/Tab/Backspace/Shift+Enter, formatting shortcuts, aligned tables, code fences, and inline edge cases"
+            }
+          ],
+          "title": "Live-markdown-demo"
+        },
+        {
+          "items": [
+            {
+              "id": "LMD-09",
+              "text": "Continues and exits lists, ordered lists, tasks, quotes, and code fences on Enter"
+            },
+            {
+              "id": "LMD-07",
+              "text": "Defers syntax reveal while pointer-dragging across hidden syntax and flushes on pointerup"
+            },
+            {
+              "id": "LMD-17",
+              "text": "Emits GFM column alignment attrs, navigates/adds/exits table rows on Tab/Shift+Tab/Enter, and handles escaped punctuation and empty HR guards"
+            },
+            {
+              "id": "LMD-22",
+              "text": "Groups formatted and empty GFM table cells, recognizes lax delimiters, rejects inline triple-backtick fences, and handles nested emphasis linearly"
+            },
+            {
+              "id": "LMD-04",
+              "text": "Handles rolling fences, GFM table lookahead, soft breaks, reversed selections, and CommonMark flanking guards"
+            },
+            {
+              "id": "LMD-27",
+              "text": "Honors configured defaultMode, pre-mount liveMarkdownSetMode, and keeps Read locked across host readOnly toggles"
+            },
+            {
+              "id": "LMD-14",
+              "text": "Indents/outdents lists and tasks on Tab/Shift+Tab, strips block prefixes on Backspace in live vs source mode, and parses tab indents"
+            },
+            {
+              "id": "LMD-27",
+              "text": "Isolates view-local Live / Source / Read modes across split views and enforces Read read-only"
+            },
+            {
+              "id": "LMD-06",
+              "text": "Re-hides all delimiters when collapsing a >64-block selection and avoids stale IME reveal on previously visited blocks"
+            },
+            {
+              "id": "LMD-03",
+              "text": "Reads at most 2 blocks on a collapsed caret move in a 1,000-paragraph document (O(1) scale gate)"
+            },
+            {
+              "id": "LMD-01",
+              "text": "Renders hidden syntax and reveals on inclusive caret entry in a bare EditorRoot without overlays()"
+            },
+            {
+              "id": "LMD-29",
+              "text": "Renders Read mode in serializeToHtml and EditorStatic with node and replace attrs even when caret is inside bold"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
     "math": {
       "count": 4,
       "groups": [

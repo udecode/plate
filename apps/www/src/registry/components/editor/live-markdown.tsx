@@ -86,7 +86,7 @@ const LIVE_MARKDOWN_CONTENT_CLASS = cn(
   '**:data-live-markdown-heading:font-semibold',
 
   // Lists and tasks hang wrapped lines under the text, not the marker.
-  '**:data-[live-markdown-block=list-item]:ps-6 **:data-[live-markdown-block=list-item]:-indent-6 **:data-[live-markdown-block=task]:ps-6 **:data-[live-markdown-block=task]:-indent-6',
+  '**:data-[live-markdown-block=list-item]:ps-6 **:data-[live-markdown-block=list-item]:-indent-6 **:data-[live-markdown-block=list-item]:[tab-size:2] **:data-[live-markdown-block=task]:ps-6 **:data-[live-markdown-block=task]:-indent-6 **:data-[live-markdown-block=task]:[tab-size:2]',
   '**:data-[live-markdown-indent=1]:ps-12! **:data-[live-markdown-indent=2]:ps-18! **:data-[live-markdown-indent=3]:ps-24! **:data-[live-markdown-indent=4]:ps-30!',
   // A nested line keeps its two raw spaces per level, so the first line starts that much earlier.
   '**:data-[live-markdown-indent=1]:indent-[calc(-1.5rem-0.56em)]! **:data-[live-markdown-indent=2]:indent-[calc(-1.5rem-1.12em)]! **:data-[live-markdown-indent=3]:indent-[calc(-1.5rem-1.68em)]! **:data-[live-markdown-indent=4]:indent-[calc(-1.5rem-2.24em)]!',
@@ -131,6 +131,7 @@ const LIVE_MARKDOWN_CONTENT_CLASS = cn(
   '[&_[data-live-markdown-block=table-header]:not([data-live-markdown-active=true])_:is([data-live-markdown=hidden],[data-editor-deco-buffer])]:hidden!',
   '[&_[data-live-markdown-block=table-row]:not([data-live-markdown-active=true])_:is([data-live-markdown=hidden],[data-editor-deco-buffer])]:hidden!',
   '**:data-[live-markdown=table-cell]:min-w-0 **:data-[live-markdown=table-cell]:flex-1',
+  '**:data-[live-markdown-align=center]:text-center **:data-[live-markdown-align=right]:text-end',
   '**:data-[live-markdown-table-pipe]:inline-block **:data-[live-markdown-table-pipe]:w-3 **:data-[live-markdown-table-pipe]:shrink-0 **:data-[live-markdown-table-pipe]:text-center sm:**:data-[live-markdown-table-pipe]:w-4',
   '**:data-[live-markdown-table-pipe=start]:-ms-3 sm:**:data-[live-markdown-table-pipe=start]:-ms-4',
   '**:data-[live-markdown-table-pipe=end]:-me-3 sm:**:data-[live-markdown-table-pipe=end]:-me-4',
@@ -224,6 +225,8 @@ type Delimiter = '**' | '_' | '`';
 
 type Segment = {
   blockIndex: number;
+  /** Preserved caret offset for collapsed word-wrap or inside-span unwrap. */
+  caret?: number;
   /** Offsets of the delimiters to remove when the text is already wrapped. */
   close?: number;
   end: number;
@@ -231,6 +234,8 @@ type Segment = {
   open?: number;
   start: number;
 };
+
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 
 function getSpans(line: string, delimiter: keyof typeof SPAN_PATTERNS) {
   return SPAN_PATTERNS[delimiter].flatMap((pattern) =>
@@ -260,11 +265,72 @@ function getLineSegment(
       line.slice(start - size, start) === delimiter &&
       line.slice(end, end + size) === delimiter;
 
+    if (isEmptyPair) {
+      return {
+        close: end,
+        end,
+        marker: delimiter,
+        open: start - size,
+        start,
+      };
+    }
+
+    const activeSpan = getSpans(line, delimiter).find(
+      (candidate) => candidate.start < start && start < candidate.end
+    );
+
+    if (activeSpan) {
+      return {
+        caret: Math.max(
+          activeSpan.contentStart,
+          Math.min(start, activeSpan.contentEnd)
+        ),
+        close: activeSpan.contentEnd,
+        end: activeSpan.contentEnd,
+        marker: delimiter,
+        open: activeSpan.contentStart - size,
+        start: activeSpan.contentStart,
+      };
+    }
+
+    const prefixLen = LINE_PREFIX_RE.exec(line)?.[0].length ?? 0;
+
+    if (start >= prefixLen) {
+      let wordStart = start;
+      let wordEnd = start;
+
+      while (
+        wordStart > prefixLen &&
+        WORD_CHAR_RE.test(line[wordStart - 1] ?? '')
+      ) {
+        wordStart -= 1;
+      }
+      while (wordEnd < line.length && WORD_CHAR_RE.test(line[wordEnd] ?? '')) {
+        wordEnd += 1;
+      }
+      if (wordEnd > wordStart) {
+        const span = getSpans(line, delimiter).find(
+          (candidate) =>
+            candidate.start <= wordStart && wordEnd <= candidate.end
+        );
+        const isInsideWord =
+          /\w/.test(line.charAt(wordStart - 1)) ||
+          /\w/.test(line.charAt(wordEnd));
+
+        return {
+          caret: start,
+          close: span?.contentEnd,
+          end: Math.min(wordEnd, span?.contentEnd ?? wordEnd),
+          marker: delimiter === '_' && isInsideWord ? '*' : delimiter,
+          open: span && span.contentStart - size,
+          start: Math.max(wordStart, span?.contentStart ?? wordStart),
+        };
+      }
+    }
+
     return {
-      close: isEmptyPair ? end : undefined,
       end,
       marker: delimiter,
-      open: isEmptyPair ? start - size : undefined,
       start,
     };
   }
@@ -338,6 +404,8 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
       if (segment) {
         segments.push({
           blockIndex: index,
+          caret:
+            segment.caret === undefined ? undefined : segment.caret + lineStart,
           close:
             segment.close === undefined ? undefined : segment.close + lineStart,
           end: segment.end + lineStart,
@@ -370,7 +438,15 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
       let currentBlock = -1;
       let shift = 0;
 
-      for (const { blockIndex, close, end, marker, open, start } of segments) {
+      for (const {
+        blockIndex,
+        caret,
+        close,
+        end,
+        marker,
+        open,
+        start,
+      } of segments) {
         if (blockIndex !== currentBlock) {
           currentBlock = blockIndex;
           shift = 0;
@@ -380,25 +456,33 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
           isWrapped && open !== undefined && close !== undefined;
         let nextStart = start + shift;
         let nextEnd = end + shift;
+        let nextCaret = caret === undefined ? undefined : caret + shift;
 
         if (isUnwrapping) {
           textDeleteAt(tx, pointAt(blockIndex, close + shift), size, root);
           textDeleteAt(tx, pointAt(blockIndex, open + shift), size, root);
           nextStart -= size;
           nextEnd -= size;
+          if (nextCaret !== undefined) nextCaret -= size;
           shift -= size * 2;
         } else if (open === undefined) {
           textInsertAt(tx, pointAt(blockIndex, nextEnd), marker, root);
           textInsertAt(tx, pointAt(blockIndex, nextStart), marker, root);
           nextStart += size;
           nextEnd += size;
+          if (nextCaret !== undefined) nextCaret += size;
           shift += size * 2;
         }
 
-        points.push(
-          pointAt(blockIndex, nextStart),
-          pointAt(blockIndex, nextEnd)
-        );
+        if (nextCaret !== undefined && rangeIsCollapsed(selection)) {
+          const pt = pointAt(blockIndex, nextCaret);
+          points.push(pt, pt);
+        } else {
+          points.push(
+            pointAt(blockIndex, nextStart),
+            pointAt(blockIndex, nextEnd)
+          );
+        }
       }
 
       const anchor = points[0];
@@ -457,8 +541,9 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
       const href = closest(event, '[data-live-markdown-href]')?.getAttribute(
         'data-live-markdown-href'
       );
+      const isReadMode = liveMarkdownGetMode(editor) === 'read';
 
-      if (!href || !(event.metaKey || event.ctrlKey)) return;
+      if (!href || (!isReadMode && !(event.metaKey || event.ctrlKey))) return;
       event.preventDefault();
       window.open(href, '_blank', 'noopener,noreferrer');
     };
@@ -545,6 +630,7 @@ export function LiveMarkdownModeToolbarButton({
             </>
           }
           onClick={() => liveMarkdownSetMode(editor, value)}
+          onMouseDown={(event) => event.preventDefault()}
         >
           {label}
         </ToolbarButton>

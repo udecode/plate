@@ -956,7 +956,7 @@ export function createRuntimeNodeDecoratorSync({
             }
             dirtyIndices = list;
           }
-        } else {
+        } else if (dirty.length) {
           dirtyIndices = dirty as readonly number[];
         }
       } else if (dirty) {
@@ -1842,12 +1842,15 @@ export function renderDecoratedLeaf(
       cellSpans.find((c) => s >= c.start && e <= c.end);
     for (const child of [...sourceFrag.childNodes]) {
       let cellKey: string | undefined;
+      let cellAlign: string | null = null;
       if (child.nodeType === 1) {
         const el = child as HTMLElement;
         const directCell = el.getAttribute('data-live-markdown-cell');
         if (directCell !== null) {
           cellKey = directCell;
+          cellAlign = el.getAttribute('data-live-markdown-align');
           el.removeAttribute('data-live-markdown-cell');
+          if (cellAlign) el.removeAttribute('data-live-markdown-align');
           if (el.getAttribute('data-live-markdown') === 'table-cell') {
             el.removeAttribute('data-live-markdown');
           }
@@ -1861,6 +1864,7 @@ export function renderDecoratedLeaf(
           if (sAttr !== null && eAttr !== null) {
             const hit = cellForRange(Number(sAttr), Number(eAttr));
             cellKey = hit?.span.attrs?.['data-live-markdown-cell'];
+            cellAlign = hit?.span.attrs?.['data-live-markdown-align'] ?? null;
           }
         }
       }
@@ -1871,6 +1875,9 @@ export function renderDecoratedLeaf(
           cellEl.setAttribute('data-editor-decoration', 'true');
           cellEl.setAttribute('data-live-markdown', 'table-cell');
           cellEl.setAttribute('data-live-markdown-cell', cellKey);
+          if (cellAlign) {
+            cellEl.setAttribute('data-live-markdown-align', cellAlign);
+          }
           cellsByKey.set(cellKey, cellEl);
           grouped.append(cellEl);
         }

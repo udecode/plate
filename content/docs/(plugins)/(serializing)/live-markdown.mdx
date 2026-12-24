@@ -15,8 +15,9 @@ description: Edit plain-text Markdown with cursor-revealed syntax delimiters and
 - Keeps plain-text `paragraph` nodes with untouched Markdown source while hiding syntax delimiters (`# `, `**`, `_`, `` ` ``, `~~`, `[label](url)`, `> `, `- [ ] `, `---`) when the caret leaves a token and revealing them on caret entry.
 - Switches between `Live`, `Source`, and `Read` per mounted view through `viewStore` (`useViewStore(LiveMarkdownPlugin, 'mode')`) so split panes show independent views over one document and `Read` mode enforces view read-only.
 - Uses a rolling-state block scanner and CommonMark-flanking inline scanner in pure TypeScript with zero `remark-*` runtime imports in `BaseLiveMarkdownPlugin`, updating at most two blocks on collapsed caret moves.
-- Supports headings, bold, italic, bold-italic, inline code, strikethrough, sanitized links and images, lists, interactive task checkboxes, nested blockquotes, horizontal rules, fenced code blocks, GFM pipe tables, soft breaks (`\n`), and optional `==highlight==`, `[[wikilink]]`, and `$math$` syntax.
-- Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, and renders clean Read output in `EditorStatic` and `serializeToHtml`.
+- Supports headings, bold, italic, bold-italic, inline code, strikethrough, sanitized links and images, lists, interactive task checkboxes, nested blockquotes, horizontal rules, auto-closing fenced code blocks, aligned GFM pipe tables (`:---`, `:---:`, `---:`), soft breaks (`\n`), and optional `==highlight==`, `[[wikilink]]`, and `$math$` syntax.
+- Continues lists, ordered lists (incrementing ordinals), tasks, and blockquotes on `Enter`, exits or outdents empty items on `Enter`, indents and outdents lists or navigates table cells on `Tab` / `Shift+Tab`, and strips block prefixes in one press on `Backspace` in `live` mode.
+- Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, preserves caret and scroll position across mode switches, and renders clean Read output in `EditorStatic` and `serializeToHtml`.
 
 </PackageInfo>
 
@@ -81,7 +82,7 @@ export function NotesEditor() {
 }
 ```
 
-`LiveMarkdownKit` styles every `data-live-markdown*` attribute through `render.contentAttributes`, toggles `- [ ] ` checkboxes in one transaction on `pointerdown` (disabled in `read` mode), opens sanitized links on `Mod+Click`, and wraps selections with `Mod+B`, `Mod+I`, and `Mod+E`.
+`LiveMarkdownKit` styles every `data-live-markdown*` attribute through `render.contentAttributes`, toggles `- [ ] ` checkboxes in one transaction on `pointerdown` (or `click` on touch, disabled in `read` mode), opens sanitized links on `Mod+Click` in editing modes and plain click/tap in `read` mode, and wraps or unwraps words, selections, and empty pairs with `Mod+B`, `Mod+I`, and `Mod+E`.
 
 <ComponentSource name="live-markdown" />
 
@@ -156,18 +157,22 @@ Mode lives in each view's `viewStore` (`LiveMarkdownViewState`). Calling `liveMa
 `BaseLiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
 
 - Block attributes (`kind: 'node'`): `data-live-markdown-block` (`heading`, `blockquote`, `task`, `list-item`, `hr`, `code-fence`, `code-block`, `math-fence`, `math-block`, `table-header`, `table-delimiter`, `table-row`, `paragraph`), `data-live-markdown-level`, `data-live-markdown-quote-depth`, `data-live-markdown-checked`, `data-live-markdown-indent`, `data-live-markdown-lang`, `data-live-markdown-mode`, and `data-live-markdown-active`.
-- Inline marks (`kind: 'mark'`): `data-live-markdown="syntax"`, `data-live-markdown="list-number"`, `data-live-markdown="table-cell"`, `data-live-markdown-table-pipe` (`start`, `inner`, `end`), `data-live-markdown-heading`, `data-live-markdown-bold`, `data-live-markdown-italic`, `data-live-markdown-strike`, `data-live-markdown-code`, `data-live-markdown-highlight`, `data-live-markdown-math`, `data-live-markdown-math-var`, `data-live-markdown-link`, `data-live-markdown-href` (sanitized via `sanitizeUrl`), `data-live-markdown-wikilink`, `data-live-markdown-target`, and `data-live-markdown-task-done`.
+- Inline marks (`kind: 'mark'`): `data-live-markdown="syntax"`, `data-live-markdown="list-number"`, `data-live-markdown="table-cell"`, `data-live-markdown-align` (`center`, `right`), `data-live-markdown-table-pipe` (`start`, `inner`, `end`), `data-live-markdown-heading`, `data-live-markdown-bold`, `data-live-markdown-italic`, `data-live-markdown-strike`, `data-live-markdown-code`, `data-live-markdown-highlight`, `data-live-markdown-math`, `data-live-markdown-math-var`, `data-live-markdown-link`, `data-live-markdown-href` (sanitized via `sanitizeUrl`), `data-live-markdown-wikilink`, `data-live-markdown-target`, and `data-live-markdown-task-done`.
 - Inline hidden delimiters (`kind: 'replace'`, `atomic: false`): `data-live-markdown="hidden"`, `data-live-markdown="task-marker"` (with `data-checked` and `data-live-markdown-task-offset`), and `data-live-markdown="list-bullet"`.
 
 ## Keyboard behavior
 
 | Key | Behavior |
 | --- | --- |
-| `Mod+B` | Wrap or unwrap the selection with `**` in `Live` and `Source` modes. |
-| `Mod+I` | Wrap or unwrap the selection with `_` in `Live` and `Source` modes. |
-| `Mod+E` | Wrap or unwrap the selection with `` ` `` in `Live` and `Source` modes. |
-| `Mod+Shift+E` | Cycle the current view between `Live`, `Source`, and `Read` modes. |
-| `Mod+Click` | Open a sanitized `[label](url)` link in a new tab. |
+| `Enter` | Continue unordered lists (`- `, `* `, `+ `), ordered lists (incrementing ordinal), tasks (`- [ ] `), and blockquotes (`> `, `> > `); outdent or exit empty items; auto-close opening code fences; add or exit GFM table rows. |
+| `Shift+Enter` | Insert a soft line break (`\n`) inside the current block without splitting it. |
+| `Tab` / `Shift+Tab` | Indent or outdent list and task lines, or move across GFM table cells (inserting a new row after the final cell). |
+| `Backspace` | At the start of content after `# `, `- `, `1. `, `- [ ] `, or `> ` in `Live` mode, remove the block prefix (or peel one indent/quote level) as one unit; deletes one character in `Source` mode. |
+| `Mod+B` | Wrap or unwrap the current word, selection, or empty pair (`**`) in `Live` and `Source` modes without parsing `****` as a horizontal rule. |
+| `Mod+I` | Wrap or unwrap the current word, selection, or empty pair (`_`, switching to `*` inside words) in `Live` and `Source` modes. |
+| `Mod+E` | Wrap or unwrap the current word, selection, or empty pair (`` ` ``) in `Live` and `Source` modes. |
+| `Mod+Shift+E` | Cycle the current view between `Live`, `Source`, and `Read` modes while preserving caret and scroll position. |
+| `Mod+Click` / `Click` | Open a sanitized `[label](url)` link in a new tab on `Mod+Click` in `Live` and `Source` modes, or plain click/tap in `Read` mode. |
 
 ## API Reference
 

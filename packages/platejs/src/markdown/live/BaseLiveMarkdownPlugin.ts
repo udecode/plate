@@ -13,16 +13,26 @@ import {
   isTextNode,
   type NodeKey,
   nodeKey,
+  nodesInsert,
   nodesPath,
   nodeText,
+  nodeTexts,
   type Path,
   pathCompare,
   pathEquals,
+  pathIsBefore,
+  type Point,
+  rangeEdges,
+  rangeIsCollapsed,
   sanitizeUrl,
   selectionGet,
+  selectionSet,
   setEditorViewing,
   type StateStore,
   subscribeEditorViewState,
+  textDeleteAt,
+  textInsertAt,
+  type Transaction,
 } from '../../core';
 import type {
   Decoration,
@@ -76,6 +86,8 @@ type ResolvedOptions = Readonly<{
   syntax: ResolvedSyntax;
 }>;
 
+type TableAlign = 'center' | 'left' | 'right';
+
 type BlockParserState = Readonly<{
   fenceChar: '`' | '~' | '';
   fenceLang: string;
@@ -83,6 +95,7 @@ type BlockParserState = Readonly<{
   inFence: boolean;
   inMathBlock: boolean;
   inTable: boolean;
+  tableAligns: readonly TableAlign[];
 }>;
 
 type LineSlice = Readonly<{
@@ -107,6 +120,7 @@ type MarkPiece = Readonly<{
 }>;
 
 type EmptyCellWidget = Readonly<{
+  align?: TableAlign;
   at: number;
   cellKey: string;
 }>;
@@ -154,6 +168,7 @@ type PointerGuardState = {
 };
 
 const EMPTY_DECORATIONS: readonly Decoration[] = Object.freeze([]);
+const EMPTY_ALIGNS: readonly TableAlign[] = Object.freeze([]);
 const INITIAL_BLOCK_STATE: BlockParserState = Object.freeze({
   fenceChar: '',
   fenceLang: '',
@@ -161,6 +176,7 @@ const INITIAL_BLOCK_STATE: BlockParserState = Object.freeze({
   inFence: false,
   inMathBlock: false,
   inTable: false,
+  tableAligns: EMPTY_ALIGNS,
 });
 
 const MAX_KEYED_DIRTY_BLOCKS = 64;
@@ -189,7 +205,36 @@ const SPACE_CHAR_RE = /\s/;
 const PUNCT_CHAR_RE = /[\p{P}\p{S}]/u;
 
 const stateHash = (s: BlockParserState): string =>
-  `${s.inFence ? 1 : 0}:${s.fenceChar}:${s.fenceLen}:${s.fenceLang}:${s.inMathBlock ? 1 : 0}:${s.inTable ? 1 : 0}`;
+  `${s.inFence ? 1 : 0}:${s.fenceChar}:${s.fenceLen}:${s.fenceLang}:${s.inMathBlock ? 1 : 0}:${s.inTable ? 1 : 0}:${s.tableAligns.join(',')}`;
+
+function indentLevelOf(ws: string): number {
+  let cols = 0;
+  for (const ch of ws) {
+    cols += ch === '\t' ? 2 : 1;
+  }
+  return Math.min(4, Math.floor(cols / 2));
+}
+
+function parseGfmTableAlignments(line: string): readonly TableAlign[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  if (!trimmed) return EMPTY_ALIGNS;
+  return trimmed.split('|').map((raw): TableAlign => {
+    const cell = raw.trim();
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+  });
+}
+
+function lookaheadHash(nextFirst: string): string {
+  return isGfmTableDelimiterRow(nextFirst)
+    ? `T:${parseGfmTableAlignments(nextFirst).join(',')}`
+    : '0';
+}
 
 const resolveOptions = (editor: Editor): ResolvedOptions => {
   const raw = editor.kit.pluginsByKey.get('live_markdown')?.options as
@@ -508,6 +553,7 @@ function advanceLineState(
         inFence: true,
         inMathBlock: false,
         inTable: false,
+        tableAligns: EMPTY_ALIGNS,
       },
     ];
   }
@@ -522,13 +568,17 @@ function advanceLineState(
         inFence: false,
         inMathBlock: true,
         inTable: false,
+        tableAligns: EMPTY_ALIGNS,
       },
     ];
   }
 
   if (prev.inTable) {
     if (isGfmTableDelimiterRow(line)) {
-      return ['table-delimiter', prev];
+      return [
+        'table-delimiter',
+        { ...prev, tableAligns: parseGfmTableAlignments(line) },
+      ];
     }
     if (line.trim().length > 0 && hasUnescapedPipe(line)) {
       return ['table-row', prev];
@@ -549,12 +599,13 @@ function advanceLineState(
         inFence: false,
         inMathBlock: false,
         inTable: true,
+        tableAligns: parseGfmTableAlignments(nextLine),
       },
     ];
   }
 
   if (HEADING_RE.test(line)) return ['heading', INITIAL_BLOCK_STATE];
-  if (HR_RE.test(line) && line.trim() !== '****') {
+  if (HR_RE.test(line) && line.trim() !== '****' && line.trim() !== '____') {
     return ['hr', INITIAL_BLOCK_STATE];
   }
   if (BLOCKQUOTE_RE.test(line)) return ['blockquote', INITIAL_BLOCK_STATE];
@@ -1124,7 +1175,8 @@ function scanTablePipes(
   baseOffset: number,
   syntax: ResolvedSyntax,
   tokens: RevealToken[],
-  isDelimiterRow: boolean
+  isDelimiterRow: boolean,
+  alignments: readonly TableAlign[]
 ): void {
   if (isDelimiterRow) {
     if (line.length > 0) {
@@ -1202,6 +1254,11 @@ function scanTablePipes(
     }
     const pipeRole = idx === 0 ? 'start' : 'inner';
     const cellKey = `${baseOffset}:${idx}`;
+    const align = alignments[idx];
+    const alignAttr =
+      align === 'center' || align === 'right'
+        ? { 'data-live-markdown-align': align }
+        : undefined;
     if (trimEnd > trimStart) {
       if (trimStart > cursor) {
         delimiters.push({
@@ -1214,6 +1271,7 @@ function scanTablePipes(
       marks.push({
         attrs: {
           'data-live-markdown-cell': cellKey,
+          ...alignAttr,
         },
         end: baseOffset + segEnd,
         start: baseOffset + trimStart,
@@ -1232,6 +1290,7 @@ function scanTablePipes(
       marks.push({
         attrs: {
           'data-live-markdown-cell': cellKey,
+          ...alignAttr,
         },
         end: baseOffset + segEnd,
         start: baseOffset + segStart,
@@ -1246,7 +1305,11 @@ function scanTablePipes(
           tablePipe: pipeRole,
         });
       }
-      emptyWidgets.push({ at: baseOffset + segStart, cellKey });
+      emptyWidgets.push({
+        ...(align && align !== 'left' ? { align } : {}),
+        at: baseOffset + segStart,
+        cellKey,
+      });
       cursor = segStart;
     }
   }
@@ -1274,7 +1337,7 @@ function parseBlock(
   nextBlockFirstLine: string,
   options: ResolvedOptions
 ): ParsedBlock {
-  const cacheKey = `${stateHash(stateBefore)}|${isGfmTableDelimiterRow(nextBlockFirstLine) ? 'T' : '0'}|${options.optionsKey}`;
+  const cacheKey = `${stateHash(stateBefore)}|${lookaheadHash(nextBlockFirstLine)}|${options.optionsKey}`;
   const cached = BLOCK_PARSE_CACHE.get(blockNode);
   if (cached && cached.key === cacheKey) return cached.parsed;
 
@@ -1317,7 +1380,7 @@ function parseBlock(
         case 'task': {
           const m = TASK_RE.exec(line.text);
           const checked = m ? m[4].toLowerCase() === 'x' : false;
-          const indent = Math.floor((m?.[1].length ?? 0) / 2);
+          const indent = indentLevelOf(m?.[1] ?? '');
           blockAttrs = {
             'data-live-markdown-block': 'task',
             'data-live-markdown-checked': checked ? 'true' : 'false',
@@ -1327,7 +1390,7 @@ function parseBlock(
         }
         case 'list-unordered': {
           const m = UNORDERED_LIST_RE.exec(line.text);
-          const indent = Math.floor((m?.[1].length ?? 0) / 2);
+          const indent = indentLevelOf(m?.[1] ?? '');
           blockAttrs = {
             'data-live-markdown-block': 'list-item',
             'data-live-markdown-list-kind': 'unordered',
@@ -1337,7 +1400,7 @@ function parseBlock(
         }
         case 'list-ordered': {
           const m = ORDERED_LIST_RE.exec(line.text);
-          const indent = Math.floor((m?.[1].length ?? 0) / 2);
+          const indent = indentLevelOf(m?.[1] ?? '');
           blockAttrs = {
             'data-live-markdown-block': 'list-item',
             'data-live-markdown-list-kind': 'ordered',
@@ -1623,7 +1686,8 @@ function parseBlock(
           line.start,
           options.syntax,
           tokens,
-          kind === 'table-delimiter'
+          kind === 'table-delimiter',
+          nextState.tableAligns
         );
         break;
       }
@@ -1673,7 +1737,7 @@ function propagateIncrementalScan(
     const prevLook = cache.nextLineHashes[i];
     const nextBlk = i + 1 < count ? getBlock(i + 1) : null;
     const nextFirst = nextBlk ? firstLineOf(nodeText(nextBlk)) : '';
-    const nextLook = isGfmTableDelimiterRow(nextFirst) ? 'T' : '0';
+    const nextLook = lookaheadHash(nextFirst);
     const nodeChanged = cache.blockNodes[i] !== blk;
     const nextAfter = advanceBlockState(nodeText(blk), cur, nextFirst, syntax);
     const beforeChanged = stateHash(cur) !== prevBeforeHash;
@@ -1798,7 +1862,7 @@ function ensureDocScanCache(
       const nextFirst =
         i + 1 < nextNodes.length ? firstLineOf(nodeText(nextNodes[i + 1])) : '';
       statesBefore[i] = cur;
-      nextLineHashes[i] = isGfmTableDelimiterRow(nextFirst) ? 'T' : '0';
+      nextLineHashes[i] = lookaheadHash(nextFirst);
       cur = advanceBlockState(
         nodeText(nextNodes[i]),
         cur,
@@ -2106,6 +2170,9 @@ function readBlockDecorations(
           attributes: {
             'data-live-markdown': 'table-cell',
             'data-live-markdown-cell': ew.cellKey,
+            ...(ew.align === 'center' || ew.align === 'right'
+              ? { 'data-live-markdown-align': ew.align }
+              : {}),
           },
           key: `lmd-ec-${blockIndex}-${ew.cellKey}-${ew.at}`,
           kind: 'widget',
@@ -2145,14 +2212,763 @@ const defaultLiveMarkdownOptions: LiveMarkdownOptions = {
   },
 };
 
-/**
- * Headless Bear 2 / Obsidian-style live Markdown preview plugin.
- *
- * Decorates plain-text Markdown paragraphs with inline replace and mark
- * decorations that hide syntax delimiters when the caret leaves a token and
- * reveal them on caret entry without mutating the document.
- */
-export const BaseLiveMarkdownPlugin = definePlugin({
+function toBlockPoint(
+  block: ElementNode,
+  blockPath: Path,
+  blockOffset: number
+): Point {
+  let offset = blockOffset;
+  let path: Path = [0];
+  for (const [node, textPath] of nodeTexts(block)) {
+    path = textPath;
+    if (offset <= node.text.length) break;
+    offset -= node.text.length;
+  }
+  return { offset, path: [...blockPath, ...path] };
+}
+
+function toBlockOffset(block: ElementNode, point: Point): number {
+  let { offset } = point;
+  for (const [node, textPath] of nodeTexts(block)) {
+    if (!pathIsBefore(textPath, point.path.slice(1))) break;
+    offset += node.text.length;
+  }
+  return offset;
+}
+
+function stripOneIndent(ws: string): number {
+  if (ws.startsWith('\t')) return 1;
+  if (ws.startsWith('  ')) return 2;
+  if (ws.startsWith(' ')) return 1;
+  return 0;
+}
+
+function peelOneQuoteLevel(prefix: string): number {
+  const m = /(>[ \t]?)$/.exec(prefix);
+  return m ? m[1].length : 0;
+}
+
+type TableCellSpan = Readonly<{
+  caret: number;
+  contentEnd: number;
+  contentStart: number;
+  empty: boolean;
+  segEnd: number;
+  segStart: number;
+}>;
+
+function getTableCells(line: string): TableCellSpan[] {
+  const pipes: number[] = [];
+  let inCode = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '\\' && !inCode) {
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      continue;
+    }
+    if (ch === '|' && !inCode) pipes.push(i);
+  }
+  if (!pipes.length) return [];
+  const firstPipe = pipes[0];
+  const lastPipe = pipes.at(-1);
+  if (firstPipe === undefined || lastPipe === undefined) return [];
+  const hasLeading = line.slice(0, firstPipe).trim().length === 0;
+  const hasTrailing = line.slice(lastPipe + 1).trim().length === 0;
+  const rawBounds: Array<readonly [number, number]> = [];
+  let prev = hasLeading ? firstPipe + 1 : 0;
+  for (let pi = hasLeading ? 1 : 0; pi < pipes.length; pi += 1) {
+    rawBounds.push([prev, pipes[pi]]);
+    prev = pipes[pi] + 1;
+  }
+  if (!hasTrailing && prev <= line.length) {
+    rawBounds.push([prev, line.length]);
+  }
+  return rawBounds.map(([segStart, segEnd]) => {
+    let contentStart = segStart;
+    while (
+      contentStart < segEnd &&
+      (line[contentStart] === ' ' || line[contentStart] === '\t')
+    ) {
+      contentStart += 1;
+    }
+    let contentEnd = segEnd;
+    while (
+      contentEnd > contentStart &&
+      (line[contentEnd - 1] === ' ' || line[contentEnd - 1] === '\t')
+    ) {
+      contentEnd -= 1;
+    }
+    const empty = contentEnd === contentStart;
+    const caret = empty
+      ? segEnd - segStart >= 2
+        ? segStart + 1
+        : segStart
+      : contentEnd;
+    return { caret, contentEnd, contentStart, empty, segEnd, segStart };
+  });
+}
+
+function makeEmptyTableRow(colCount: number): string {
+  return `|${'  |'.repeat(Math.max(1, colCount))}`;
+}
+
+function isEditableLiveMarkdown(editor: Editor): boolean {
+  return (
+    liveMarkdownGetMode(editor) !== 'read' &&
+    !getEditorReadOnlyState(editor) &&
+    !getEditorViewingState(editor)
+  );
+}
+
+function hasMatchingClosingFence(
+  tx: Transaction,
+  afterIndex: number,
+  fenceChar: '`' | '~',
+  fenceLen: number,
+  root: string | undefined
+): boolean {
+  const count = blockCount(tx, root);
+  const probeState: BlockParserState = {
+    ...INITIAL_BLOCK_STATE,
+    fenceChar,
+    fenceLen,
+    inFence: true,
+  };
+  for (let i = afterIndex + 1; i < count; i += 1) {
+    const b = blockAt(tx, i, root);
+    if (!b || !isElementNode(b)) continue;
+    const line = firstLineOf(nodeText(b));
+    if (isClosingFence(line, probeState)) return true;
+    if (FENCE_OPEN_RE.test(line)) return false;
+  }
+  return false;
+}
+
+function runWithTx(
+  editor: Editor,
+  tx: Transaction | undefined,
+  fn: (t: Transaction) => boolean
+): boolean {
+  if (tx) return fn(tx);
+  let handled = false;
+  editor.tx((nextTx) => {
+    handled = fn(nextTx);
+  });
+  return handled;
+}
+
+function handleLiveMarkdownInsertBreak(
+  editor: Editor,
+  tx: Transaction | undefined
+): boolean {
+  if (!isEditableLiveMarkdown(editor)) return false;
+  return runWithTx(editor, tx, (activeTx) => {
+    const sel = activeTx.selection();
+    if (!sel || sel.kind !== 'text' || !rangeIsCollapsed(sel)) return false;
+    const { root } = sel;
+    const blockIndex = sel.anchor.path[0];
+    const block = blockAt(activeTx, blockIndex, root);
+    if (!block || !isElementNode(block)) return false;
+    const text = nodeText(block);
+    const offset = toBlockOffset(block, sel.anchor);
+    if (text.includes('\n')) return false;
+
+    const options = resolveOptions(editor);
+    const [cache] = ensureDocScanCache(editor, root, options);
+    const stateBefore = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
+    if (stateBefore.inFence || stateBefore.inMathBlock) return false;
+
+    const fenceMatch = FENCE_OPEN_RE.exec(text);
+    if (fenceMatch && offset === text.length) {
+      const fenceRun = fenceMatch[1] ?? fenceMatch[3] ?? '```';
+      const fenceChar: '`' | '~' = fenceRun.startsWith('~') ? '~' : '`';
+      if (
+        !hasMatchingClosingFence(
+          activeTx,
+          blockIndex,
+          fenceChar,
+          fenceRun.length,
+          root
+        )
+      ) {
+        nodesInsert(
+          activeTx,
+          [
+            { children: [{ text: '' }], type: block.type },
+            { children: [{ text: fenceRun }], type: block.type },
+          ],
+          { at: [blockIndex + 1], root }
+        );
+        selectionSet(activeTx, {
+          anchor: { offset: 0, path: [blockIndex + 1, 0] },
+          focus: { offset: 0, path: [blockIndex + 1, 0] },
+          root,
+        });
+        return true;
+      }
+      return false;
+    }
+
+    const nextBlock = blockAt(activeTx, blockIndex + 1, root);
+    const nextFirst =
+      nextBlock && isElementNode(nextBlock)
+        ? firstLineOf(nodeText(nextBlock))
+        : '';
+    const isTableHeader =
+      text.trim().length > 0 &&
+      hasUnescapedPipe(text) &&
+      isGfmTableDelimiterRow(nextFirst);
+    const isTableRow =
+      stateBefore.inTable &&
+      !isGfmTableDelimiterRow(text) &&
+      hasUnescapedPipe(text);
+
+    if (isTableHeader) {
+      const cells = getTableCells(text);
+      if (!cells.length) return false;
+      const bodyIdx = blockIndex + 2;
+      const bodyBlock = blockAt(activeTx, bodyIdx, root);
+      if (
+        bodyBlock &&
+        isElementNode(bodyBlock) &&
+        hasUnescapedPipe(nodeText(bodyBlock))
+      ) {
+        const bodyCells = getTableCells(nodeText(bodyBlock));
+        const target = bodyCells[0]?.caret ?? 0;
+        const pt = toBlockPoint(bodyBlock, [bodyIdx], target);
+        selectionSet(activeTx, { anchor: pt, focus: pt, root });
+        return true;
+      }
+      const rowText = makeEmptyTableRow(cells.length);
+      nodesInsert(
+        activeTx,
+        { children: [{ text: rowText }], type: block.type },
+        { at: [bodyIdx], root }
+      );
+      selectionSet(activeTx, {
+        anchor: { offset: 2, path: [bodyIdx, 0] },
+        focus: { offset: 2, path: [bodyIdx, 0] },
+        root,
+      });
+      return true;
+    }
+
+    if (isTableRow) {
+      const cells = getTableCells(text);
+      if (!cells.length) return false;
+      if (cells.every((c) => c.empty)) {
+        textDeleteAt(
+          activeTx,
+          toBlockPoint(block, [blockIndex], 0),
+          text.length,
+          root
+        );
+        selectionSet(activeTx, {
+          anchor: { offset: 0, path: [blockIndex, 0] },
+          focus: { offset: 0, path: [blockIndex, 0] },
+          root,
+        });
+        return true;
+      }
+      const rowText = makeEmptyTableRow(cells.length);
+      nodesInsert(
+        activeTx,
+        { children: [{ text: rowText }], type: block.type },
+        { at: [blockIndex + 1], root }
+      );
+      selectionSet(activeTx, {
+        anchor: { offset: 2, path: [blockIndex + 1, 0] },
+        focus: { offset: 2, path: [blockIndex + 1, 0] },
+        root,
+      });
+      return true;
+    }
+
+    const splitWithPrefix = (nextPrefix: string) => {
+      const tail = text.slice(offset);
+      if (tail.length > 0) {
+        textDeleteAt(
+          activeTx,
+          toBlockPoint(block, [blockIndex], offset),
+          tail.length,
+          root
+        );
+      }
+      nodesInsert(
+        activeTx,
+        { children: [{ text: `${nextPrefix}${tail}` }], type: block.type },
+        { at: [blockIndex + 1], root }
+      );
+      selectionSet(activeTx, {
+        anchor: { offset: nextPrefix.length, path: [blockIndex + 1, 0] },
+        focus: { offset: nextPrefix.length, path: [blockIndex + 1, 0] },
+        root,
+      });
+      return true;
+    };
+
+    const clearOrOutdentList = (indent: string, prefixLen: number) => {
+      const cut = stripOneIndent(indent);
+      if (cut > 0) {
+        textDeleteAt(activeTx, toBlockPoint(block, [blockIndex], 0), cut, root);
+        const nextOff = Math.max(0, prefixLen - cut);
+        const updated = blockAt(activeTx, blockIndex, root);
+        const pt =
+          updated && isElementNode(updated)
+            ? toBlockPoint(updated, [blockIndex], nextOff)
+            : { offset: nextOff, path: [blockIndex, 0] };
+        selectionSet(activeTx, { anchor: pt, focus: pt, root });
+        return true;
+      }
+      textDeleteAt(
+        activeTx,
+        toBlockPoint(block, [blockIndex], 0),
+        prefixLen,
+        root
+      );
+      selectionSet(activeTx, {
+        anchor: { offset: 0, path: [blockIndex, 0] },
+        focus: { offset: 0, path: [blockIndex, 0] },
+        root,
+      });
+      return true;
+    };
+
+    const taskMatch = TASK_RE.exec(text);
+    if (taskMatch) {
+      const [, indent, bullet, sp1, , sp2, content] = taskMatch;
+      const prefixLen =
+        indent.length + bullet.length + sp1.length + 3 + sp2.length;
+      if (content.length === 0) {
+        return clearOrOutdentList(indent, prefixLen);
+      }
+      if (offset >= prefixLen) {
+        return splitWithPrefix(`${indent}${bullet}${sp1}[ ]${sp2}`);
+      }
+      return false;
+    }
+
+    const ulMatch = UNORDERED_LIST_RE.exec(text);
+    if (ulMatch) {
+      const [, indent, bullet, sp, content] = ulMatch;
+      const prefixLen = indent.length + bullet.length + sp.length;
+      if (content.length === 0) {
+        return clearOrOutdentList(indent, prefixLen);
+      }
+      if (offset >= prefixLen) {
+        return splitWithPrefix(`${indent}${bullet}${sp}`);
+      }
+      return false;
+    }
+
+    const olMatch = ORDERED_LIST_RE.exec(text);
+    if (olMatch) {
+      const [, indent, numToken, sp, content] = olMatch;
+      const prefixLen = indent.length + numToken.length + sp.length;
+      if (content.length === 0) {
+        return clearOrOutdentList(indent, prefixLen);
+      }
+      if (offset >= prefixLen) {
+        const delim = numToken.at(-1) ?? '.';
+        const nextNum = Number.parseInt(numToken.slice(0, -1), 10) + 1;
+        return splitWithPrefix(`${indent}${nextNum}${delim}${sp}`);
+      }
+      return false;
+    }
+
+    const quoteMatch = BLOCKQUOTE_RE.exec(text);
+    if (quoteMatch) {
+      const [, prefix, content] = quoteMatch;
+      const prefixLen = prefix.length;
+      if (content.length === 0) {
+        const depth = (prefix.match(/>/g) ?? []).length;
+        const peel = depth > 1 ? peelOneQuoteLevel(prefix) : prefixLen;
+        const delAt = depth > 1 ? prefixLen - peel : 0;
+        textDeleteAt(
+          activeTx,
+          toBlockPoint(block, [blockIndex], delAt),
+          peel,
+          root
+        );
+        const nextOff = Math.max(0, prefixLen - peel);
+        selectionSet(activeTx, {
+          anchor: { offset: nextOff, path: [blockIndex, 0] },
+          focus: { offset: nextOff, path: [blockIndex, 0] },
+          root,
+        });
+        return true;
+      }
+      if (offset >= prefixLen) {
+        const nextPrefix =
+          prefix.endsWith(' ') || prefix.endsWith('\t') ? prefix : `${prefix} `;
+        return splitWithPrefix(nextPrefix);
+      }
+      return false;
+    }
+
+    return false;
+  });
+}
+
+function isCollapsedBackwardCharTarget(
+  at: unknown,
+  sel: { readonly anchor: Point; readonly focus: Point }
+): boolean {
+  if (at === undefined) return true;
+  if (!at || typeof at !== 'object') return false;
+  const range = at as { readonly anchor?: Point; readonly focus?: Point };
+  if (!range.anchor || !range.focus) return false;
+  if (
+    !pathEquals(range.anchor.path, sel.anchor.path) ||
+    !pathEquals(range.focus.path, sel.anchor.path)
+  ) {
+    return false;
+  }
+  const end = Math.max(range.anchor.offset, range.focus.offset);
+  const start = Math.min(range.anchor.offset, range.focus.offset);
+  return end === sel.anchor.offset && end - start === 1;
+}
+
+function handleLiveMarkdownBackspace(
+  editor: Editor,
+  tx: Transaction | undefined,
+  input:
+    | {
+        readonly at?: unknown;
+        readonly direction?: string;
+        readonly unit?: string;
+      }
+    | undefined
+): boolean {
+  if (
+    liveMarkdownGetMode(editor) !== 'live' ||
+    getEditorReadOnlyState(editor) ||
+    getEditorViewingState(editor)
+  ) {
+    return false;
+  }
+  if (
+    input?.direction === 'forward' ||
+    (input?.unit !== undefined && input.unit !== 'character')
+  ) {
+    return false;
+  }
+  return runWithTx(editor, tx, (activeTx) => {
+    const sel = activeTx.selection();
+    if (
+      !sel ||
+      sel.kind !== 'text' ||
+      !rangeIsCollapsed(sel) ||
+      !isCollapsedBackwardCharTarget(input?.at, sel)
+    ) {
+      return false;
+    }
+    const { root } = sel;
+    const blockIndex = sel.anchor.path[0];
+    const block = blockAt(activeTx, blockIndex, root);
+    if (!block || !isElementNode(block)) return false;
+    const text = nodeText(block);
+    const offset = toBlockOffset(block, sel.anchor);
+    if (offset <= 0 || text.slice(0, offset).includes('\n')) return false;
+
+    const options = resolveOptions(editor);
+    const [cache] = ensureDocScanCache(editor, root, options);
+    const stateBefore = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
+    if (stateBefore.inFence || stateBefore.inMathBlock || stateBefore.inTable) {
+      return false;
+    }
+
+    const deleteRange = (start: number, len: number, nextCaret: number) => {
+      textDeleteAt(
+        activeTx,
+        toBlockPoint(block, [blockIndex], start),
+        len,
+        root
+      );
+      const updated = blockAt(activeTx, blockIndex, root);
+      const pt =
+        updated && isElementNode(updated)
+          ? toBlockPoint(updated, [blockIndex], nextCaret)
+          : { offset: nextCaret, path: [blockIndex, 0] };
+      selectionSet(activeTx, { anchor: pt, focus: pt, root });
+      return true;
+    };
+
+    const headingMatch = HEADING_RE.exec(text);
+    if (headingMatch) {
+      const prefixLen = headingMatch[1].length + headingMatch[2].length;
+      if (offset === prefixLen) return deleteRange(0, prefixLen, 0);
+      return false;
+    }
+
+    const taskMatch = TASK_RE.exec(text);
+    if (taskMatch) {
+      const [, indent, bullet, sp1, , sp2] = taskMatch;
+      const prefixLen =
+        indent.length + bullet.length + sp1.length + 3 + sp2.length;
+      if (offset === prefixLen) {
+        const cut = stripOneIndent(indent);
+        return cut > 0
+          ? deleteRange(0, cut, prefixLen - cut)
+          : deleteRange(0, prefixLen, 0);
+      }
+      return false;
+    }
+
+    const ulMatch = UNORDERED_LIST_RE.exec(text);
+    if (ulMatch) {
+      const [, indent, bullet, sp] = ulMatch;
+      const prefixLen = indent.length + bullet.length + sp.length;
+      if (offset === prefixLen) {
+        const cut = stripOneIndent(indent);
+        return cut > 0
+          ? deleteRange(0, cut, prefixLen - cut)
+          : deleteRange(0, prefixLen, 0);
+      }
+      return false;
+    }
+
+    const olMatch = ORDERED_LIST_RE.exec(text);
+    if (olMatch) {
+      const [, indent, numToken, sp] = olMatch;
+      const prefixLen = indent.length + numToken.length + sp.length;
+      if (offset === prefixLen) {
+        const cut = stripOneIndent(indent);
+        return cut > 0
+          ? deleteRange(0, cut, prefixLen - cut)
+          : deleteRange(0, prefixLen, 0);
+      }
+      return false;
+    }
+
+    const quoteMatch = BLOCKQUOTE_RE.exec(text);
+    if (quoteMatch) {
+      const prefixLen = quoteMatch[1].length;
+      if (offset === prefixLen) {
+        const depth = (quoteMatch[1].match(/>/g) ?? []).length;
+        if (depth > 1) {
+          const peel = peelOneQuoteLevel(quoteMatch[1]);
+          return deleteRange(prefixLen - peel, peel, prefixLen - peel);
+        }
+        return deleteRange(0, prefixLen, 0);
+      }
+      return false;
+    }
+
+    return false;
+  });
+}
+
+function handleLiveMarkdownTab(editor: Editor, shift: boolean): boolean {
+  if (!isEditableLiveMarkdown(editor)) return false;
+  const sel = selectionGet(editor);
+  if (!sel || sel.kind !== 'text') return false;
+  const { root } = sel;
+  const options = resolveOptions(editor);
+  const [cache] = ensureDocScanCache(editor, root, options);
+
+  // 1. GFM Table cell navigation on collapsed selection.
+  if (rangeIsCollapsed(sel)) {
+    const blockIndex = sel.anchor.path[0];
+    const block = blockAt(editor, blockIndex, root);
+    if (block && isElementNode(block)) {
+      const text = nodeText(block);
+      const stateBefore = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
+      const nextBlock = blockAt(editor, blockIndex + 1, root);
+      const nextFirst =
+        nextBlock && isElementNode(nextBlock)
+          ? firstLineOf(nodeText(nextBlock))
+          : '';
+      const isHeader =
+        !stateBefore.inFence &&
+        !stateBefore.inMathBlock &&
+        text.trim().length > 0 &&
+        hasUnescapedPipe(text) &&
+        isGfmTableDelimiterRow(nextFirst);
+      const isRow =
+        stateBefore.inTable &&
+        !isGfmTableDelimiterRow(text) &&
+        hasUnescapedPipe(text);
+      if (isHeader || isRow) {
+        const cells = getTableCells(text);
+        if (cells.length > 0) {
+          const offset = toBlockOffset(block, sel.anchor);
+          let ci = cells.findIndex(
+            (c) => offset >= c.segStart && offset <= c.segEnd
+          );
+          if (ci === -1) {
+            ci = offset <= cells[0].segStart ? 0 : cells.length - 1;
+          }
+          if (!shift) {
+            if (ci + 1 < cells.length) {
+              const pt = toBlockPoint(block, [blockIndex], cells[ci + 1].caret);
+              editor.tx((tx) => {
+                selectionSet(tx, { anchor: pt, focus: pt, root });
+              });
+              return true;
+            }
+            const total = blockCount(editor, root);
+            let nextIdx = blockIndex + 1;
+            if (nextIdx < total) {
+              const maybeDelim = blockAt(editor, nextIdx, root);
+              if (
+                maybeDelim &&
+                isElementNode(maybeDelim) &&
+                isGfmTableDelimiterRow(nodeText(maybeDelim))
+              ) {
+                nextIdx += 1;
+              }
+            }
+            const nextRow =
+              nextIdx < total ? blockAt(editor, nextIdx, root) : null;
+            if (
+              nextRow &&
+              isElementNode(nextRow) &&
+              hasUnescapedPipe(nodeText(nextRow))
+            ) {
+              const nextCells = getTableCells(nodeText(nextRow));
+              const pt = toBlockPoint(
+                nextRow,
+                [nextIdx],
+                nextCells[0]?.caret ?? 0
+              );
+              editor.tx((tx) => {
+                selectionSet(tx, { anchor: pt, focus: pt, root });
+              });
+              return true;
+            }
+            const rowText = makeEmptyTableRow(cells.length);
+            editor.tx((tx) => {
+              nodesInsert(
+                tx,
+                { children: [{ text: rowText }], type: block.type },
+                { at: [blockIndex + 1], root }
+              );
+              selectionSet(tx, {
+                anchor: { offset: 2, path: [blockIndex + 1, 0] },
+                focus: { offset: 2, path: [blockIndex + 1, 0] },
+                root,
+              });
+            });
+            return true;
+          }
+
+          if (ci > 0) {
+            const pt = toBlockPoint(block, [blockIndex], cells[ci - 1].caret);
+            editor.tx((tx) => {
+              selectionSet(tx, { anchor: pt, focus: pt, root });
+            });
+            return true;
+          }
+          let prevIdx = blockIndex - 1;
+          if (prevIdx >= 0) {
+            const maybeDelim = blockAt(editor, prevIdx, root);
+            if (
+              maybeDelim &&
+              isElementNode(maybeDelim) &&
+              isGfmTableDelimiterRow(nodeText(maybeDelim))
+            ) {
+              prevIdx -= 1;
+            }
+          }
+          const prevRow = prevIdx >= 0 ? blockAt(editor, prevIdx, root) : null;
+          if (
+            prevRow &&
+            isElementNode(prevRow) &&
+            hasUnescapedPipe(nodeText(prevRow))
+          ) {
+            const prevCells = getTableCells(nodeText(prevRow));
+            const lastCell = prevCells.at(-1);
+            const pt = toBlockPoint(
+              prevRow,
+              [prevIdx],
+              lastCell?.caret ?? nodeText(prevRow).length
+            );
+            editor.tx((tx) => {
+              selectionSet(tx, { anchor: pt, focus: pt, root });
+            });
+            return true;
+          }
+          return true;
+        }
+      }
+    }
+  }
+
+  // 2. List and task indentation across all selected blocks.
+  const [from, to] = rangeEdges(sel);
+  const targets: number[] = [];
+  for (let i = from.path[0]; i <= to.path[0]; i += 1) {
+    const stateBefore = cache.statesBefore[i] ?? INITIAL_BLOCK_STATE;
+    if (stateBefore.inFence || stateBefore.inMathBlock) continue;
+    const blk = blockAt(editor, i, root);
+    if (!blk || !isElementNode(blk)) continue;
+    const first = firstLineOf(nodeText(blk));
+    if (
+      TASK_RE.test(first) ||
+      UNORDERED_LIST_RE.test(first) ||
+      ORDERED_LIST_RE.test(first)
+    ) {
+      targets.push(i);
+    }
+  }
+  if (!targets.length) return false;
+
+  const anchorIdx = sel.anchor.path[0];
+  const focusIdx = sel.focus.path[0];
+  const anchorBlock = blockAt(editor, anchorIdx, root);
+  const focusBlock = blockAt(editor, focusIdx, root);
+  let anchorOff =
+    anchorBlock && isElementNode(anchorBlock)
+      ? toBlockOffset(anchorBlock, sel.anchor)
+      : sel.anchor.offset;
+  let focusOff =
+    focusBlock && isElementNode(focusBlock)
+      ? toBlockOffset(focusBlock, sel.focus)
+      : sel.focus.offset;
+
+  editor.tx(
+    (tx) => {
+      for (const idx of targets) {
+        const blk = blockAt(tx, idx, root);
+        if (!blk || !isElementNode(blk)) continue;
+        const text = nodeText(blk);
+        let delta = 0;
+        if (!shift) {
+          textInsertAt(tx, toBlockPoint(blk, [idx], 0), '  ', root);
+          delta = 2;
+        } else {
+          const cut = stripOneIndent(text);
+          if (cut > 0) {
+            textDeleteAt(tx, toBlockPoint(blk, [idx], 0), cut, root);
+            delta = -cut;
+          }
+        }
+        if (idx === anchorIdx) anchorOff = Math.max(0, anchorOff + delta);
+        if (idx === focusIdx) focusOff = Math.max(0, focusOff + delta);
+      }
+      const nextAnchorBlk = blockAt(tx, anchorIdx, root);
+      const nextFocusBlk = blockAt(tx, focusIdx, root);
+      const nextAnchor =
+        nextAnchorBlk && isElementNode(nextAnchorBlk)
+          ? toBlockPoint(nextAnchorBlk, [anchorIdx], anchorOff)
+          : { offset: anchorOff, path: sel.anchor.path };
+      const nextFocus =
+        nextFocusBlk && isElementNode(nextFocusBlk)
+          ? toBlockPoint(nextFocusBlk, [focusIdx], focusOff)
+          : { offset: focusOff, path: sel.focus.path };
+      selectionSet(tx, { anchor: nextAnchor, focus: nextFocus, root });
+    },
+    { merge: false }
+  );
+  return true;
+}
+
+const CoreLiveMarkdownPlugin = definePlugin({
   activate: ({ editor, options, viewStore }) => {
     const ed = editor as Editor;
     const vs = viewStore as StateStore<LiveMarkdownViewState> | undefined;
@@ -2356,5 +3172,33 @@ export const BaseLiveMarkdownPlugin = definePlugin({
   }),
   key: 'live_markdown',
   options: defaultLiveMarkdownOptions,
+  shortcuts: {
+    indent: {
+      handler: ({ editor }) => handleLiveMarkdownTab(editor, false),
+      keys: 'tab',
+    },
+    outdent: {
+      handler: ({ editor }) => handleLiveMarkdownTab(editor, true),
+      keys: 'shift+tab',
+    },
+  },
   stateFields: (): LiveMarkdownViewState => ({ mode: 'live' }),
 });
+
+/**
+ * Headless Bear 2 / Obsidian-style live Markdown preview plugin.
+ *
+ * Decorates plain-text Markdown paragraphs with inline replace and mark
+ * decorations that hide syntax delimiters when the caret leaves a token and
+ * reveal them on caret entry without mutating the document.
+ */
+export const BaseLiveMarkdownPlugin = CoreLiveMarkdownPlugin.extend(() => ({
+  commands: ({ around }) => [
+    around('insertBreak', ({ editor, next, tx }) =>
+      handleLiveMarkdownInsertBreak(editor, tx) ? true : next()
+    ),
+    around('delete', ({ editor, input, next, tx }) =>
+      handleLiveMarkdownBackspace(editor, tx, input) ? true : next()
+    ),
+  ],
+}));

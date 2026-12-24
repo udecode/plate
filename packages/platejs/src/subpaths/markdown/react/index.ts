@@ -54,17 +54,50 @@ export {
   type LiveMarkdownViewState,
 };
 
+function findScrollContainer(host: HTMLElement): HTMLElement | null {
+  let cur: HTMLElement | null = host;
+  while (cur) {
+    const win = cur.ownerDocument.defaultView;
+    const overflowY = win?.getComputedStyle(cur).overflowY;
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      cur.scrollHeight > cur.clientHeight
+    ) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return host.ownerDocument.scrollingElement as HTMLElement | null;
+}
+
 function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
 
   useIsomorphicLayoutEffect(() => {
     const resolved = syncLiveMarkdownViewStore(editor);
     syncLiveMarkdownReadMode(editor, resolved);
+    const host = editableRef.current;
+    let rafId = 0;
     const stopView = subscribeLiveMarkdownMode(editor, () => {
-      syncLiveMarkdownReadMode(editor, liveMarkdownGetMode(editor));
+      const nextMode = liveMarkdownGetMode(editor);
+      const scroller = host ? findScrollContainer(host) : null;
+      const savedScrollTop = scroller?.scrollTop ?? 0;
+      const win = host?.ownerDocument.defaultView;
+      const savedWinY = win?.scrollY ?? 0;
+      syncLiveMarkdownReadMode(editor, nextMode);
+      if (host && win) {
+        if (rafId) win.cancelAnimationFrame(rafId);
+        rafId = win.requestAnimationFrame(() => {
+          rafId = 0;
+          if (scroller && scroller !== host.ownerDocument.scrollingElement) {
+            scroller.scrollTop = savedScrollTop;
+          } else if (savedWinY > 0) {
+            win.scrollTo(win.scrollX, savedWinY);
+          }
+        });
+      }
     });
     const stopReadLock = observeLiveMarkdownReadLock(editor);
-    const host = editableRef.current;
     if (!host) {
       return () => {
         stopView?.();
@@ -81,6 +114,7 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
     win?.addEventListener('pointerup', onPointerEnd);
     win?.addEventListener('pointercancel', onPointerEnd);
     return () => {
+      if (rafId && win) win.cancelAnimationFrame(rafId);
       stopView?.();
       stopReadLock();
       host.removeEventListener('pointerdown', onPointerDown);
