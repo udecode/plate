@@ -19,7 +19,89 @@ import {
   type MarkdownSpanSessionOptions,
   serializeMarkdown,
 } from '../../../markdown';
-import { type Editor, useCreateEditor } from '../../react';
+import {
+  BaseLiveMarkdownPlugin,
+  flushLiveMarkdownDeferred,
+  liveMarkdownGetMode,
+  type LiveMarkdownMode,
+  type LiveMarkdownOptions,
+  type LiveMarkdownReveal,
+  liveMarkdownSetMode,
+  type LiveMarkdownSyntaxOptions,
+  type LiveMarkdownViewState,
+  setLiveMarkdownPointerDragging,
+  subscribeLiveMarkdownMode,
+  syncLiveMarkdownReadMode,
+} from '../../../markdown/live/BaseLiveMarkdownPlugin';
+import {
+  type EditableSiblingProps,
+  type Editor,
+  toReactPlugin,
+  useCreateEditor,
+  useEditor,
+} from '../../react';
+import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
+
+export {
+  liveMarkdownGetMode,
+  type LiveMarkdownMode,
+  type LiveMarkdownOptions,
+  type LiveMarkdownReveal,
+  liveMarkdownSetMode,
+  type LiveMarkdownSyntaxOptions,
+  type LiveMarkdownViewState,
+};
+
+function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
+  const editor = useEditor();
+
+  useIsomorphicLayoutEffect(() => {
+    syncLiveMarkdownReadMode(editor, liveMarkdownGetMode(editor));
+    const stopView = subscribeLiveMarkdownMode(editor, () => {
+      syncLiveMarkdownReadMode(editor, liveMarkdownGetMode(editor));
+    });
+    const host = editableRef.current;
+    if (!host) {
+      return () => {
+        stopView?.();
+        syncLiveMarkdownReadMode(editor, 'live');
+      };
+    }
+    const win = host.ownerDocument.defaultView;
+    const onPointerDown = () => setLiveMarkdownPointerDragging(editor, true);
+    const onPointerEnd = () => setLiveMarkdownPointerDragging(editor, false);
+    const onCompositionEnd = () => flushLiveMarkdownDeferred(editor);
+    host.addEventListener('pointerdown', onPointerDown);
+    host.addEventListener('compositionend', onCompositionEnd);
+    win?.addEventListener('pointerup', onPointerEnd);
+    win?.addEventListener('pointercancel', onPointerEnd);
+    return () => {
+      stopView?.();
+      host.removeEventListener('pointerdown', onPointerDown);
+      host.removeEventListener('compositionend', onCompositionEnd);
+      win?.removeEventListener('pointerup', onPointerEnd);
+      win?.removeEventListener('pointercancel', onPointerEnd);
+      setLiveMarkdownPointerDragging(editor, false);
+      syncLiveMarkdownReadMode(editor, 'live');
+    };
+  }, [editableRef, editor]);
+
+  return null;
+}
+
+/**
+ * React-mounted Bear 2 / Obsidian-style live Markdown preview plugin.
+ *
+ * Attaches the runtime decorator slot and pointer-drag reveal guard so plain
+ * `<EditorRoot><EditorContent /></EditorRoot>` renders live Markdown syntax
+ * preview with zero extra stages or app providers.
+ */
+export const LiveMarkdownPlugin = toReactPlugin(BaseLiveMarkdownPlugin, {
+  slots: {
+    afterEditable: LiveMarkdownViewSync,
+    runtimeDecorators: runtimeDecoratorOps,
+  },
+});
 
 const useIsomorphicLayoutEffect =
   globalThis.document === undefined ? useEffect : useLayoutEffect;

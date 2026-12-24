@@ -26,6 +26,16 @@ export {
   type MarkdownSpanSessionOptions,
 } from './markdownSpanSession';
 export {
+  BaseLiveMarkdownPlugin,
+  liveMarkdownGetMode,
+  type LiveMarkdownMode,
+  type LiveMarkdownOptions,
+  type LiveMarkdownReveal,
+  liveMarkdownSetMode,
+  type LiveMarkdownSyntaxOptions,
+  type LiveMarkdownViewState,
+} from '../live/BaseLiveMarkdownPlugin';
+export {
   createMarkdownStream,
   decodeMdast,
   deserializeMarkdown,
