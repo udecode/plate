@@ -61,7 +61,23 @@ export function renderStaticDecoratedHtml(
     }
   }
   const replaces = resolveInlineReplaceWinners(rawReplaces);
-  if (!replaces.length && !rawWidgets.length) {
+  const cellRanges = marks
+    .filter((m) => m.attrs?.['data-live-markdown-cell'] !== undefined)
+    .map((m) => ({
+      align: m.attrs?.['data-live-markdown-align'],
+      end: Math.max(0, Math.min(len, Math.max(m.anchorOffset, m.focusOffset))),
+      key: m.attrs?.['data-live-markdown-cell'] ?? '',
+      start: Math.max(
+        0,
+        Math.min(len, Math.min(m.anchorOffset, m.focusOffset))
+      ),
+    }))
+    .filter((c) => c.end > c.start)
+    .sort((a, b) => a.start - b.start);
+  const contentMarks = cellRanges.length
+    ? marks.filter((m) => m.attrs?.['data-live-markdown-cell'] === undefined)
+    : marks;
+  if (!replaces.length && !rawWidgets.length && !cellRanges.length) {
     return renderDecoratedRawText(rawText, marks, commentIds);
   }
   const widgets = rawWidgets
@@ -75,9 +91,11 @@ export function renderStaticDecoratedHtml(
         )
     )
     .sort((a, b) => a.offset - b.offset || a.side - b.side);
+  const cellAt = (pos: number) =>
+    cellRanges.find((c) => pos >= c.start && pos < c.end);
   const renderMarkGap = (a: number, b: number) => {
     if (b <= a) return '';
-    const sub = marks.flatMap((m) => {
+    const sub = contentMarks.flatMap((m) => {
       const s = Math.max(a, Math.min(m.anchorOffset, m.focusOffset));
       const e = Math.min(b, Math.max(m.anchorOffset, m.focusOffset));
       return e > s ? [{ ...m, anchorOffset: s - a, focusOffset: e - a }] : [];
@@ -108,9 +126,35 @@ export function renderStaticDecoratedHtml(
         )}></span>`
       : '';
   let out = '';
+  let openCellKey: string | null = null;
+  const syncCell = (cell: (typeof cellRanges)[number] | undefined) => {
+    const nextKey = cell ? cell.key : null;
+    if (nextKey === openCellKey) return;
+    if (openCellKey !== null) out += '</span>';
+    if (cell && nextKey !== null) {
+      out += `<span${serializeAttrs(
+        {
+          ...(cell.align ? { 'data-live-markdown-align': cell.align } : {}),
+          'data-live-markdown': 'table-cell',
+          'data-live-markdown-cell': nextKey,
+        },
+        undefined,
+        undefined,
+        { 'data-editor-decoration': 'true' }
+      )}>`;
+    }
+    openCellKey = nextKey;
+  };
   const emitWidgets = (off: number, pred: (side: number) => boolean) => {
     for (const w of widgets) {
-      if (w.offset === off && pred(w.side)) out += renderWidgetHtml(w);
+      if (w.offset === off && pred(w.side)) {
+        syncCell(
+          w.span.attrs?.['data-live-markdown-cell'] !== undefined
+            ? undefined
+            : cellAt(off)
+        );
+        out += renderWidgetHtml(w);
+      }
     }
   };
   const emitGap = (a: number, b: number) => {
@@ -119,9 +163,14 @@ export function renderStaticDecoratedHtml(
     for (const w of widgets) {
       if (w.offset > a && w.offset < b) cuts.add(w.offset);
     }
+    for (const c of cellRanges) {
+      if (c.start > a && c.start < b) cuts.add(c.start);
+      if (c.end > a && c.end < b) cuts.add(c.end);
+    }
     const sorted = [...cuts].sort((x, y) => x - y);
     for (let i = 0; i < sorted.length - 1; i += 1) {
       if (i > 0) emitWidgets(sorted[i], () => true);
+      syncCell(cellAt(sorted[i]));
       out += renderMarkGap(sorted[i], sorted[i + 1]);
     }
   };
@@ -134,6 +183,7 @@ export function renderStaticDecoratedHtml(
     emitWidgets(r.start, (side) =>
       cursor === 0 && r.start === 0 ? true : side < 0
     );
+    syncCell(cellAt(r.start));
     out += renderReplaceHtml(r);
     emitWidgets(r.end, (side) => (r.end === len ? true : side >= 0));
     cursor = r.end;
@@ -145,6 +195,7 @@ export function renderStaticDecoratedHtml(
   } else if (!len) {
     emitWidgets(0, () => true);
   }
+  syncCell(undefined);
   return out;
 }
 
@@ -743,15 +794,77 @@ export function renderStaticDecoratedText(
         )
       : rawText;
   }
+  const cellRanges = valid
+    .filter((s) => s.attrs?.['data-live-markdown-cell'] !== undefined)
+    .map((s) => ({
+      align: s.attrs?.['data-live-markdown-align'],
+      end: s.focusOffset,
+      key: s.attrs?.['data-live-markdown-cell'] ?? '',
+      start: s.anchorOffset,
+    }))
+    .sort((a, b) => a.start - b.start);
+  const contentValid = cellRanges.length
+    ? valid.filter((s) => s.attrs?.['data-live-markdown-cell'] === undefined)
+    : valid;
+  const cellAt = (pos: number) =>
+    cellRanges.find((c) => pos >= c.start && pos < c.end);
   const points = Array.from(cuts).sort((a, b) => a - b);
   const parts: StaticReactNode[] = [];
+  let activeCell: (typeof cellRanges)[number] | undefined;
+  let activeCellParts: StaticReactNode[] = [];
+  const flushCell = () => {
+    if (!activeCell) return;
+    parts.push(
+      createStaticElement(
+        'span',
+        {
+          'data-editor-decoration': 'true',
+          'data-live-markdown': 'table-cell',
+          'data-live-markdown-cell': activeCell.key,
+          ...(activeCell.align
+            ? { 'data-live-markdown-align': activeCell.align }
+            : {}),
+        },
+        activeCellParts,
+        `${keyPrefix}.cell.${activeCell.key}`
+      )
+    );
+    activeCell = undefined;
+    activeCellParts = [];
+  };
+  const pushPart = (
+    node: StaticReactNode,
+    cell: (typeof cellRanges)[number] | undefined
+  ) => {
+    if (!cellRanges.length) {
+      parts.push(node);
+      return;
+    }
+    if (cell?.key !== activeCell?.key) {
+      flushCell();
+      activeCell = cell;
+    }
+    if (activeCell) activeCellParts.push(node);
+    else parts.push(node);
+  };
   for (let i = 0; i < points.length; i += 1) {
     const start = points[i];
     const end = points[i + 1];
     let hidden = false;
     for (const { item, from, to, first } of overlays) {
       if (item.kind === 'replace' && start >= from && start < to) hidden = true;
-      if (first && start === from) parts.push(decorationHost(item));
+      if (first && start === from) {
+        const rawItem = item as {
+          readonly attrs?: Readonly<Record<string, unknown>>;
+        };
+        const isEmptyCellWidget =
+          item.kind === 'widget' &&
+          rawItem.attrs?.['data-live-markdown-cell'] !== undefined;
+        pushPart(
+          decorationHost(item),
+          isEmptyCellWidget ? undefined : cellAt(from)
+        );
+      }
     }
     if (hidden || end === undefined) continue;
     if (end <= start) continue;
@@ -764,7 +877,7 @@ export function renderStaticDecoratedText(
       className: string;
       readonly id: string;
     }> = [];
-    for (const s of valid) {
+    for (const s of contentValid) {
       if (s.anchorOffset <= start && s.focusOffset >= end) {
         const rawCommentId = s.attrs?.['data-comment-id'];
         if (typeof rawCommentId === 'string' && rawCommentId.length > 0) {
@@ -869,7 +982,8 @@ export function renderStaticDecoratedText(
         `${keyPrefix}.c.${i}.${ci}`
       );
     }
-    parts.push(rendered);
+    pushPart(rendered, cellAt(start));
   }
+  flushCell();
   return parts;
 }

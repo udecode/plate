@@ -206,22 +206,19 @@ function toggleTask(editor: Editor, marker: Element) {
 const LINE_PREFIX_RE =
   /^\s*(?:>\s?)*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s+)?|\d+[.)]\s+)?/i;
 
-/** Matches the inline spans each delimiter writes; the first group is its run. */
-const SPAN_PATTERNS = {
-  '**': [
-    /(?<![\\*])(\*{2,3})(?=[^\s*]).*?[^\s*]\1(?!\*)/g,
-    /(?<![\\\w])(_{2,3})(?=[^\s_]).*?[^\s_]\1(?!\w)/g,
-  ],
-  '==': [/(==)(?=\S).*?\S\1/g],
-  _: [
-    /(?<![\\*])(\*|\*{3})(?=[^\s*]).*?[^\s*]\1(?!\*)/g,
-    /(?<![\\\w])(_|_{3})(?=[^\s_]).*?[^\s_]\1(?!\w)/g,
-  ],
-  '`': [/(?<!`)(`+)(?=[^`]).*?[^`]\1(?!`)/g],
-  '~~': [/(~~)(?=\S).*?\S\1/g],
-} as const;
-
 type Delimiter = '**' | '_' | '`';
+type SpanKey = Delimiter | '~~' | '==';
+
+type InlineSpan = {
+  close: number;
+  contentEnd: number;
+  contentStart: number;
+  end: number;
+  key: SpanKey;
+  open: number;
+  removeLen: number;
+  start: number;
+};
 
 type Segment = {
   blockIndex: number;
@@ -232,20 +229,296 @@ type Segment = {
   end: number;
   marker: string;
   open?: number;
+  removeLen?: number;
   start: number;
 };
 
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const SPACE_CHAR_RE = /\s/u;
+const PUNCT_CHAR_RE = /[\p{P}\p{S}]/u;
 
-function getSpans(line: string, delimiter: keyof typeof SPAN_PATTERNS) {
-  return SPAN_PATTERNS[delimiter].flatMap((pattern) =>
-    Array.from(line.matchAll(pattern), ({ 0: span, 1: run, index }) => ({
-      contentEnd: index + span.length - run.length,
-      contentStart: index + run.length,
-      end: index + span.length,
-      start: index,
-    }))
-  );
+const isSpaceOrEdge = (ch: string | undefined) =>
+  ch === undefined || SPACE_CHAR_RE.test(ch);
+
+const isPunctChar = (ch: string | undefined) =>
+  Boolean(ch && PUNCT_CHAR_RE.test(ch));
+
+const isWordChar = (ch: string | undefined) =>
+  Boolean(ch && WORD_CHAR_RE.test(ch));
+
+function canOpenFlank(
+  text: string,
+  delimStart: number,
+  delimEnd: number,
+  isUnderscore: boolean
+) {
+  const before = delimStart > 0 ? text[delimStart - 1] : undefined;
+  const after = delimEnd < text.length ? text[delimEnd] : undefined;
+
+  if (isSpaceOrEdge(after)) return false;
+
+  const leftFlanking =
+    !isPunctChar(after) || isSpaceOrEdge(before) || isPunctChar(before);
+
+  if (!leftFlanking) return false;
+
+  return !(isUnderscore && isWordChar(before));
+}
+
+function canCloseFlank(
+  text: string,
+  delimStart: number,
+  delimEnd: number,
+  isUnderscore: boolean
+) {
+  const before = delimStart > 0 ? text[delimStart - 1] : undefined;
+  const after = delimEnd < text.length ? text[delimEnd] : undefined;
+
+  if (isSpaceOrEdge(before)) return false;
+
+  const rightFlanking =
+    !isPunctChar(before) || isSpaceOrEdge(after) || isPunctChar(after);
+
+  if (!rightFlanking) return false;
+
+  return !(isUnderscore && isWordChar(after));
+}
+
+function findClosingBackticks(
+  text: string,
+  from: number,
+  end: number,
+  count: number
+) {
+  let i = from;
+
+  while (i <= end - count) {
+    if (text[i] === '`') {
+      let run = 1;
+
+      while (i + run < end && text[i + run] === '`') run += 1;
+      if (run === count) return i;
+      i += run;
+      continue;
+    }
+    i += 1;
+  }
+
+  return -1;
+}
+
+function findMatchingDelim(
+  text: string,
+  from: number,
+  end: number,
+  delim: string,
+  isUnderscore: boolean
+) {
+  const len = delim.length;
+  const ch0 = delim[0];
+  let i = from;
+
+  while (i <= end - len) {
+    const ch = text[i];
+
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let ticks = 1;
+
+      while (i + ticks < end && text[i + ticks] === '`') ticks += 1;
+      const close = findClosingBackticks(text, i + ticks, end, ticks);
+
+      i = close !== -1 ? close + ticks : i + ticks;
+      continue;
+    }
+    if (ch === ch0 && text.startsWith(delim, i)) {
+      if (ch0 === '*' || ch0 === '_') {
+        let run = len;
+
+        while (i + run < end && text[i + run] === ch0) run += 1;
+        if (run === len && canCloseFlank(text, i, i + len, isUnderscore)) {
+          return i;
+        }
+        if (
+          run === 3 &&
+          (len === 2 || len === 1) &&
+          canCloseFlank(text, i, i + 3, isUnderscore)
+        ) {
+          const target = i + (3 - len);
+
+          if (target > from) return target;
+        }
+        i += run;
+        continue;
+      }
+      if (canCloseFlank(text, i, i + len, isUnderscore)) return i;
+    }
+    i += 1;
+  }
+
+  return -1;
+}
+
+/** Scans CommonMark-flanking inline spans (including adjacent nested emphasis and multi-backtick code). */
+function scanInlineSpans(
+  text: string,
+  from = 0,
+  to = text.length,
+  spans: InlineSpan[] = []
+): InlineSpan[] {
+  let i = from;
+
+  while (i < to) {
+    const ch = text[i];
+
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+
+    if (ch === '`') {
+      let ticks = 1;
+
+      while (i + ticks < to && text[i + ticks] === '`') ticks += 1;
+      const close = findClosingBackticks(text, i + ticks, to, ticks);
+
+      if (close !== -1 && close > i + ticks) {
+        spans.push({
+          close,
+          contentEnd: close,
+          contentStart: i + ticks,
+          end: close + ticks,
+          key: '`',
+          open: i,
+          removeLen: ticks,
+          start: i,
+        });
+        i = close + ticks;
+        continue;
+      }
+      i += ticks;
+      continue;
+    }
+
+    if ((ch === '~' || ch === '=') && text[i + 1] === ch) {
+      const delim = ch === '~' ? '~~' : '==';
+
+      if (canOpenFlank(text, i, i + 2, false)) {
+        const close = findMatchingDelim(text, i + 2, to, delim, false);
+
+        if (close !== -1 && close > i + 2) {
+          spans.push({
+            close,
+            contentEnd: close,
+            contentStart: i + 2,
+            end: close + 2,
+            key: delim,
+            open: i,
+            removeLen: 2,
+            start: i,
+          });
+          scanInlineSpans(text, i + 2, close, spans);
+          i = close + 2;
+          continue;
+        }
+      }
+    }
+
+    if (ch === '*' || ch === '_') {
+      const isUnderscore = ch === '_';
+      let run = 1;
+
+      while (i + run < to && text[i + run] === ch && run < 3) run += 1;
+      let matched = false;
+
+      for (const tryLen of run === 3 ? [3, 2, 1] : run === 2 ? [2, 1] : [1]) {
+        const delim = ch.repeat(tryLen);
+
+        if (!canOpenFlank(text, i, i + tryLen, isUnderscore)) continue;
+        const close = findMatchingDelim(
+          text,
+          i + tryLen,
+          to,
+          delim,
+          isUnderscore
+        );
+
+        if (close !== -1 && close > i + tryLen) {
+          if (tryLen === 3) {
+            spans.push(
+              {
+                close,
+                contentEnd: close,
+                contentStart: i + 3,
+                end: close + 3,
+                key: '**',
+                open: i + 1,
+                removeLen: 2,
+                start: i,
+              },
+              {
+                close,
+                contentEnd: close,
+                contentStart: i + 3,
+                end: close + 3,
+                key: '_',
+                open: i + 2,
+                removeLen: 1,
+                start: i,
+              }
+            );
+          } else {
+            spans.push({
+              close,
+              contentEnd: close,
+              contentStart: i + tryLen,
+              end: close + tryLen,
+              key: tryLen === 2 ? '**' : '_',
+              open: i,
+              removeLen: tryLen,
+              start: i,
+            });
+          }
+          scanInlineSpans(text, i + tryLen, close, spans);
+          i = close + tryLen;
+          matched = true;
+          break;
+        }
+      }
+      if (matched) continue;
+    }
+
+    i += 1;
+  }
+
+  return spans;
+}
+
+function findEnclosingSpan(
+  spans: readonly InlineSpan[],
+  delimiter: Delimiter,
+  start: number,
+  end: number,
+  strict: boolean
+) {
+  let best: InlineSpan | undefined;
+
+  for (const candidate of spans) {
+    if (candidate.key !== delimiter) continue;
+    const inside = strict
+      ? candidate.start < start && end < candidate.end
+      : candidate.start <= start && end <= candidate.end;
+
+    if (!inside) continue;
+    if (!best || candidate.end - candidate.start < best.end - best.start) {
+      best = candidate;
+    }
+  }
+
+  return best;
 }
 
 /** Fits a selection in one line to the text a delimiter can wrap. */
@@ -257,13 +530,17 @@ function getLineSegment(
 ): Omit<Segment, 'blockIndex'> | null {
   const isCollapsed = from === to;
   const size = delimiter.length;
+  const allSpans = scanInlineSpans(line);
   let start = from;
   let end = to;
 
   if (isCollapsed) {
     const isEmptyPair =
-      line.slice(start - size, start) === delimiter &&
-      line.slice(end, end + size) === delimiter;
+      (line.slice(start - size, start) === delimiter &&
+        line.slice(end, end + size) === delimiter) ||
+      (delimiter === '_' &&
+        line.slice(start - 1, start) === '*' &&
+        line.slice(end, end + 1) === '*');
 
     if (isEmptyPair) {
       return {
@@ -271,12 +548,17 @@ function getLineSegment(
         end,
         marker: delimiter,
         open: start - size,
+        removeLen: size,
         start,
       };
     }
 
-    const activeSpan = getSpans(line, delimiter).find(
-      (candidate) => candidate.start < start && start < candidate.end
+    const activeSpan = findEnclosingSpan(
+      allSpans,
+      delimiter,
+      start,
+      start,
+      true
     );
 
     if (activeSpan) {
@@ -285,10 +567,11 @@ function getLineSegment(
           activeSpan.contentStart,
           Math.min(start, activeSpan.contentEnd)
         ),
-        close: activeSpan.contentEnd,
+        close: activeSpan.close,
         end: activeSpan.contentEnd,
         marker: delimiter,
-        open: activeSpan.contentStart - size,
+        open: activeSpan.open,
+        removeLen: activeSpan.removeLen,
         start: activeSpan.contentStart,
       };
     }
@@ -309,9 +592,12 @@ function getLineSegment(
         wordEnd += 1;
       }
       if (wordEnd > wordStart) {
-        const span = getSpans(line, delimiter).find(
-          (candidate) =>
-            candidate.start <= wordStart && wordEnd <= candidate.end
+        const span = findEnclosingSpan(
+          allSpans,
+          delimiter,
+          wordStart,
+          wordEnd,
+          false
         );
         const isInsideWord =
           /\w/.test(line.charAt(wordStart - 1)) ||
@@ -319,10 +605,11 @@ function getLineSegment(
 
         return {
           caret: start,
-          close: span?.contentEnd,
+          close: span?.close,
           end: Math.min(wordEnd, span?.contentEnd ?? wordEnd),
           marker: delimiter === '_' && isInsideWord ? '*' : delimiter,
-          open: span && span.contentStart - size,
+          open: span?.open,
+          removeLen: span?.removeLen,
           start: Math.max(wordStart, span?.contentStart ?? wordStart),
         };
       }
@@ -340,31 +627,28 @@ function getLineSegment(
   while (start < end && /\s/.test(line[end - 1])) end -= 1;
 
   // Double-clicking a word can catch one delimiter of the span around it.
-  for (const key of ['**', '_', '`', '~~', '=='] as const) {
-    for (const span of getSpans(line, key)) {
-      if (start > span.start && end > span.contentEnd && end <= span.end) {
-        end = span.contentEnd;
-      }
-      if (end < span.end && start >= span.start && start < span.contentStart) {
-        start = span.contentStart;
-      }
+  for (const span of allSpans) {
+    if (start > span.start && end > span.contentEnd && end <= span.end) {
+      end = span.contentEnd;
+    }
+    if (end < span.end && start >= span.start && start < span.contentStart) {
+      start = span.contentStart;
     }
   }
 
   if (start >= end) return null;
 
-  const span = getSpans(line, delimiter).find(
-    (candidate) => candidate.start <= start && end <= candidate.end
-  );
+  const span = findEnclosingSpan(allSpans, delimiter, start, end, false);
   const isInsideWord =
     /\w/.test(line.charAt(start - 1)) || /\w/.test(line.charAt(end));
 
   return {
-    close: span?.contentEnd,
+    close: span?.close,
     end: Math.min(end, span?.contentEnd ?? end),
     // `_` is literal inside a word.
     marker: delimiter === '_' && isInsideWord ? '*' : delimiter,
-    open: span && span.contentStart - size,
+    open: span?.open,
+    removeLen: span?.removeLen,
     start: Math.max(start, span?.contentStart ?? start),
   };
 }
@@ -412,6 +696,7 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
           marker: segment.marker,
           open:
             segment.open === undefined ? undefined : segment.open + lineStart,
+          removeLen: segment.removeLen,
           start: segment.start + lineStart,
         });
       }
@@ -422,7 +707,6 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
 
   if (segments.length === 0) return false;
 
-  const size = delimiter.length;
   const isWrapped = segments.every(({ open }) => open !== undefined);
 
   editor.tx(
@@ -445,6 +729,7 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
         end,
         marker,
         open,
+        removeLen,
         start,
       } of segments) {
         if (blockIndex !== currentBlock) {
@@ -459,19 +744,23 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
         let nextCaret = caret === undefined ? undefined : caret + shift;
 
         if (isUnwrapping) {
-          textDeleteAt(tx, pointAt(blockIndex, close + shift), size, root);
-          textDeleteAt(tx, pointAt(blockIndex, open + shift), size, root);
-          nextStart -= size;
-          nextEnd -= size;
-          if (nextCaret !== undefined) nextCaret -= size;
-          shift -= size * 2;
+          const delLen = removeLen ?? marker.length;
+
+          textDeleteAt(tx, pointAt(blockIndex, close + shift), delLen, root);
+          textDeleteAt(tx, pointAt(blockIndex, open + shift), delLen, root);
+          nextStart -= delLen;
+          nextEnd -= delLen;
+          if (nextCaret !== undefined) nextCaret -= delLen;
+          shift -= delLen * 2;
         } else if (open === undefined) {
+          const insLen = marker.length;
+
           textInsertAt(tx, pointAt(blockIndex, nextEnd), marker, root);
           textInsertAt(tx, pointAt(blockIndex, nextStart), marker, root);
-          nextStart += size;
-          nextEnd += size;
-          if (nextCaret !== undefined) nextCaret += size;
-          shift += size * 2;
+          nextStart += insLen;
+          nextEnd += insLen;
+          if (nextCaret !== undefined) nextCaret += insLen;
+          shift += insLen * 2;
         }
 
         if (nextCaret !== undefined && rangeIsCollapsed(selection)) {
@@ -526,10 +815,10 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
 
       isHandledOnPress = false;
       if (!marker || event.button !== 0) return;
-      event.preventDefault();
 
       // A touch may be the start of a scroll, so it waits for the click.
       if (event.pointerType === 'touch') return;
+      event.preventDefault();
       isHandledOnPress = true;
       toggleTask(editor, marker);
     };

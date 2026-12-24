@@ -84,11 +84,29 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
       const savedScrollTop = scroller?.scrollTop ?? 0;
       const win = host?.ownerDocument.defaultView;
       const savedWinY = win?.scrollY ?? 0;
+      const doc = host?.ownerDocument;
+      const wasFocused = Boolean(
+        host &&
+        doc &&
+        (doc.activeElement === host || host.contains(doc.activeElement))
+      );
       syncLiveMarkdownReadMode(editor, nextMode);
+      const restoreFocus = () => {
+        if (
+          wasFocused &&
+          host &&
+          doc &&
+          (doc.activeElement === null || doc.activeElement === doc.body)
+        ) {
+          host.focus({ preventScroll: true });
+        }
+      };
       if (host && win) {
+        queueMicrotask(restoreFocus);
         if (rafId) win.cancelAnimationFrame(rafId);
         rafId = win.requestAnimationFrame(() => {
           rafId = 0;
+          restoreFocus();
           if (scroller && scroller !== host.ownerDocument.scrollingElement) {
             scroller.scrollTop = savedScrollTop;
           } else if (savedWinY > 0) {

@@ -1199,7 +1199,7 @@
       ]
     },
     "live-markdown": {
-      "count": 14,
+      "count": 16,
       "groups": [
         {
           "items": [
@@ -1249,6 +1249,10 @@
               "text": "Isolates view-local Live / Source / Read modes across split views and enforces Read read-only"
             },
             {
+              "id": "LMD-16",
+              "text": "Keeps header-only GFM table Tab/Shift+Tab and delimiter-row Enter valid, and continues lists/tasks/quotes after soft breaks"
+            },
+            {
               "id": "LMD-06",
               "text": "Re-hides all delimiters when collapsing a >64-block selection and avoids stale IME reveal on previously visited blocks"
             },
@@ -1262,7 +1266,11 @@
             },
             {
               "id": "LMD-29",
-              "text": "Renders Read mode in serializeToHtml and EditorStatic with node and replace attrs even when caret is inside bold"
+              "text": "Renders Read mode in serializeToHtml and EditorStatic with node, replace, and grouped GFM table cell attrs even when caret is inside bold"
+            },
+            {
+              "id": "LMD-02",
+              "text": "Reveals indented list/task prefixes at offset 0, keeps trailing plain-text end hidden, preserves caret across modes, and copies/cuts/pastes raw Markdown"
             }
           ],
           "title": "Verified behavior"
