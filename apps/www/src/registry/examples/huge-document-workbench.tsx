@@ -377,7 +377,7 @@ export function PerformanceControls({
     <div className="performance-controls">
       <div className="mb-4">
         <Button asChild size="sm" variant="outline">
-          <Link href={createHugeDocumentBenchmarkHref(config)}>
+          <Link href={createHugeDocumentBenchmarkHref(config)} prefetch={false}>
             Open in benchmark mode
           </Link>
         </Button>

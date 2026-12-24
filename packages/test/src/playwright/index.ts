@@ -13,6 +13,8 @@ import {
   clearWarmResetPending,
   hasWarmDocumentRoutes,
   isWarmPageTainted,
+  isWarmResetPending,
+  markWarmResetPending,
 } from './warm-pool';
 
 export {
@@ -271,6 +273,10 @@ export const openExample = async (
     (sameExampleDirectory || (!query && currentPath === examplePath))
   ) {
     const exampleSlug = examplePath.slice(exampleDir.length);
+    const wasResetPending = isWarmResetPending(page);
+    if (wasResetPending) {
+      clearWarmResetPending(page);
+    }
     const remountResult = await page
       .evaluate(
         async ({
@@ -421,8 +427,8 @@ export const openExample = async (
       .catch(() => ({ ready: false, remounted: false }));
     remountedInPage = remountResult.remounted;
     readyVerifiedInline = remountResult.ready;
-    if (remountedInPage) {
-      clearWarmResetPending(page);
+    if (!remountedInPage && wasResetPending) {
+      markWarmResetPending(page);
     }
   }
 

@@ -1,5 +1,7 @@
 import { type ConsoleMessage, expect, type Page } from '@playwright/test';
 
+import { isWarmResetPending } from './warm-pool';
+
 /** The console error texts `recordBrowserRuntimeErrors` records by default. */
 export const DEFAULT_RUNTIME_ERROR_PATTERNS: readonly string[] = [];
 
@@ -73,6 +75,10 @@ export const recordBrowserRuntimeErrors = (
   // Playwright sets an empty stack on a page error that has no stack trace,
   // such as a WebKit promise rejection.
   const onPageError = ({ message, name, stack = '' }: Error) => {
+    if (isWarmResetPending(page)) {
+      return;
+    }
+
     const text = stack || (name ? `${name}: ${message}` : message);
 
     if (!isIgnored(text, stack)) {
@@ -80,6 +86,10 @@ export const recordBrowserRuntimeErrors = (
     }
   };
   const onConsole = (message: ConsoleMessage) => {
+    if (isWarmResetPending(page)) {
+      return;
+    }
+
     const text = getConsoleText(message);
 
     if (isIgnored(text, text)) {

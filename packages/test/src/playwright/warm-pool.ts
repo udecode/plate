@@ -50,6 +50,14 @@ export const isWarmPageTainted = (page: Page): boolean =>
 export const hasWarmDocumentRoutes = (page: Page): boolean =>
   Boolean(warmEntriesByPage.get(page)?.hasDocumentPageRoutes);
 
+export const isWarmResetPending = (page: Page): boolean =>
+  Boolean(warmEntriesByPage.get(page)?.resetPending);
+
+export const markWarmResetPending = (page: Page): void => {
+  const entry = warmEntriesByPage.get(page);
+  if (entry) entry.resetPending = true;
+};
+
 export const clearWarmResetPending = (page: Page): void => {
   const entry = warmEntriesByPage.get(page);
   if (entry) entry.resetPending = false;
@@ -380,8 +388,11 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
   if (origReload) {
     entry.page.reload = async (options?: Parameters<Page['reload']>[0]) => {
       await flushPendingNewDocumentScripts(entry);
-      entry.resetPending = false;
-      return origReload(options);
+      try {
+        return await origReload(options);
+      } finally {
+        entry.resetPending = false;
+      }
     };
   }
   entry.page.goto = async (
@@ -437,6 +448,7 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
         crossExampleSlug = null;
       }
       if (sameRoute || crossExampleSlug) {
+        entry.resetPending = false;
         const remounted = await entry.page
           .evaluate(
             async ({
@@ -482,18 +494,21 @@ export const instrumentWarmEntry = (entry: WarmPageEntry) => {
           )
           .catch(() => false);
         if (remounted) {
-          entry.resetPending = false;
           return {
             ok: () => true,
             status: () => 200,
             url: () => entry.page.url(),
           } as unknown as Awaited<ReturnType<Page['goto']>>;
         }
+        entry.resetPending = true;
       }
     }
     await flushPendingNewDocumentScripts(entry);
-    entry.resetPending = false;
-    return origGoto(url, options);
+    try {
+      return await origGoto(url, options);
+    } finally {
+      entry.resetPending = false;
+    }
   };
 
   const origNewCdpSession = entry.context.newCDPSession.bind(entry.context);
@@ -815,6 +830,9 @@ export const acquireWarmPageEntry = async ({
       if (opened !== page) entry.tainted = true;
     });
     page.on('framenavigated', (frame) => {
+      if (typeof page.mainFrame !== 'function' || frame === page.mainFrame()) {
+        entry.resetPending = false;
+      }
       const url = frame.url();
       if (
         !url ||
