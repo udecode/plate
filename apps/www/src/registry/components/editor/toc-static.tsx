@@ -1,9 +1,9 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { isValidBookmarkSlug, isElementNode } from 'platejs';
+import { isValidBookmarkSlug, isElementNode, nodesGet } from 'platejs';
 import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import { BaseTocPlugin } from 'platejs/toc';
+import { BaseTocPlugin, tocHeadings, tocPageOfHeading } from 'platejs/toc';
 
 import { buttonVariants } from '@/components/ui/button';
 
@@ -31,13 +31,12 @@ export function TocElementStatic({
 }: EditorElementProps<typeof BaseTocPlugin> & {
   layoutIntrospector?: LayoutIntrospector | null;
 }) {
-  const toc = props.editor.plugin(BaseTocPlugin);
-  const allHeadings = toc.read.headings();
+  const allHeadings = tocHeadings(props.editor);
   const leadingEntry =
     allHeadings.length >= 2 &&
     allHeadings[0].level === 1 &&
     allHeadings.every((item, index) => index === 0 || item.level > 1)
-      ? props.editor.read.nodes.get(allHeadings[0].key)
+      ? nodesGet(props.editor, allHeadings[0].key)
       : undefined;
   const headingList =
     leadingEntry && leadingEntry[1].length === 1 && leadingEntry[1][0] === 0
@@ -53,7 +52,7 @@ export function TocElementStatic({
       <nav aria-label="Table of contents">
         {headingList.length > 0 ? (
           headingList.map((item) => {
-            const entry = props.editor.read.nodes.get(item.key);
+            const entry = nodesGet(props.editor, item.key);
             const headingNode =
               entry && isElementNode(entry[0]) ? entry[0] : undefined;
             const anchorHref = isValidBookmarkSlug(headingNode?.bookmark)
@@ -66,7 +65,7 @@ export function TocElementStatic({
             });
             const pageNumber =
               layoutIntrospector !== undefined
-                ? (toc.read.pageOfHeading(item.key, layoutIntrospector)
+                ? (tocPageOfHeading(props.editor, item.key, layoutIntrospector)
                     ?.displayPageNumber ?? null)
                 : (item.pageNumber ?? null);
 

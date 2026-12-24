@@ -1,3 +1,4 @@
+import { deselectEditor } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
@@ -77,7 +78,7 @@ const IFrameExample = () => {
       </Toolbar>
       <IFrame
         onBlur={() => {
-          editor.api.dom.deselect();
+          deselectEditor(editor);
         }}
       >
         <EditorContent

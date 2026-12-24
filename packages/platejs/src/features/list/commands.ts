@@ -7,14 +7,24 @@ import {
   type ElementNode,
   type Descendant,
   pathCompare,
+  childrenGet,
+  nodeGet,
+  nodesGet,
+  pointsStart,
+  selectionGet,
+  textString,
+  nodesSet,
 } from '../../core';
+import { getIndentStoreOptions, indentDecrease } from './api';
 import { lockedIndentTarget, indentTargetTypes } from './indent-commands';
 import { num, resolveIndentOptions } from './indent-options';
-import { BaseIndentPlugin } from './indent-plugin';
 import { normalizeElementListKind } from './markers';
 
-export const exitListOnBackwardDelete = (editor: Editor): boolean => {
-  const sel = editor.read.selection();
+export const exitListOnBackwardDelete = (
+  editor: Editor,
+  tx?: Transaction
+): boolean => {
+  const sel = selectionGet(editor);
   if (
     !sel ||
     sel.kind !== 'text' ||
@@ -27,11 +37,11 @@ export const exitListOnBackwardDelete = (editor: Editor): boolean => {
   const { root } = sel;
   let blockPath: Path = sel.anchor.path.slice(0, -1);
   while (blockPath.length > 1) {
-    const candidate = editor.read.node(blockPath, root);
+    const candidate = nodeGet(editor, blockPath, root);
     if (
       candidate &&
       isElementNode(candidate) &&
-      !editor.read.schema.isInline(candidate.type)
+      !editor.state.schema.isInline(candidate.type)
     ) {
       break;
     }
@@ -41,12 +51,12 @@ export const exitListOnBackwardDelete = (editor: Editor): boolean => {
     blockPath = [sel.anchor.path[0]];
   }
   if (blockPath.length === 0) return false;
-  const startPt = editor.read.points.start(blockPath, root);
+  const startPt = pointsStart(editor, blockPath, root);
   if (
     !startPt ||
     (!pathEquals(startPt.path, sel.anchor.path) &&
       (sel.anchor.path.length === blockPath.length + 1 ||
-        editor.read.text.string({
+        textString(editor, {
           anchor: startPt,
           focus: sel.anchor,
           kind: 'text',
@@ -55,25 +65,21 @@ export const exitListOnBackwardDelete = (editor: Editor): boolean => {
   ) {
     return false;
   }
-  const block = editor.read.node(blockPath, root);
+  const block = nodeGet(editor, blockPath, root);
   if (!block || !isElementNode(block) || !normalizeElementListKind(block)) {
     return false;
   }
   const siblings =
-    blockPath.length > 1
-      ? editor.read.node(blockPath.slice(0, -1), root)
-      : null;
+    blockPath.length > 1 ? nodeGet(editor, blockPath.slice(0, -1), root) : null;
   const nodes = isElementNode(siblings)
     ? siblings.children
-    : editor.read.children(root);
+    : childrenGet(editor, root);
   for (let i = (blockPath.at(-1) ?? 0) + 1; i < nodes.length; i += 1) {
     const child = nodes[i];
     if (!isElementNode(child) || num(child.indent) <= num(block.indent)) break;
     if (lockedIndentTarget(child)) return true;
   }
-  return editor
-    .plugin(BaseIndentPlugin)
-    .update.decrease({ at: blockPath, root });
+  return indentDecrease(tx ?? editor, { at: blockPath, root });
 };
 
 type BlockRelease = {
@@ -112,9 +118,7 @@ export function prepareListReleases(
   const indentTargets = indentTargetTypes(
     editor.kit.pluginsByKey.get('indent')?.options ?? {}
   );
-  const { indentMax } = resolveIndentOptions(
-    editor.plugin(BaseIndentPlugin).store.get()
-  );
+  const { indentMax } = resolveIndentOptions(getIndentStoreOptions(editor));
   const byParent = new Map<string, BlockRelease[]>();
   for (const entry of [...targets].sort((a, b) => pathCompare(a[1], b[1]))) {
     for (const handler of handlers) {
@@ -164,7 +168,7 @@ export function prepareListReleases(
   for (const group of byParent.values()) {
     const parentPath = group[0].container[1].slice(0, -1);
     const parent = parentPath.length
-      ? tx.nodes.get(parentPath, root)?.[0]
+      ? nodesGet(tx, parentPath, root)?.[0]
       : undefined;
     const children =
       parent && isElementNode(parent) ? parent.children : tx.children(root);
@@ -204,28 +208,28 @@ export function applyListReleases(
     if (!release.apply(tx)) {
       throw new Error('Failed to release list item');
     }
-    tx.setNodeProps(
-      path,
+    nodesSet(
+      tx,
       {
         listType,
         listId: allocateBatchListId(),
         indent: release.depth,
         ...(listType === 'task' ? { checked: false } : {}),
       },
-      root
+      { at: path, root }
     );
     const parent = path.slice(0, -1);
     const index = path.at(-1) ?? 0;
     for (let i = 1; i < release.count; i++) {
       const childPath = [...parent, index + i];
-      const child = tx.nodes.get(childPath, root)?.[0];
+      const child = nodesGet(tx, childPath, root)?.[0];
       if (child && isElementNode(child)) {
         const original = release.fit[i];
         const depth =
           original && isElementNode(original) && original.type === child.type
             ? release.depth + Math.max(1, num(original.indent))
             : Math.max(release.depth + 1, num(child.indent));
-        tx.setNodeProps(childPath, { indent: depth }, root);
+        nodesSet(tx, { indent: depth }, { at: childPath, root });
       }
     }
   }

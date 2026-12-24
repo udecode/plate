@@ -43,9 +43,25 @@ import {
   UngroupIcon,
   XIcon,
 } from 'lucide-react';
-import { type NodeKey, isElementNode } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  type NodeKey,
+  isElementNode,
+  focusEditor,
+  getEditorRootElement,
+  selectionGet,
+  selectionNodeEntries,
+} from 'platejs';
+import {
+  AuthoredPlugin,
+  authoredView as plateAuthoredView,
+} from 'platejs/authored';
+import {
+  BaseLockPlugin,
+  isLocked as plateIsLocked,
+  isOwnLocked,
+  lockNodes,
+  unlockNodes,
+} from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
   BoldPlugin,
@@ -61,11 +77,34 @@ import {
   useEditorSelector,
   useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
+  boldToggle,
+  italicToggle,
+  underlineToggle,
+  boldIsActive,
+  italicIsActive,
+  textAlignClear,
+  textAlignSet,
+  underlineIsActive,
 } from 'platejs/react';
 import {
   countTableLeadingHeaderRows,
   type TableElement as TableElementNode,
   type TableLockState,
+  tableBorders,
+  tableClearCells,
+  tableDistributeColumns,
+  tableInsertColumn,
+  tableInsertRow,
+  tableMerge,
+  tableRemove,
+  tableRemoveColumn,
+  tableRemoveRow,
+  tableSelection,
+  tableSetCellBackground,
+  tableSetCellVerticalAlign,
+  tableSetStyle,
+  tableSplit,
+  tableToggleBorders,
 } from 'platejs/table';
 import {
   bindPassiveTableElement,
@@ -301,7 +340,7 @@ function TableFloatingToolbarBase({
   wrapperEl?: HTMLDivElement | null;
 }) {
   const isNodeSelection = useEditorSelector(
-    (current) => current.read.selection()?.kind === 'node'
+    (current) => selectionGet(current)?.kind === 'node'
   );
   const [menuOverlayOpen, setMenuOverlayOpen] = React.useState(false);
   const isInTable =
@@ -418,9 +457,9 @@ function TableMultiCellFormattingGroup() {
       const underline = innerEditor.plugin(UnderlinePlugin);
 
       return {
-        boldActive: bold.installed && bold.read.isActive(),
-        italicActive: italic.installed && italic.read.isActive(),
-        underlineActive: underline.installed && underline.read.isActive(),
+        boldActive: bold.installed && boldIsActive(innerEditor),
+        italicActive: italic.installed && italicIsActive(innerEditor),
+        underlineActive: underline.installed && underlineIsActive(innerEditor),
       };
     },
     {
@@ -448,8 +487,8 @@ function TableMultiCellFormattingGroup() {
           pressed={boldActive}
           tooltip="Bold"
           onClick={() => {
-            editor.plugin(BoldPlugin).update.toggle();
-            editor.api.dom.focus();
+            boldToggle(editor);
+            focusEditor(editor);
           }}
         >
           <BoldIcon />
@@ -461,8 +500,8 @@ function TableMultiCellFormattingGroup() {
           pressed={italicActive}
           tooltip="Italic"
           onClick={() => {
-            editor.plugin(ItalicPlugin).update.toggle();
-            editor.api.dom.focus();
+            italicToggle(editor);
+            focusEditor(editor);
           }}
         >
           <ItalicIcon />
@@ -474,8 +513,8 @@ function TableMultiCellFormattingGroup() {
           pressed={underlineActive}
           tooltip="Underline"
           onClick={() => {
-            editor.plugin(UnderlinePlugin).update.toggle();
-            editor.api.dom.focus();
+            underlineToggle(editor);
+            focusEditor(editor);
           }}
         >
           <UnderlineIcon />
@@ -497,23 +536,21 @@ function TableMultiCellFormattingGroup() {
               align="start"
               onFinalFocus={(event) => {
                 event.preventDefault();
-                editor.api.dom.focus();
+                focusEditor(editor);
               }}
             >
               <DropdownMenuRadioGroup
                 value={typeof alignValue === 'string' ? alignValue : ''}
                 onValueChange={(nextValue) => {
-                  const textAlign = editor.plugin(TextAlignPlugin);
-
                   if (nextValue === 'default') {
-                    textAlign.update.clear();
+                    textAlignClear(editor);
                     return;
                   }
                   const match = ALIGN_ITEMS.find(
                     (item) => item.value === nextValue
                   );
 
-                  if (match) textAlign.update.set(match.value);
+                  if (match) textAlignSet(editor, match.value);
                 }}
               >
                 <DropdownMenuRadioItem value="default">
@@ -543,7 +580,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
   const snapshot = useEditorSelector(
     (current) => {
       const lock = current.plugin(BaseLockPlugin);
-      const selection = current.plugin(TablePlugin).read.selection();
+      const selection = tableSelection(current);
 
       if (
         !lock.installed ||
@@ -555,7 +592,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
       }
 
       // Whole-table NodeSelection targets the table itself, not individual cells.
-      const selectedNodes = current.read.selection.nodes();
+      const selectedNodes = selectionNodeEntries(current);
 
       if (selectedNodes.some(([node]) => current.key(node) === tableNodeKey)) {
         return null;
@@ -569,7 +606,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
 
         if (!key) continue;
 
-        if (lock.read.isOwnLocked(key) || !lock.read.isLocked(key)) {
+        if (isOwnLocked(current, key) || !plateIsLocked(current, key)) {
           eligibleKeys.push(key);
         } else {
           inheritedCount += 1;
@@ -577,7 +614,9 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
       }
 
       const authored = current.plugin(AuthoredPlugin);
-      const authoredView = authored.installed ? authored.read.view() : null;
+      const authoredView = authored.installed
+        ? plateAuthoredView(current)
+        : null;
       const authoredIntent =
         authoredView && 'intent' in authoredView ? authoredView.intent : null;
 
@@ -587,12 +626,12 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
           authoredIntent,
           eligibleKeys,
           inherited: inheritedCount > 0,
-          readOnly: current.read.view.isReadOnly(),
+          readOnly: current.state.readOnly,
         };
       }
 
       const allOwnLocked = eligibleKeys.every((key) =>
-        lock.read.isOwnLocked(key)
+        isOwnLocked(current, key)
       );
 
       return {
@@ -600,7 +639,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
         authoredIntent,
         eligibleKeys,
         inherited: false,
-        readOnly: current.read.view.isReadOnly(),
+        readOnly: current.state.readOnly,
       };
     },
     {
@@ -641,11 +680,9 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
     }
 
     return editor.can((tx) => {
-      const lockTx = tx.plugin(BaseLockPlugin);
-
       for (const key of snapshot.eligibleKeys) {
-        if (snapshot.allOwnLocked) lockTx.unlock({ at: key });
-        else lockTx.lock({ at: key });
+        if (snapshot.allOwnLocked) unlockNodes(tx, { at: key });
+        else lockNodes(tx, { at: key });
       }
     });
   }, [editor, snapshot]);
@@ -681,14 +718,12 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
         if (disabled || snapshot.eligibleKeys.length === 0) return;
 
         editor.update((tx) => {
-          const lockTx = tx.plugin(BaseLockPlugin);
-
           for (const key of snapshot.eligibleKeys) {
-            if (snapshot.allOwnLocked) lockTx.unlock({ at: key });
-            else lockTx.lock({ at: key });
+            if (snapshot.allOwnLocked) unlockNodes(tx, { at: key });
+            else lockNodes(tx, { at: key });
           }
         });
-        editor.api.dom.focus();
+        focusEditor(editor);
       }}
     >
       {snapshot.allOwnLocked ? <LockOpenIcon /> : <LockIcon />}
@@ -749,8 +784,8 @@ function TableFloatingToolbarContent({
               <ToolbarButton
                 className={TABLE_TOOLBAR_BUTTON_CLASS}
                 onClick={() => {
-                  editor.plugin(TablePlugin).update.merge();
-                  editor.api.dom.focus();
+                  tableMerge(editor);
+                  focusEditor(editor);
                 }}
                 tooltip="Merge cells"
               >
@@ -761,8 +796,8 @@ function TableFloatingToolbarContent({
               <ToolbarButton
                 className={TABLE_TOOLBAR_BUTTON_CLASS}
                 onClick={() => {
-                  editor.plugin(TablePlugin).update.split();
-                  editor.api.dom.focus();
+                  tableSplit(editor);
+                  focusEditor(editor);
                 }}
                 tooltip="Unmerge cells"
               >
@@ -802,8 +837,8 @@ function TableFloatingToolbarContent({
               <ToolbarButton
                 className={TABLE_TOOLBAR_BUTTON_CLASS}
                 onClick={() => {
-                  editor.plugin(TablePlugin).update.clearCells();
-                  editor.api.dom.focus();
+                  tableClearCells(editor);
+                  focusEditor(editor);
                 }}
                 tooltip="Clear cells"
               >
@@ -817,7 +852,7 @@ function TableFloatingToolbarContent({
                   className={TABLE_TOOLBAR_BUTTON_CLASS}
                   onClick={() => {
                     runSingleCellAction(() => {
-                      editor.plugin(TablePlugin).update.remove({ at: element });
+                      tableRemove(editor, { at: element });
                     });
                   }}
                   tooltip="Delete table"
@@ -838,9 +873,7 @@ function TableFloatingToolbarContent({
                     className={TABLE_TOOLBAR_BUTTON_CLASS}
                     onClick={() => {
                       runSingleCellAction(() => {
-                        editor
-                          .plugin(TablePlugin)
-                          .update.insertRow({ before: true });
+                        tableInsertRow(editor, { before: true });
                       });
                     }}
                     tooltip="Insert row before"
@@ -853,7 +886,7 @@ function TableFloatingToolbarContent({
                     className={TABLE_TOOLBAR_BUTTON_CLASS}
                     onClick={() => {
                       runSingleCellAction(() => {
-                        editor.plugin(TablePlugin).update.insertRow();
+                        tableInsertRow(editor);
                       });
                     }}
                     tooltip="Insert row after"
@@ -866,7 +899,7 @@ function TableFloatingToolbarContent({
                     className={TABLE_TOOLBAR_BUTTON_CLASS}
                     onClick={() => {
                       runSingleCellAction(() => {
-                        editor.plugin(TablePlugin).update.removeRow();
+                        tableRemoveRow(editor);
                       });
                     }}
                     tooltip="Delete row"
@@ -887,9 +920,7 @@ function TableFloatingToolbarContent({
                     className={TABLE_TOOLBAR_BUTTON_CLASS}
                     onClick={() => {
                       runSingleCellAction(() => {
-                        editor
-                          .plugin(TablePlugin)
-                          .update.insertColumn({ before: true });
+                        tableInsertColumn(editor, { before: true });
                       });
                     }}
                     tooltip="Insert column before"
@@ -902,7 +933,7 @@ function TableFloatingToolbarContent({
                     className={TABLE_TOOLBAR_BUTTON_CLASS}
                     onClick={() => {
                       runSingleCellAction(() => {
-                        editor.plugin(TablePlugin).update.insertColumn();
+                        tableInsertColumn(editor);
                       });
                     }}
                     tooltip="Insert column after"
@@ -915,7 +946,7 @@ function TableFloatingToolbarContent({
                     className={TABLE_TOOLBAR_BUTTON_CLASS}
                     onClick={() => {
                       runSingleCellAction(() => {
-                        editor.plugin(TablePlugin).update.removeColumn();
+                        tableRemoveColumn(editor);
                       });
                     }}
                     tooltip="Delete column"
@@ -1120,7 +1151,7 @@ function TableSplitCellDropdownMenu({
           className="w-[180px]"
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           <TableSplitCellPicker
@@ -1148,8 +1179,7 @@ function TableVerticalAlignDropdownMenu() {
   const editor = useEditor();
   const verticalAlign = useEditorSelector(
     (innerEditor) => {
-      const cells =
-        innerEditor.plugin(TablePlugin).read.selection()?.cells ?? [];
+      const cells = tableSelection(innerEditor)?.cells ?? [];
       const first = cells[0]?.[0].verticalAlign ?? 'top';
 
       return cells.every(([cell]) => (cell.verticalAlign ?? 'top') === first)
@@ -1178,7 +1208,7 @@ function TableVerticalAlignDropdownMenu() {
           align="start"
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           <DropdownMenuRadioGroup
@@ -1189,9 +1219,9 @@ function TableVerticalAlignDropdownMenu() {
               );
 
               if (match) {
-                editor
-                  .plugin(TablePlugin)
-                  .update.setCellVerticalAlign({ verticalAlign: match.value });
+                tableSetCellVerticalAlign(editor, {
+                  verticalAlign: match.value,
+                });
               }
             }}
           >
@@ -1251,7 +1281,7 @@ function TableOptionsDropdownMenu({
           align="end"
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           <DropdownMenuGroup>
@@ -1264,9 +1294,10 @@ function TableOptionsDropdownMenu({
                 );
 
                 if (match) {
-                  editor
-                    .plugin(TablePlugin)
-                    .update.setStyle({ at: element, borderStyle: match.value });
+                  tableSetStyle(editor, {
+                    at: element,
+                    borderStyle: match.value,
+                  });
                 }
               }}
             >
@@ -1288,9 +1319,10 @@ function TableOptionsDropdownMenu({
               checked={element.striped === true}
               disabled={gridLocked}
               onCheckedChange={() => {
-                editor
-                  .plugin(TablePlugin)
-                  .update.setStyle({ at: element, striped: !element.striped });
+                tableSetStyle(editor, {
+                  at: element,
+                  striped: !element.striped,
+                });
               }}
             >
               Alternating rows
@@ -1299,7 +1331,7 @@ function TableOptionsDropdownMenu({
               checked={element.density === 'compact'}
               disabled={gridLocked}
               onCheckedChange={() => {
-                editor.plugin(TablePlugin).update.setStyle({
+                tableSetStyle(editor, {
                   at: element,
                   density:
                     element.density === 'compact' ? 'comfortable' : 'compact',
@@ -1312,7 +1344,7 @@ function TableOptionsDropdownMenu({
               checked={element.stickyHeader === true}
               disabled={gridLocked}
               onCheckedChange={() => {
-                editor.plugin(TablePlugin).update.setStyle({
+                tableSetStyle(editor, {
                   at: element,
                   stickyHeader: !element.stickyHeader,
                 });
@@ -1324,7 +1356,7 @@ function TableOptionsDropdownMenu({
               checked={element.stickyColumn === true}
               disabled={gridLocked}
               onCheckedChange={() => {
-                editor.plugin(TablePlugin).update.setStyle({
+                tableSetStyle(editor, {
                   at: element,
                   stickyColumn: !element.stickyColumn,
                 });
@@ -1344,9 +1376,7 @@ function TableOptionsDropdownMenu({
                 );
 
                 if (match) {
-                  editor
-                    .plugin(TablePlugin)
-                    .update.setStyle({ at: element, layout: match.value });
+                  tableSetStyle(editor, { at: element, layout: match.value });
                 }
               }}
             >
@@ -1366,9 +1396,7 @@ function TableOptionsDropdownMenu({
             <DropdownMenuItem
               disabled={gridLocked}
               onSelect={() => {
-                editor
-                  .plugin(TablePlugin)
-                  .update.distributeColumns({ at: element, width: null });
+                tableDistributeColumns(editor, { at: element, width: null });
               }}
             >
               <Columns3Icon />
@@ -1403,7 +1431,7 @@ function TableBordersDropdownMenuContent({
   const left = rtl ? 'right' : 'left';
   const right = rtl ? 'left' : 'right';
   const borderStates = useEditorSelector(
-    (innerEditor) => innerEditor.plugin(TablePlugin).read.borders(),
+    (innerEditor) => tableBorders(innerEditor),
     {
       dependsOn: ['structure', 'properties', 'selection'],
       equalityFn: (a, b) =>
@@ -1426,7 +1454,7 @@ function TableBordersDropdownMenuContent({
       className="min-w-[220px]"
       onFinalFocus={(e) => {
         e.preventDefault();
-        editor.api.dom.focus();
+        focusEditor(editor);
       }}
       align="start"
       side={rtl ? 'left' : 'right'}
@@ -1438,7 +1466,7 @@ function TableBordersDropdownMenuContent({
           checked={borderStates.top === true}
           disabled={lockState.borderTopLocked}
           onCheckedChange={() => {
-            editor.plugin(TablePlugin).update.toggleBorders({ border: 'top' });
+            tableToggleBorders(editor, { border: 'top' });
           }}
         >
           <BorderIcon side="top" />
@@ -1452,7 +1480,7 @@ function TableBordersDropdownMenuContent({
               : lockState.borderRightLocked
           }
           onCheckedChange={() => {
-            editor.plugin(TablePlugin).update.toggleBorders({ border: right });
+            tableToggleBorders(editor, { border: right });
           }}
         >
           <BorderIcon side="right" />
@@ -1462,9 +1490,7 @@ function TableBordersDropdownMenuContent({
           checked={borderStates.bottom === true}
           disabled={lockState.borderBottomLocked}
           onCheckedChange={() => {
-            editor
-              .plugin(TablePlugin)
-              .update.toggleBorders({ border: 'bottom' });
+            tableToggleBorders(editor, { border: 'bottom' });
           }}
         >
           <BorderIcon side="bottom" />
@@ -1478,7 +1504,7 @@ function TableBordersDropdownMenuContent({
               : lockState.borderRightLocked
           }
           onCheckedChange={() => {
-            editor.plugin(TablePlugin).update.toggleBorders({ border: left });
+            tableToggleBorders(editor, { border: left });
           }}
         >
           <BorderIcon side="left" />
@@ -1491,7 +1517,7 @@ function TableBordersDropdownMenuContent({
           checked={borderStates.none === true}
           disabled={lockState.borderNoneLocked}
           onCheckedChange={() => {
-            editor.plugin(TablePlugin).update.toggleBorders({ border: 'none' });
+            tableToggleBorders(editor, { border: 'none' });
           }}
         >
           <BorderIcon side="none" />
@@ -1501,9 +1527,7 @@ function TableBordersDropdownMenuContent({
           checked={borderStates.outer === true}
           disabled={lockState.borderOuterLocked}
           onCheckedChange={() => {
-            editor
-              .plugin(TablePlugin)
-              .update.toggleBorders({ border: 'outer' });
+            tableToggleBorders(editor, { border: 'outer' });
           }}
         >
           <BorderIcon side="outer" />
@@ -1527,14 +1551,14 @@ function ColorDropdownMenu({
   const onUpdateColor = React.useCallback(
     (color: string) => {
       setOpen(false);
-      editor.plugin(TablePlugin).update.setCellBackground({ color });
+      tableSetCellBackground(editor, { color });
     },
     [editor]
   );
 
   const onClearColor = React.useCallback(() => {
     setOpen(false);
-    editor.plugin(TablePlugin).update.setCellBackground({ color: null });
+    tableSetCellBackground(editor, { color: null });
   }, [editor]);
 
   return (
@@ -1549,7 +1573,7 @@ function ColorDropdownMenu({
         align="start"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <ToolbarMenuGroup label="Colors">
@@ -2304,13 +2328,13 @@ function ActiveTableSurfaceView({
                 sideOffset={6}
                 onFinalFocus={(event) => {
                   event.preventDefault();
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }}
               >
                 {columnMenu !== null && (
                   <>
                     <DropdownMenuItem
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.select}
                     >
                       <Columns3Icon />
@@ -2318,7 +2342,7 @@ function ActiveTableSurfaceView({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!columnMenu.canInsertBefore}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.insertBefore}
                     >
                       <BetweenVerticalStartIcon />
@@ -2326,7 +2350,7 @@ function ActiveTableSurfaceView({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!columnMenu.canInsertAfter}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.insertAfter}
                     >
                       <BetweenVerticalEndIcon />
@@ -2334,7 +2358,7 @@ function ActiveTableSurfaceView({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!columnMenu.canDuplicate}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.duplicate}
                     >
                       <CopyIcon />
@@ -2343,7 +2367,7 @@ function ActiveTableSurfaceView({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={!columnMenu[menuLeft]}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={() => columnActions.move(menuLeft)}
                     >
                       <ArrowLeft />
@@ -2351,7 +2375,7 @@ function ActiveTableSurfaceView({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!columnMenu[menuRight]}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={() => columnActions.move(menuRight)}
                     >
                       <ArrowRight />
@@ -2364,7 +2388,7 @@ function ActiveTableSurfaceView({
                           <DropdownMenuItem
                             key={direction}
                             disabled={!columnMenu.canSort}
-                            finalFocus={() => editor.api.dom.focus()}
+                            finalFocus={() => focusEditor(editor)}
                             onSelect={() => columnActions.sort(direction)}
                           >
                             {direction === 'asc' ? (
@@ -2411,7 +2435,7 @@ function ActiveTableSurfaceView({
                     </DropdownMenuSub>
                     <DropdownMenuItem
                       disabled={!columnMenu.canDistribute}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.distributeColumns}
                     >
                       <Columns3Icon />
@@ -2419,7 +2443,7 @@ function ActiveTableSurfaceView({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!columnMenu.canClear}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.clearContents}
                     >
                       <EraserIcon />
@@ -2428,7 +2452,7 @@ function ActiveTableSurfaceView({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={!columnMenu.canDelete}
-                      finalFocus={() => editor.api.dom.focus()}
+                      finalFocus={() => focusEditor(editor)}
                       onSelect={columnActions.deleteColumn}
                     >
                       <Trash2Icon />
@@ -2467,7 +2491,7 @@ function ActiveTableSurfaceView({
             onDragStart={(event) => {
               const authored = editor.plugin(AuthoredPlugin);
               const authoredView = authored.installed
-                ? authored.read.view()
+                ? plateAuthoredView(editor)
                 : null;
 
               if (authoredView !== null && 'preview' in authoredView) {
@@ -2499,11 +2523,11 @@ function ActiveTableSurfaceView({
                 side={rowMenu.rtl ? 'right' : 'left'}
                 onFinalFocus={(event) => {
                   event.preventDefault();
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }}
               >
                 <DropdownMenuItem
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={rowActions.select}
                 >
                   <Rows3Icon />
@@ -2511,7 +2535,7 @@ function ActiveTableSurfaceView({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!rowMenu.canInsert}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={rowActions.insertBefore}
                 >
                   <ArrowUpToLineIcon />
@@ -2519,7 +2543,7 @@ function ActiveTableSurfaceView({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!rowMenu.canInsert}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={rowActions.insertAfter}
                 >
                   <ArrowDownToLineIcon />
@@ -2527,7 +2551,7 @@ function ActiveTableSurfaceView({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!rowMenu.canDuplicate}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={rowActions.duplicate}
                 >
                   <CopyIcon />
@@ -2536,7 +2560,7 @@ function ActiveTableSurfaceView({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={!rowMenu.previous}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={() => rowActions.move('previous', 'Moved up')}
                 >
                   <ArrowUp />
@@ -2544,7 +2568,7 @@ function ActiveTableSurfaceView({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!rowMenu.next}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={() => rowActions.move('next', 'Moved down')}
                 >
                   <ArrowDown />
@@ -2591,7 +2615,7 @@ function ActiveTableSurfaceView({
                 </DropdownMenuSub>
                 <DropdownMenuItem
                   disabled={!rowMenu.canClear}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={rowActions.clearContents}
                 >
                   <EraserIcon />
@@ -2600,7 +2624,7 @@ function ActiveTableSurfaceView({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={!rowMenu.canDelete}
-                  finalFocus={() => editor.api.dom.focus()}
+                  finalFocus={() => focusEditor(editor)}
                   onSelect={rowActions.deleteRow}
                 >
                   <Trash2Icon />
@@ -2808,7 +2832,7 @@ function buildTableScrollFadeMask(
 function useTableScrollIndicators(editor: Editor) {
   // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- scrollers are observed lazily; cleanup disconnects the shared ResizeObserver
   React.useEffect(() => {
-    const root = editor.api.dom.root();
+    const root = getEditorRootElement(editor);
 
     if (!root) return undefined;
     const resizeObserver = createSharedResizeObserver(() => sync());

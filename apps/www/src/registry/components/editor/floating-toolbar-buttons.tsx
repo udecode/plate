@@ -44,13 +44,43 @@ import {
   rangeIsCollapsed,
   rangeIsExpanded,
   selectionNodes,
+  blocksDuplicate,
+  blocksInsert,
+  blurEditor,
+  cutClipboard,
+  focusEditor,
+  InsertText,
+  isEditorViewing,
+  nodesGet,
+  nodesPath,
+  selectionCollapse,
+  selectionGet,
+  selectionNodeEntries,
+  textString,
+  transferCheck,
+  transferMove,
+  transferNodes,
+  RemoveNodes,
 } from 'platejs';
-import { AIPlugin } from 'platejs/ai/react';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AIPlugin, aiShow } from 'platejs/ai/react';
+import { authoredSetView, authoredView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
+import { commentsSetActive, commentsCreateThread } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { BaseDndPlugin } from 'platejs/dnd';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  BaseDndPlugin,
+  dndBlockActions,
+  dndBlockSelection,
+  dndInsertBlockBelow,
+} from 'platejs/dnd';
+import {
+  BaseLockPlugin,
+  containsLocked,
+  isLocked as plateIsLocked,
+  isOwnLocked,
+  lockNodes,
+  unlockNodes,
+} from 'platejs/lock';
 import { BaseImagePlugin } from 'platejs/media';
 import { BaseMentionPlugin } from 'platejs/mention';
 import {
@@ -71,9 +101,18 @@ import {
   useEditorSelector,
   usePluginStore,
   useSelectionFragmentProp,
+  formattingClear,
+  kbdToggle,
+  scriptToggle,
+  indentDecrease,
+  indentIncrease,
+  kbdIsActive,
+  scriptIsActive,
+  textAlignClear,
+  textAlignSet,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
-import { UploadPlugin } from 'platejs/upload';
+import { UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 
 import {
@@ -118,6 +157,7 @@ import { MarkToolbarButton } from './mark-toolbar-button';
 import {
   MediaUrlAlertDialog,
   MediaUrlPlugin,
+  openMediaUrlDialog,
   useLocalMediaUrlDialog,
 } from './media-url-dialog';
 import { PlateAiIcon } from './plate-ai-icon';
@@ -149,15 +189,15 @@ const readBlockSelection = (editor: Editor): NodeSelection | null => {
 
   const dnd = editor.plugin(BaseDndPlugin);
 
-  if (dnd.installed) return dnd.read.blockSelection(primary);
+  if (dnd.installed) return dndBlockSelection(editor, primary);
 
-  const [first, ...rest] = editor.read.transfer
-    .nodes({ node: primary })
-    .flatMap((key) => {
-      const path = editor.read.nodes.path(key);
+  const [first, ...rest] = transferNodes(editor, { node: primary }).flatMap(
+    (key) => {
+      const path = nodesPath(editor, key);
 
       return path ? [path] : [];
-    });
+    }
+  );
 
   return first ? selectionNodes([first, ...rest], { mode: 'block' }) : null;
 };
@@ -192,7 +232,7 @@ const readMobileBlockActions = (
       : formatBlockTypeLabel(primary);
 
   if (dnd.installed) {
-    const actions = dnd.read.blockActions(primary);
+    const actions = dndBlockActions(editor, primary);
 
     return {
       canDuplicate: actions.canDuplicate,
@@ -208,14 +248,14 @@ const readMobileBlockActions = (
     };
   }
 
-  const keys = editor.read.transfer.nodes({ node: primary });
+  const keys = transferNodes(editor, { node: primary });
   const selection = readBlockSelection(editor);
-  const locked = lock.installed && lock.read.containsLocked(keys);
+  const locked = lock.installed && containsLocked(editor, keys);
   const lockState: 'inherited' | 'none' | 'own' =
     !lock.installed || keys.length === 0
       ? 'none'
-      : keys.every((key) => lock.read.isLocked(key))
-        ? keys.some((key) => lock.read.isOwnLocked(key))
+      : keys.every((key) => plateIsLocked(editor, key))
+        ? keys.some((key) => isOwnLocked(editor, key))
           ? 'own'
           : 'inherited'
         : 'none';
@@ -225,11 +265,11 @@ const readMobileBlockActions = (
     canMoveDown:
       !locked &&
       keys.length > 0 &&
-      editor.read.transfer.check({ nodes: keys, to: 'next' }).admitted,
+      transferCheck(editor, { nodes: keys, to: 'next' }).admitted,
     canMoveUp:
       !locked &&
       keys.length > 0 &&
-      editor.read.transfer.check({ nodes: keys, to: 'previous' }).admitted,
+      transferCheck(editor, { nodes: keys, to: 'previous' }).admitted,
     canRemove: !locked && Boolean(selection),
     element: primary,
     keys,
@@ -245,23 +285,23 @@ const moveCurrentBlock = (
   to: 'next' | 'previous',
   announce: string
 ) => {
-  if (editor.read.view.isReadOnly()) return;
+  if (editor.state.readOnly) return;
 
   const primary = readPrimaryBlock(editor);
-  const keys = primary ? editor.read.transfer.nodes({ node: primary }) : [];
+  const keys = primary ? transferNodes(editor, { node: primary }) : [];
 
   if (keys.length === 0) return;
 
-  editor.api.transfer.move({ announce, nodes: keys, to });
+  transferMove(editor, { announce, nodes: keys, to });
 };
 
 const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
-  if (editor.read.view.isReadOnly()) return;
+  if (editor.state.readOnly) return;
 
   const dnd = editor.plugin(BaseDndPlugin);
 
   if (dnd.installed) {
-    dnd.api.insertBlockBelow(element);
+    dndInsertBlockBelow(editor, element);
 
     return;
   }
@@ -271,11 +311,11 @@ const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
   if (!key) return;
 
   editor.update((tx) => {
-    const path = tx.nodes.get(key)?.[1];
+    const path = nodesGet(tx, key)?.[1];
     const block = path && tx.schema.createDefaultChild({ at: pathNext(path) });
 
     if (isElementNode(block)) {
-      tx.blocks.insert(block, { after: key, select: true });
+      blocksInsert(tx, block, { after: key, select: true });
     }
   });
 };
@@ -339,11 +379,11 @@ function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
       disabled={readOnly}
       tooltip={label}
       onClick={() => {
-        if (editor.read.view.isReadOnly()) return;
+        if (editor.state.readOnly) return;
 
-        if (direction === 'in') indent.update.increase();
-        else indent.update.decrease();
-        editor.api.dom.focus();
+        if (direction === 'in') indentIncrease(editor);
+        else indentDecrease(editor);
+        focusEditor(editor);
       }}
     >
       {direction === 'in' ? (
@@ -371,13 +411,13 @@ function MobileMentionToolbarButton() {
       disabled={readOnly}
       tooltip="Mention"
       onClick={() => {
-        if (editor.read.view.isReadOnly()) return;
+        if (editor.state.readOnly) return;
 
-        const selection = editor.read.selection();
+        const selection = selectionGet(editor);
         let needsLeadingSpace = false;
 
         if (selection && rangeIsCollapsed(selection)) {
-          const node = editor.read.nodes.get(selection.focus.path)?.[0];
+          const node = nodesGet(editor, selection.focus.path)?.[0];
 
           if (isTextNode(node) && selection.focus.offset > 0) {
             const prev = node.text[selection.focus.offset - 1] ?? '';
@@ -386,10 +426,10 @@ function MobileMentionToolbarButton() {
           }
         }
 
-        editor.api.dom.focus();
-        editor
-          .update({ origin: 'input:insertText' })
-          .text.insert(needsLeadingSpace ? ' @' : '@');
+        focusEditor(editor);
+        editor.update({ origin: 'input:insertText' }, (tx) => {
+          tx.run(InsertText, { text: needsLeadingSpace ? ' @' : '@' });
+        });
       }}
     >
       <AtSignIcon />
@@ -465,7 +505,7 @@ function MobileImageToolbarButtonView({
 
             if (!upload.installed) return;
 
-            upload.update.submit(files, { kind: 'image' });
+            uploadSubmit(editor, files, { kind: 'image' });
           }}
         />
       )}
@@ -474,7 +514,7 @@ function MobileImageToolbarButtonView({
         disabled={readOnly}
         tooltip="Insert image"
         onClick={() => {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
           if (canUpload && fileInputRef.current) {
             fileInputRef.current.click();
@@ -485,7 +525,7 @@ function MobileImageToolbarButtonView({
           const mediaUrl = editor.plugin(MediaUrlPlugin);
 
           if (mediaUrl.installed) {
-            mediaUrl.api.open(BaseImagePlugin, { select: true });
+            openMediaUrlDialog(editor, BaseImagePlugin, { select: true });
           } else {
             localUrlDialog.open(BaseImagePlugin, { select: true });
           }
@@ -512,7 +552,7 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
   );
   const expanded = useEditorSelector(
     (current) => {
-      const selection = current.read.selection();
+      const selection = selectionGet(current);
 
       return !!selection && rangeIsExpanded(selection);
     },
@@ -528,19 +568,19 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
     if (guard && !guard('comment')) return;
     if (syncReadOnly) return;
 
-    const range = editor.read.selection();
+    const range = selectionGet(editor);
     const comments = editor.plugin(CommentsPlugin);
 
     if (!range || !rangeIsExpanded(range) || !comments.installed) return;
 
-    const result = await comments.api.createThread({
+    const result = await commentsCreateThread(editor, {
       body: createCommentValue(emoji),
-      excerpt: editor.read.text.string(range),
+      excerpt: textString(editor, range),
       target: { range, type: 'range' },
     });
 
     if (result.status === 'applied') {
-      editor.plugin(CommentsPlugin).api.setActive([result.value]);
+      commentsSetActive(editor, [result.value]);
     }
   };
 
@@ -566,7 +606,7 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
         sideOffset={6}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         {REACTIONS.map((emoji) => (
@@ -621,11 +661,11 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
       const script = current.plugin(ScriptPlugin);
 
       return {
-        kbd: kbd.installed && kbd.read.isActive(),
+        kbd: kbd.installed && kbdIsActive(current),
         script: script.installed
-          ? script.read.isActive('sup')
+          ? scriptIsActive(current, 'sup')
             ? 'sup'
-            : script.read.isActive('sub')
+            : scriptIsActive(current, 'sub')
               ? 'sub'
               : null
           : null,
@@ -639,8 +679,8 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   const authoredState = useEditorSelector(
     (current) => {
       if (!current.plugin(AuthoredReactPlugin).installed) return null;
-      const view = current.plugin(AuthoredPlugin).read.view();
-      const viewing = current.read.view.isViewing();
+      const view = authoredView(current);
+      const viewing = isEditorViewing(current);
 
       return {
         available: !viewing && 'intent' in view,
@@ -670,14 +710,12 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   const lockedSuggest = Boolean(syncSuggestOnly && authoredState?.proposing);
 
   const setLocked = (locked: boolean) => {
-    if (!snapshot || editor.read.view.isReadOnly()) return;
+    if (!snapshot || editor.state.readOnly) return;
 
     editor.update((tx) => {
-      const lock = tx.plugin(BaseLockPlugin);
-
       for (const key of snapshot.keys) {
-        if (locked) lock.lock({ at: key });
-        else lock.unlock({ at: key });
+        if (locked) lockNodes(tx, { at: key });
+        else unlockNodes(tx, { at: key });
       }
     });
   };
@@ -700,7 +738,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
       sideOffset={6}
       onFinalFocus={(event) => {
         event.preventDefault();
-        editor.api.dom.focus();
+        focusEditor(editor);
       }}
     >
       {installed.ai && (
@@ -709,9 +747,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             onSelect={() => {
               if (guard && !guard('ai')) return;
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(AIPlugin).api.show();
+              aiShow(editor);
             }}
           >
             <PlateAiIcon className="size-4" />
@@ -727,13 +765,13 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             disabled={!snapshot.canDuplicate}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
               const at = snapshot.selection;
 
               if (at) {
                 editor.update((tx) => {
-                  tx.blocks.duplicate({ at });
+                  blocksDuplicate(tx, { at });
                 });
               }
             }}
@@ -754,7 +792,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             onSelect={() => {
               insertBlockAfterElement(editor, snapshot.element);
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
           >
             <PlusIcon />
@@ -764,9 +802,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             disabled={!snapshot.canRemove}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              void editor.api.dom.clipboard.cut({ at: snapshot.keys });
+              void cutClipboard(editor, { at: snapshot.keys });
             }}
           >
             <ScissorsIcon />
@@ -805,10 +843,10 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             <DropdownMenuItem
               className="whitespace-nowrap"
               onSelect={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
-                editor.plugin(FormattingPlugin).update.clear();
-                editor.api.dom.focus();
+                formattingClear(editor);
+                focusEditor(editor);
               }}
             >
               <RemoveFormattingIcon />
@@ -821,7 +859,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               disabled={lockedSuggest}
               onSelect={() => {
                 if (lockedSuggest || (guard && !guard('suggestion'))) return;
-                editor.plugin(AuthoredPlugin).api.setView({
+                authoredSetView(editor, {
                   intent: authoredState?.proposing ? 'edit' : 'propose',
                 });
               }}
@@ -837,11 +875,11 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             <DropdownMenuItem
               className="whitespace-nowrap"
               onSelect={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
                 editor.update((tx) => {
-                  tx.plugin(KbdPlugin).toggle();
-                  tx.selection.collapse({ edge: 'end' });
+                  kbdToggle(tx);
+                  selectionCollapse(tx, { edge: 'end' });
                 });
               }}
             >
@@ -855,9 +893,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               <DropdownMenuItem
                 className="whitespace-nowrap"
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(ScriptPlugin).update.toggle('sup');
+                  scriptToggle(editor, 'sup');
                 }}
               >
                 <SuperscriptIcon />
@@ -870,9 +908,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               <DropdownMenuItem
                 className="whitespace-nowrap"
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(ScriptPlugin).update.toggle('sub');
+                  scriptToggle(editor, 'sub');
                 }}
               >
                 <SubscriptIcon />
@@ -901,12 +939,9 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
                       className="size-8 justify-center rounded-md p-0 aria-checked:bg-foreground/10"
                       role="menuitemradio"
                       onSelect={() => {
-                        if (editor.read.view.isReadOnly()) return;
-
-                        const textAlign = editor.plugin(TextAlignPlugin);
-
-                        if (active) textAlign.update.clear();
-                        else textAlign.update.set(item.value);
+                        if (editor.state.readOnly) return;
+                        if (active) textAlignClear(editor);
+                        else textAlignSet(editor, item.value);
                       }}
                     >
                       {item.icon}
@@ -1000,7 +1035,7 @@ function MobileKeyboardToolbarButtons() {
   const scrollFades = useHorizontalScrollFades(scrollElement);
   const selectionState = useEditorSelector(
     (current) => {
-      const nodes = current.read.selection.nodes();
+      const nodes = selectionNodeEntries(current);
 
       if (nodes.length > 0 && !hasTableCellSelection(current)) {
         const first = nodes[0]?.[0];
@@ -1014,7 +1049,7 @@ function MobileKeyboardToolbarButtons() {
         };
       }
 
-      const selection = current.read.selection();
+      const selection = selectionGet(current);
       const primary = readPrimaryBlock(current);
       const primaryKey = primary ? current.key(primary) : null;
 
@@ -1063,20 +1098,20 @@ function MobileKeyboardToolbarButtons() {
         };
       }
 
-      const keys = current.read.transfer.nodes({ node: primary });
+      const keys = transferNodes(current, { node: primary });
       const lock = current.plugin(BaseLockPlugin);
       const isLocked =
-        keys.length > 0 && lock.installed && lock.read.containsLocked(keys);
+        keys.length > 0 && lock.installed && containsLocked(current, keys);
 
       return {
         canMoveDown:
           !isLocked &&
           keys.length > 0 &&
-          current.read.transfer.check({ nodes: keys, to: 'next' }).admitted,
+          transferCheck(current, { nodes: keys, to: 'next' }).admitted,
         canMoveUp:
           !isLocked &&
           keys.length > 0 &&
-          current.read.transfer.check({ nodes: keys, to: 'previous' }).admitted,
+          transferCheck(current, { nodes: keys, to: 'previous' }).admitted,
         isLocked,
       };
     },
@@ -1152,7 +1187,7 @@ function MobileKeyboardToolbarButtons() {
 
                       if (at) {
                         editor.update((tx) => {
-                          tx.blocks.duplicate({ at });
+                          blocksDuplicate(tx, { at });
                         });
                       }
                     }}
@@ -1168,7 +1203,9 @@ function MobileKeyboardToolbarButtons() {
                       const at = readBlockSelection(editor);
 
                       if (at) {
-                        editor.update.nodes.remove({ at });
+                        editor.update((tx) => {
+                          tx.run(RemoveNodes, { options: { at } });
+                        });
                       }
                     }}
                   >
@@ -1278,7 +1315,9 @@ function MobileKeyboardToolbarButtons() {
                       const at = readBlockSelection(editor);
 
                       if (at) {
-                        editor.update.nodes.remove({ at });
+                        editor.update((tx) => {
+                          tx.run(RemoveNodes, { options: { at } });
+                        });
                       }
                     }}
                   >
@@ -1295,7 +1334,7 @@ function MobileKeyboardToolbarButtons() {
                     tooltip="Move block up"
                     onClick={() => {
                       moveCurrentBlock(editor, 'previous', 'Moved up');
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }}
                   >
                     <ArrowUpToLineIcon />
@@ -1306,7 +1345,7 @@ function MobileKeyboardToolbarButtons() {
                     tooltip="Move block down"
                     onClick={() => {
                       moveCurrentBlock(editor, 'next', 'Moved down');
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }}
                   >
                     <ArrowDownToLineIcon />
@@ -1358,7 +1397,7 @@ function MobileKeyboardToolbarButtons() {
               aria-label="Dismiss keyboard"
               tooltip="Dismiss keyboard"
               onClick={() => {
-                editor.api.dom.blur();
+                blurEditor(editor);
               }}
             >
               <KeyboardIcon />
@@ -1444,7 +1483,7 @@ function FloatingMoreToolbarButton({
   );
   const expanded = useEditorSelector(
     (current) => {
-      const selection = current.read.selection();
+      const selection = selectionGet(current);
 
       return !!selection && rangeIsExpanded(selection);
     },
@@ -1456,11 +1495,11 @@ function FloatingMoreToolbarButton({
       const script = current.plugin(ScriptPlugin);
 
       return {
-        kbd: kbd.installed && kbd.read.isActive(),
+        kbd: kbd.installed && kbdIsActive(current),
         script: script.installed
-          ? script.read.isActive('sup')
+          ? scriptIsActive(current, 'sup')
             ? 'sup'
-            : script.read.isActive('sub')
+            : scriptIsActive(current, 'sub')
               ? 'sub'
               : null
           : null,
@@ -1504,19 +1543,19 @@ function FloatingMoreToolbarButton({
   const react = async (emoji: string) => {
     if (guard && !guard('comment')) return;
 
-    const range = editor.read.selection();
+    const range = selectionGet(editor);
     const comments = editor.plugin(CommentsPlugin);
 
     if (!range || !rangeIsExpanded(range) || !comments.installed) return;
 
-    const result = await comments.api.createThread({
+    const result = await commentsCreateThread(editor, {
       body: createCommentValue(emoji),
-      excerpt: editor.read.text.string(range),
+      excerpt: textString(editor, range),
       target: { range, type: 'range' },
     });
 
     if (result.status === 'applied') {
-      editor.plugin(CommentsPlugin).api.setActive([result.value]);
+      commentsSetActive(editor, [result.value]);
     }
   };
 
@@ -1544,7 +1583,7 @@ function FloatingMoreToolbarButton({
           sideOffset={6}
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           {installed.formatting && (
@@ -1552,10 +1591,10 @@ function FloatingMoreToolbarButton({
               aria-keyshortcuts={clear?.ariaKeyShortcuts}
               className="whitespace-nowrap"
               onSelect={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
-                editor.plugin(FormattingPlugin).update.clear();
-                editor.api.dom.focus();
+                formattingClear(editor);
+                focusEditor(editor);
               }}
             >
               <RemoveFormattingIcon />
@@ -1576,11 +1615,11 @@ function FloatingMoreToolbarButton({
               {installed.kbd && (
                 <DropdownMenuItem
                   onSelect={() => {
-                    if (editor.read.view.isReadOnly()) return;
+                    if (editor.state.readOnly) return;
 
                     editor.update((tx) => {
-                      tx.plugin(KbdPlugin).toggle();
-                      tx.selection.collapse({ edge: 'end' });
+                      kbdToggle(tx);
+                      selectionCollapse(tx, { edge: 'end' });
                     });
                   }}
                 >
@@ -1595,9 +1634,9 @@ function FloatingMoreToolbarButton({
                     aria-keyshortcuts={superscript?.ariaKeyShortcuts}
                     className="whitespace-nowrap"
                     onSelect={() => {
-                      if (editor.read.view.isReadOnly()) return;
+                      if (editor.state.readOnly) return;
 
-                      editor.plugin(ScriptPlugin).update.toggle('sup');
+                      scriptToggle(editor, 'sup');
                     }}
                   >
                     <SuperscriptIcon />
@@ -1611,9 +1650,9 @@ function FloatingMoreToolbarButton({
                     aria-keyshortcuts={subscript?.ariaKeyShortcuts}
                     className="whitespace-nowrap"
                     onSelect={() => {
-                      if (editor.read.view.isReadOnly()) return;
+                      if (editor.state.readOnly) return;
 
-                      editor.plugin(ScriptPlugin).update.toggle('sub');
+                      scriptToggle(editor, 'sub');
                     }}
                   >
                     <SubscriptIcon />
@@ -1646,12 +1685,9 @@ function FloatingMoreToolbarButton({
                       className="size-8 justify-center rounded-md p-0 aria-checked:bg-foreground/10"
                       role="menuitemradio"
                       onSelect={() => {
-                        if (editor.read.view.isReadOnly()) return;
-
-                        const textAlign = editor.plugin(TextAlignPlugin);
-
-                        if (active) textAlign.update.clear();
-                        else textAlign.update.set(item.value);
+                        if (editor.state.readOnly) return;
+                        if (active) textAlignClear(editor);
+                        else textAlignSet(editor, item.value);
                       }}
                     >
                       {item.icon}

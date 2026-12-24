@@ -11,8 +11,17 @@ import {
   ScrollTextIcon,
 } from 'lucide-react';
 import { ImagePlugin } from 'platejs/media';
-import { DEFAULT_WATERMARK_CONFIG, type PagePreset } from 'platejs/pagination';
-import { PaginationPlugin, usePageLayout } from 'platejs/pagination/react';
+import {
+  DEFAULT_WATERMARK_CONFIG,
+  type PagePreset,
+  paginationGetPage,
+  paginationSetPage,
+} from 'platejs/pagination';
+import {
+  PaginationPlugin,
+  usePageLayout,
+  paginationToggle,
+} from 'platejs/pagination/react';
 import {
   EditorRoot,
   IndentPlugin,
@@ -231,8 +240,7 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
   const { setActive } = usePageChrome();
   const layout = usePageLayout();
   const paged = layout !== null;
-  const pagination = editor.plugin(PaginationPlugin).api;
-  const page = () => pagination.getPage();
+  const page = () => paginationGetPage(editor);
   const [zoomSetting, setZoomSetting] =
     React.useState<PaginationZoomSetting>('fit');
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -279,7 +287,7 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
   }, [layout?.pageCount]);
 
   const setPreset = (preset: PagePreset) => {
-    pagination.setPage({ ...page(), preset });
+    paginationSetPage(editor, { ...page(), preset });
   };
 
   const downloadWord = async () => {
@@ -413,7 +421,7 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
             size="sm"
             onClick={() => {
               setActive(null);
-              pagination.toggle();
+              paginationToggle(editor);
             }}
             onMouseDown={(e) => e.preventDefault()}
           >

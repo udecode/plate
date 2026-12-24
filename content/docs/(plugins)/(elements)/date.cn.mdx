@@ -55,12 +55,12 @@ export const editor = createEditor({
 注册表插入工具栏将 `PLUGINS.date` 映射到插件提供的更新命令。
 
 ```tsx title="components/editor/transforms.ts"
-import { BaseDatePlugin } from 'platejs/date';
+import { BaseDatePlugin, dateInsert } from 'platejs/date';
 import { PLUGINS } from 'platejs';
 
 export const insertInlineMap = {
   [PLUGINS.date]: (editor) =>
-    editor.plugin(BaseDatePlugin).update.insert({}, { select: true }),
+    dateInsert(editor, {}, { select: true }),
 };
 ```
 
@@ -116,7 +116,7 @@ export const editor = createEditor({
 
 ```tsx
 editor.update((tx) =>
-  tx.date.insert({ value: '2026-03-23' }, { select: true })
+  dateInsert(tx, { value: '2026-03-23' }, { select: true })
 );
 ```
 

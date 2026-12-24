@@ -4,6 +4,9 @@ import {
   type Path,
   type Selection,
   selectionRoot,
+  nodeGet,
+  nodeKey,
+  selectionGet,
 } from '../../core';
 import {
   buildTableSlotGrid,
@@ -21,10 +24,10 @@ import type {
 
 export function readTableSelectionInfo(
   editor: Editor,
-  sel: Selection | null = editor.read.selection()
+  sel: Selection | null = selectionGet(editor)
 ): TableSelection | null {
   if (!sel) return null;
-  const root = selectionRoot(sel) ?? editor.read.view.root();
+  const root = selectionRoot(sel) ?? editor.state.root;
 
   if (sel.kind === 'node' || sel.kind === 'grid') {
     const rawGridPaths: readonly Path[] = (() => {
@@ -36,7 +39,7 @@ export function readTableSelectionInfo(
       ) {
         return (sel as { readonly paths: readonly Path[] }).paths;
       }
-      const table = editor.read.node(sel.tablePath, root);
+      const table = nodeGet(editor, sel.tablePath, root);
       if (!isElementNode(table)) return [];
       const grid = buildTableSlotGrid(table);
       if (!grid) return [];
@@ -58,7 +61,7 @@ export function readTableSelectionInfo(
     ): readonly [TableElement, Path] | null => {
       for (let depth = path.length; depth >= 1; depth -= 1) {
         const prefix = path.slice(0, depth);
-        const node = editor.read.node(prefix, root);
+        const node = nodeGet(editor, prefix, root);
         if (node && isElementNode(node) && node.type === 'table') {
           return [node as TableElement, prefix];
         }
@@ -69,7 +72,7 @@ export function readTableSelectionInfo(
     const firstTable =
       sel.kind === 'grid'
         ? (() => {
-            const node = editor.read.node(sel.tablePath, root);
+            const node = nodeGet(editor, sel.tablePath, root);
             return node && isElementNode(node) && node.type === 'table'
               ? ([node as TableElement, sel.tablePath] as const)
               : resolveTableForPath(rawGridPaths[0]);
@@ -206,9 +209,9 @@ export function readTableSelectionInfo(
     const focusCell = focusList.at(-1) ?? sortedCells.at(-1);
     if (!focusCell) return null;
 
-    const tableKey = editor.read.key(table, root);
-    const anchorKey = editor.read.key(anchorCell.cell, root);
-    const focusKey = editor.read.key(focusCell.cell, root);
+    const tableKey = nodeKey(editor, table, root);
+    const anchorKey = nodeKey(editor, anchorCell.cell, root);
+    const focusKey = nodeKey(editor, focusCell.cell, root);
     if (tableKey === null || anchorKey === null || focusKey === null) {
       return null;
     }
@@ -256,9 +259,9 @@ export function readTableSelectionInfo(
     return null;
   }
   const { table, tablePath } = anchorFound;
-  const tableKey = editor.read.key(table, root);
-  const anchorKey = editor.read.key(anchorFound.cell, root);
-  const focusKey = editor.read.key(focusFound.cell, root);
+  const tableKey = nodeKey(editor, table, root);
+  const anchorKey = nodeKey(editor, anchorFound.cell, root);
+  const focusKey = nodeKey(editor, focusFound.cell, root);
   if (tableKey === null || anchorKey === null || focusKey === null) {
     return null;
   }
@@ -306,7 +309,7 @@ export function tableSelectionAt(editor: Editor, at?: unknown) {
     return readSelectionView(editor, readTableSelectionInfo);
   }
   if (typeof at === 'string' || Array.isArray(at) || isElementNode(at)) {
-    const target = resolveTableTarget(editor, at, editor.read.view.root());
+    const target = resolveTableTarget(editor, at, editor.state.root);
     if (!target) return null;
     return readTableSelectionInfo(editor, {
       kind: 'node',

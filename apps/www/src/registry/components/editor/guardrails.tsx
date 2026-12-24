@@ -8,11 +8,19 @@ import {
   defineIndex,
   definePlugin,
   type Editor,
-  txLocate,
+  type EditorDocumentValue,
+  type Range,
   type Value,
   isRange,
   rangeEquals,
   rangeIsCollapsed,
+  focusEditor,
+  nodesGet,
+  nodesInsert,
+  resolveDOMRange,
+  scrollEditorIntoView,
+  selectionGet,
+  valueGet,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -45,7 +53,7 @@ import {
   type GuardrailFix,
   type GuardrailRulepack,
 } from 'platejs/guardrails';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   toReactPlugin,
@@ -437,7 +445,7 @@ export type EditorGuardrailReport = GuardrailDocumentReport &
   }>;
 
 function evaluateDocumentValueGuardrails(
-  rawDoc: ReturnType<Editor['read']['value']>,
+  rawDoc: EditorDocumentValue,
   compiled: CompiledGuardrailRulepack,
   editor: Editor
 ): EditorGuardrailReport {
@@ -510,7 +518,7 @@ export function evaluateEditorGuardrails(
   pack: CompiledGuardrailRulepack | GuardrailRulepack
 ): EditorGuardrailReport {
   return evaluateDocumentValueGuardrails(
-    editor.read.value(),
+    valueGet(editor),
     ensureCompiled(pack),
     editor
   );
@@ -616,7 +624,8 @@ export function createGuardrailAnalyzers(
                   ? paragraphPlugin.schema.type
                   : 'paragraph';
 
-                tx.nodes.insert(
+                nodesInsert(
+                  tx,
                   { children: [{ text: disclosureText }], type: paragraphType },
                   { at: [tx.children().length] }
                 );
@@ -679,6 +688,35 @@ const initialGuardrailsState: {
   version: 0,
 };
 
+interface GuardrailsRuntime {
+  readonly applyAction: (
+    diagnosticOrId: Diagnostic | string,
+    actionOrIndex?: DiagnosticAction | number | string,
+    options?: ApplyDiagnosticActionOptions
+  ) => DiagnosticActionOutcome;
+  readonly applyActions: (
+    requests: readonly DiagnosticActionRequest[],
+    options?: ApplyDiagnosticActionOptions
+  ) => DiagnosticBatchActionOutcome;
+  readonly at: () => readonly Diagnostic[];
+  readonly clear: () => void;
+  readonly clearDismissals: () => void;
+  readonly diagnostics: () => readonly Diagnostic[];
+  readonly dismiss: (id: string) => boolean;
+  readonly docId: () => string;
+  readonly move: (delta: -1 | 1) => boolean;
+  readonly range: (id: string) => Range | null;
+  readonly rulepack: () => CompiledGuardrailRulepack;
+  readonly run: () => void;
+  readonly select: (id: string) => boolean;
+  readonly setRulepack: (
+    nextPack: CompiledGuardrailRulepack | GuardrailRulepack
+  ) => void;
+  readonly store: () => DiagnosticStore;
+}
+
+const GUARDRAILS_RUNTIMES = new WeakMap<Editor, GuardrailsRuntime>();
+
 const BaseGuardrailsPlugin = definePlugin('guardrails', {
   initialState: initialGuardrailsState,
 }).extend(({ editor, store: pluginStore }) => {
@@ -688,14 +726,14 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
     createDiagnosticStore();
   let currentRulepack = pluginStore.get('rulepack');
   let lastDisclosures: ReadonlySet<string> | null = null;
-  let cachedDocValue: ReturnType<Editor['read']['value']> | null = null;
+  let cachedDocValue: EditorDocumentValue | null = null;
   let cachedDisclosurePack: CompiledGuardrailRulepack | null = null;
 
   const canWrite: DiagnosticActionWriteGuard = (_currentEditor, target) => {
     if (target.kind !== 'range') return true;
     const lock = editor.plugin(BaseLockPlugin);
 
-    return !lock.installed || !lock.read.isLocked(target.range);
+    return !lock.installed || !isLocked(editor, target.range);
   };
 
   const readSatisfiedDisclosures = (
@@ -703,7 +741,7 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
   ): ReadonlySet<string> => {
     if (pack.documentDisclosureRuleIds.length === 0) return EMPTY_DISCLOSURES;
 
-    const docValue = editor.read.value();
+    const docValue = valueGet(editor);
     if (
       lastDisclosures !== null &&
       cachedDocValue === docValue &&
@@ -756,6 +794,100 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
 
   const stopStateSync = controller.subscribeState(syncFromController);
 
+  const runtime: GuardrailsRuntime = {
+    applyAction: (
+      diagnosticOrId: Diagnostic | string,
+      actionOrIndex?: DiagnosticAction | number | string,
+      options?: ApplyDiagnosticActionOptions
+    ): DiagnosticActionOutcome =>
+      pluginStore.get('active')
+        ? applyDiagnosticAction(editor, diagnosticOrId, actionOrIndex, {
+            canWrite,
+            store: diagnosticStore,
+            ...options,
+          })
+        : Object.freeze({
+            diagnosticId:
+              typeof diagnosticOrId === 'string'
+                ? diagnosticOrId
+                : diagnosticOrId.id,
+            reason: 'declined',
+            status: 'refused',
+          }),
+    applyActions: (
+      requests: readonly DiagnosticActionRequest[],
+      options?: ApplyDiagnosticActionOptions
+    ): DiagnosticBatchActionOutcome =>
+      pluginStore.get('active')
+        ? applyDiagnosticActions(editor, requests, {
+            canWrite,
+            store: diagnosticStore,
+            ...options,
+          })
+        : Object.freeze({
+            appliedCount: 0,
+            outcomes: Object.freeze([]),
+            skippedCount: requests.length,
+          }),
+    at: () => (pluginStore.get('active') ? controller.at() : NO_DIAGNOSTICS),
+    clear: () => {
+      controller.clear();
+      syncFromController();
+    },
+    clearDismissals: () => controller.clearDismissals(),
+    diagnostics: () =>
+      pluginStore.get('active') ? controller.diagnostics() : NO_DIAGNOSTICS,
+    dismiss: (id: string) =>
+      pluginStore.get('active') ? controller.dismiss(id) : false,
+    docId: () => controller.docId(),
+    move: (delta: -1 | 1): boolean => {
+      if (!pluginStore.get('active')) return false;
+      let moved = false;
+      editor.update((tx) => {
+        moved = controller.moveInTx(editor, tx, delta);
+      });
+      return moved;
+    },
+    range: (id: string) =>
+      pluginStore.get('active') ? controller.range(id) : null,
+    rulepack: () => currentRulepack,
+    run: () => {
+      lastDisclosures = null;
+      cachedDocValue = null;
+      diagnosticStore.batch(() => controller.run());
+      syncFromController();
+    },
+    select: (id: string): boolean => {
+      if (!pluginStore.get('active')) return false;
+      let selected = false;
+      editor.update((tx) => {
+        selected = controller.selectInTx(editor, tx, id);
+      });
+      return selected;
+    },
+    setRulepack: (nextPack: CompiledGuardrailRulepack | GuardrailRulepack) => {
+      const nextCompiled = ensureCompiled(nextPack);
+      if (
+        nextCompiled.canonicalRulepackJson ===
+        currentRulepack.canonicalRulepackJson
+      ) {
+        return;
+      }
+      currentRulepack = nextCompiled;
+      lastDisclosures = null;
+      cachedDocValue = null;
+      cachedDisclosurePack = null;
+      pluginStore.set({ rulepack: nextCompiled });
+      diagnosticStore.batch(() => {
+        controller.run(buildAnalyzers(nextCompiled));
+      });
+      syncFromController();
+    },
+    store: () => diagnosticStore,
+  };
+
+  GUARDRAILS_RUNTIMES.set(editor, runtime);
+
   return {
     activate: ({ acquire, beforePublish, onCleanup }) => {
       beforePublish(() => controller.beforePublish());
@@ -768,87 +900,11 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
         return release;
       });
       onCleanup(() => {
+        GUARDRAILS_RUNTIMES.delete(editor);
         stopStateSync();
         controller.dispose();
       });
     },
-    api: () => ({
-      applyAction: (
-        diagnosticOrId: Diagnostic | string,
-        actionOrIndex?: DiagnosticAction | number | string,
-        options?: ApplyDiagnosticActionOptions
-      ): DiagnosticActionOutcome =>
-        pluginStore.get('active')
-          ? applyDiagnosticAction(editor, diagnosticOrId, actionOrIndex, {
-              canWrite,
-              store: diagnosticStore,
-              ...options,
-            })
-          : Object.freeze({
-              diagnosticId:
-                typeof diagnosticOrId === 'string'
-                  ? diagnosticOrId
-                  : diagnosticOrId.id,
-              reason: 'declined',
-              status: 'refused',
-            }),
-      applyActions: (
-        requests: readonly DiagnosticActionRequest[],
-        options?: ApplyDiagnosticActionOptions
-      ): DiagnosticBatchActionOutcome =>
-        pluginStore.get('active')
-          ? applyDiagnosticActions(editor, requests, {
-              canWrite,
-              store: diagnosticStore,
-              ...options,
-            })
-          : Object.freeze({
-              appliedCount: 0,
-              outcomes: Object.freeze([]),
-              skippedCount: requests.length,
-            }),
-      at: () => (pluginStore.get('active') ? controller.at() : NO_DIAGNOSTICS),
-      clear: () => {
-        controller.clear();
-        syncFromController();
-      },
-      clearDismissals: () => controller.clearDismissals(),
-      diagnostics: () =>
-        pluginStore.get('active') ? controller.diagnostics() : NO_DIAGNOSTICS,
-      dismiss: (id: string) =>
-        pluginStore.get('active') ? controller.dismiss(id) : false,
-      docId: () => controller.docId(),
-      range: (id: string) =>
-        pluginStore.get('active') ? controller.range(id) : null,
-      rulepack: () => currentRulepack,
-      run: () => {
-        lastDisclosures = null;
-        cachedDocValue = null;
-        diagnosticStore.batch(() => controller.run());
-        syncFromController();
-      },
-      setRulepack: (
-        nextPack: CompiledGuardrailRulepack | GuardrailRulepack
-      ) => {
-        const nextCompiled = ensureCompiled(nextPack);
-        if (
-          nextCompiled.canonicalRulepackJson ===
-          currentRulepack.canonicalRulepackJson
-        ) {
-          return;
-        }
-        currentRulepack = nextCompiled;
-        lastDisclosures = null;
-        cachedDocValue = null;
-        cachedDisclosurePack = null;
-        pluginStore.set({ rulepack: nextCompiled });
-        diagnosticStore.batch(() => {
-          controller.run(buildAnalyzers(nextCompiled));
-        });
-        syncFromController();
-      },
-      store: () => diagnosticStore,
-    }),
     decorate: {
       observe: ({ refresh }) =>
         decorationSource.observe?.({ editor, refresh }) ?? (() => undefined),
@@ -879,16 +935,97 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
         controller.handleCommit(commit);
       },
     },
-    update: ({ editor: view, tx }) => ({
-      move: txLocate(false, (delta: -1 | 1): boolean =>
-        pluginStore.get('active') ? controller.moveInTx(view, tx, delta) : false
-      ),
-      select: txLocate(false, (id: string): boolean =>
-        pluginStore.get('active') ? controller.selectInTx(view, tx, id) : false
-      ),
-    }),
   };
 });
+
+export function guardrailsApplyAction(
+  editor: Editor,
+  diagnosticOrId: Diagnostic | string,
+  actionOrIndex?: DiagnosticAction | number | string,
+  options?: ApplyDiagnosticActionOptions
+): DiagnosticActionOutcome {
+  const runtime = GUARDRAILS_RUNTIMES.get(editor);
+  if (!runtime) {
+    return Object.freeze({
+      diagnosticId:
+        typeof diagnosticOrId === 'string' ? diagnosticOrId : diagnosticOrId.id,
+      reason: 'declined',
+      status: 'refused',
+    });
+  }
+  return runtime.applyAction(diagnosticOrId, actionOrIndex, options);
+}
+
+export function guardrailsApplyActions(
+  editor: Editor,
+  requests: readonly DiagnosticActionRequest[],
+  options?: ApplyDiagnosticActionOptions
+): DiagnosticBatchActionOutcome {
+  const runtime = GUARDRAILS_RUNTIMES.get(editor);
+  if (!runtime) {
+    return Object.freeze({
+      appliedCount: 0,
+      outcomes: Object.freeze([]),
+      skippedCount: requests.length,
+    });
+  }
+  return runtime.applyActions(requests, options);
+}
+
+export function guardrailsAt(editor: Editor): readonly Diagnostic[] {
+  return GUARDRAILS_RUNTIMES.get(editor)?.at() ?? NO_DIAGNOSTICS;
+}
+
+export function guardrailsClear(editor: Editor): void {
+  GUARDRAILS_RUNTIMES.get(editor)?.clear();
+}
+
+export function guardrailsClearDismissals(editor: Editor): void {
+  GUARDRAILS_RUNTIMES.get(editor)?.clearDismissals();
+}
+
+export function guardrailsDiagnostics(editor: Editor): readonly Diagnostic[] {
+  return GUARDRAILS_RUNTIMES.get(editor)?.diagnostics() ?? NO_DIAGNOSTICS;
+}
+
+export function guardrailsDismiss(editor: Editor, id: string): boolean {
+  return GUARDRAILS_RUNTIMES.get(editor)?.dismiss(id) ?? false;
+}
+
+export function guardrailsDocId(editor: Editor): string {
+  return GUARDRAILS_RUNTIMES.get(editor)?.docId() ?? editor.id;
+}
+
+export function guardrailsMove(editor: Editor, delta: -1 | 1): boolean {
+  return GUARDRAILS_RUNTIMES.get(editor)?.move(delta) ?? false;
+}
+
+export function guardrailsRange(editor: Editor, id: string): Range | null {
+  return GUARDRAILS_RUNTIMES.get(editor)?.range(id) ?? null;
+}
+
+export function guardrailsRulepack(editor: Editor): CompiledGuardrailRulepack {
+  return GUARDRAILS_RUNTIMES.get(editor)?.rulepack() ?? defaultCompiledPack;
+}
+
+export function guardrailsRun(editor: Editor): void {
+  GUARDRAILS_RUNTIMES.get(editor)?.run();
+}
+
+export function guardrailsSelect(editor: Editor, id: string): boolean {
+  return GUARDRAILS_RUNTIMES.get(editor)?.select(id) ?? false;
+}
+
+export function guardrailsSetRulepack(
+  editor: Editor,
+  nextPack: CompiledGuardrailRulepack | GuardrailRulepack
+): void {
+  GUARDRAILS_RUNTIMES.get(editor)?.setRulepack(nextPack);
+}
+
+export function guardrailsStore(editor: Editor): DiagnosticStore | undefined {
+  return GUARDRAILS_RUNTIMES.get(editor)?.store();
+}
 
 const SEVERITY_DOT: Record<'error' | 'hint' | 'info' | 'warning', string> = {
   error: 'bg-destructive',
@@ -971,14 +1108,15 @@ export function useGuardrailDiagnostics(): readonly Diagnostic[] {
   const subscribe = React.useCallback(
     (onChange: () => void) =>
       guardrails.installed
-        ? guardrails.api.store().subscribe(onChange)
+        ? (guardrailsStore(editor)?.subscribe(onChange) ?? (() => undefined))
         : () => undefined,
-    [guardrails]
+    [editor, guardrails]
   );
   const getSnapshot = React.useCallback(() => {
-    const next = guardrails.installed
-      ? guardrails.api.store().snapshot({
-          docId: guardrails.api.docId(),
+    const store = guardrails.installed ? guardrailsStore(editor) : undefined;
+    const next = store
+      ? store.snapshot({
+          docId: guardrailsDocId(editor),
           owner: GUARDRAILS_DIAGNOSTIC_OWNER,
         }).diagnostics
       : NO_DIAGNOSTICS;
@@ -990,7 +1128,7 @@ export function useGuardrailDiagnostics(): readonly Diagnostic[] {
     snapshotRef.current = next;
 
     return next;
-  }, [guardrails]);
+  }, [editor, guardrails]);
 
   return React.useSyncExternalStore(
     subscribe,
@@ -1018,7 +1156,7 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
     [editor, guardrails]
   );
   const getSnapshot = React.useCallback(() => {
-    const next = guardrails.installed ? guardrails.api.at() : NO_DIAGNOSTICS;
+    const next = guardrails.installed ? guardrailsAt(editor) : NO_DIAGNOSTICS;
 
     if (areDiagnosticListsEqual(snapshotRef.current, next)) {
       return snapshotRef.current;
@@ -1027,7 +1165,7 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
     snapshotRef.current = next;
 
     return next;
-  }, [guardrails]);
+  }, [editor, guardrails]);
 
   return React.useSyncExternalStore(
     subscribe,
@@ -1094,16 +1232,15 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
   const { manualRange, matchesDiagnostic } = useEditorSelector(
     (current) => {
-      const selection = current.read.selection();
-      const currentGuardrails = current.plugin(BaseGuardrailsPlugin);
+      const selection = selectionGet(current);
       const expanded =
         selection !== null &&
         isRange(selection) &&
         !rangeIsCollapsed(selection);
       const matched =
         expanded &&
-        currentGuardrails.api.at().some((item) => {
-          const itemRange = currentGuardrails.api.range(item.id);
+        guardrailsAt(current).some((item) => {
+          const itemRange = guardrailsRange(current, item.id);
 
           return itemRange !== null && rangeEquals(selection, itemRange);
         });
@@ -1173,10 +1310,10 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   const locked = useEditorSelector(
     (current) => {
       if (primaryId === undefined) return false;
-      const range = current.plugin(BaseGuardrailsPlugin).api.range(primaryId);
+      const range = guardrailsRange(current, primaryId);
       const lock = current.plugin(BaseLockPlugin);
 
-      return Boolean(lock.installed && range && lock.read.isLocked(range));
+      return Boolean(lock.installed && range && isLocked(current, range));
     },
     { equalityFn: Object.is }
   );
@@ -1201,9 +1338,9 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
       const matched: Diagnostic[] = [];
 
-      for (const diagnostic of guardrails.api.diagnostics()) {
-        const range = guardrails.api.range(diagnostic.id);
-        const diagnosticDom = range && editor.api.dom.resolveDOMRange(range);
+      for (const diagnostic of guardrailsDiagnostics(editor)) {
+        const range = guardrailsRange(editor, diagnostic.id);
+        const diagnosticDom = range && resolveDOMRange(editor, range);
 
         if (!diagnosticDom) continue;
         if (
@@ -1350,12 +1487,12 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     const offCommit = editor.subscribeCommit((commit) => {
       if (
         commit.changed.has('document') ||
-        (!holdingHoverClick && guardrails.api.at().length > 0)
+        (!holdingHoverClick && guardrailsAt(editor).length > 0)
       ) {
         resetHover();
         return;
       }
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
       if (
         selection !== null &&
         isRange(selection) &&
@@ -1398,13 +1535,13 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   React.useEffect(() => {
     if (!closed) return undefined;
 
-    const reconcileEdited = (current: ReturnType<typeof guardrails.api.at>) => {
+    const reconcileEdited = (current: readonly Diagnostic[]) => {
       if (current.length === 0) {
         setClosed(null);
         return;
       }
       if (current.some((diag) => diag.id === closed.id)) return;
-      if (guardrails.api.range(closed.id) === null) {
+      if (guardrailsRange(editor, closed.id) === null) {
         const sameCode = current.find((diag) => diag.code === closed.code);
 
         setClosed(sameCode ? { code: sameCode.code, id: sameCode.id } : null);
@@ -1412,13 +1549,13 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       }
       setClosed(null);
     };
-    const onStore = () => reconcileEdited(guardrails.api.at());
+    const onStore = () => reconcileEdited(guardrailsAt(editor));
     const onCommit = (
       commit: Readonly<{
         changed: Readonly<{ has: (kind: 'document') => boolean }>;
       }>
     ) => {
-      const current = guardrails.api.at();
+      const current = guardrailsAt(editor);
 
       if (current.length === 0) {
         setClosed(null);
@@ -1468,7 +1605,8 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     if (lazy.length === 0) return undefined;
 
     const ac = new AbortController();
-    const store = guardrails.api.store();
+    const store = guardrailsStore(editor);
+    if (!store) return undefined;
 
     void Promise.all(
       lazy.map(
@@ -1504,8 +1642,8 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
         : () => {
             void layoutTick;
             void version;
-            const range = guardrails.api.range(primaryId);
-            const domRange = range && editor.api.dom.resolveDOMRange(range);
+            const range = guardrailsRange(editor, primaryId);
+            const domRange = range && resolveDOMRange(editor, range);
 
             if (domRange) {
               const rects = Array.from(domRange.getClientRects()).filter(
@@ -1519,13 +1657,12 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
             if (liveHoverStateRef.current.isHoverMode) return [];
 
-            const selection = editor.read.selection();
-            const caretRange =
-              selection && editor.api.dom.resolveDOMRange(selection);
+            const selection = selectionGet(editor);
+            const caretRange = selection && resolveDOMRange(editor, selection);
 
             return caretRange ? [caretRange.getBoundingClientRect()] : [];
           },
-    [editor, guardrails, isOpen, layoutTick, primaryId, version]
+    [editor, isOpen, layoutTick, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
@@ -1621,7 +1758,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
                     <Button
                       key={action.id}
                       onClick={() => {
-                        guardrails.api.applyAction(diagnostic.id, action);
+                        guardrailsApplyAction(editor, diagnostic.id, action);
                         if (isHoverMode) closeHover();
                       }}
                       size="sm"
@@ -1641,12 +1778,12 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
                   <Button
                     onClick={() => {
                       if (
-                        guardrails.api.applyAction(diagnostic.id, actions[0])
+                        guardrailsApplyAction(editor, diagnostic.id, actions[0])
                           .status === 'applied'
                       ) {
                         if (isHoverMode) closeHover();
-                        guardrails.update.move(1);
-                        editor.api.dom.focus();
+                        guardrailsMove(editor, 1);
+                        focusEditor(editor);
                       }
                     }}
                     size="sm"
@@ -1665,7 +1802,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
                 ) : (
                   <Button
                     onClick={() => {
-                      guardrails.api.dismiss(diagnostic.id);
+                      guardrailsDismiss(editor, diagnostic.id);
                       if (isHoverMode) closeHover();
                     }}
                     size="sm"
@@ -1697,18 +1834,18 @@ const applyLazyPrimaryGuardrailFix = async (
   candidates: readonly Diagnostic[],
   seq: number
 ): Promise<boolean> => {
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
-  const store = guardrails.api.store();
+  const store = guardrailsStore(editor);
+  if (!store) return false;
 
   for (const candidate of candidates) {
     if (pendingPrimaryFixSeq.get(editor) !== seq) return false;
-    if (!guardrails.api.at().some((diag) => diag.id === candidate.id)) {
+    if (!guardrailsAt(editor).some((diag) => diag.id === candidate.id)) {
       continue;
     }
 
     if (candidate.actions.length > 0) {
       return (
-        guardrails.api.applyAction(candidate.id, candidate.actions[0])
+        guardrailsApplyAction(editor, candidate.id, candidate.actions[0])
           .status === 'applied'
       );
     }
@@ -1723,13 +1860,13 @@ const applyLazyPrimaryGuardrailFix = async (
     }
 
     if (pendingPrimaryFixSeq.get(editor) !== seq) return false;
-    if (!guardrails.api.at().some((diag) => diag.id === candidate.id)) {
+    if (!guardrailsAt(editor).some((diag) => diag.id === candidate.id)) {
       return false;
     }
 
     if (resolved[0]) {
       return (
-        guardrails.api.applyAction(candidate.id, resolved[0]).status ===
+        guardrailsApplyAction(editor, candidate.id, resolved[0]).status ===
         'applied'
       );
     }
@@ -1746,9 +1883,9 @@ export async function applyPrimaryGuardrailFix(
 
   if (!guardrails.installed) return false;
 
-  const candidates = guardrails.api
-    .at()
-    .filter((diag) => diag.actions.length > 0 || diag.hasLazyActions);
+  const candidates = guardrailsAt(editor).filter(
+    (diag) => diag.actions.length > 0 || diag.hasLazyActions
+  );
 
   if (candidates.length === 0) return false;
 
@@ -1757,7 +1894,7 @@ export async function applyPrimaryGuardrailFix(
 
   if (first.actions.length > 0) {
     return (
-      guardrails.api.applyAction(first.id, first.actions[0]).status ===
+      guardrailsApplyAction(editor, first.id, first.actions[0]).status ===
       'applied'
     );
   }
@@ -1779,9 +1916,9 @@ export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin).extend({
 
         if (!guardrails.installed) return false;
 
-        const candidates = guardrails.api
-          .at()
-          .filter((diag) => diag.actions.length > 0 || diag.hasLazyActions);
+        const candidates = guardrailsAt(editor).filter(
+          (diag) => diag.actions.length > 0 || diag.hasLazyActions
+        );
 
         if (candidates.length === 0) return false;
 
@@ -1790,7 +1927,7 @@ export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin).extend({
 
         if (first.actions.length > 0) {
           return (
-            guardrails.api.applyAction(first.id, first.actions[0]).status ===
+            guardrailsApplyAction(editor, first.id, first.actions[0]).status ===
             'applied'
           );
         }
@@ -1805,13 +1942,13 @@ export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin).extend({
     },
     next: {
       handler: ({ editor }) => {
-        editor.plugin(BaseGuardrailsPlugin).update.move(1);
+        guardrailsMove(editor, 1);
       },
       keys: 'f8',
     },
     previous: {
       handler: ({ editor }) => {
-        editor.plugin(BaseGuardrailsPlugin).update.move(-1);
+        guardrailsMove(editor, -1);
       },
       keys: 'shift+f8',
     },
@@ -1955,7 +2092,7 @@ export function resolveGuardrailDiagnosticMatches(
 ): ReadonlyArray<Diagnostic | undefined> {
   const entries = diagnostics.flatMap((diagnostic) => {
     if (diagnostic.target.kind !== 'block-text') return [];
-    const found = editor.read.nodes.get(diagnostic.target.blockKey);
+    const found = nodesGet(editor, diagnostic.target.blockKey);
     const path = found?.[1];
 
     return [
@@ -2033,7 +2170,7 @@ const latestReportByEditor = new WeakMap<
   Editor,
   Readonly<{
     compiled: CompiledGuardrailRulepack;
-    docValue: ReturnType<Editor['read']['value']>;
+    docValue: EditorDocumentValue;
     report: EditorGuardrailReport;
   }>
 >();
@@ -2042,7 +2179,7 @@ const latestReportByEditor = new WeakMap<
 const readSharedReport = (
   editor: Editor,
   compiled: CompiledGuardrailRulepack,
-  docValue: ReturnType<Editor['read']['value']>
+  docValue: EditorDocumentValue
 ): EditorGuardrailReport => {
   const latest = latestReportByEditor.get(editor);
   if (latest?.compiled === compiled && latest.docValue === docValue) {
@@ -2059,7 +2196,6 @@ function useGuardrailsReview(
   pack: CompiledGuardrailRulepack | GuardrailRulepack
 ) {
   const editor = useEditor();
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
   const diagnostics = useGuardrailDiagnostics();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
   const docValue = useEditorIndex(guardrailsDocValueIndex);
@@ -2101,7 +2237,8 @@ function useGuardrailsReview(
     canFixAll: fixableMatchedDiagnostics.length > 1,
     compiled,
     fixAll: () => {
-      guardrails.api.applyActions(
+      guardrailsApplyActions(
+        editor,
         fixableMatchedDiagnostics.map((diag) => ({
           action: 0,
           diagnosticId: diag.id,
@@ -2210,7 +2347,6 @@ export function GuardrailsPanel({
   ref?: React.Ref<HTMLElement>;
 }>) {
   const editor = useEditor();
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
   const {
     canFixAll,
     compiled,
@@ -2245,7 +2381,7 @@ export function GuardrailsPanel({
             className="h-7 px-2.5 text-xs"
             onClick={() => {
               fixAll();
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
             onMouseDown={(event) => event.preventDefault()}
             size="sm"
@@ -2299,15 +2435,15 @@ export function GuardrailsPanel({
                   <button
                     className="truncate text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     onClick={() => {
-                      const range = guardrails.api.range(matchingDiag.id);
+                      const range = guardrailsRange(editor, matchingDiag.id);
 
-                      guardrails.update.select(matchingDiag.id);
+                      guardrailsSelect(editor, matchingDiag.id);
                       if (range) {
-                        editor.api.dom.scrollIntoView(range, {
+                        scrollEditorIntoView(editor, range, {
                           scrollMode: 'if-needed',
                         });
                       }
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }}
                     onMouseDown={(event) => event.preventDefault()}
                     type="button"
@@ -2324,21 +2460,22 @@ export function GuardrailsPanel({
                     className="h-7 max-w-full self-start text-xs"
                     onClick={() => {
                       if (primaryAction) {
-                        guardrails.api.applyAction(
+                        guardrailsApplyAction(
+                          editor,
                           matchingDiag.id,
                           primaryAction
                         );
                         return;
                       }
-                      const range = guardrails.api.range(matchingDiag.id);
+                      const range = guardrailsRange(editor, matchingDiag.id);
 
-                      guardrails.update.select(matchingDiag.id);
+                      guardrailsSelect(editor, matchingDiag.id);
                       if (range) {
-                        editor.api.dom.scrollIntoView(range, {
+                        scrollEditorIntoView(editor, range, {
                           scrollMode: 'if-needed',
                         });
                       }
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }}
                     onMouseDown={(event) => event.preventDefault()}
                     size="sm"

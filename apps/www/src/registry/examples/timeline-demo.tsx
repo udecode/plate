@@ -7,14 +7,17 @@ import {
   PlayIcon,
   UnderlineIcon,
 } from 'lucide-react';
+import {
+  boldToggle,
+  focusEditor,
+  italicToggle,
+  underlineToggle,
+} from 'platejs';
 import { createTimeline, evaluateEasing } from 'platejs/ink';
 import {
   type AnchorGeometry,
-  BoldPlugin,
   EditorRoot,
-  ItalicPlugin,
   resolveAnchorPoint,
-  UnderlinePlugin,
   useAnchorGeometryFrame,
   useCreateEditor,
   useEditor,
@@ -24,6 +27,9 @@ import {
   useTimelineFrame,
   useTimelineSelector,
   useTimelineTrack,
+  boldIsActive,
+  italicIsActive,
+  underlineIsActive,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -187,9 +193,9 @@ function TimelineStage() {
 
   const marks = useEditorSelector(
     (current) => ({
-      bold: current.plugin(BoldPlugin).read.isActive(),
-      italic: current.plugin(ItalicPlugin).read.isActive(),
-      underline: current.plugin(UnderlinePlugin).read.isActive(),
+      bold: boldIsActive(current),
+      italic: italicIsActive(current),
+      underline: underlineIsActive(current),
     }),
     { dependsOn: ['document', 'selection', 'marks'] }
   );
@@ -257,11 +263,9 @@ function TimelineStage() {
     timeline.play();
   };
 
-  const toggleMark = (
-    plugin: typeof BoldPlugin | typeof ItalicPlugin | typeof UnderlinePlugin
-  ) => {
-    editor.plugin(plugin).update.toggle();
-    editor.api.dom.focus();
+  const toggleMark = (toggle: (ed: typeof editor) => unknown) => {
+    toggle(editor);
+    focusEditor(editor);
   };
 
   return (
@@ -320,7 +324,7 @@ function TimelineStage() {
               'size-7',
               marks.bold && 'bg-foreground/12 text-foreground'
             )}
-            onClick={() => toggleMark(BoldPlugin)}
+            onClick={() => toggleMark(boldToggle)}
             onMouseDown={(event) => event.preventDefault()}
             size="icon-sm"
             variant="ghost"
@@ -334,7 +338,7 @@ function TimelineStage() {
               'size-7',
               marks.italic && 'bg-foreground/12 text-foreground'
             )}
-            onClick={() => toggleMark(ItalicPlugin)}
+            onClick={() => toggleMark(italicToggle)}
             onMouseDown={(event) => event.preventDefault()}
             size="icon-sm"
             variant="ghost"
@@ -348,7 +352,7 @@ function TimelineStage() {
               'size-7',
               marks.underline && 'bg-foreground/12 text-foreground'
             )}
-            onClick={() => toggleMark(UnderlinePlugin)}
+            onClick={() => toggleMark(underlineToggle)}
             onMouseDown={(event) => event.preventDefault()}
             size="icon-sm"
             variant="ghost"

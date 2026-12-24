@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import { ChevronDownIcon } from 'lucide-react';
 import type { InitialValue } from 'platejs';
+import { valueGet } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -141,8 +142,8 @@ function ApprovalsWorkbench({
                   onClick={() => {
                     // Each user gets a fresh editor, so carry the document and its locks over.
                     setStartValue({
-                      document: editor.read.value(),
-                      schema: editor.read.schema.identity(),
+                      document: valueGet(editor),
+                      schema: editor.state.schema.identity(),
                     });
                     setActorId(role.actor);
                     setHandoff(null);

@@ -1,6 +1,7 @@
 'use client';
 
 import type { EditorApplicationSchema, EditorDocumentValue } from 'platejs';
+import { historySnapshot, undo, valueGet, valueReplace } from 'platejs';
 import {
   type AgentPermissionTier,
   appendArtifactCheckpoint,
@@ -14,7 +15,14 @@ import {
   resolveRewindCheckpoint,
   toggleCheckpointBookmark,
 } from 'platejs/ai/artifacts';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  projectAuthoredDocument,
+  authoredDecide,
+  authoredChange,
+  authoredChanges,
+  authoredOutcome,
+} from 'platejs/authored';
 import type { Editor } from 'platejs/react';
 import type { SyncApi } from 'platejs/sync';
 import * as React from 'react';
@@ -945,20 +953,18 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     }).document;
     const authored = editor.plugin(AuthoredPlugin);
     const pendingChanges = authored.installed
-      ? authored.read.changes().items
+      ? authoredChanges(editor).items
       : [];
     update({ designSteps: [], preview: null });
     if (pendingChanges.length > 0) {
       editor.update((tx) => {
         tx.history.newBatch();
-        tx.plugin(AuthoredPlugin).decide([
-          { action: 'reject', changes: pendingChanges },
-        ]);
+        authoredDecide(tx, [{ action: 'reject', changes: pendingChanges }]);
       });
     }
     editor.update((tx) => {
       tx.history.newBatch();
-      tx.value.replace(structuredClone(cleanSnapshot));
+      valueReplace(tx, structuredClone(cleanSnapshot));
     });
     const turnIndex = nextTurnIndex(active.id);
     setDoc(active.id, cleanSnapshot);
@@ -1102,13 +1108,13 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         item.turn.changeIds && item.turn.changeIds.length > 0
           ? item.turn.changeIds
           : [item.turn.changeId];
-      const hasPending = ids.some((id) => Boolean(authored.read.change(id)));
+      const hasPending = ids.some((id) => Boolean(authoredChange(editor, id)));
       if (hasPending) {
         seenPendingChanges.add(item.turn.changeId);
         return item;
       }
       const wasPending = seenPendingChanges.has(item.turn.changeId);
-      const outcomes = ids.map((id) => authored.read.outcome(id));
+      const outcomes = ids.map((id) => authoredOutcome(editor, id));
       let nextStatus: AgentWorkspaceTurn['status'] | null = null;
       if (outcomes.every((outcome) => outcome === 'accepted')) {
         nextStatus = 'approved';
@@ -1147,7 +1153,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     if (changed) {
       if (liveApprovedCheckpointId) {
         const checkpointId = liveApprovedCheckpointId;
-        const acceptedDoc = structuredClone(editor.read.value());
+        const acceptedDoc = structuredClone(valueGet(editor));
         const documentJson = canonicalizeWorkspaceJson(acceptedDoc);
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: acceptedDoc },
@@ -1173,7 +1179,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           );
         }
       } else if (hasApprovedTurn) {
-        const acceptedDoc = structuredClone(editor.read.value());
+        const acceptedDoc = structuredClone(valueGet(editor));
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: acceptedDoc },
           messages: nextMessages,
@@ -1461,10 +1467,10 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       });
     },
     undoDesign: (editor: Editor) => {
-      if (editor.read.history().undos.at(-1) !== state.designSteps.at(-1)) {
+      if (historySnapshot(editor).undos.at(-1) !== state.designSteps.at(-1)) {
         return;
       }
-      editor.api.history.undo();
+      undo(editor);
       update((prev) => ({ designSteps: prev.designSteps.slice(0, -1) }));
     },
     updateCheckpointSnapshot,
@@ -1472,7 +1478,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       if (!applyArtifactDesignRecordUpdate(editor, ARTIFACT_FRAME_ID, patch)) {
         return;
       }
-      const step = editor.read.history().undos.at(-1);
+      const step = historySnapshot(editor).undos.at(-1);
       if (step) {
         update((prev) => ({ designSteps: [...prev.designSteps, step] }));
       }

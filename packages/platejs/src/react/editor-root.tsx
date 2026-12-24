@@ -13,17 +13,22 @@ import React, {
 
 import {
   AuthoredPolicyPort,
+  canRedo,
+  canUndo,
+  childrenGet,
   type Commit,
   type DocumentValue,
   DOMHostPort,
   type Editor,
-  HistoryReplayPort,
+  hasHistory,
   isElementNode,
   nodesPath,
   type Path,
   type Point,
+  redo,
   sameValue,
   type Selection,
+  undo,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import type { CoreEditorViewScope } from '../core/editor-types';
@@ -35,10 +40,11 @@ import {
 import {
   getMountedViewsForEditor,
   isComposingKeyEvent,
-  isHotkey,
   isNativeTextControlElement,
 } from '../dom';
 import { findFirstLeafPath, findLastLeafPoint } from '../dom/input-helpers';
+import { historyKey } from '../dom/input/android';
+import { usesAppleDOMHotkeys } from '../dom/platform';
 import { useOptionalEditor } from './context';
 import { Plate } from './plate';
 import {
@@ -113,7 +119,7 @@ function findAdjacentEditableExitPoint(
 ): Point | null {
   if (!hostPath.length) return null;
   const { root } = editor['~state'];
-  const children = editor.read.children(root);
+  const children = childrenGet(editor, root);
   const step = direction === 'backward' ? -1 : 1;
   for (
     let idx = hostPath[0] + step;
@@ -263,28 +269,21 @@ function bindNestedExitKeys(
       typeof rawCfg === 'object' ? rawCfg : {};
     const target = (event.composedPath?.()[0] ?? event.target) as Node | null;
     if (cfg.undo === 'host' && !isNativeTextControlElement(target)) {
-      const isRedo = isHotkey(['mod+shift+z', 'mod+y'], event);
-      if (isRedo || isHotkey('mod+z', event)) {
-        const history =
-          (parentEditor.api?.history as
-            | {
-                readonly canRedo?: () => boolean;
-                readonly canUndo?: () => boolean;
-                readonly redo: () => unknown;
-                readonly undo: () => unknown;
-              }
-            | undefined) ?? parentEditor.getPort(HistoryReplayPort);
-        if (
-          history &&
-          ((isRedo ? history.canRedo?.() : history.canUndo?.()) ?? true)
-        ) {
-          // native-override: delegate nested undo and redo shortcut to host editor history
-          event.preventDefault();
-          event.stopPropagation();
-          if (isRedo) history.redo();
-          else history.undo();
-          return;
-        }
+      const mod = usesAppleDOMHotkeys()
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      const isRedo = mod ? historyKey(event) : undefined;
+      if (
+        isRedo !== undefined &&
+        hasHistory(parentEditor) &&
+        (isRedo ? canRedo(parentEditor) : canUndo(parentEditor))
+      ) {
+        // native-override: delegate nested undo and redo shortcut to host editor history
+        event.preventDefault();
+        event.stopPropagation();
+        if (isRedo) redo(parentEditor);
+        else undo(parentEditor);
+        return;
       }
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return;

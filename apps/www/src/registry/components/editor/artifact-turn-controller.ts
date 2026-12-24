@@ -4,6 +4,7 @@ import {
   createEditorView,
   type EditorDocumentValue,
   type PluginReference,
+  valueGet,
 } from 'platejs';
 import { decideChange, writeProposal } from 'platejs/ai';
 import {
@@ -28,7 +29,12 @@ import {
   type WordDiffSpan,
 } from 'platejs/ai/artifacts';
 import type { PromptStashAttachment } from 'platejs/ai/prompt';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredChange,
+  authoredChanges,
+  authoredWithdraw,
+} from 'platejs/authored';
 import { createEditor, type Editor } from 'platejs/react';
 import type { SyncApi } from 'platejs/sync';
 import { useSyncApi } from 'platejs/sync/react';
@@ -511,7 +517,7 @@ export function useArtifactTurnController({
     );
 
     const preSyncDoc =
-      initialLiveEditor?.read.value() ??
+      (initialLiveEditor ? valueGet(initialLiveEditor) : undefined) ??
       snapshot.docs[artifact.id] ??
       artifact.document;
     let target = waitingForSync ? null : resolveTarget(preSyncDoc);
@@ -575,7 +581,7 @@ export function useArtifactTurnController({
     const latestSnapshot = store.getSnapshot();
     const liveEditor = getBoundActiveEditor();
     const initialDoc =
-      liveEditor?.read.value() ??
+      (liveEditor ? valueGet(liveEditor) : undefined) ??
       latestSnapshot.docs[artifact.id] ??
       artifact.document;
     target = resolveTarget(initialDoc);
@@ -611,20 +617,19 @@ export function useArtifactTurnController({
         item.turn &&
         item.turn.artifactId === artifact.id &&
         item.turn.blockId === target.id
-          ? (liveEditor
-              .plugin(AuthoredPlugin)
-              .read.change(item.turn.changeId) ?? [])
+          ? (authoredChange(liveEditor, item.turn.changeId) ?? [])
           : []
       );
       if (superseded.length > 0) {
         createEditorView(liveEditor, { authorId: agentId }).update((tx) => {
           tx.history.skip();
-          tx.plugin(AuthoredPlugin).withdraw(superseded);
+          authoredWithdraw(tx, superseded);
         });
       }
     }
 
-    const currentDoc = liveEditor?.read.value() ?? initialDoc;
+    const currentDoc =
+      (liveEditor ? valueGet(liveEditor) : undefined) ?? initialDoc;
     const before = activeModality
       ? ''
       : (listTargets(currentDoc).find((item) => item.id === target.id)?.text ??
@@ -691,8 +696,8 @@ export function useArtifactTurnController({
     let editedDocument = false;
     const preTurnChangeIds = new Set<string>();
     const initialAuthored = liveEditor?.plugin(AuthoredPlugin);
-    if (initialAuthored?.installed) {
-      for (const item of initialAuthored.read.changes().items) {
+    if (liveEditor && initialAuthored?.installed) {
+      for (const item of authoredChanges(liveEditor).items) {
         preTurnChangeIds.add(item.id);
       }
     }
@@ -721,9 +726,7 @@ export function useArtifactTurnController({
       const hasChange = spans.some((span) => span.kind !== 'equal');
       if (!hasChange && !editedDocument) return true;
       const targetEditor = getOrCreateTargetEditor();
-      if (
-        canonicalizeWorkspaceJson(targetEditor.read.value()) !== fingerprint
-      ) {
+      if (canonicalizeWorkspaceJson(valueGet(targetEditor)) !== fingerprint) {
         stopTurn('edited');
         return false;
       }
@@ -736,7 +739,7 @@ export function useArtifactTurnController({
       });
       if (!wrote) return true;
       if (hasChange) editedDocument = true;
-      const updated = targetEditor.read.value();
+      const updated = valueGet(targetEditor);
       fingerprint = canonicalizeWorkspaceJson(updated);
       if (detachedSlot.peek()) {
         store.setDoc(artifact.id, structuredClone(updated), {
@@ -793,7 +796,7 @@ export function useArtifactTurnController({
     const finalizeDetached = () => {
       const detached = detachedSlot.consume();
       if (!detached) return;
-      const finalValue = structuredClone(detached.read.value());
+      const finalValue = structuredClone(valueGet(detached));
       store.setDoc(artifact.id, finalValue);
       detached.destroy();
     };
@@ -817,9 +820,11 @@ export function useArtifactTurnController({
     }
 
     if (stopped) {
+      const boundEditor = getBoundActiveEditor();
+      const detachedEditor = detachedSlot.peek();
       const stopDoc =
-        getBoundActiveEditor()?.read.value() ??
-        detachedSlot.peek()?.read.value() ??
+        (boundEditor ? valueGet(boundEditor) : undefined) ??
+        (detachedEditor ? valueGet(detachedEditor) : undefined) ??
         store.getSnapshot().docs[artifact.id] ??
         artifact.document;
       finalizeDetached();
@@ -847,13 +852,13 @@ export function useArtifactTurnController({
       const authored = syncedEditor?.plugin(AuthoredPlugin);
       if (syncedEditor && authored?.installed) {
         const readNewServerChangeIds = (): string[] => {
-          const { items } = authored.read.changes();
+          const { items } = authoredChanges(syncedEditor);
           const present = items
             .map((item) => item.id)
             .filter((id) => !preTurnChangeIds.has(id));
           if (serverRoomChangeIds.length === 0) return present;
           const ordered = serverRoomChangeIds.filter((id) =>
-            Boolean(authored.read.change(id))
+            Boolean(authoredChange(syncedEditor, id))
           );
           for (const id of present) {
             if (!ordered.includes(id)) ordered.push(id);
@@ -864,7 +869,9 @@ export function useArtifactTurnController({
         let detected = readNewServerChangeIds();
         if (
           serverRoomChangeIds.length > 0 &&
-          !serverRoomChangeIds.every((id) => Boolean(authored.read.change(id)))
+          !serverRoomChangeIds.every((id) =>
+            Boolean(authoredChange(syncedEditor, id))
+          )
         ) {
           await new Promise<void>((resolve) => {
             const deadline = setTimeout(() => {
@@ -875,7 +882,7 @@ export function useArtifactTurnController({
               if (
                 turn.controller.signal.aborted ||
                 serverRoomChangeIds.every((id) =>
-                  Boolean(authored.read.change(id))
+                  Boolean(authoredChange(syncedEditor, id))
                 )
               ) {
                 clearTimeout(deadline);
@@ -885,7 +892,7 @@ export function useArtifactTurnController({
             });
             if (
               serverRoomChangeIds.every((id) =>
-                Boolean(authored.read.change(id))
+                Boolean(authoredChange(syncedEditor, id))
               )
             ) {
               clearTimeout(deadline);
@@ -907,7 +914,7 @@ export function useArtifactTurnController({
       const liveOrDetached = getBoundActiveEditor() ?? detachedSlot.peek();
       if (
         liveOrDetached &&
-        canonicalizeWorkspaceJson(liveOrDetached.read.value()) ===
+        canonicalizeWorkspaceJson(valueGet(liveOrDetached)) ===
           initialFingerprint
       ) {
         editedDocument = false;
@@ -934,7 +941,7 @@ export function useArtifactTurnController({
     ) {
       status = 'review';
     }
-    const finalDoc = structuredClone(targetEditor.read.value());
+    const finalDoc = structuredClone(valueGet(targetEditor));
     finalizeDetached();
     store.patchTurn(
       messageId,
@@ -984,7 +991,7 @@ export function useArtifactTurnController({
         derived.allDocArtifacts.find(
           (item) => item.id === message.turn?.artifactId
         ) ?? active;
-      const nextDoc = structuredClone(editor.read.value());
+      const nextDoc = structuredClone(valueGet(editor));
       store.setDoc(targetArtifact.id, nextDoc, { markDirty: true });
       store.patchTurn(message.id, {
         status: action === 'accept' ? 'approved' : 'rejected',

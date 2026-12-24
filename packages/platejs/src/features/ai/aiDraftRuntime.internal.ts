@@ -1,4 +1,4 @@
-import { AuthoredPlugin, projectAuthoredDocument } from '../../authored';
+import { authoredViewMode, projectAuthoredDocument } from '../../authored';
 import {
   cloneValue,
   type Descendant,
@@ -19,6 +19,11 @@ import {
   isRange,
   pathParent,
   rangeEdges,
+  childrenGet,
+  nodeGet,
+  nodesGet,
+  valueGet,
+  nodesChildren,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -147,7 +152,7 @@ export const projectBlocksProposed = (
   entries: ReadonlyArray<readonly [ElementNode, Path]>
 ): ElementNode[] => {
   const normalizedRoot = root && root !== 'main' ? root : undefined;
-  const projectedDoc = projectAuthoredDocument(editor.read.value(), {
+  const projectedDoc = projectAuthoredDocument(valueGet(editor), {
     projection: 'proposed',
   }).document;
   const out: ElementNode[] = [];
@@ -197,17 +202,14 @@ export const hasNonWritableAt = (
 ): boolean => {
   const includeReadOnly = options?.includeReadOnly ?? true;
   const includeDescendants = options?.includeDescendants ?? true;
-  if (
-    includeReadOnly &&
-    (editor.read.readOnly() || editor.read.view.isReadOnly())
-  ) {
+  if (includeReadOnly && editor.state.readOnly) {
     return true;
   }
   const lockPort = editor.getPort(LockPolicyPort);
   const defaultRoot =
     options?.root ??
     (() => {
-      const r = editor.read.view.root();
+      const r = editor.state.root;
       return r && r !== 'main' ? r : undefined;
     })();
 
@@ -261,7 +263,7 @@ export const hasNonWritableAt = (
     const normalizedRoot = root && root !== 'main' ? root : undefined;
     let node: Descendant | null | undefined;
     if (path.length > 0) {
-      node = editor.read.node(path, normalizedRoot);
+      node = nodeGet(editor, path, normalizedRoot);
       if (includeDescendants) {
         if (hasLockedFlagRecursive(node)) return true;
       } else if (
@@ -301,7 +303,7 @@ export const hasNonWritableAt = (
     return checkPath(target as Path, defaultRoot);
   }
   if (typeof target === 'string' || typeof target === 'number') {
-    const entry = editor.read.nodes.get(target as NodeKey);
+    const entry = nodesGet(editor, target as NodeKey);
     return entry ? checkPath(entry[1], defaultRoot) : false;
   }
   if (target && typeof target === 'object') {
@@ -356,7 +358,7 @@ export const isLensPathPrunedContainer = (
 ): boolean => {
   if (!isEditorLensView(editor)) return false;
   const normalizedRoot = root && root !== 'main' ? root : undefined;
-  const visibleNode = editor.read.node(path, normalizedRoot);
+  const visibleNode = nodeGet(editor, path, normalizedRoot);
   if (!visibleNode || !isElementNode(visibleNode)) return false;
 
   let origin: unknown = visibleNode;
@@ -457,7 +459,7 @@ export const hasHiddenAuthoredChangeOccurrence = (
       : undefined
     : rawDoc.children;
   if (!rawChildren) return true;
-  const visibleChildren = editor.read.children(normalizedRoot);
+  const visibleChildren = childrenGet(editor, normalizedRoot);
   return !sameValue(
     authoredChangeSpan(rawChildren, changeId),
     authoredChangeSpan(visibleChildren, changeId)
@@ -525,28 +527,43 @@ const createFreshListId = (): string => {
   return `ai_list_${freshListSeq.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 };
 
-export type NodeReader = Readonly<{
-  children?: (root?: string) => readonly Descendant[];
-  nodes: Readonly<{
-    children?: (at: Path) => readonly Descendant[];
-    get: (
-      at?: Path,
-      options?: Record<string, unknown>
-    ) => readonly [Descendant, Path] | undefined;
-  }>;
-}>;
+export type NodeReader =
+  | import('../../core').Reader
+  | Readonly<{
+      children?: (root?: string) => readonly Descendant[];
+      nodes: Readonly<{
+        children?: (at: Path) => readonly Descendant[];
+        get: (
+          at?: Path,
+          options?: Record<string, unknown>
+        ) => readonly [Descendant, Path] | undefined;
+      }>;
+    }>;
 
 const readNodeChildren = (
   state: NodeReader,
   at: Path
 ): readonly Descendant[] => {
-  if (typeof state.nodes.children === 'function') {
-    return state.nodes.children(at);
+  if ('~state' in state) {
+    return nodesChildren(state, at);
+  }
+  const bag = state as Readonly<{
+    children?: (root?: string) => readonly Descendant[];
+    nodes: Readonly<{
+      children?: (at: Path) => readonly Descendant[];
+      get: (
+        at?: Path,
+        options?: Record<string, unknown>
+      ) => readonly [Descendant, Path] | undefined;
+    }>;
+  }>;
+  if (typeof bag.nodes.children === 'function') {
+    return bag.nodes.children(at);
   }
   if (at.length === 0) {
-    return typeof state.children === 'function' ? state.children() : [];
+    return typeof bag.children === 'function' ? bag.children() : [];
   }
-  const entry = state.nodes.get(at);
+  const entry = bag.nodes.get(at);
   return entry && isElementNode(entry[0]) ? entry[0].children : [];
 };
 
@@ -845,9 +862,8 @@ export const readShownPreview = (
   ) {
     return viewAuthored.preview;
   }
-  const authored = editor.plugin(AuthoredPlugin);
-  if (authored.installed) {
-    const mode = authored.api.getViewMode?.();
+  if (editor.kit.pluginsByKey.has('authored')) {
+    const mode = authoredViewMode(editor);
     if (mode === 'accepted' || mode === 'proposed') return mode;
   }
   return undefined;
@@ -866,7 +882,7 @@ const BRANCH_BASE_DOCS = new WeakMap<Editor, DocumentValue>();
 
 export const recordBranchBaseDoc = (branch: Editor): void => {
   if (isEditorBranch(branch) && !BRANCH_BASE_DOCS.has(branch)) {
-    BRANCH_BASE_DOCS.set(branch, cloneValue(branch.read.value()));
+    BRANCH_BASE_DOCS.set(branch, cloneValue(valueGet(branch)));
   }
 };
 
@@ -882,10 +898,10 @@ export const isEditorBranch = (editor: unknown): editor is EditorBranch =>
     getBranchSourceMeta(editor as Editor)
   );
 
-export const getCompiledEditorSchema = (editor: Editor) => editor.read.schema;
+export const getCompiledEditorSchema = (editor: Editor) => editor.state.schema;
 
 export const getEditorAuthoredDocumentCapability = (editor: Editor) => {
-  if (!editor.plugin(AuthoredPlugin).installed) return null;
+  if (!editor.kit.pluginsByKey.has('authored')) return null;
   const matchesOriginOrId = (
     projected: Descendant,
     raw: Descendant

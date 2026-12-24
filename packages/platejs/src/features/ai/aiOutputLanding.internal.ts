@@ -9,6 +9,8 @@ import {
   isTextNode,
   nodeTexts,
   pathCompare,
+  textDelete,
+  textInsert,
 } from '../../core';
 import {
   getHeadingType,
@@ -367,7 +369,7 @@ export const suggestionBlocks = (
     keepsShape(answer, roundTrip)
   ) {
     return answer.map((block, index) => ({
-      ...extractCopiedBlockProps(source[index], editor.read.schema, {
+      ...extractCopiedBlockProps(source[index], editor.state.schema, {
         preserveIdentity: true,
       }),
       children: block.children,
@@ -426,14 +428,14 @@ export const applyMinimalTextBlockEdits = (
       pathCompare(right.path, left.path) || right.from - left.from
   )) {
     if (to > from) {
-      tx.text.delete({
+      textDelete(tx, {
         at: {
           anchor: { offset: from, path },
           focus: { offset: to, path },
         },
       });
     }
-    if (text) tx.text.insert(text, { at: { offset: from, path } });
+    if (text) textInsert(tx, text, { at: { offset: from, path } });
   }
 
   return edits.length > 0;

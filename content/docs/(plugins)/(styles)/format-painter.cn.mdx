@@ -89,11 +89,16 @@ export const editor = createEditor({
 每个编辑器视图有自己的格式刷。从视图 store 读取 `armed` 显示状态，调用插件 API 改变它。
 
 ```tsx
-import { FormatPainterPlugin } from "platejs/react";
-import { useEditor, useViewStore } from "platejs/react";
+import {
+  FormatPainterPlugin,
+  formatPainterArm,
+  formatPainterDisarm,
+  useEditor,
+  useViewStore,
+} from "platejs/react";
 
 export function PainterButton() {
-  const painter = useEditor().plugin(FormatPainterPlugin);
+  const editor = useEditor();
   const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
 
   return (
@@ -101,7 +106,9 @@ export function PainterButton() {
       aria-pressed={armed !== "off"}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() =>
-        armed === "off" ? painter.api.arm() : painter.api.disarm()
+        armed === "off"
+          ? formatPainterArm(editor)
+          : formatPainterDisarm(editor)
       }
       type="button"
     >
@@ -144,10 +151,10 @@ export function PainterButton() {
 无头代码用 `BaseFormattingPlugin` 的 capture 和 apply 方法。`capture` 读取范围起点处的样式，`apply` 清除目标并在一个撤销步骤里换成这个样式。复制的格式不透明，只能传回 `apply`，不要读取它。
 
 ```tsx
-const format = editor.read.formatting.capture({ at: source });
+const format = formatPainterCapture(editor, { at: source });
 
 if (format) {
-  editor.update.formatting.apply(format, { at: target });
+  formattingApply(editor, format, { at: target });
 }
 ```
 
@@ -202,12 +209,12 @@ export const SelectionLogPlugin = definePlugin("selectionLog", {
 | API | 包 | 用途 |
 | --- | --- | --- |
 | `FormatPainterPlugin` | `platejs/react` | React 格式刷插件。 |
-| `editor.api.formatPainter.arm(options?)` | `platejs/react` | 复制选区的样式并拿起格式刷。什么也没做时返回 `false`。 |
-| `editor.api.formatPainter.disarm()` | `platejs/react` | 放下拿起的格式刷。格式刷已放下时返回 `false`。 |
-| `editor.api.formatPainter.copy()` | `platejs/react` | 复制选区的样式，不拿起格式刷。选区不含文字时返回 `false`。 |
-| `editor.api.formatPainter.paste()` | `platejs/react` | 把复制的样式应用到选区。没有复制样式或选区折叠时返回 `false`。 |
-| `editor.read.formatting.capture(options?)` | `platejs` | 返回选区或 `options.at` 起点处的样式。 |
-| `editor.update.formatting.apply(format, options?)` | `platejs` | 在一个撤销步骤里清除选区或 `options.at` 并应用 `format`。 |
+| `formatPainterArm(editor, options?)` | `platejs/react` | 复制选区的样式并拿起格式刷。什么也没做时返回 `false`。 |
+| `formatPainterDisarm(editor)` | `platejs/react` | 放下拿起的格式刷。格式刷已放下时返回 `false`。 |
+| `formatPainterCopy(editor)` | `platejs/react` | 复制选区的样式，不拿起格式刷。选区不含文字时返回 `false`。 |
+| `formatPainterPaste(editor)` | `platejs/react` | 把复制的样式应用到选区。没有复制样式或选区折叠时返回 `false`。 |
+| `formattingCapture(editor, options?)` | `platejs` | 返回选区或 `options.at` 起点处的样式。 |
+| `formattingApply(tx, format, options?)` | `platejs` | 在一个撤销步骤里清除选区或 `options.at` 并应用 `format`。 |
 | `tx.formatting.apply(format, options?)` | `platejs` | 用于更大原子更新的事务形式。 |
 | `on.pointerSelectionEnd` | `platejs/react` | 每次鼠标选区结束时调用一次的插件处理函数。 |
 

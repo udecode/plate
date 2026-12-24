@@ -11,6 +11,13 @@ import {
   type Descendant,
   type Value,
   isElementNode,
+  childrenGet,
+  nodesInsert,
+  nodesRemove,
+  selectionSet,
+  SetNodes,
+  nodesPath,
+  nodesSome,
 } from 'platejs';
 import { type DOMSpec, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
@@ -224,14 +231,16 @@ const handlePaginationKeyDown = (
     if (!isHotkey(hotkey, event)) continue;
     event.preventDefault();
     const active = editor.read((state) =>
-      state.nodes.some({
+      nodesSome(state, {
         match: (node) => isPaginationTextBlock(node) && node.type === format,
       })
     );
-    editor.update.nodes.set(
-      { type: active ? 'paragraph' : format },
-      { match: isPaginationTextBlock }
-    );
+    editor.update((tx) => {
+      tx.run(SetNodes, {
+        options: { match: isPaginationTextBlock },
+        props: { type: active ? 'paragraph' : format },
+      });
+    });
     return true;
   }
   for (const [hotkey, mark] of paginationMarkHotkeys) {
@@ -487,7 +496,7 @@ const PaginationTableRow = ({
   rowHeight: number;
 } & RenderElementProps) => {
   const editor = useEditor();
-  const path = editor.read((state) => state.nodes.path(element));
+  const path = editor.read((state) => nodesPath(state, element));
   const pageBreakHeight = useTableRowPageBreak(element);
 
   return (
@@ -713,7 +722,7 @@ const PaginationSurfaceView = ({
   const [editableRef, editableSize] = useLayoutSize<HTMLDivElement>();
   const layout = usePageLayout(editableRef);
   const blockCount = useEditorSelector(
-    (current) => current.read.children().length
+    (current) => childrenGet(current).length
   );
   const tableRowsEffectMounted = useRef(false);
   const stressPagesEffectMounted = useRef(false);
@@ -739,16 +748,17 @@ const PaginationSurfaceView = ({
       const table = tx.children()[tableIndex];
 
       if (tableIndex === -1 || !isElementNode(table)) return;
-      tx.selection.set(null);
+      selectionSet(tx, null);
       for (
         let index = table.children.length - 1;
         index >= controls.tableRows;
         index--
       ) {
-        tx.nodes.remove({ at: [tableIndex, index] });
+        nodesRemove(tx, { at: [tableIndex, index] });
       }
       if (table.children.length < controls.tableRows) {
-        tx.nodes.insert(
+        nodesInsert(
+          tx,
           createPaginationTableRows(controls.tableRows).slice(
             table.children.length
           ),
@@ -773,12 +783,12 @@ const PaginationSurfaceView = ({
       const insertAt = children.length - stressIndexes.length;
 
       for (let index = stressIndexes.length - 1; index >= 0; index--) {
-        tx.nodes.remove({ at: [stressIndexes[index]] });
+        nodesRemove(tx, { at: [stressIndexes[index]] });
       }
       const blocks = Array.from({ length: controls.stressPages }, (_, index) =>
         createStressSection(index)
       ).flat();
-      if (blocks.length > 0) tx.nodes.insert(blocks, { at: [insertAt] });
+      if (blocks.length > 0) nodesInsert(tx, blocks, { at: [insertAt] });
     });
   }, [controls.stressPages, editor]);
 

@@ -14,7 +14,20 @@ import {
   type ElementNode,
   LockPolicyPort,
   selectionRoot,
+  marksAdd,
+  marksGet,
+  nodeGet,
+  nodesBlocks,
+  nodesById,
+  selectionGet,
+  toggleMark,
+  valueGet,
+  nodesSet,
 } from '../../core';
+import {
+  isTransactionTarget,
+  resolveEditorFromTarget,
+} from '../basic/block-utils';
 
 function hasSameLeafMarksForMerge(a: TextNode, b: TextNode): boolean {
   const aKeys = Object.keys(a).filter(
@@ -122,7 +135,7 @@ function collectWritableNodeSelectionLeaves(
   sel: Extract<CoreSelection, { kind: 'node' }>
 ): Array<readonly [TextNode, Path]> {
   if (sel.paths.length === 0) return [];
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const root = sel.root ?? undefined;
   const seen = new Set<string>();
   const leafEntries: Array<readonly [TextNode, Path]> = [];
@@ -148,10 +161,27 @@ function pickRepresentativeLeaves(
 }
 
 export function applySelectionMarks(
-  editor: Editor,
+  target: Editor | Transaction,
   patch: Readonly<Record<string, unknown>>
 ): boolean {
-  const sel = editor.read.selection();
+  if (isTransactionTarget(target)) {
+    const editor = resolveEditorFromTarget(target);
+    const sel = target.selection();
+    if (!sel) return false;
+    if (
+      sel.kind === 'node' &&
+      collectWritableNodeSelectionLeaves(editor, sel).length === 0
+    ) {
+      return false;
+    }
+    if (sel.kind !== 'text' && sel.kind !== 'node' && sel.kind !== 'grid') {
+      return false;
+    }
+    marksAdd(target, patch);
+    return true;
+  }
+  const editor = target;
+  const sel = selectionGet(editor);
   if (!sel) return false;
   if (
     sel.kind === 'node' &&
@@ -164,17 +194,17 @@ export function applySelectionMarks(
   }
   return (
     editor.tx((tx) => {
-      tx.marks.add(patch);
+      marksAdd(tx, patch);
     }) !== null
   );
 }
 
 export function applySelectionMarkValue(
-  editor: Editor,
+  target: Editor | Transaction,
   key: string,
   value: unknown
 ): boolean {
-  return applySelectionMarks(editor, { [key]: value });
+  return applySelectionMarks(target, { [key]: value });
 }
 
 export const getSelectionRoot = (
@@ -189,19 +219,43 @@ export type BlockStyleTarget = {
   match?: (node: ElementNode, path: Path) => boolean;
 };
 export function setBlockProps(
-  editor: Editor,
+  target: Editor | Transaction,
   props:
     | Readonly<Record<string, unknown>>
     | ((block: ElementNode) => Readonly<Record<string, unknown>>),
   opts?: BlockStyleTarget
 ): boolean {
+  if (isTransactionTarget(target)) {
+    const editor = resolveEditorFromTarget(target);
+    const at = opts?.at;
+    const byId = at && 'id' in at ? nodesById(editor, at.id) : undefined;
+    if (at && 'id' in at && !byId) return false;
+    const sel = target.selection();
+    const root = byId?.root ?? getSelectionRoot(sel);
+    const loc = byId?.path ?? (at && !('id' in at) ? at : (sel ?? [0]));
+    const blocks = nodesBlocks(target, { at: loc, mode: 'lowest', root });
+    for (const [node, path] of blocks) {
+      if (
+        !writableFormatTarget(editor, target.getValue(), path, root) ||
+        (opts?.match && !opts.match(node, path))
+      ) {
+        continue;
+      }
+      nodesSet(target, typeof props === 'function' ? props(node) : props, {
+        at: path,
+        root,
+      });
+    }
+    return true;
+  }
+  const editor = target;
   const at = opts?.at;
-  const byId = at && 'id' in at ? editor.read.nodes.byId(at.id) : undefined;
+  const byId = at && 'id' in at ? nodesById(editor, at.id) : undefined;
   if (at && 'id' in at && !byId) return false;
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const root = byId?.root ?? getSelectionRoot(sel);
-  const target = byId?.path ?? (at && !('id' in at) ? at : (sel ?? [0]));
-  const blocks = editor.read.nodes.blocks({ at: target, mode: 'lowest', root });
+  const loc = byId?.path ?? (at && !('id' in at) ? at : (sel ?? [0]));
+  const blocks = nodesBlocks(editor, { at: loc, mode: 'lowest', root });
   return (
     editor.tx((tx) => {
       for (const [node, path] of blocks) {
@@ -211,18 +265,37 @@ export function setBlockProps(
         ) {
           continue;
         }
-        tx.setNodeProps(
-          path,
-          typeof props === 'function' ? props(node) : props,
-          root
-        );
+        nodesSet(tx, typeof props === 'function' ? props(node) : props, {
+          at: path,
+          root,
+        });
       }
     }) !== null
   );
 }
 
-export const toggleMarkOnSelection = (editor: Editor, key: string): boolean => {
-  const sel = editor.read.selection();
+export const toggleMarkOnSelection = (
+  target: Editor | Transaction,
+  key: string
+): boolean => {
+  if (isTransactionTarget(target)) {
+    const editor = resolveEditorFromTarget(target);
+    const sel = target.selection();
+    if (!sel) return false;
+    if (
+      sel.kind === 'node' &&
+      collectWritableNodeSelectionLeaves(editor, sel).length === 0
+    ) {
+      return false;
+    }
+    if (sel.kind !== 'text' && sel.kind !== 'node' && sel.kind !== 'grid') {
+      return false;
+    }
+    toggleMark(target, key, true);
+    return true;
+  }
+  const editor = target;
+  const sel = selectionGet(editor);
   if (!sel) return false;
   if (
     sel.kind === 'node' &&
@@ -235,13 +308,13 @@ export const toggleMarkOnSelection = (editor: Editor, key: string): boolean => {
   }
   return (
     editor.tx((tx) => {
-      tx.marks.toggle(key, true);
+      toggleMark(tx, key, true);
     }) !== null
   );
 };
 
 export function readSelectionMarkValue(editor: Editor, key: string): unknown {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (!sel) return undefined;
   if (sel.kind === 'node') {
     const targetLeaves = pickRepresentativeLeaves(
@@ -251,11 +324,11 @@ export function readSelectionMarkValue(editor: Editor, key: string): unknown {
     return firstLeaf ? (firstLeaf as Record<string, unknown>)[key] : undefined;
   }
   if (sel.kind !== 'text') return undefined;
-  const stored = editor.read.marks();
+  const stored = marksGet(editor);
   if (stored !== null) {
     return stored[key];
   }
-  const leaf = editor.read.node(sel.anchor.path, sel.root);
+  const leaf = nodeGet(editor, sel.anchor.path, sel.root);
   if (!leaf || !isTextNode(leaf)) return undefined;
   return (leaf as Record<string, unknown>)[key];
 }
@@ -264,7 +337,7 @@ export function readSelectionBlockValue<T = unknown>(
   editor: Editor,
   key: string
 ): T | undefined {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const root = getSelectionRoot(sel);
   const blockPath =
     sel?.kind === 'text' && sel.anchor.path.length > 0
@@ -274,7 +347,7 @@ export function readSelectionBlockValue<T = unknown>(
       : sel?.kind === 'node' && sel.paths.length > 0
         ? sel.paths[0]
         : [0];
-  const block = editor.read.node(blockPath, root) as Record<
+  const block = nodeGet(editor, blockPath, root) as Record<
     string,
     unknown
   > | null;

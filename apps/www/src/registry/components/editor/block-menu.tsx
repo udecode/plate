@@ -29,13 +29,50 @@ import {
   isNodeSelection,
   isTextSelection,
   selectionRoot as plateSelectionRoot,
+  blocksDuplicate,
+  cutClipboard,
+  focusEditor,
+  isEditorFocused,
+  isEditorViewing,
+  nodesPath,
+  nodesRemove,
+  nodesSet,
+  nodesUnset,
+  resolveNode,
+  resolveWindow,
+  selectionContains,
+  selectionGet,
+  selectionIntersects,
+  selectionIsExpanded,
+  selectionNodeMode,
+  selectionSetNodes,
+  transferCheck,
+  transferMove,
+  transferNodes,
+  RemoveNodes,
+  blockquoteToggle,
+  indentDecrease,
+  indentIncrease,
+  listContinue,
+  listRestart,
+  listIsActive,
+  textAlignClear,
+  textAlignSet,
 } from 'platejs';
-import { AIPlugin } from 'platejs/ai/react';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AIPlugin, aiShow } from 'platejs/ai/react';
+import { authoredSetView, authoredView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
+import { commentsBegin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { InkPlugin } from 'platejs/ink/react';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  BaseLockPlugin,
+  lockNodes,
+  unlockNodes,
+  containsLocked,
+  isLocked,
+  isOwnLocked,
+} from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
   definePlugin,
@@ -48,6 +85,10 @@ import {
   useModelEditor,
   useSelectionFragmentProp,
   useViewStore,
+  fontBackgroundColorClear,
+  fontBackgroundColorSet,
+  fontColorClear,
+  fontColorSet,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
@@ -164,7 +205,7 @@ function useBlockMenuState() {
     return (
       list.installed &&
       readBlocks(current).length > 0 &&
-      list.read.isActive({ type: 'numbered' })
+      listIsActive(current, { type: 'numbered' })
     );
   });
   // A lock on the blocks, an ancestor or a descendant blocks editing them.
@@ -174,7 +215,7 @@ function useBlockMenuState() {
     return (
       lock.installed &&
       readBlocks(current).length > 0 &&
-      lock.read.containsLocked()
+      containsLocked(current)
     );
   });
   const can = useEditorSelector(
@@ -187,38 +228,38 @@ function useBlockMenuState() {
         duplicate:
           blocks &&
           current.can((tx) => {
-            tx.blocks.duplicate();
+            blocksDuplicate(tx);
           }),
         indent:
           blocks &&
           indent &&
           current.can((tx) => {
-            tx.plugin(BaseIndentPlugin).increase();
+            indentIncrease(tx);
           }),
         continueNumbering:
           blocks &&
           list.installed &&
-          list.read.isActive({ type: 'numbered' }) &&
+          listIsActive(current, { type: 'numbered' }) &&
           current.can((tx) => {
-            tx.plugin(BaseListPlugin).continue();
+            listContinue(tx);
           }),
         restartNumbering:
           blocks &&
           list.installed &&
-          list.read.isActive({ type: 'numbered' }) &&
+          listIsActive(current, { type: 'numbered' }) &&
           current.can((tx) => {
-            tx.plugin(BaseListPlugin).restart();
+            listRestart(tx);
           }),
         outdent:
           blocks &&
           indent &&
           current.can((tx) => {
-            tx.plugin(BaseIndentPlugin).decrease();
+            indentDecrease(tx);
           }),
         remove:
           blocks &&
           current.can((tx) => {
-            tx.nodes.remove();
+            nodesRemove(tx);
           }),
       };
     },
@@ -361,8 +402,7 @@ function TurnIntoSubContent({
   );
   const quoteRefused = useEditorSelector(
     (current) =>
-      state.quoteInstalled &&
-      !current.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle()),
+      state.quoteInstalled && !current.can((tx) => blockquoteToggle(tx)),
     {
       dependsOn: [
         'selection',
@@ -418,7 +458,7 @@ function TurnIntoSubContent({
             if (
               !quote.installed ||
               !readBlocks(editor).length ||
-              editor.read.view.isReadOnly()
+              editor.state.readOnly
             ) {
               return;
             }
@@ -478,8 +518,7 @@ function TurnIntoSearchItems({
   );
   const quoteRefused = useEditorSelector(
     (current) =>
-      state.quoteInstalled &&
-      !current.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle()),
+      state.quoteInstalled && !current.can((tx) => blockquoteToggle(tx)),
     {
       dependsOn: [
         'selection',
@@ -532,7 +571,7 @@ function TurnIntoSearchItems({
               if (
                 !quote.installed ||
                 !readBlocks(editor).length ||
-                editor.read.view.isReadOnly()
+                editor.state.readOnly
               ) {
                 return;
               }
@@ -647,20 +686,20 @@ function ColorItems({
   if (!textInstalled && !backgroundInstalled) return null;
 
   const writable = () =>
-    readBlocks(editor).length > 0 && !editor.read.view.isReadOnly();
+    readBlocks(editor).length > 0 && !editor.state.readOnly;
   const setText = (value?: string, name?: string) => {
     const font = editor.plugin(FontColorPlugin);
 
     if (!font.installed || !writable()) return;
     if (value) {
-      font.update.set(value);
+      fontColorSet(editor, value);
       recordRecentEditorColor(modelEditor, {
         kind: 'text',
         label: name ? `${name} text` : value,
         value,
       });
     } else {
-      font.update.clear();
+      fontColorClear(editor);
     }
   };
   const setBackground = (value?: string, name?: string) => {
@@ -668,14 +707,14 @@ function ColorItems({
 
     if (!background.installed || !writable()) return;
     if (value) {
-      background.update.set(value);
+      fontBackgroundColorSet(editor, value);
       recordRecentEditorColor(modelEditor, {
         kind: 'background',
         label: name ? `${name} background` : value,
         value,
       });
     } else {
-      background.update.clear();
+      fontBackgroundColorClear(editor);
     }
   };
 
@@ -818,14 +857,12 @@ function SuggestEditsItem({ Item }: { Item: MenuParts['Item'] }) {
   const readOnly = useEditorReadOnly();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const view = useEditorSelector(
-    (current) => current.plugin(AuthoredPlugin).read.view(),
-    { dependsOn: 'authored' }
-  );
-  const viewing = useEditorSelector(
-    (current) => current.read.view.isViewing(),
-    { dependsOn: 'readOnly' }
-  );
+  const view = useEditorSelector((current) => authoredView(current), {
+    dependsOn: 'authored',
+  });
+  const viewing = useEditorSelector((current) => isEditorViewing(current), {
+    dependsOn: 'readOnly',
+  });
   const visible = useBlockMenuMatch(
     'Suggest edits',
     'Suggesting',
@@ -847,13 +884,11 @@ function SuggestEditsItem({ Item }: { Item: MenuParts['Item'] }) {
     <Item
       disabled={lockedSuggesting}
       finalFocus={() => {
-        editor.api.dom.focus();
+        focusEditor(editor);
 
         if (guard && !guard('suggestion')) return;
 
-        editor
-          .plugin(AuthoredPlugin)
-          .api.setView({ intent: isSuggesting ? 'edit' : 'propose' });
+        authoredSetView(editor, { intent: isSuggesting ? 'edit' : 'propose' });
       }}
     >
       <PencilLineIcon />
@@ -886,11 +921,11 @@ function QuickActionItems({
         <BlockMenuQuickAction
           disabled={!state.hasSelection}
           finalFocus={() => {
-            editor.api.dom.focus();
+            focusEditor(editor);
 
             if (guard && !guard('comment')) return;
 
-            editor.plugin(CommentsPlugin).api.begin();
+            commentsBegin(editor);
           }}
           icon={<MessageSquareIcon />}
           keys={commentKeys}
@@ -902,19 +937,19 @@ function QuickActionItems({
         <BlockMenuQuickAction
           disabled={!state.hasSelection || !state.editable}
           finalFocus={() => {
-            editor.api.dom.focus();
+            focusEditor(editor);
 
             const current = editor.plugin(AIPlugin);
 
             if (
               !current.installed ||
-              editor.read.view.isReadOnly() ||
+              editor.state.readOnly ||
               (guard && !guard('ai'))
             ) {
               return;
             }
 
-            current.api.show();
+            aiShow(editor);
           }}
           icon={<PlateAiIcon still />}
           keys={aiKeys}
@@ -987,24 +1022,24 @@ function LayoutItems({
                 !item ||
                 !textAlign.installed ||
                 blocks.length === 0 ||
-                editor.read.view.isReadOnly()
+                editor.state.readOnly
               ) {
                 return;
               }
 
-              if (editor.read.selection()) {
-                if (item.value === 'default') textAlign.update.clear();
-                else textAlign.update.set(item.value);
+              if (selectionGet(editor)) {
+                if (item.value === 'default') textAlignClear(editor);
+                else textAlignSet(editor, item.value);
                 return;
               }
 
               editor.update((tx) => {
                 for (const [, path] of blocks) {
                   if (item.value === 'default') {
-                    tx.nodes.unset('textAlign', { at: path });
-                    tx.nodes.unset('align', { at: path });
+                    nodesUnset(tx, 'textAlign', { at: path });
+                    nodesUnset(tx, 'align', { at: path });
                   } else {
-                    tx.nodes.set({ textAlign: item.value }, { at: path });
+                    nodesSet(tx, { textAlign: item.value }, { at: path });
                   }
                 }
               });
@@ -1033,12 +1068,12 @@ function LayoutItems({
                 if (
                   !indent.installed ||
                   !readBlocks(editor).length ||
-                  editor.read.view.isReadOnly()
+                  editor.state.readOnly
                 ) {
                   return;
                 }
 
-                indent.update.increase();
+                indentIncrease(editor);
               }}
             >
               <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
@@ -1054,12 +1089,12 @@ function LayoutItems({
                 if (
                   !indent.installed ||
                   !readBlocks(editor).length ||
-                  editor.read.view.isReadOnly()
+                  editor.state.readOnly
                 ) {
                   return;
                 }
 
-                indent.update.decrease();
+                indentDecrease(editor);
               }}
             >
               <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />
@@ -1077,9 +1112,9 @@ function LayoutItems({
               onSelect={() => {
                 const list = editor.plugin(BaseListPlugin);
 
-                if (!list.installed || editor.read.view.isReadOnly()) return;
+                if (!list.installed || editor.state.readOnly) return;
 
-                list.update.restart();
+                listRestart(editor);
               }}
             >
               <RotateCcwIcon />
@@ -1094,9 +1129,9 @@ function LayoutItems({
               onSelect={() => {
                 const list = editor.plugin(BaseListPlugin);
 
-                if (!list.installed || editor.read.view.isReadOnly()) return;
+                if (!list.installed || editor.state.readOnly) return;
 
-                list.update.continue();
+                listContinue(editor);
               }}
             >
               <ListOrderedIcon />
@@ -1114,7 +1149,7 @@ function LayoutItems({
 function MoveItems({ editable }: { editable: boolean }) {
   const editor = useEditor();
   const admits = (to: 'next' | 'previous') =>
-    editable && editor.read.transfer.check({ to }).admitted;
+    editable && transferCheck(editor, { to }).admitted;
 
   return (
     <>
@@ -1122,7 +1157,7 @@ function MoveItems({ editable }: { editable: boolean }) {
         <ContextMenuItem
           disabled={!admits('previous')}
           onSelect={() => {
-            editor.api.transfer.move({ announce: 'Moved up', to: 'previous' });
+            transferMove(editor, { announce: 'Moved up', to: 'previous' });
           }}
         >
           <ArrowUpIcon />
@@ -1133,7 +1168,7 @@ function MoveItems({ editable }: { editable: boolean }) {
         <ContextMenuItem
           disabled={!admits('next')}
           onSelect={() => {
-            editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
+            transferMove(editor, { announce: 'Moved down', to: 'next' });
           }}
         >
           <ArrowDownIcon />
@@ -1211,7 +1246,7 @@ function isPathInSelection(
     );
   }
 
-  return editor.read.selection.contains(path);
+  return selectionContains(editor, path);
 }
 
 function dispatchForwardedContextMenu(
@@ -1278,7 +1313,7 @@ function BlockContextMenuInner({
     typeof globalThis.setTimeout
   > | null>(null);
   const [keepNativeMenu, setKeepNativeMenu] = React.useState(false);
-  const isTouch = useCoarsePointer(editor.api.dom.resolveWindow()?.document);
+  const isTouch = useCoarsePointer(resolveWindow(editor)?.document);
   const readOnly = useEditorReadOnly();
 
   const shouldKeepNativeContextMenu = (target: Element) => {
@@ -1295,9 +1330,9 @@ function BlockContextMenuInner({
     const selectable = target.closest<HTMLElement>(
       '[data-editor-node="element"]'
     );
-    const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
+    const node = selectable ? resolveNode(editor, selectable) : null;
 
-    if (!isElementNode(node) || editor.read.schema.isVoid(node)) {
+    if (!isElementNode(node) || editor.state.schema.isVoid(node)) {
       return false;
     }
 
@@ -1306,7 +1341,7 @@ function BlockContextMenuInner({
       domSelection &&
       !domSelection.isCollapsed &&
       domSelection.rangeCount > 0 &&
-      editor.read.selection.nodeMode() === null &&
+      selectionNodeMode(editor) === null &&
       selectable &&
       (domSelection.containsNode(selectable, true) ||
         domSelection.getRangeAt(0).intersectsNode(selectable))
@@ -1314,28 +1349,28 @@ function BlockContextMenuInner({
       return true;
     }
 
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     if (
       !selection ||
       !isTextSelection(selection) ||
-      editor.read.selection.nodeMode() !== null
+      selectionNodeMode(editor) !== null
     ) {
       return false;
     }
 
-    const viewRoot = editor.read.view.root() ?? 'main';
+    const viewRoot = editor.state.root ?? 'main';
     const selectionRoot = plateSelectionRoot(selection) ?? 'main';
 
     if (selectionRoot !== viewRoot) return false;
 
-    const path = editor.read.nodes.path(node);
+    const path = nodesPath(editor, node);
 
-    if (!path || !editor.read.selection.intersects(path)) {
+    if (!path || !selectionIntersects(editor, path)) {
       return false;
     }
 
-    if (editor.read.selection.isExpanded()) return true;
+    if (selectionIsExpanded(editor)) return true;
 
     const openAttr = target
       .closest('[data-editor-open-context-menu]')
@@ -1353,7 +1388,7 @@ function BlockContextMenuInner({
         : editable?.ownerDocument.activeElement;
 
     return Boolean(
-      editor.api.dom.isFocused() &&
+      isEditorFocused(editor) &&
       editable &&
       activeEl &&
       activeEl.closest('[data-editor="true"]') === editable
@@ -1377,7 +1412,7 @@ function BlockContextMenuInner({
     const selectable = target.closest<HTMLElement>(
       '[data-editor-node="element"]'
     );
-    const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
+    const node = selectable ? resolveNode(editor, selectable) : null;
 
     return isElementNode(node);
   };
@@ -1568,27 +1603,26 @@ function BlockContextMenuInner({
           const selectable = target?.closest<HTMLElement>(
             '[data-editor-node="element"]'
           );
-          const node = selectable
-            ? editor.api.dom.resolveNode(selectable)
-            : null;
+          const node = selectable ? resolveNode(editor, selectable) : null;
 
-          const path = isElementNode(node)
-            ? editor.read.nodes.path(node)
-            : null;
-          const selection = editor.read.selection();
-          const viewRoot = editor.read.view.root() ?? 'main';
+          const path = isElementNode(node) ? nodesPath(editor, node) : null;
+          const selection = selectionGet(editor);
+          const viewRoot = editor.state.root ?? 'main';
           const selectionRoot = selection
             ? (plateSelectionRoot(selection) ?? 'main')
             : null;
 
           if (
+            !editor.state.readOnly &&
             isElementNode(node) &&
-            (editor.read.selection.nodeMode() === 'object' ||
+            (selectionNodeMode(editor) === 'object' ||
               !path ||
               selectionRoot !== viewRoot ||
               !isPathInSelection(editor, selection, path))
           ) {
-            editor.update.selection.setNodes([node]);
+            editor.update((tx) => {
+              selectionSetNodes(tx, [node]);
+            });
           }
         }}
       >
@@ -1660,7 +1694,7 @@ function BlockContextMenuInner({
         sideOffset={-16}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <BlockContextMenuItems />
@@ -1689,15 +1723,15 @@ function BlockContextMenuItems() {
         };
       }
 
-      const isSelectionOwnLocked = lock.read.isOwnLocked();
+      const isSelectionOwnLocked = isOwnLocked(current);
 
       return {
         canToggle: current.can((tx) => {
-          if (isSelectionOwnLocked) tx.plugin(BaseLockPlugin).unlock();
-          else tx.plugin(BaseLockPlugin).lock();
+          if (isSelectionOwnLocked) unlockNodes(tx);
+          else lockNodes(tx);
         }),
         isSelectionAllLocked: blocks.every(([, path]) =>
-          lock.read.isLocked(path)
+          isLocked(current, path)
         ),
         isSelectionOwnLocked,
       };
@@ -1742,12 +1776,12 @@ function BlockContextMenuItems() {
           label="Duplicate"
           parts={contextMenuParts}
           onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
             editor.update((tx) => {
-              tx.blocks.duplicate({ select: true });
+              blocksDuplicate(tx, { select: true });
             });
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         />
         <BlockMenuQuickAction
@@ -1774,9 +1808,11 @@ function BlockContextMenuItems() {
           shortcut="Del"
           variant="destructive"
           onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
-            editor.update.nodes.remove();
+            editor.update((tx) => {
+              tx.run(RemoveNodes);
+            });
           }}
         />
       </BlockMenuQuickActions>
@@ -1800,10 +1836,10 @@ function BlockContextMenuItems() {
           <ContextMenuItem
             disabled={!can.remove}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              void editor.api.dom.clipboard.cut({
-                at: editor.read.transfer.nodes(),
+              void cutClipboard(editor, {
+                at: transferNodes(editor),
               });
             }}
           >
@@ -1817,13 +1853,11 @@ function BlockContextMenuItems() {
               aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
               disabled={lockDisabled}
               onSelect={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
                 editor.update((tx) => {
-                  const lock = tx.plugin(BaseLockPlugin);
-
-                  if (isSelectionOwnLocked) lock.unlock();
-                  else lock.lock();
+                  if (isSelectionOwnLocked) unlockNodes(tx);
+                  else lockNodes(tx);
                 });
               }}
             >

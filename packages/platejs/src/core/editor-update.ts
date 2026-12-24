@@ -1,19 +1,21 @@
 import { cloneValue, getOwn } from './clone';
-import { type Command, runCommandWithBase } from './command';
+import type { Command } from './command';
 import {
   commandBuilder,
   commandCancelled,
   runCommandBuild,
-  runNormalizedCommandMiddleware,
 } from './command-middleware';
 import {
   Delete,
   type DeleteInput,
   DeleteSlice,
   InsertBreak,
+  InsertNodes,
   InsertText,
   MoveSelection,
+  RemoveNodes,
   ReplaceSlice,
+  SetNodes,
   ToggleMark,
 } from './commands';
 import {
@@ -23,8 +25,7 @@ import {
   resultSessions,
   withPluginProperties,
 } from './commit-pipeline';
-import { reconfigureEditorPlugins } from './editor';
-import { getBuiltinCommandOverride, mergeCommitMeta } from './editor-plugins';
+import { mergeCommitMeta, resolveCommandName } from './editor-plugins';
 import type {
   Editor,
   EditorRead,
@@ -32,12 +33,10 @@ import type {
   EditorUpdateResult,
   UpdateContext,
 } from './editor-types';
-import { revertInput } from './input-rules';
 import { isFunction, isObj, isString } from './plugin-utils';
-import { findNodeEntryWithRoot } from './queries/roots';
+import { reconfigurePlugins, runHistoryMeta } from './queries/editor';
 import { explicitRootOf, trySelectionRoot } from './selection-root';
 import type { Transaction } from './tx';
-import { isPointLike, isRangeLike } from './tx-delete';
 import { optRoot } from './tx-utils';
 import type {
   Commit,
@@ -46,177 +45,75 @@ import type {
   Descendant,
   DocumentValue,
   Path,
-  Selection,
   Step,
 } from './types';
-import { insertText } from './verbs/text';
 
-const BLOCKED_AT =
-  /*#__PURE__*/
-  Symbol('blocked');
 const rootOfAt = (v: unknown) =>
   explicitRootOf(v) ?? trySelectionRoot(v as any);
 
-function resolveAtOpts(
-  rt: EditorSurfaceRuntime,
-  read: EditorRead,
-  opts: unknown,
-  targetRoot?: string
-): unknown {
-  if (isObj(opts) && opts.at !== undefined) {
-    const { at } = opts;
-    if (Array.isArray(at) || isRangeLike(at) || isPointLike(at)) {
-      return opts;
-    }
-    if (isObj(at)) {
-      const r = explicitRootOf(opts) ?? rootOfAt(at) ?? targetRoot;
-      const hit = findNodeEntryWithRoot(rt.getEditor(), at, r);
-      return hit
-        ? { ...opts, at: hit.entry[1], ...optRoot(hit.root ?? r) }
-        : BLOCKED_AT;
-    }
-    return BLOCKED_AT;
-  }
-  return rt.isProjected() && !read.selection() ? BLOCKED_AT : opts;
-}
-
-function runMwCommand(
-  rt: EditorSurfaceRuntime,
-  exec: (fn: (t: Transaction) => void) => Commit | null,
-  cmd: string,
-  input: unknown,
-  fn: (t: Transaction, resolved: unknown) => void,
-  normalized = false
-): Commit | null {
-  if (rt.isWriteBlocked()) return null;
-  const run = (resolved: unknown) => exec((t) => fn(t, resolved));
-  return exec(() =>
-    normalized
-      ? runNormalizedCommandMiddleware(
-          rt.runWithCommandMiddleware,
-          cmd,
-          input,
-          run
-        )
-      : rt.runWithCommandMiddleware(cmd, input, run)
-  );
-}
-
 export function runTextDelete(
   rt: EditorSurfaceRuntime,
-  read: EditorRead,
   exec: (fn: (t: Transaction) => void) => Commit | null,
   pathOrOpts?: Path | Record<string, unknown>,
-  offset?: number,
-  length?: number,
-  root?: string
+  offset = 0,
+  length = 0,
+  root = rt.scopedRoot
 ): Commit | null {
-  const targetRoot = root ?? rt.scopedRoot;
-  return runMwCommand(
-    rt,
-    exec,
-    'delete',
-    pathOrOpts,
-    (t, resolved) => {
-      const arg = Array.isArray(resolved)
-        ? resolved
-        : resolveAtOpts(rt, read, resolved, targetRoot);
-      if (arg === BLOCKED_AT) return;
-      const cmdInput = (
-        Array.isArray(arg)
-          ? {
-              at: arg,
-              length: length ?? 0,
-              offset: offset ?? 0,
-              root: targetRoot,
-            }
-          : isObj(arg)
-            ? {
-                ...arg,
-                root:
-                  (arg.root as string | undefined) ??
-                  rootOfAt(arg.at) ??
-                  targetRoot,
-              }
-            : optRoot(targetRoot)
-      ) as DeleteInput | undefined;
-      t.run(Delete, cmdInput);
-    },
-    true
-  );
+  const cmdInput = (
+    Array.isArray(pathOrOpts)
+      ? { at: pathOrOpts, length, offset, root }
+      : isObj(pathOrOpts)
+        ? {
+            ...pathOrOpts,
+            root:
+              (pathOrOpts.root as string | undefined) ??
+              rootOfAt(pathOrOpts.at) ??
+              root,
+          }
+        : optRoot(root)
+  ) as DeleteInput | undefined;
+  return exec((t) => {
+    t.run(Delete, cmdInput);
+  });
 }
 
 export function runTextInsert(
   rt: EditorSurfaceRuntime,
-  read: EditorRead,
   exec: (fn: (t: Transaction) => void) => Commit | null,
   pathOrText: Path | string,
   offsetOrOpts?: number | Record<string, unknown>,
-  text?: string,
-  root?: string
+  text = '',
+  root = rt.scopedRoot
 ): Commit | null {
-  const targetRoot = root ?? rt.scopedRoot;
-  const isStringForm = isString(pathOrText);
-  return runMwCommand(
-    rt,
-    exec,
-    'insertText',
-    isStringForm
-      ? isObj(offsetOrOpts) && offsetOrOpts.at !== undefined
-        ? { options: offsetOrOpts, text: pathOrText }
-        : pathOrText
-      : {
-          options: {
-            at: { offset: offsetOrOpts, path: pathOrText, root: targetRoot },
-          },
-          text,
-        },
-    (t, resolved) => {
-      const resolvedText =
-        isObj(resolved) && 'text' in resolved ? resolved.text : resolved;
-      if (!isStringForm) {
-        const r = optRoot(targetRoot);
-        runCommandWithBase(
-          t,
-          InsertText,
-          {
-            at: {
-              offset: (offsetOrOpts as number) ?? 0,
-              path: pathOrText,
-              ...r,
-            },
-            ...r,
-            text: isString(resolvedText) ? resolvedText : (text ?? ''),
-          },
-          getBuiltinCommandOverride(rt.getEditor(), 'insertText')?.overrides,
-          (tx, input) => {
-            insertText(tx, input.text, input, undefined, input.root);
-            return true;
-          }
-        );
-        return;
-      }
-      const nextOpts = resolveAtOpts(rt, read, offsetOrOpts, targetRoot);
-      if (nextOpts === BLOCKED_AT) return;
-      const effRoot = isObj(nextOpts)
-        ? (explicitRootOf(nextOpts) ?? rootOfAt(nextOpts.at) ?? targetRoot)
-        : targetRoot;
+  if (!isString(pathOrText)) {
+    const ro = optRoot(root);
+    return exec((t) => {
       t.run(InsertText, {
-        ...(isObj(nextOpts) ? nextOpts : {}),
-        ...optRoot(effRoot),
-        text: isString(resolvedText) ? resolvedText : pathOrText,
+        at: { offset: (offsetOrOpts as number) ?? 0, path: pathOrText, ...ro },
+        ...ro,
+        text,
       });
-    },
-    true
-  );
+    });
+  }
+  const eff = isObj(offsetOrOpts)
+    ? (explicitRootOf(offsetOrOpts) ?? rootOfAt(offsetOrOpts.at) ?? root)
+    : root;
+  return exec((t) => {
+    t.run(InsertText, {
+      ...(isObj(offsetOrOpts) ? offsetOrOpts : {}),
+      ...optRoot(eff),
+      text: pathOrText,
+    });
+  });
 }
 
 export const SEMANTIC_COMMAND_META: CommitMeta =
   /*#__PURE__*/
-  (() =>
-    Object.freeze({
-      tags: Object.freeze(['semantic-command']),
-    }))();
+  Object.freeze({
+    tags:
+      /*#__PURE__*/
+      Object.freeze(['semantic-command']),
+  });
 
 export function createEditorUpdate(
   rt: EditorSurfaceRuntime,
@@ -236,23 +133,6 @@ export function createEditorUpdate(
     extra?: CommitMeta
   ): Commit | null =>
     runScoped(fn, mergeCommitMeta(extra, SEMANTIC_COMMAND_META));
-  const runHistoryScope = (
-    override: ((fn: () => void) => void) | undefined,
-    flag: { readonly merge?: boolean; readonly save?: boolean },
-    fn: () => void
-  ) => {
-    if (rt.isWriteBlocked()) return;
-    if (override) {
-      override(fn);
-      return;
-    }
-    rt.historyMetaStack?.push(flag);
-    try {
-      fn();
-    } finally {
-      rt.historyMetaStack?.pop();
-    }
-  };
   const runUpdate = (
     fn: (t: Transaction, context: UpdateContext) => unknown,
     extra?: CommitMeta
@@ -275,24 +155,19 @@ export function createEditorUpdate(
         ? result
         : commit;
   };
-  const runMwSemantic = (
-    cmd: string,
-    input: unknown,
-    fn: (t: Transaction, resolved: unknown) => void
-  ) => runMwCommand(rt, runSemantic, cmd, input, fn);
   const forwardGroup = (
     runner: (fn: (t: Transaction) => unknown) => unknown,
     group: string,
     methods: string,
-    withOptsRoot?: (method: string) => number | undefined
+    withOptsRoot?: boolean
   ) =>
     Object.fromEntries(
       methods.split(' ').map((m) => [
         m,
         (...args: unknown[]) =>
           runner((t) => {
-            const idx = withOptsRoot?.(m);
-            if (idx !== undefined && scopedRoot !== undefined) {
+            if (withOptsRoot && scopedRoot !== undefined) {
+              const idx = m === 'unset' ? 1 : 0;
               const opts = args[idx] as
                 | { at?: unknown; root?: string }
                 | undefined;
@@ -310,13 +185,6 @@ export function createEditorUpdate(
     if (cmd === 'insertData') {
       return editor.api.dom.clipboard.insertData(input as any);
     }
-    if (isString(cmd)) {
-      let handled = false;
-      editor.tx((tx) => {
-        handled = tx.command(cmd, input);
-      }, SEMANTIC_COMMAND_META);
-      return rt.getLastRefusal?.() === undefined ? handled : undefined;
-    }
     if (isFunction(cmd)) {
       return (cmd as (editor: Editor, input?: unknown) => unknown)(
         editor,
@@ -324,7 +192,14 @@ export function createEditorUpdate(
       );
     }
     const build = commandBuilder(cmd);
-    if (!build) return false;
+    if (!build) {
+      if (!isString(cmd) && !resolveCommandName(cmd)) return false;
+      let handled = false;
+      editor.tx((tx) => {
+        handled = tx.command(cmd, input);
+      }, SEMANTIC_COMMAND_META);
+      return rt.getLastRefusal?.() === undefined ? handled : undefined;
+    }
     try {
       let applied = false;
       const commit = runSemantic((t) => {
@@ -346,50 +221,13 @@ export function createEditorUpdate(
     readonly split?: unknown;
     readonly type?: unknown;
   };
-  const resolveType = (type: unknown) =>
-    isObj(type) && isString(type.key)
-      ? (rt.getEditor().kit.pluginsByKey.get(type.key)?.elementType ?? type.key)
-      : type;
-  const lowerOptions = (opts?: NodeOptions) => {
-    const split = opts?.split;
-    return {
-      ...opts,
-      ...(scopedRoot &&
-        !opts?.root &&
-        !rootOfAt(opts?.at) && { root: scopedRoot }),
-      ...(opts?.type !== undefined && { type: resolveType(opts.type) }),
-      ...(isObj(split) &&
-        'type' in split && {
-          split: { ...split, type: resolveType(split.type) },
-        }),
-    };
-  };
-  const runNodeCommand = (
-    command: string,
-    input: {
-      nodes?: Descendant | readonly Descendant[];
-      options: NodeOptions;
-      props?: Readonly<Record<string, unknown>>;
-    }
-  ) =>
-    runMwSemantic(command, input, (t, resolved) => {
-      const next = resolved as typeof input;
-      if (next.nodes) t.nodes.insert(next.nodes, next.options);
-      else if (next.props) t.nodes.set(next.props, next.options);
-      else t.nodes.remove(next.options);
-    });
-  const runCmd = (
-    name: string,
-    cmd: Command<any, any>,
-    input?: unknown,
-    exec = runSemantic
-  ) =>
-    runMwCommand(rt, exec, name, input, (t, resolved) => {
-      t.run(cmd, resolved);
-    });
-  const pushHistoryFlag = (flag: { merge?: boolean; save?: boolean }) => () => {
-    if (!rt.isWriteBlocked()) rt.historyMetaStack?.push(flag);
-  };
+  const runCmd = (cmd: Command<any, any>, input?: unknown) =>
+    rt.isWriteBlocked() ? null : runScoped((t) => t.run(cmd, input));
+  const ed = () => rt.getEditor();
+  const hm = (m: { merge?: boolean; save?: boolean }, fn?: () => void) =>
+    runHistoryMeta(ed(), m, fn);
+  const noMerge = hm.bind(null, { merge: false });
+  const noSave = hm.bind(null, { save: false });
 
   const updateHelper = Object.assign(
     ((
@@ -412,68 +250,59 @@ export function createEditorUpdate(
             )) as EditorUpdateHelper,
     {
       blocks: forwardGroup(runUpdate, 'blocks', 'duplicate insert reset set'),
-      break: {
-        insert: (opts?: Record<string, unknown>) =>
-          runCmd('insertBreak', InsertBreak, opts),
-      },
+      break: { insert: runCmd.bind(null, InsertBreak) },
       command: executeCommand,
       dom: {
         autoScroll: (fn: (tx: Transaction) => unknown) => {
-          const result = runUpdate(fn);
-          rt.getEditor().api.dom.scrollIntoView();
-          return result;
+          const r = runUpdate(fn);
+          ed().api.dom.scrollIntoView();
+          return r;
         },
       },
       history: {
-        newBatch: pushHistoryFlag({ merge: false }),
-        skip: pushHistoryFlag({ save: false }),
-        withoutMerging: (fn: () => void) =>
-          runHistoryScope(rt.withoutMerging, { merge: false }, fn),
-        withoutSaving: (fn: () => void) =>
-          runHistoryScope(rt.withoutSaving, { save: false }, fn),
+        newBatch: noMerge,
+        skip: noSave,
+        withoutMerging: noMerge,
+        withoutSaving: noSave,
       },
-      marks: {
-        ...forwardGroup(runSemantic, 'marks', 'add remove setStored'),
-        set: (
-          path: Path,
-          marks: Readonly<Record<string, unknown>>,
-          root?: string
-        ) =>
-          runSemantic((t) => {
-            const targetRoot = root ?? scopedRoot;
-            const resolved = path
-              ? Array.isArray(path)
+      marks: Object.assign(
+        forwardGroup(runSemantic, 'marks', 'add remove setStored'),
+        {
+          set: (
+            path: Path,
+            marks: Readonly<Record<string, unknown>>,
+            root = scopedRoot
+          ) =>
+            runSemantic((t) => {
+              const p = Array.isArray(path)
                 ? path
-                : read.nodes.path(path, targetRoot)
-              : null;
-            if (resolved) t.setLeafMarks(resolved, marks, targetRoot);
-          }),
-        toggle: (key: string, value?: unknown) =>
-          runSemantic((t) => {
-            t.run(ToggleMark, value !== undefined ? { key, value } : { key });
-          }),
-      },
-      nodes: {
-        ...forwardGroup(runSemantic, 'nodes', 'merge move split unset', (m) =>
-          m === 'unset' ? 1 : 0
-        ),
-        insert: (
-          nodes: Descendant | readonly Descendant[],
-          opts?: NodeOptions
-        ) =>
-          runNodeCommand('insertNodes', { nodes, options: lowerOptions(opts) }),
-        remove: (opts?: NodeOptions) =>
-          runNodeCommand('removeNodes', { options: lowerOptions(opts) }),
-        set: (props: Readonly<Record<string, unknown>>, opts?: NodeOptions) =>
-          runNodeCommand('setNodes', { options: lowerOptions(opts), props }),
-      },
+                : path
+                  ? read.nodes.path(path, root)
+                  : null;
+              if (p) t.setLeafMarks(p, marks, root);
+            }),
+          toggle: (key: string, value?: unknown) =>
+            runCmd(ToggleMark, value !== undefined ? { key, value } : { key }),
+        }
+      ),
+      nodes: Object.assign(
+        forwardGroup(runSemantic, 'nodes', 'merge move split unset', true),
+        {
+          insert: (
+            nodes: Descendant | readonly Descendant[],
+            options?: NodeOptions
+          ) => runCmd(InsertNodes, { nodes, options }),
+          remove: (options?: NodeOptions) => runCmd(RemoveNodes, { options }),
+          set: (
+            props: Readonly<Record<string, unknown>>,
+            options?: NodeOptions
+          ) => runCmd(SetNodes, { options, props }),
+        }
+      ),
       plugins: {
-        install: (...plugins: any[]) => rt.getEditor().install?.(...plugins),
-        reconfigure: (slotOrPlugin: any, next?: any) => {
-          if (!rt.isWriteBlocked() && next !== undefined) {
-            reconfigureEditorPlugins(rt.getEditor(), slotOrPlugin, next);
-          }
-        },
+        install: (...plugins: any[]) => ed().install?.(...plugins),
+        reconfigure: (slotOrPlugin: any, next?: any) =>
+          reconfigurePlugins(ed(), slotOrPlugin, next),
       },
       result: <T>(
         fnOrOptions: ((tx: Transaction) => T) | CommitMeta,
@@ -510,42 +339,22 @@ export function createEditorUpdate(
           value: out,
         };
       },
-      selection: {
-        ...forwardGroup(runScoped, 'selection', 'collapse setNodes'),
-        move: (opts?: Record<string, unknown>) =>
-          runCmd('moveSelection', MoveSelection, opts, runScoped),
-        set: (selection: Selection | null) =>
-          runScoped((t) => t.setSelection(selection)),
-      },
+      selection: Object.assign(
+        forwardGroup(runScoped, 'selection', 'collapse set setNodes'),
+        { move: runCmd.bind(null, MoveSelection) }
+      ),
       slice: {
-        delete: (opts?: Record<string, unknown>) =>
-          runCmd('deleteSlice', DeleteSlice, opts),
+        delete: runCmd.bind(null, DeleteSlice),
         replace: (slice: any, opts?: Record<string, unknown>) =>
-          runMwSemantic('replaceSlice', { ...opts, slice }, (t, resolved) => {
-            const rec = resolved as
-              | ({ readonly slice?: any } & Record<string, unknown>)
-              | undefined;
-            t.run(ReplaceSlice, {
-              ...(rec ?? opts),
-              slice: rec && 'slice' in rec ? rec.slice : slice,
-            });
-          }),
+          runCmd(ReplaceSlice, { ...opts, slice }),
       },
       text: {
-        delete: runTextDelete.bind(null, rt, read, runSemantic),
-        deleteBackward: (opts?: Record<string, unknown>) =>
-          rt.isWriteBlocked()
-            ? null
-            : runSemantic((t) => {
-                if (revertInput(rt, t)) return;
-                const payload = { ...opts, direction: 'backward' as const };
-                rt.runWithCommandMiddleware('delete', payload, () =>
-                  t.run(Delete, payload as DeleteInput)
-                );
-              }),
-        deleteForward: (opts?: Record<string, unknown>) =>
-          runCmd('delete', Delete, { ...opts, direction: 'forward' }),
-        insert: runTextInsert.bind(null, rt, read, runSemantic),
+        delete: runTextDelete.bind(null, rt, runSemantic),
+        deleteBackward: (o?: Record<string, unknown>) =>
+          runCmd(Delete, { ...o, direction: 'backward' }),
+        deleteForward: (o?: Record<string, unknown>) =>
+          runCmd(Delete, { ...o, direction: 'forward' }),
+        insert: runTextInsert.bind(null, rt, runSemantic),
       },
       value: forwardGroup(runScoped, 'value', 'repair replace'),
     }
@@ -572,7 +381,7 @@ const STEP_CHANGE_KINDS: Readonly<Record<string, string>> = {
 };
 const EMPTY_ROOT_SET: ReadonlySet<string> =
   /*#__PURE__*/
-  (() => Object.freeze(new Set<string>()))();
+  Object.freeze(new Set<string>());
 const normCommitRoot = (root?: string): string | null =>
   !root || root === 'main' ? null : root;
 const EMPTY_STRING_LIST: readonly string[] =
@@ -649,24 +458,23 @@ export function buildCommitSummary(
   );
   const kinds = new Set<string>();
   const hasState = Boolean(dirtyStateKeys.length || flags?.hasFieldUpdates);
-  for (const [on, label] of [
-    [docChanged, 'document'],
-    [selectionChanged, 'selection'],
-    [flags?.storedMarksChanged, 'marks'],
-    [hasState, 'state'],
-    [kitChanged, 'configuration'],
-    [sessionSwapped || flags?.replaced, 'replace'],
-    [
-      docChanged ||
-        selectionChanged ||
-        flags?.storedMarksChanged ||
-        hasState ||
-        flags?.replaced,
-      'snapshot',
-    ],
-  ] as const) {
-    if (on) kinds.add(label);
-  }
+  const addKind = (ok: unknown, kind: string) => {
+    if (ok) kinds.add(kind);
+  };
+  addKind(docChanged, 'document');
+  addKind(selectionChanged, 'selection');
+  addKind(flags?.storedMarksChanged, 'marks');
+  addKind(hasState, 'state');
+  addKind(kitChanged, 'configuration');
+  addKind(sessionSwapped || flags?.replaced, 'replace');
+  addKind(
+    docChanged ||
+      selectionChanged ||
+      flags?.storedMarksChanged ||
+      hasState ||
+      flags?.replaced,
+    'snapshot'
+  );
   const createRoots = new Set<string>();
   const deleteRoots = new Set<string>();
   for (const s of steps) {
@@ -716,19 +524,17 @@ export function buildCommitSummary(
       ) => {
         for (const s of steps) {
           const k = s.kind;
-          if (k === 'spliceText' || k === 'spliceChildren') {
-            const i = k === 'spliceText' ? s.offset : s.index;
-            visit(
-              normCommitRoot(s.root),
-              i,
-              i + s.removed.length,
-              i,
-              i + s.insert.length
-            );
-          } else if (k === 'moveNode') {
-            const [f, t] = [s.from[0] ?? 0, s.to[0] ?? 0];
+          if (k === 'moveNode') {
+            const f = s.from[0] ?? 0;
+            const t = s.to[0] ?? 0;
             visit(normCommitRoot(s.fromRoot), f, f + 1, f, f);
             visit(normCommitRoot(s.toRoot), t, t, t, t + 1);
+            continue;
+          }
+          const r = normCommitRoot('root' in s ? s.root : undefined);
+          if (k === 'spliceText' || k === 'spliceChildren') {
+            const i = k === 'spliceText' ? s.offset : s.index;
+            visit(r, i, i + s.removed.length, i, i + s.insert.length);
           } else if (
             k === 'setProps' ||
             k === 'setLeafMarks' ||
@@ -737,13 +543,7 @@ export function buildCommitSummary(
           ) {
             const j = k === 'joinNodes';
             const i = j ? Math.max(0, (s.path[0] ?? 1) - 1) : (s.path[0] ?? 0);
-            visit(
-              normCommitRoot(s.root),
-              i,
-              i + (j ? 2 : 1),
-              i,
-              i + (k === 'splitNode' ? 2 : 1)
-            );
+            visit(r, i, i + (j ? 2 : 1), i, i + (k === 'splitNode' ? 2 : 1));
           }
         }
       },

@@ -9,6 +9,7 @@ import {
   MessageSquareText,
   XIcon,
 } from 'lucide-react';
+import { selectionSet, InsertText } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   createEditor,
@@ -18,6 +19,7 @@ import {
   useEditor,
   useSelectionGeometry,
 } from 'platejs/react';
+import { syncWhenSynced, syncSetPresenceMeta } from 'platejs/sync';
 import {
   useSyncApi,
   useSyncRemoteCursor,
@@ -767,7 +769,11 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
       {surface.phase === 'typing' && bubbleStyle && (
         <CursorChatComposer
           above={above}
-          onDoubleSlash={() => surface.editor.update.text.insert('/')}
+          onDoubleSlash={() =>
+            surface.editor.update((tx) => {
+              tx.run(InsertText, { text: '/' });
+            })
+          }
           style={bubbleStyle}
           surface={surface}
           variant="doc"
@@ -1082,13 +1088,15 @@ export function CursorChatDemo(): React.ReactNode {
     const next = createDemoPeerEditors();
     let active = true;
     queueMicrotask(() => active && setEditors(next));
-    void Promise.all(next.map((ed) => ed.api.sync.whenSynced()))
+    void Promise.all(next.map((ed) => syncWhenSynced(ed)))
       .then(() => {
         if (!active) return;
         next.forEach((ed, i) => {
           const [block, leaf, offset] = DEMO_PEERS[i].caret;
           const pt = { offset, path: [block, leaf] };
-          ed.update.selection.set({ anchor: pt, focus: pt });
+          ed.update((tx) => {
+            selectionSet(tx, { anchor: pt, focus: pt });
+          });
         });
       })
       .catch(() => {});
@@ -1119,7 +1127,7 @@ export function CursorChatDemo(): React.ReactNode {
       const meta = presence ? engine.encodeCursorChatMeta(presence) : null;
       timersRef.current.push(
         setTimeout(() => setDemoOutbox(presence), delay),
-        setTimeout(() => lin.api.sync.setPresenceMeta(meta), delay + 120)
+        setTimeout(() => syncSetPresenceMeta(lin, meta), delay + 120)
       );
     });
   };
@@ -1192,7 +1200,7 @@ export function CursorChatDemo(): React.ReactNode {
                       if (id === surface) return;
                       clearTimers();
                       setDemoOutbox(null);
-                      editors?.[1]?.api.sync.setPresenceMeta(null);
+                      if (editors?.[1]) syncSetPresenceMeta(editors[1], null);
                       setSurface(id);
                     }}
                     role="tab"

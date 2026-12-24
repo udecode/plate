@@ -9,6 +9,9 @@ import {
   pathEquals,
   type Selection,
   subscribeEditorViewState,
+  isEditorFocused,
+  nodeKey as plateNodeKey,
+  selectionGet,
 } from '../core';
 import { subscribeReactCommits } from './context';
 import {
@@ -63,7 +66,7 @@ export function useLiveNodePath(
     subscribe,
     () => {
       const known = lastPath.current;
-      if (known && editor.read.key(known, root) === nodeKey) return known;
+      if (known && plateNodeKey(editor, known, root) === nodeKey) return known;
       const path = resolveNodePath(editor, node, nodeKey, root) ?? fallback;
       if (known && pathEquals(known, path)) return known;
       const copy = path.slice();
@@ -92,7 +95,7 @@ function collectSelectionAncestryKeys(
   const out = new Set<NodeKey>();
   if (!isSelectionInTargetRoot(sel, root)) return out;
   const addKey = (p: Path) => {
-    const k = editor.read.key(p, root);
+    const k = plateNodeKey(editor, p, root);
     if (k !== null) out.add(k);
   };
   const addAnc = (p: Path) => {
@@ -153,7 +156,7 @@ export function createPortalViewDispatcher(
     for (const k of b) if (!a.has(k)) cb(k);
   };
   const checkFocus = () => {
-    const next = Boolean(editor.api?.dom?.isFocused?.());
+    const next = Boolean(isEditorFocused(editor));
     if (next !== lastFocused) {
       lastFocused = next;
       fire(focusLs);
@@ -165,8 +168,8 @@ export function createPortalViewDispatcher(
       pathLs.size || focusLs.size || selKeyLs.size || keyLs.size
     );
     if (needEd && !unsubEd) {
-      lastFocused = Boolean(editor.api?.dom?.isFocused?.());
-      const curSel = editor.read.selection();
+      lastFocused = Boolean(isEditorFocused(editor));
+      const curSel = selectionGet(editor);
       prevSel = collectSelectionAncestryKeys(editor, root, curSel);
       prevWide = isWide(curSel);
       unsubEd = subscribeReactCommits(
@@ -193,7 +196,7 @@ export function createPortalViewDispatcher(
           ) {
             return;
           }
-          const cur = editor.read.selection();
+          const cur = selectionGet(editor);
           const nextWide = isWide(cur);
           const nextSel = collectSelectionAncestryKeys(editor, root, cur);
           if (commit.sessionSwapped || nextWide || prevWide) {
@@ -238,7 +241,7 @@ export function createPortalViewDispatcher(
     }
 
     if (focusLs.size && !unsubFv) {
-      lastFocused = Boolean(editor.api?.dom?.isFocused?.());
+      lastFocused = Boolean(isEditorFocused(editor));
       unsubFv = subscribeEditorViewState(editor, checkFocus);
       unsubFr = subscribeRootFocus(editor, checkFocus);
     } else if (!focusLs.size && unsubFv) {

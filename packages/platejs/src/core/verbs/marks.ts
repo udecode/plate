@@ -316,6 +316,7 @@ const isHiddenProjectedSelection = (
   );
 };
 
+/** Adds a mark key and value to the active selection or stored marks in a transaction. */
 export const marksAdd = (
   tx: Transaction,
   keyOrMap: string | Readonly<Record<string, unknown>>,
@@ -392,6 +393,7 @@ export const marksAdd = (
   });
 };
 
+/** Removes a mark key from the active selection or stored marks in a transaction. */
 export const marksRemove = (tx: Transaction, key: string) => {
   const draft = getTxDraft(tx);
   if (isHiddenProjectedSelection(tx, draft)) return;
@@ -405,6 +407,7 @@ export const marksRemove = (tx: Transaction, key: string) => {
   marksAdd(tx, { [key]: undefined });
 };
 
+/** Replaces marks on a specific text leaf path in a transaction. */
 export const marksSet = (
   tx: Transaction,
   path: Path,
@@ -417,6 +420,7 @@ export const marksSet = (
   setRawLeafMarks(draft, rawPath, marks, normRoot);
 };
 
+/** Sets stored marks to apply to subsequent text insertion in a transaction. */
 export const marksSetStored = (
   tx: Transaction,
   marks: Readonly<Record<string, unknown>> | null

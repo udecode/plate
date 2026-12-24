@@ -17,10 +17,20 @@ import {
   isTextNode,
   nodeLast,
   nodeText,
+  focusEditor,
+  nodesSplit,
+  selectionGet,
+  selectionSet,
+  textInsert,
+  valueGet,
+  valueReplace,
 } from 'platejs';
 import {
   type CommentInvalidReason,
   type CommentMutationResult,
+  commentsGetSnapshot,
+  commentsGetThread,
+  commentsSubscribeSnapshot,
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -159,11 +169,9 @@ const ensureThreadDraftPruning = (
   entry: DraftStoreEntry
 ) => {
   if (entry.unsubscribeThreads) return;
-  const portal = editor.plugin(CommentsPlugin);
-  if (!portal.installed) return;
-  const comments = portal.api;
-  entry.unsubscribeThreads = comments.subscribeSnapshot(() => {
-    const existingIds = new Set(comments.getSnapshot().threadIds);
+  if (!editor.plugin(CommentsPlugin).installed) return;
+  entry.unsubscribeThreads = commentsSubscribeSnapshot(editor, () => {
+    const existingIds = new Set(commentsGetSnapshot(editor).threadIds);
     let changed = false;
     for (const key of [...entry.drafts.keys()]) {
       if (!key.startsWith('reply:')) continue;
@@ -187,15 +195,13 @@ const ensurePendingDraftPruning = (
   pendingId: string
 ) => {
   if (entry.unsubscribePending && entry.pendingPruneEditor === editor) return;
-  const portal = editor.plugin(CommentsPlugin);
-  if (!portal.installed) return;
-  const comments = portal.api;
+  if (!editor.plugin(CommentsPlugin).installed) return;
   // Only bind pending pruning to an unmasked view observing this pending ID.
-  if (comments.getSnapshot().pending?.id !== pendingId) return;
+  if (commentsGetSnapshot(editor).pending?.id !== pendingId) return;
   entry.unsubscribePending?.();
   entry.pendingPruneEditor = editor;
-  entry.unsubscribePending = comments.subscribeSnapshot(() => {
-    const activePendingId = comments.getSnapshot().pending?.id ?? null;
+  entry.unsubscribePending = commentsSubscribeSnapshot(editor, () => {
+    const activePendingId = commentsGetSnapshot(editor).pending?.id ?? null;
     let changed = false;
     for (const key of [...entry.drafts.keys()]) {
       if (!key.startsWith('pending:')) continue;
@@ -233,7 +239,7 @@ export const setReplyDraft = (
   const owner = getDraftOwner(editor);
   const key = replyDraftKey(threadId);
   const portal = editor.plugin(CommentsPlugin);
-  if (body && portal.installed && !portal.api.getThread(threadId)) {
+  if (body && portal.installed && !commentsGetThread(editor, threadId)) {
     const existing = commentDraftsByOwner.get(owner);
     if (existing?.drafts.delete(key)) {
       notifyDraftEntry(existing);
@@ -303,7 +309,7 @@ export const setPendingCommentDraft = (
   if (
     body &&
     portal.installed &&
-    portal.api.getSnapshot().pending?.id !== pendingId
+    commentsGetSnapshot(editor).pending?.id !== pendingId
   ) {
     const existing = commentDraftsByOwner.get(owner);
     if (existing?.drafts.delete(key)) {
@@ -460,13 +466,15 @@ function CommentFocusRestorer({
       onBufferedInputRef.current?.(buffered.text, buffered.submit);
       return;
     }
-    const { children } = editor.read.value();
-    if (!editor.read.selection() && normalizeBody(children)) {
+    const { children } = valueGet(editor);
+    if (!selectionGet(editor) && normalizeBody(children)) {
       const end = getCommentEndPoint(children);
       if (end) {
-        editor.update({ history: 'skip' }).selection.set({
-          anchor: end,
-          focus: end,
+        editor.update({ history: 'skip' }, (tx) => {
+          selectionSet(tx, {
+            anchor: end,
+            focus: end,
+          });
         });
       }
     }
@@ -475,8 +483,8 @@ function CommentFocusRestorer({
   useIsomorphicLayoutEffect(() => {
     if (!focusRef) return undefined;
     focusRef.current = () => {
-      if (!editor.read.view.isReadOnly()) {
-        editor.api.dom.focus();
+      if (!editor.state.readOnly) {
+        focusEditor(editor);
       }
     };
     return () => {
@@ -489,7 +497,7 @@ function CommentFocusRestorer({
     handledTickRef.current = restoreTick;
 
     if (shouldRestoreComposerFocus(formRef.current, document.activeElement)) {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
   }, [editor, formRef, readOnly, restoreTick]);
 
@@ -545,7 +553,7 @@ export function CommentInput({
     []
   );
   const [canSubmit, setCanSubmit] = React.useState(() =>
-    Boolean(normalizeBody(commentEditor.read.value().children))
+    Boolean(normalizeBody(valueGet(commentEditor).children))
   );
   const [saving, setSaving] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -590,25 +598,25 @@ export function CommentInput({
     if (submitting.current) return;
     commentEditor.update((tx) => {
       // A composer opened by a button press has no caret yet; write at its end.
-      const end = getCommentEndPoint(commentEditor.read.value().children);
-      if (!commentEditor.read.selection() && end) {
-        tx.selection.set({ anchor: end, focus: end });
+      const end = getCommentEndPoint(valueGet(commentEditor).children);
+      if (!selectionGet(commentEditor) && end) {
+        selectionSet(tx, { anchor: end, focus: end });
       }
-      tx.text.insert(text);
+      textInsert(tx, text);
     });
-    commentEditor.api.dom.focus();
+    focusEditor(commentEditor);
   };
   const applyBufferedInput = (text: string, shouldSubmit: boolean) => {
-    const currentChildren = commentEditor.read.value().children;
+    const currentChildren = valueGet(commentEditor).children;
     const lines = text.split('\n');
 
     if (normalizeBody(currentChildren)) {
       const end = getCommentEndPoint(currentChildren);
       commentEditor.update({ history: 'skip' }, (tx) => {
-        if (end) tx.selection.set({ anchor: end, focus: end });
+        if (end) selectionSet(tx, { anchor: end, focus: end });
         lines.forEach((line, index) => {
-          if (index > 0) tx.nodes.split();
-          if (line.length > 0) tx.text.insert(line);
+          if (index > 0) nodesSplit(tx);
+          if (line.length > 0) textInsert(tx, line);
         });
       });
     } else {
@@ -617,14 +625,16 @@ export function CommentInput({
         type: 'paragraph',
       }));
       const end = getCommentEndPoint(nextChildren);
-      commentEditor.update({ history: 'skip' }).value.replace({
-        children: nextChildren,
-        selection: end ? { anchor: end, focus: end, kind: 'text' } : null,
+      commentEditor.update({ history: 'skip' }, (tx) => {
+        valueReplace(tx, {
+          children: nextChildren,
+          selection: end ? { anchor: end, focus: end, kind: 'text' } : null,
+        });
       });
     }
 
     dirtyRef.current = true;
-    const nextBody = normalizeBody(commentEditor.read.value().children);
+    const nextBody = normalizeBody(valueGet(commentEditor).children);
     const nextCanSubmit = Boolean(nextBody);
     setCanSubmit(nextCanSubmit);
     draftChangeRef.current?.(nextBody);
@@ -644,7 +654,7 @@ export function CommentInput({
       cancel();
       return;
     }
-    const nextBody = normalizeBody(commentEditor.read.value().children);
+    const nextBody = normalizeBody(valueGet(commentEditor).children);
     if (!nextBody) return;
     const shouldRestoreFocus = shouldRestoreComposerFocus(
       formRef.current,
@@ -671,9 +681,11 @@ export function CommentInput({
       if (!unmountedRef.current) {
         resetting.current = true;
         try {
-          commentEditor.update({ history: 'skip' }).value.replace({
-            children: createCommentValue(),
-            selection: null,
+          commentEditor.update({ history: 'skip' }, (tx) => {
+            valueReplace(tx, {
+              children: createCommentValue(),
+              selection: null,
+            });
           });
         } finally {
           resetting.current = false;
@@ -690,7 +702,7 @@ export function CommentInput({
       reportInteraction(
         applied
           ? false
-          : Boolean(normalizeBody(commentEditor.read.value().children))
+          : Boolean(normalizeBody(valueGet(commentEditor).children))
       );
     }
   };

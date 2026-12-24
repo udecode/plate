@@ -7,9 +7,30 @@ export type {
 } from './inkAnchor.internal';
 export { InkContent, type InkContentProps } from './InkContent';
 export {
+  inkAddAnchoredMark,
+  inkImages,
   type InkImagesOptions,
+  inkMeasureAnchor,
   type InkPassageImages,
   InkPlugin,
+  inkRegisterStrokePayload,
+  inkReplayMarks,
+  inkResolveStrokeTipAnchor,
+  inkSetDigitizedMode,
+  inkSetFingerDraws,
+  inkSetHidden,
+  inkSetHiddenAuthors,
+  inkSetPicked,
+  inkSetPrintInk,
+  inkSetRuler,
+  inkSetStrokeBlobStore,
+  inkSetStrokePlaybackTime,
+  inkSetStrokePlaybackTimeline,
+  inkSetTool,
+  inkStopReplay,
+  inkStoreStrokePayload,
+  inkToggleAuthor,
+  inkToggleLastTool,
 } from './inkPlugin.internal';
 export type { InkReplayOptions } from './inkReplay.internal';
 export type {

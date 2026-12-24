@@ -12,6 +12,12 @@ import {
   rangeEdges,
   rangeIsExpanded,
   selectionRoot as plateSelectionRoot,
+  focusEditor,
+  nodesBlock,
+  nodesEntries,
+  nodesGet,
+  resolveDOMNode,
+  selectionGet,
 } from 'platejs';
 import {
   FontSizePlugin,
@@ -20,6 +26,9 @@ import {
   useEditorSelector,
   useIsomorphicLayoutEffect,
   useOptionalEditor,
+  fontSizeClear,
+  fontSizeSet,
+  fontSizeValue,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -72,7 +81,8 @@ const toPixels = (value: string) => {
   return Math.round((match[2] === 'pt' ? (size * 4) / 3 : size) * 10) / 10;
 };
 
-const toDisplaySize = (value: string) => String(toPixels(value) ?? value);
+const toDisplaySize = (value: string | number) =>
+  String(toPixels(String(value)) ?? value);
 
 function readBlockSizes(
   editor: ReturnType<typeof useEditor>,
@@ -81,7 +91,7 @@ function readBlockSizes(
   const next = new Map<object, string>();
 
   for (const block of blocks) {
-    const dom = editor.api.dom.resolveDOMNode(block);
+    const dom = resolveDOMNode(editor, block);
     const fontSize = dom
       ? getOwnerWindow(dom)?.getComputedStyle(dom).fontSize
       : undefined;
@@ -99,7 +109,7 @@ function observeBlockTypography(
   inputEl: HTMLElement | null,
   onChange: () => void
 ) {
-  const firstDom = editor.api.dom.resolveDOMNode(block);
+  const firstDom = resolveDOMNode(editor, block);
   const editorRoot = firstDom?.closest<HTMLElement>('[data-editor="true"]');
   const stopResize = observeResize(
     [
@@ -229,7 +239,7 @@ function MountedFontSizeToolbarButton() {
   // block's drawn size, which only the DOM knows, so blocks are measured below.
   const sources = useEditorSelector(
     (innerEditor): FontSizeSources | null => {
-      const selection = innerEditor.read.selection();
+      const selection = selectionGet(innerEditor);
 
       if (!selection) return null;
 
@@ -237,7 +247,7 @@ function MountedFontSizeToolbarButton() {
       const selectionRoot = plateSelectionRoot(selection);
       const readChain = (path: Path) =>
         pathLevels(path).flatMap((at) => {
-          const node = innerEditor.read.nodes.get(at, {
+          const node = nodesGet(innerEditor, at, {
             root: selectionRoot,
           })?.[0];
 
@@ -245,8 +255,10 @@ function MountedFontSizeToolbarButton() {
         });
 
       if (!rangeIsExpanded(selection)) {
-        const fontSize = portal.installed ? portal.read.value() : undefined;
-        const entry = fontSize ? undefined : innerEditor.read.nodes.block();
+        const fontSize = portal.installed
+          ? fontSizeValue(innerEditor)
+          : undefined;
+        const entry = fontSize ? undefined : nodesBlock(innerEditor);
 
         return {
           blocks: entry ? [entry[0]] : [],
@@ -263,7 +275,7 @@ function MountedFontSizeToolbarButton() {
       const sizes: string[] = [];
       let scanned = 0;
 
-      for (const [text, path] of innerEditor.read.nodes.entries({
+      for (const [text, path] of nodesEntries(innerEditor, {
         at: selection,
         match: isTextNode,
       })) {
@@ -292,7 +304,7 @@ function MountedFontSizeToolbarButton() {
           continue;
         }
 
-        const entry = innerEditor.read.nodes.block({
+        const entry = nodesBlock(innerEditor, {
           at: selectionRoot ? { path, root: selectionRoot } : path,
         });
 
@@ -408,7 +420,7 @@ function MountedFontSizeToolbarButton() {
   const setFontSize = (size: number) => {
     inputDirtyRef.current = false;
     if (
-      editor.read.view.isReadOnly() ||
+      editor.state.readOnly ||
       !editor.plugin(FontSizePlugin).installed ||
       !Number.isFinite(size) ||
       size < 1 ||
@@ -417,7 +429,7 @@ function MountedFontSizeToolbarButton() {
     ) {
       return;
     }
-    editor.plugin(FontSizePlugin).update.set(`${size}px`);
+    fontSizeSet(editor, `${size}px`);
   };
 
   const handleInputChange = () => {
@@ -427,11 +439,11 @@ function MountedFontSizeToolbarButton() {
   };
 
   const clearFontSize = () => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
     inputDirtyRef.current = false;
     setActiveIndex(-1);
-    editor.plugin(FontSizePlugin).update.clear();
+    fontSizeClear(editor);
   };
 
   return (
@@ -504,14 +516,14 @@ function MountedFontSizeToolbarButton() {
                   setActiveIndex(-1);
                   setIsFocused(false);
                   inputRef.current?.blur();
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
                   inputDirtyRef.current = false;
                   setActiveIndex(-1);
                   setInputValue(cursorFontSize);
                   setIsFocused(false);
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }
               }}
               data-editor-keep-selection-visible="true"
@@ -540,7 +552,7 @@ function MountedFontSizeToolbarButton() {
               clearFontSize();
               setIsFocused(false);
               inputRef.current?.blur();
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
             data-highlighted={
               activeIndex === 0 ||
@@ -571,7 +583,7 @@ function MountedFontSizeToolbarButton() {
                   setIsFocused(false);
                   setFontSize(Number(size));
                   inputRef.current?.blur();
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }}
                 data-highlighted={
                   activeIndex === optionIndex || (activeIndex < 0 && selected)

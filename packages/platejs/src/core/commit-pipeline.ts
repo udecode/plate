@@ -25,6 +25,7 @@ import {
   AuthoredPolicyPort,
   type PortToken,
 } from './ports';
+import { valueGet } from './queries/roots';
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
 import { type InternalSession, isDocumentSession } from './session';
 import { advanceTarget } from './step-mapping';
@@ -243,6 +244,23 @@ export const EDITOR_INTERNALS =
 export const SURFACE_RUNTIMES =
   /*#__PURE__*/
   new WeakMap<object, EditorSurfaceRuntime>();
+
+const walkProto = <T>(
+  map: WeakMap<object, T>,
+  target: object | null | undefined
+): T | undefined => {
+  for (let cur = target; cur; cur = Object.getPrototypeOf(cur)) {
+    const hit = map.get(cur);
+    if (hit) return hit;
+  }
+  return undefined;
+};
+
+export function getSurfaceRuntime(
+  target: object | null | undefined
+): EditorSurfaceRuntime | undefined {
+  return walkProto(SURFACE_RUNTIMES, target);
+}
 
 export const READ_NODE_LOOKUPS =
   /*#__PURE__*/
@@ -747,16 +765,19 @@ export function runPluginCorrections(
 
 /** Returns the true raw canonical document value, unwrapping any EditorView facade (closed when destroyed). */
 export function getRawDocumentValue(editor: Editor): DocumentValue {
-  const c = EDITOR_INTERNALS.get(editor);
-  if (c) {
-    return c.isDestroyed() ? DESTROYED_DOC_VALUE : c.getRawSession().valueRef;
-  }
-  return editor.read.value();
+  const c = walkProto(EDITOR_INTERNALS, editor);
+  return c
+    ? c.isDestroyed()
+      ? DESTROYED_DOC_VALUE
+      : c.getRawSession().valueRef
+    : valueGet(editor);
 }
 
 /** Returns the true underlying session object, unwrapping any EditorView facade. */
 export function getRawSession(editor: Editor): object {
-  return EDITOR_INTERNALS.get(editor)?.getRawSession() ?? editor.getSession();
+  return (
+    walkProto(EDITOR_INTERNALS, editor)?.getRawSession() ?? editor.getSession()
+  );
 }
 
 export interface BranchSourceMeta {

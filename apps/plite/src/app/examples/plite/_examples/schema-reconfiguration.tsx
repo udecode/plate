@@ -6,6 +6,9 @@ import {
   HtmlPlugin,
   schema,
   isElementNode,
+  lastCommitGet,
+  nodesGet,
+  valueGet,
 } from 'platejs';
 import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
@@ -94,7 +97,7 @@ const ProbeElement = ({
   element,
 }: Pick<RenderElementProps, 'attributes' | 'children' | 'element'>) => {
   const mode = useEditorSelector((current) => {
-    const behavior = current.read.schema.getElementBehavior(element);
+    const behavior = current.state.schema.getElementBehavior(element);
     return behavior.void
       ? 'void'
       : behavior.readOnly
@@ -152,16 +155,16 @@ const stages = [
 const SchemaControls = () => {
   const editor = useEditor();
   const status = useEditorSelector((current) => {
-    const probe = current.read.nodes.get([0])?.[0];
-    const guard = current.read.nodes.get([1, 1])?.[0];
+    const probe = nodesGet(current, [0])?.[0];
+    const guard = nodesGet(current, [1, 1])?.[0];
 
     if (!isElementNode(probe) || !isElementNode(guard)) {
       return 'missing';
     }
 
-    const probeBehavior = current.read.schema.getElementBehavior(probe);
-    const guardBehavior = current.read.schema.getElementBehavior(guard);
-    const commit = current.read.lastCommit();
+    const probeBehavior = current.state.schema.getElementBehavior(probe);
+    const guardBehavior = current.state.schema.getElementBehavior(guard);
+    const commit = lastCommitGet(current);
 
     return [
       `probeReadOnly:${probeBehavior.readOnly}`,
@@ -172,7 +175,7 @@ const SchemaControls = () => {
     ].join(';');
   });
   const document = useEditorSelector((current) =>
-    JSON.stringify(current.read.value())
+    JSON.stringify(valueGet(current))
   );
   const applyProfile = (profile: SchemaProfile) => {
     editor.update.plugins.reconfigure(schemaSlot, createSchema(profile));

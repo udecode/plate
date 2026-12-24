@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { isElementNode, type NodeKey } from '../../../../core';
 import {
-  BaseTablePlugin,
+  isElementNode,
+  type NodeKey,
+  nodeKey,
+  selectionGet,
+} from '../../../../core';
+import {
   TableMap,
   type TableRowElement,
+  tableLockState,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../../features/table';
 import { isTableGridLocked } from '../../../../features/table/presentation.internal';
@@ -94,10 +99,9 @@ export function useSurfaceState(
         (tableNodeKey !== null
           ? findTablePathByKeyOrElement(innerEditor, tableNodeKey, element)?.[0]
           : null) ?? element;
-      const tablePlugin = innerEditor.plugin(BaseTablePlugin);
       const nextLockState =
-        liveTable && tablePlugin.installed
-          ? tablePlugin.api.lockState({ at: liveTable })
+        liveTable && innerEditor.kit.pluginsByKey.has('table')
+          ? tableLockState(innerEditor, { at: liveTable })
           : UNLOCKED_TABLE_LOCK_STATE;
       return {
         authoredPreview: viewState.authoredPreview,
@@ -241,7 +245,7 @@ export function useSurfaceState(
         selectedSingleFullRow: -1,
       };
     }
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const tableSel = readActiveTableSelection(editor);
     if (
       !tableSel ||
@@ -293,13 +297,13 @@ export function useSurfaceState(
   const selectedRowKey = useMemo(() => {
     if (!editor || !element || selectedSingleFullRow < 0) return null;
     const rowNode = element.children[selectedSingleFullRow];
-    return rowNode && isElementNode(rowNode) ? editor.read.key(rowNode) : null;
+    return rowNode && isElementNode(rowNode) ? nodeKey(editor, rowNode) : null;
   }, [editor, element, selectedSingleFullRow]);
 
   const menuOpenRowKey = useMemo(() => {
     if (!rowMenuOpen || !editor || !element) return null;
     const rowNode = element.children[activeRowIndex];
-    return rowNode && isElementNode(rowNode) ? editor.read.key(rowNode) : null;
+    return rowNode && isElementNode(rowNode) ? nodeKey(editor, rowNode) : null;
   }, [activeRowIndex, editor, element, rowMenuOpen]);
 
   const activeRowKey = isResizing
@@ -311,7 +315,7 @@ export function useSurfaceState(
     for (const child of element.children) {
       if (
         isElementNode(child) &&
-        String(editor.read.key(child)) === String(activeRowKey)
+        String(nodeKey(editor, child)) === String(activeRowKey)
       ) {
         return child as TableRowElement;
       }

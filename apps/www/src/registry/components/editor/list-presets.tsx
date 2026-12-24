@@ -2,7 +2,14 @@
 
 import { cn } from 'cn';
 import type { ListLevel, ListLevels, ListStyle, ListType } from 'platejs';
-import { type Editor, ListPlugin } from 'platejs/react';
+import {
+  nodesBlocks,
+  selectionGet,
+  listRestart,
+  listSet,
+  listMarker,
+} from 'platejs';
+import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -280,14 +287,12 @@ const matchesPresetLevels = (
 };
 
 export const readSharedListStyle = (editor: Editor, type: ListType) => {
-  if (!editor.read.selection()) return '';
-
-  const list = editor.plugin(ListPlugin);
+  if (!selectionGet(editor)) return '';
   const styles = new Set(
-    editor.read.nodes.blocks({ mode: 'lowest' }).map(([node]) => {
+    nodesBlocks(editor, { mode: 'lowest' }).map(([node]) => {
       if (node.listType !== type) return '';
 
-      const marker = list.read.marker(node);
+      const marker = listMarker(editor, node);
 
       if (type === 'bulleted' && marker?.label !== undefined) return '';
 
@@ -304,9 +309,9 @@ export const readActivePresetId = (
   type: Exclude<ListType, 'task'>,
   presets: readonly ListPreset[]
 ): ListPresetId | undefined => {
-  if (!editor.read.selection()) return undefined;
+  if (!selectionGet(editor)) return undefined;
 
-  const blocks = editor.read.nodes.blocks({ mode: 'lowest' });
+  const blocks = nodesBlocks(editor, { mode: 'lowest' });
 
   if (blocks.length === 0) return undefined;
 
@@ -337,9 +342,9 @@ export const readActivePresetId = (
 export const readActiveChecklistPresetId = (
   editor: Editor
 ): ChecklistPresetId | undefined => {
-  if (!editor.read.selection()) return undefined;
+  if (!selectionGet(editor)) return undefined;
 
-  const blocks = editor.read.nodes.blocks({ mode: 'lowest' });
+  const blocks = nodesBlocks(editor, { mode: 'lowest' });
 
   if (blocks.length === 0) return undefined;
 
@@ -377,13 +382,13 @@ const parseLabelAffixes = (
 };
 
 export const readActiveNumberedAffixes = (editor: Editor) => {
-  if (!editor.read.selection()) {
+  if (!selectionGet(editor)) {
     return { core: '%1', depth: 1, prefix: '', suffix: '.' };
   }
 
-  const entry = editor.read.nodes
-    .blocks({ mode: 'lowest' })
-    .find(([block]) => block.listType === 'numbered');
+  const entry = nodesBlocks(editor, { mode: 'lowest' }).find(
+    ([block]) => block.listType === 'numbered'
+  );
   const node = entry?.[0];
 
   if (!node) {
@@ -406,11 +411,11 @@ export const applyNumberedListAffixes = (
   editor: Editor,
   { prefix, suffix }: { prefix: string; suffix: string }
 ): boolean => {
-  if (editor.read.view.isReadOnly()) return false;
+  if (editor.state.readOnly) return false;
 
-  const entry = editor.read.nodes
-    .blocks({ mode: 'lowest' })
-    .find(([block]) => block.listType === 'numbered');
+  const entry = nodesBlocks(editor, { mode: 'lowest' }).find(
+    ([block]) => block.listType === 'numbered'
+  );
   const node = entry?.[0];
 
   if (!node) return false;
@@ -433,7 +438,7 @@ export const applyNumberedListAffixes = (
     delete nextLevels[depthKey];
   }
 
-  editor.plugin(ListPlugin).update.set({
+  listSet(editor, {
     levels: Object.keys(nextLevels).length > 0 ? nextLevels : null,
     type: 'numbered',
   });
@@ -737,9 +742,9 @@ export function ListStartAtForm({
       onSubmit={(event) => {
         event.preventDefault();
 
-        if (editor.read.view.isReadOnly() || !canApplyStart) return;
+        if (editor.state.readOnly || !canApplyStart) return;
 
-        editor.plugin(ListPlugin).update.restart({ start: parsedStart });
+        listRestart(editor, { start: parsedStart });
         setStart('');
         onApplied?.();
       }}

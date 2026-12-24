@@ -10,8 +10,10 @@ import React, {
 import {
   type Commit,
   type Editor,
+  getEditableElement,
   type PluginHandle,
   sameValue,
+  selectionGet,
 } from '../core';
 import {
   bindPluginViewState,
@@ -117,7 +119,7 @@ export function createEditorPresentationStore(
     },
     identity: {},
     markNestedUsed(editor, content) {
-      const root = editor.read.view.root();
+      const { root } = editor.state;
       if (
         !root ||
         (interacted.get(root) === editor &&
@@ -147,7 +149,7 @@ export function createEditorPresentationStore(
       if ((NESTED_EDITORS.get(view) ?? 0) > 0) {
         return { isPrimaryForRoot: false, standaloneRoots };
       }
-      const primary = pickPrimary(normRoot(view.read.view.root()), true);
+      const primary = pickPrimary(normRoot(view.state.root), true);
       return {
         isPrimaryForRoot: !primary || primary.editor === view,
         standaloneRoots,
@@ -203,11 +205,11 @@ export function createEditorPresentationStore(
       };
     },
     resolveView(editor, root, area) {
-      const sel = (source ?? editor).read.selection();
+      const sel = selectionGet(source ?? editor);
       const key =
         root ??
         (sel && 'root' in sel ? sel.root : undefined) ??
-        editor.read.view.root() ??
+        editor.state.root ??
         'main';
       if (!area) {
         const primary = pickPrimary(key);
@@ -217,13 +219,13 @@ export function createEditorPresentationStore(
             : primary.editor;
         }
       }
-      if (key === 'main' || key === editor.read.view.root()) return editor;
+      if (key === 'main' || key === editor.state.root) return editor;
       const target =
         (root ? interacted : caret).get(key) ??
         nestedByRoot.get(key)?.values().next().value?.editor;
       if (!target) return editor;
       if (area) {
-        let el = target.api.dom.editable() as Node | null;
+        let el = getEditableElement(target) as Node | null;
         while (el && el !== area) {
           el = el.parentNode ?? (el instanceof ShadowRoot ? el.host : null);
         }

@@ -1,8 +1,10 @@
 import {
   definePlugin,
+  type Editor,
   type ElementNode,
   type NodeKey,
   type Transaction,
+  nodesSet,
 } from '../../core';
 import {
   BOARD_FRAME_SIZE,
@@ -25,7 +27,9 @@ import { createBoardFrameHtmlCodec } from './boardHtml.internal';
 import {
   boardNanoid as nanoid,
   createBoardNode,
+  readInstalledBoardNodeType,
   readTxRootChildren,
+  resolveBoardTarget,
 } from './vnextBoardCore.internal';
 
 /** Element node representing a grouping frame on a board. */
@@ -116,7 +120,7 @@ const insertFrameInTx = (
     })
   );
   for (const { path, place } of taken) {
-    tx.setNodeProps(path, { place }, root);
+    nodesSet(tx, { place }, { at: path, root });
   }
 
   return shapeId;
@@ -174,3 +178,20 @@ export const BaseBoardFramePlugin = definePlugin<
     };
   },
 });
+
+/** Inserts a grouping frame onto `opts.board` in `target` and returns its `shapeId`. */
+export const boardFrameInsert = (
+  target: Editor | Transaction,
+  input: BoardFrameInsertInput,
+  opts: Readonly<{ board: NodeKey | string }>
+): string | undefined => {
+  const { editor, tx } = resolveBoardTarget(target);
+  const type =
+    readInstalledBoardNodeType(editor, BOARD_FRAME_TYPE) ?? BOARD_FRAME_TYPE;
+  if (tx) return insertFrameInTx(tx, type, input, opts);
+  let id: string | undefined;
+  editor.tx((innerTx) => {
+    id = insertFrameInTx(innerTx, type, input, opts);
+  });
+  return id;
+};

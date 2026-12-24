@@ -1,7 +1,17 @@
 import { tableCommands } from 'platejs/table';
-import { createEditorView, type Value } from 'platejs';
-import { type CommentThread, encodeCommentAnchor } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import {
+  createEditorView,
+  type Value,
+  nodesInsert,
+  nodesSet,
+  textDelete,
+  textInsert,
+} from 'platejs';
+import {
+  type CommentThread,
+  encodeCommentAnchor,
+  commentsApplyRemote,
+} from 'platejs/comments';
 import { createEditor } from 'platejs/react';
 
 import { createCommentValue } from '@/registry/components/editor/comment';
@@ -10,6 +20,7 @@ import { DocxKit } from '@/registry/components/editor/docx';
 import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
+import { authoredPropose } from 'platejs/authored';
 
 const docxPluginNames = new Set<string>(DocxKit.map((plugin) => plugin.name));
 
@@ -139,7 +150,7 @@ export const createDocxDemoEditor = () => {
     thread: THREADS[index],
   }));
 
-  editor.plugin(CommentsPlugin).api.applyRemote({ upserts });
+  commentsApplyRemote(editor, { upserts });
 
   // Fixed change ids keep SSR and hydration identical; skip() leaves undo to the reviewer.
   const authored = { intent: 'propose' } as const;
@@ -149,33 +160,34 @@ export const createDocxDemoEditor = () => {
 
   elena.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'msa-net-30' });
-    tx.text.delete({
+    authoredPropose(tx, { changeId: 'msa-net-30' });
+    textDelete(tx, {
       at: range([3, 0], from, from + 'forty-five (45)'.length),
     });
-    tx.text.insert('thirty (30)', { at: { path: [3, 0], offset: from } });
+    textInsert(tx, 'thirty (30)', { at: { path: [3, 0], offset: from } });
   });
   marcus.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'msa-cap-bold' });
-    tx.nodes.set({ bold: true }, { at: [5, 0] });
+    authoredPropose(tx, { changeId: 'msa-cap-bold' });
+    nodesSet(tx, { bold: true }, { at: [5, 0] });
   });
   elena.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'msa-cap-carveout' });
-    tx.text.insert(', excluding breaches of Section 7 (Confidentiality)', {
+    authoredPropose(tx, { changeId: 'msa-cap-carveout' });
+    textInsert(tx, ', excluding breaches of Section 7 (Confidentiality)', {
       at: { path: [5, 0], offset: CAP.length - 1 },
     });
   });
   marcus.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'msa-sla-credit' });
+    authoredPropose(tx, { changeId: 'msa-sla-credit' });
     tableCommands(tx).removeRow({ at: [7, 2, 0] });
   });
   elena.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'msa-audit-row' });
-    tx.nodes.insert(
+    authoredPropose(tx, { changeId: 'msa-audit-row' });
+    nodesInsert(
+      tx,
       row([
         'Annual security audit',
         'SOC 2 Type II report, delivered each March',

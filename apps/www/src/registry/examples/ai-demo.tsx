@@ -8,9 +8,16 @@ import {
   MessageSquareTextIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { createEditorView, nodeText } from 'platejs';
+import {
+  createEditorView,
+  nodeText,
+  textDelete,
+  textInsert,
+  valueGet,
+} from 'platejs';
 import type { EditorAgentAccess } from 'platejs/ai';
 import { useEditorAgent } from 'platejs/ai/react';
+import { authoredPropose } from 'platejs/authored';
 import {
   BoldPlugin,
   CodePlugin,
@@ -135,15 +142,15 @@ function createSeededAIValue() {
   });
   try {
     const claim = 'dropped by half';
-    const blocks = seedEditor.read.value().children;
+    const blocks = valueGet(seedEditor).children;
     const blockIndex = blocks.findIndex((block) =>
       nodeText(block).includes(claim)
     );
-    if (blockIndex === -1) return seedEditor.read.value();
+    if (blockIndex === -1) return valueGet(seedEditor);
 
     const blockText = nodeText(blocks[blockIndex]);
     const from = blockText.indexOf(claim);
-    if (from === -1) return seedEditor.read.value();
+    if (from === -1) return valueGet(seedEditor);
 
     // Fixed change ids render identically on the server and client and group
     // into one replacement edit with both delete and insert marks.
@@ -152,11 +159,11 @@ function createSeededAIValue() {
 
     aiView.update((tx) => {
       tx.history.skip();
-      tx.authored.propose({
+      authoredPropose(tx, {
         changeId: 'ai-results-metric-delete',
         data: { reason },
       });
-      tx.text.delete({
+      textDelete(tx, {
         at: {
           anchor: { offset: from, path: [blockIndex, 0] },
           focus: { offset: from + claim.length, path: [blockIndex, 0] },
@@ -164,7 +171,7 @@ function createSeededAIValue() {
       });
     });
 
-    const updatedBlock = seedEditor.read.value().children[blockIndex];
+    const updatedBlock = valueGet(seedEditor).children[blockIndex];
     const leafIndex =
       updatedBlock &&
       'children' in updatedBlock &&
@@ -175,17 +182,17 @@ function createSeededAIValue() {
     if (leafIndex !== -1) {
       aiView.update((tx) => {
         tx.history.skip();
-        tx.authored.propose({
+        authoredPropose(tx, {
           changeId: 'ai-results-metric-insert',
           data: { reason },
         });
-        tx.text.insert('fell 48% in October', {
+        textInsert(tx, 'fell 48% in October', {
           at: { offset: claim.length, path: [blockIndex, leafIndex] },
         });
       });
     }
 
-    return seedEditor.read.value();
+    return valueGet(seedEditor);
   } finally {
     seedEditor.destroy();
   }

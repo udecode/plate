@@ -1,4 +1,13 @@
-import { nodeText, pathCompare } from '../../../core';
+import {
+  nodeText,
+  pathCompare,
+  childrenGet,
+  historySnapshot,
+  nodesBlocks,
+  nodesById,
+  nodesGet,
+  valueGet,
+} from '../../../core';
 import { recordInkDigitization } from '../../../core/ink-admission';
 import {
   inkNanoid as nanoid,
@@ -100,7 +109,7 @@ const encodeTxMark = (
   encoded: encodeMark(input, author, (block, text) => {
     if (text.length > 0 && !text.includes(INK_VOID)) return undefined;
 
-    const holder = tx.nodes.byId(block);
+    const holder = nodesById(tx, block);
     const now = holder ? inkText(tx.schema, holder.node) : undefined;
 
     return now?.text === text ? now.voids : undefined;
@@ -118,7 +127,7 @@ const addTxMark = (
   const { encoded, points } = encodeTxMark(tx, input, readEditorAuthor(editor));
   const id = `m_${nanoid()}`;
 
-  const start = editor.read.view.isReadOnly() ? tx.steps.length : undefined;
+  const start = editor.state.readOnly ? tx.steps.length : undefined;
   writeEncodedMark(tx, id, encoded, points, false);
   if (start !== undefined) {
     for (const step of tx.steps.slice(start)) addedInkSteps.add(step);
@@ -334,9 +343,14 @@ export const createBaseInkRead = (editor: Editor) => {
     getRecordSetVersion(readShownRecords(editor), set);
   const copy = (id: string) => copyIn(version(COPIES), id);
   const getState = () => ({
-    nodes: editor.read.nodes,
-    schema: editor.read.schema as InkSchemaLike,
-    value: () => editor.read.value(),
+    nodes: {
+      blocks: (options?: any) => nodesBlocks(editor, options),
+      byId: (id: string) => nodesById(editor, id),
+      children: (root?: string) => childrenGet(editor, root),
+      get: (target: any, options?: any) => nodesGet(editor, target, options),
+    } as unknown as Editor['read']['nodes'],
+    schema: editor.state.schema as InkSchemaLike,
+    value: () => valueGet(editor),
   });
   const getPlaceRead = () => ({ copy, editor, state: getState() });
 
@@ -396,7 +410,7 @@ export const createBaseInkRead = (editor: Editor) => {
         path: readonly number[] | undefined;
       }> = [];
       const digitizedSet = version(DIGITIZED);
-      const schema = editor.read.schema as InkSchemaLike;
+      const schema = editor.state.schema as InkSchemaLike;
 
       for (const [blockId, items] of byBlock) {
         const holder = readShownElementById(editor, blockId);
@@ -623,7 +637,7 @@ const createBaseInkTxMethods = (
         );
       }
 
-      const entry = tx.nodes.byId(input.blockId);
+      const entry = nodesById(tx, input.blockId);
 
       if (!entry) {
         throw new Error(
@@ -766,7 +780,7 @@ const createBaseInkTxMethods = (
 
         if (
           !canMutateLiveMark(editor, digitized, id, record) ||
-          !input.blocks.every((block) => tx.nodes.byId(block.block))
+          !input.blocks.every((block) => nodesById(tx, block.block))
         ) {
           continue;
         }
@@ -796,7 +810,7 @@ const createBaseInkTxMethods = (
       }
 
       if (supersededCopies.size > 0) {
-        const { undos, redos } = editor.read.history();
+        const { undos, redos } = historySnapshot(editor);
         if (!undos.length && !redos.length) {
           pruneUnreferencedCopies(tx, supersededCopies);
         }

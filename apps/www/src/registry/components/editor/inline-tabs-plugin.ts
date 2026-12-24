@@ -2,6 +2,7 @@ import {
   BaseParagraphPlugin,
   type Descendant,
   definePlugin,
+  type Editor,
   type ElementNode,
   type ElementOf,
   type Location,
@@ -12,7 +13,7 @@ import {
   revealTarget,
   type RootKey,
   schema,
-  txLocate,
+  type Transaction,
   isElementNode,
   isElementType,
   isPoint,
@@ -20,6 +21,20 @@ import {
   pathIsPath,
   pathParent,
   selectionRoot,
+  blocksInsert,
+  childrenGet,
+  nodesAbove,
+  nodesBlock,
+  nodesGet,
+  nodesInsert,
+  nodesMove,
+  nodesPath,
+  nodesRemove,
+  nodesReplaceChildren,
+  nodesSet,
+  pointsStart,
+  rootGet,
+  rootsGet,
 } from 'platejs';
 import {
   canAddInlineTab,
@@ -195,301 +210,14 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
       type: INLINE_TAB_GROUP_TYPE,
     },
   },
-  api: ({ editor, viewStore }) => {
-    const tabKeysOf = (groupKey: NodeKey): NodeKey[] => {
-      const entry = editor.read.nodes.get(groupKey);
-
-      if (!entry || !isGroup(entry[0])) return [];
-
-      return entry[0].children.flatMap((tab) => {
-        const key = editor.key(tab);
-
-        return key === undefined || key === null ? [] : [key];
-      });
-    };
-
-    const getActiveTab = (groupKey: NodeKey): NodeKey | undefined => {
-      const tabKeys = tabKeysOf(groupKey);
-      const stored = viewStore.get('activeTabs').get(groupKey);
-
-      return stored !== undefined && tabKeys.includes(stored)
-        ? stored
-        : tabKeys[0];
-    };
-
-    const setActiveTab = (groupKey: NodeKey, tabKey: NodeKey): boolean => {
-      const current = viewStore.get('activeTabs');
-
-      if (current.get(groupKey) === tabKey) return false;
-
-      const activeTabs = new Map(current);
-
-      activeTabs.set(groupKey, tabKey);
-      viewStore.set({ activeTabs });
-
-      return true;
-    };
-
-    const resolveTargets = (
-      target: Location | NodeKey
-    ): Array<Readonly<{ path: Path; root: RootKey | undefined }>> => {
-      const viewRoot = editor.read.view.root();
-
-      if (pathIsPath(target)) return [{ path: target, root: viewRoot }];
-      if (isPoint(target)) {
-        return [{ path: target.path, root: target.root ?? viewRoot }];
-      }
-      if (isRange(target)) {
-        const rangeRoot = selectionRoot(target) ?? viewRoot;
-
-        return [
-          { path: target.anchor.path, root: rangeRoot },
-          { path: target.focus.path, root: rangeRoot },
-        ];
-      }
-
-      const start = editor.read.points.start(target);
-
-      if (start) return [{ path: start.path, root: start.root ?? viewRoot }];
-      const path = editor.read.nodes.path(target);
-
-      return path ? [{ path, root: viewRoot }] : [];
-    };
-
-    return {
-      getActiveTab,
-      /**
-       * Shows every inactive tab that holds `target` (following named-root owners),
-       * so Find and the review bar can scroll to a match inside a hidden tab.
-       * Returns whether any tab changed.
-       */
-      reveal: (target: Location | NodeKey): boolean => {
-        const updates = new Map<NodeKey, NodeKey>();
-        const rootsByName = new Map(
-          editor.read.roots().map((entry) => [entry.root, entry.owners])
-        );
-        const visitedRoots = new Set<string>();
-
-        const visitPath = (path: Path, root: RootKey | undefined) => {
-          const children =
-            !root || root === 'main'
-              ? editor.read.children()
-              : editor.read.root(root);
-
-          if (!children || path.length === 0) return;
-
-          let current: Descendant | undefined = children[path[0]];
-
-          for (let depth = 0; depth < path.length - 1; depth += 1) {
-            if (!current || !isElementNode(current)) break;
-
-            const nextIndex = path[depth + 1];
-
-            if (isGroup(current)) {
-              const groupKey = editor.key(current);
-              const tab = current.children[nextIndex];
-              const tabKey = tab ? editor.key(tab) : undefined;
-
-              if (
-                groupKey !== undefined &&
-                groupKey !== null &&
-                tabKey !== undefined &&
-                tabKey !== null &&
-                getActiveTab(groupKey) !== tabKey
-              ) {
-                updates.set(groupKey, tabKey);
-              }
-            }
-
-            current = current.children[nextIndex];
-          }
-
-          if (root && root !== 'main' && !visitedRoots.has(root)) {
-            visitedRoots.add(root);
-            for (const owner of rootsByName.get(root) ?? []) {
-              visitPath(owner.path, owner.root);
-            }
-          }
-        };
-
-        for (const item of resolveTargets(target)) {
-          visitPath(item.path, item.root);
-        }
-
-        if (updates.size === 0) return false;
-
-        const activeTabs = new Map(viewStore.get('activeTabs'));
-
-        for (const [groupKey, tabKey] of updates) {
-          activeTabs.set(groupKey, tabKey);
-        }
-        viewStore.set({ activeTabs });
-
-        return true;
-      },
-      setActiveTab,
-    };
-  },
-  update: ({ tx }) => {
-    const groupEntry = (groupKey: NodeKey) => {
-      const entry = tx.nodes.get(groupKey);
-
-      return entry && isGroup(entry[0])
-        ? ([entry[0], entry[1]] as const)
-        : undefined;
-    };
-
-    const tabEntry = (tabKey: NodeKey) => {
-      const entry = tx.nodes.get(tabKey);
-
-      if (!entry || !isItem(entry[0])) return undefined;
-
-      const parent = tx.nodes.get(pathParent(entry[1]));
-
-      return parent && isGroup(parent[0])
-        ? {
-            group: [parent[0], parent[1]] as const,
-            index: entry[1].at(-1) ?? 0,
-            tab: [entry[0], entry[1]] as const,
-          }
-        : undefined;
-    };
-
-    const insideTab = (path: Path) =>
-      !!tx.nodes.above({ at: path, type: INLINE_TAB_ITEM_TYPE });
-
-    /** Replaces a group with the content of all its tabs. */
-    const unwrapGroup = (group: ElementNode, path: Path) => {
-      tx.nodes.replaceChildren(tabContentOf(group), {
-        at: pathParent(path),
-        count: 1,
-        index: path.at(-1) ?? 0,
-      });
-    };
-
-    return {
-      /** Adds a tab after the last one, refusing past the 12-tab cap. */
-      addTab: txLocate(
-        false,
-        (
-          groupKey: NodeKey,
-          seed: TabSeed & Readonly<{ index?: number }> = {}
-        ): NodeKey | undefined => {
-          const entry = groupEntry(groupKey);
-
-          if (!entry || !canAddInlineTab(entry[0].children.length)) {
-            return undefined;
-          }
-
-          const count = entry[0].children.length;
-          const index = Math.max(0, Math.min(seed.index ?? count, count));
-          const at = [...entry[1], index];
-
-          tx.nodes.insert(createTab(seed, count), { at });
-
-          return tx.key(at) ?? undefined;
-        }
-      ),
-      /**
-       * Inserts a tab group at the selection. Refuses inside another tab,
-       * however deep, and caps the tabs at 12.
-       */
-      insert: txLocate(
-        false,
-        (
-          tabs: readonly TabSeed[] = [{ title: 'Tab 1' }, { title: 'Tab 2' }],
-          options: Readonly<{ select?: boolean }> = {}
-        ): boolean => {
-          const block = tx.nodes.block();
-
-          if (!block || insideTab(block[1])) return false;
-          if (tabs.length === 0 || tabs.length > INLINE_TABS_MAX_COUNT) {
-            return false;
-          }
-
-          const inserted = tx.blocks.insert(
-            {
-              children: tabs.map((seed, index) => createTab(seed, index)),
-              type: INLINE_TAB_GROUP_TYPE,
-            },
-            {
-              after: block[1],
-              replaceEmpty: true,
-              select: options.select ?? true,
-            }
-          );
-
-          return inserted !== undefined;
-        }
-      ),
-      /** Removes a tab. Removing the last tab unwraps the group, keeping its content. */
-      removeTab: txLocate(false, (tabKey: NodeKey): boolean => {
-        const entry = tabEntry(tabKey);
-
-        if (!entry) return false;
-
-        const [group, groupPath] = entry.group;
-
-        if (group.children.length <= 1) {
-          unwrapGroup(group, groupPath);
-
-          return true;
-        }
-
-        tx.nodes.remove({ at: entry.tab[1] });
-
-        return true;
-      }),
-      renameTab: txLocate(false, (tabKey: NodeKey, title: string): boolean => {
-        const entry = tabEntry(tabKey);
-
-        if (!entry) return false;
-
-        const next = sanitizeInlineTabTitle(title, entry.index + 1);
-
-        if (next === entry.tab[0].title) return false;
-
-        tx.nodes.set({ title: next }, { at: entry.tab[1] });
-
-        return true;
-      }),
-      reorderTab: txLocate(
-        false,
-        (tabKey: NodeKey, toIndex: number): boolean => {
-          const entry = tabEntry(tabKey);
-
-          if (!entry) return false;
-
-          const last = entry.group[0].children.length - 1;
-          const target = Math.max(0, Math.min(Math.floor(toIndex), last));
-
-          if (target === entry.index) return false;
-
-          tx.nodes.move({ at: entry.tab[1], to: [...entry.group[1], target] });
-
-          return true;
-        }
-      ),
-      /** Replaces the whole group with the content of its tabs, in tab order. */
-      unwrap: txLocate(false, (groupKey: NodeKey): boolean => {
-        const entry = groupEntry(groupKey);
-
-        if (!entry) return false;
-
-        unwrapGroup(entry[0], entry[1]);
-
-        return true;
-      }),
-    };
-  },
   corrections: [
     {
       event: 'content',
       correct({ entry: [node, path], tx }) {
         if (!isGroup(node)) return;
-        if (!tx.nodes.above({ at: path, type: INLINE_TAB_ITEM_TYPE })) return;
+        if (!nodesAbove(tx, { at: path, type: INLINE_TAB_ITEM_TYPE })) return;
 
-        tx.nodes.replaceChildren(flattenNestedInlineTabs(tabContentOf(node)), {
+        nodesReplaceChildren(tx, flattenNestedInlineTabs(tabContentOf(node)), {
           at: pathParent(path),
           count: 1,
           index: path.at(-1) ?? 0,
@@ -550,13 +278,322 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
         tag: type,
       },
     }),
-}).extend(({ plugin }) => ({
+}).extend(() => ({
   contributions: [
     revealTarget.of((viewEditor, target) =>
-      viewEditor.plugin(plugin).api.reveal(target)
+      inlineTabGroupReveal(viewEditor, target)
     ),
   ],
 }));
+
+const tabKeysOf = (editor: Editor, groupKey: NodeKey): NodeKey[] => {
+  const entry = nodesGet(editor, groupKey);
+
+  if (!entry || !isGroup(entry[0])) return [];
+
+  return entry[0].children.flatMap((tab) => {
+    const key = editor.key(tab);
+
+    return key === undefined || key === null ? [] : [key];
+  });
+};
+
+const resolveInlineTabTargets = (
+  editor: Editor,
+  target: Location | NodeKey
+): Array<Readonly<{ path: Path; root: RootKey | undefined }>> => {
+  const viewRoot = editor.state.root;
+
+  if (pathIsPath(target)) return [{ path: target, root: viewRoot }];
+  if (isPoint(target)) {
+    return [{ path: target.path, root: target.root ?? viewRoot }];
+  }
+  if (isRange(target)) {
+    const rangeRoot = selectionRoot(target) ?? viewRoot;
+
+    return [
+      { path: target.anchor.path, root: rangeRoot },
+      { path: target.focus.path, root: rangeRoot },
+    ];
+  }
+
+  const start = pointsStart(editor, target);
+
+  if (start) return [{ path: start.path, root: start.root ?? viewRoot }];
+  const path = nodesPath(editor, target);
+
+  return path ? [{ path, root: viewRoot }] : [];
+};
+
+export function inlineTabGroupGetActiveTab(
+  editor: Editor,
+  groupKey: NodeKey
+): NodeKey | undefined {
+  const tabKeys = tabKeysOf(editor, groupKey);
+  const plugin = editor.plugin(BaseInlineTabGroupPlugin);
+  const stored = plugin.installed
+    ? plugin.viewStore.get('activeTabs').get(groupKey)
+    : undefined;
+
+  return stored !== undefined && tabKeys.includes(stored) ? stored : tabKeys[0];
+}
+
+export function inlineTabGroupSetActiveTab(
+  editor: Editor,
+  groupKey: NodeKey,
+  tabKey: NodeKey
+): boolean {
+  const plugin = editor.plugin(BaseInlineTabGroupPlugin);
+  if (!plugin.installed) return false;
+
+  const current = plugin.viewStore.get('activeTabs');
+
+  if (current.get(groupKey) === tabKey) return false;
+
+  const activeTabs = new Map(current);
+
+  activeTabs.set(groupKey, tabKey);
+  plugin.viewStore.set({ activeTabs });
+
+  return true;
+}
+
+/**
+ * Shows every inactive tab that holds `target` (following named-root owners),
+ * so Find and the review bar can scroll to a match inside a hidden tab.
+ * Returns whether any tab changed.
+ */
+export function inlineTabGroupReveal(
+  editor: Editor,
+  target: Location | NodeKey
+): boolean {
+  const plugin = editor.plugin(BaseInlineTabGroupPlugin);
+  if (!plugin.installed) return false;
+
+  const updates = new Map<NodeKey, NodeKey>();
+  const rootsByName = new Map(
+    rootsGet(editor).map((entry) => [entry.root, entry.owners])
+  );
+  const visitedRoots = new Set<string>();
+
+  const visitPath = (path: Path, root: RootKey | undefined) => {
+    const children =
+      !root || root === 'main' ? childrenGet(editor) : rootGet(editor, root);
+
+    if (!children || path.length === 0) return;
+
+    let current: Descendant | undefined = children[path[0]];
+
+    for (let depth = 0; depth < path.length - 1; depth += 1) {
+      if (!current || !isElementNode(current)) break;
+
+      const nextIndex = path[depth + 1];
+
+      if (isGroup(current)) {
+        const groupKey = editor.key(current);
+        const tab = current.children[nextIndex];
+        const tabKey = tab ? editor.key(tab) : undefined;
+
+        if (
+          groupKey !== undefined &&
+          groupKey !== null &&
+          tabKey !== undefined &&
+          tabKey !== null &&
+          inlineTabGroupGetActiveTab(editor, groupKey) !== tabKey
+        ) {
+          updates.set(groupKey, tabKey);
+        }
+      }
+
+      current = current.children[nextIndex];
+    }
+
+    if (root && root !== 'main' && !visitedRoots.has(root)) {
+      visitedRoots.add(root);
+      for (const owner of rootsByName.get(root) ?? []) {
+        visitPath(owner.path, owner.root);
+      }
+    }
+  };
+
+  for (const item of resolveInlineTabTargets(editor, target)) {
+    visitPath(item.path, item.root);
+  }
+
+  if (updates.size === 0) return false;
+
+  const activeTabs = new Map(plugin.viewStore.get('activeTabs'));
+
+  for (const [groupKey, tabKey] of updates) {
+    activeTabs.set(groupKey, tabKey);
+  }
+  plugin.viewStore.set({ activeTabs });
+
+  return true;
+}
+
+const groupEntryInTx = (tx: Transaction, groupKey: NodeKey) => {
+  const entry = nodesGet(tx, groupKey);
+
+  return entry && isGroup(entry[0])
+    ? ([entry[0], entry[1]] as const)
+    : undefined;
+};
+
+const tabEntryInTx = (tx: Transaction, tabKey: NodeKey) => {
+  const entry = nodesGet(tx, tabKey);
+
+  if (!entry || !isItem(entry[0])) return undefined;
+
+  const parent = nodesGet(tx, pathParent(entry[1]));
+
+  return parent && isGroup(parent[0])
+    ? {
+        group: [parent[0], parent[1]] as const,
+        index: entry[1].at(-1) ?? 0,
+        tab: [entry[0], entry[1]] as const,
+      }
+    : undefined;
+};
+
+const unwrapGroupInTx = (tx: Transaction, group: ElementNode, path: Path) => {
+  nodesReplaceChildren(tx, tabContentOf(group), {
+    at: pathParent(path),
+    count: 1,
+    index: path.at(-1) ?? 0,
+  });
+};
+
+/** Adds a tab after the last one, refusing past the 12-tab cap. */
+export function inlineTabGroupAddTab(
+  tx: Transaction,
+  groupKey: NodeKey,
+  seed: TabSeed & Readonly<{ index?: number }> = {}
+): NodeKey | undefined {
+  const entry = groupEntryInTx(tx, groupKey);
+
+  if (!entry || !canAddInlineTab(entry[0].children.length)) {
+    return undefined;
+  }
+
+  const count = entry[0].children.length;
+  const index = Math.max(0, Math.min(seed.index ?? count, count));
+  const at = [...entry[1], index];
+
+  nodesInsert(tx, createTab(seed, count), { at });
+
+  return tx.key(at) ?? undefined;
+}
+
+/**
+ * Inserts a tab group at the selection. Refuses inside another tab,
+ * however deep, and caps the tabs at 12.
+ */
+export function inlineTabGroupInsert(
+  tx: Transaction,
+  tabs: readonly TabSeed[] = [{ title: 'Tab 1' }, { title: 'Tab 2' }],
+  options: Readonly<{ select?: boolean }> = {}
+): boolean {
+  const block = nodesBlock(tx);
+
+  if (
+    !block ||
+    !!nodesAbove(tx, { at: block[1], type: INLINE_TAB_ITEM_TYPE })
+  ) {
+    return false;
+  }
+  if (tabs.length === 0 || tabs.length > INLINE_TABS_MAX_COUNT) {
+    return false;
+  }
+
+  const inserted = blocksInsert(
+    tx,
+    {
+      children: tabs.map((seed, index) => createTab(seed, index)),
+      type: INLINE_TAB_GROUP_TYPE,
+    },
+    {
+      after: block[1],
+      replaceEmpty: true,
+      select: options.select ?? true,
+    }
+  );
+
+  return inserted !== undefined;
+}
+
+/** Removes a tab. Removing the last tab unwraps the group, keeping its content. */
+export function inlineTabGroupRemoveTab(
+  tx: Transaction,
+  tabKey: NodeKey
+): boolean {
+  const entry = tabEntryInTx(tx, tabKey);
+
+  if (!entry) return false;
+
+  const [group, groupPath] = entry.group;
+
+  if (group.children.length <= 1) {
+    unwrapGroupInTx(tx, group, groupPath);
+
+    return true;
+  }
+
+  nodesRemove(tx, { at: entry.tab[1] });
+
+  return true;
+}
+
+export function inlineTabGroupRenameTab(
+  tx: Transaction,
+  tabKey: NodeKey,
+  title: string
+): boolean {
+  const entry = tabEntryInTx(tx, tabKey);
+
+  if (!entry) return false;
+
+  const next = sanitizeInlineTabTitle(title, entry.index + 1);
+
+  if (next === entry.tab[0].title) return false;
+
+  nodesSet(tx, { title: next }, { at: entry.tab[1] });
+
+  return true;
+}
+
+export function inlineTabGroupReorderTab(
+  tx: Transaction,
+  tabKey: NodeKey,
+  toIndex: number
+): boolean {
+  const entry = tabEntryInTx(tx, tabKey);
+
+  if (!entry) return false;
+
+  const last = entry.group[0].children.length - 1;
+  const target = Math.max(0, Math.min(Math.floor(toIndex), last));
+
+  if (target === entry.index) return false;
+
+  nodesMove(tx, { at: entry.tab[1], to: [...entry.group[1], target] });
+
+  return true;
+}
+
+/** Replaces the whole group with the content of its tabs, in tab order. */
+export function inlineTabGroupUnwrap(
+  tx: Transaction,
+  groupKey: NodeKey
+): boolean {
+  const entry = groupEntryInTx(tx, groupKey);
+
+  if (!entry) return false;
+
+  unwrapGroupInTx(tx, entry[0], entry[1]);
+
+  return true;
+}
 
 export const BaseInlineTabsKit = [
   BaseInlineTabItemPlugin,

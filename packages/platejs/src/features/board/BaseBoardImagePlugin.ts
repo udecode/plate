@@ -23,7 +23,9 @@ import {
 import { createBoardImageHtmlCodec } from './boardHtml.internal';
 import {
   boardNanoid as nanoid,
+  readInstalledBoardNodeType,
   readTxRootChildren,
+  resolveBoardTarget,
 } from './vnextBoardCore.internal';
 
 /** Element type identifier for board image elements. */
@@ -80,8 +82,10 @@ const insertImageInTx = (
 
   if (!root) return undefined;
 
-  const framePlugin = editor.plugin(BaseBoardFramePlugin);
-  const frameType = framePlugin.installed ? framePlugin.schema.type : undefined;
+  const frameType = readInstalledBoardNodeType(
+    editor,
+    BaseBoardFramePlugin.key
+  );
   const shapes = readTxRootChildren(tx, root);
   const size = { height, width };
   const place = placeAmong(
@@ -180,3 +184,20 @@ export const BaseBoardImagePlugin = definePlugin<
     };
   },
 });
+
+/** Inserts a picture shape onto `opts.board` in `target` and returns its `shapeId`. */
+export const boardImageInsert = (
+  target: Editor | Transaction,
+  input: BoardImageInsertInput,
+  opts: Readonly<{ board: NodeKey | string }>
+): string | undefined => {
+  const { editor, tx } = resolveBoardTarget(target);
+  const type =
+    readInstalledBoardNodeType(editor, BOARD_IMAGE_TYPE) ?? BOARD_IMAGE_TYPE;
+  if (tx) return insertImageInTx(editor, tx, type, input, opts);
+  let id: string | undefined;
+  editor.tx((innerTx) => {
+    id = insertImageInTx(editor, innerTx, type, input, opts);
+  });
+  return id;
+};

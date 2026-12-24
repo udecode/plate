@@ -1,7 +1,7 @@
 'use client';
 
 import { RadicalIcon } from 'lucide-react';
-import { BaseInlineEquationPlugin } from 'platejs/math';
+import { BaseInlineEquationPlugin, inlineEquationInsert } from 'platejs/math';
 import { useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
@@ -23,7 +23,7 @@ export function InlineEquationToolbarButton(
       onClick={() => {
         if (readOnly) return;
 
-        inlineEquation.update.insert();
+        inlineEquationInsert(editor);
       }}
       tooltip="Mark as equation"
     >

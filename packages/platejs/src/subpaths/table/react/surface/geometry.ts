@@ -1,4 +1,11 @@
-import { type Editor, isElementNode, type Path } from '../../../../core';
+import {
+  type Editor,
+  isElementNode,
+  type Path,
+  nodeKey as plateNodeKey,
+  nodesMove,
+  nodesSet,
+} from '../../../../core';
 import {
   measureDomColumnWidths,
   type TableElement,
@@ -52,7 +59,7 @@ export function getTableAxisAnchor(
   if (!editor || !loc) return null;
   const path =
     axis === 'row' ? [...loc.tablePath, index] : [...loc.tablePath, 0, index];
-  const key = editor.read.key(path);
+  const key = plateNodeKey(editor, path);
   return key !== null
     ? { colOffset: axis === 'column' ? index : 0, key }
     : null;
@@ -77,17 +84,24 @@ export function moveTableColumnInEditor(
       ) {
         continue;
       }
-      tx.moveNode([...loc.tablePath, r, from], [...loc.tablePath, r, to]);
+      nodesMove(tx, {
+        at: [...loc.tablePath, r, from],
+        to: [...loc.tablePath, r, to],
+      });
     }
     const stored = loc.element.columnWidths ?? loc.element.colSizes;
     if (Array.isArray(stored) && stored.length > Math.max(from, to)) {
       const next = [...stored];
       const [moved] = next.splice(from, 1);
       next.splice(to, 0, moved);
-      tx.setNodeProps(loc.tablePath, {
-        colSizes: next,
-        columnWidths: next,
-      });
+      nodesSet(
+        tx,
+        {
+          colSizes: next,
+          columnWidths: next,
+        },
+        { at: loc.tablePath }
+      );
     }
   });
   return true;

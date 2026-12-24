@@ -13,7 +13,21 @@ import {
   type Point,
   type Transaction,
   selectionRoot,
+  blocksInsert,
+  nodeGet,
+  nodesBlock,
+  nodesGet,
+  nodesInsert,
+  pointsStart,
+  selectionGet,
+  selectionSet,
+  htmlSerialize,
+  textDeleteAt,
+  textString,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
+import { runBlockUpdate } from '../../core/tx-internal';
 import {
   installEquationHtmlRuntime,
   parseEquationHtml,
@@ -124,7 +138,7 @@ const isInsideAncestorType = (
   types: ReadonlySet<string>
 ): boolean => {
   for (let len = point.path.length - 1; len >= 1; len -= 1) {
-    const ancestor = editor.read.node(point.path.slice(0, len), point.root);
+    const ancestor = nodeGet(editor, point.path.slice(0, len), point.root);
     if (ancestor && isElementNode(ancestor) && types.has(ancestor.type)) {
       return true;
     }
@@ -194,7 +208,7 @@ const resolveEquationTarget = (
   if (!probe) return null;
   for (let len = probe.length; len >= 1; len -= 1) {
     const candidatePath = probe.slice(0, len);
-    const node = tx.nodes.get(candidatePath, root)?.[0];
+    const node = nodesGet(tx, candidatePath, root)?.[0];
     if (node && isElementNode(node) && types.includes(node.type)) {
       return { path: candidatePath, ...(root !== undefined ? { root } : {}) };
     }
@@ -237,7 +251,7 @@ const runInlineMathRuleAtPoint = (
   if (enabled && !enabled({ editor, point })) return false;
   if (point.path.length < 2) return false;
   const parentPath = point.path.slice(0, -1);
-  const parent = block ?? editor.read.node(parentPath, point.root);
+  const parent = block ?? nodeGet(editor, parentPath, point.root);
   if (!parent || !isElementNode(parent)) return false;
 
   const leafIdx = point.path.at(-1) ?? 0;
@@ -277,15 +291,18 @@ const runInlineMathRuleAtPoint = (
     };
 
     const committed = editor.tx((tx) => {
-      tx.deleteText(point.path, sameLeafOpen, fullLen, point.root);
+      textDeleteAt(
+        tx,
+        { offset: sameLeafOpen, path: point.path },
+        fullLen,
+        point.root
+      );
       let afterIdx = leafIdx + 2;
       if (sameLeafOpen === 0 && !hasTrailing) {
-        tx.insertNodes(
-          parentPath,
-          leafIdx + 1,
-          [eqNode, { text: '' }],
-          point.root
-        );
+        nodesInsert(tx, [eqNode, { text: '' }], {
+          at: [...parentPath, leafIdx + 1],
+          root: point.root,
+        });
         afterIdx = leafIdx + 2;
       } else {
         if (hasTrailing && sameLeafOpen > 0) {
@@ -297,7 +314,10 @@ const runInlineMathRuleAtPoint = (
             ? [{ text: '' }, eqNode]
             : [eqNode]
           : [eqNode, { text: '' }];
-        tx.insertNodes(parentPath, eqIdx, nodesToInsert, point.root);
+        nodesInsert(tx, nodesToInsert, {
+          at: [...parentPath, eqIdx],
+          root: point.root,
+        });
         afterIdx = sameLeafOpen === 0 && hasTrailing ? eqIdx + 2 : eqIdx + 1;
       }
       const nextPoint: Point = {
@@ -362,7 +382,7 @@ const runInlineMathRuleAtPoint = (
   };
 
   const committed = editor.tx((tx) => {
-    const curParent = tx.nodes.get(parentPath, point.root)?.[0];
+    const curParent = nodesGet(tx, parentPath, point.root)?.[0];
     if (!curParent || !isElementNode(curParent)) return;
     const nextChildren: Descendant[] = [];
     for (let i = 0; i < curParent.children.length; i += 1) {
@@ -393,8 +413,13 @@ const runInlineMathRuleAtPoint = (
     if (nextChildren.length === 0) nextChildren.push({ text: '' });
 
     // Replace children in parent
-    tx.removeNodes(parentPath, 0, curParent.children.length, point.root);
-    tx.insertNodes(parentPath, 0, nextChildren, point.root);
+    nodesReplaceChildren(tx, [], {
+      at: parentPath,
+      count: curParent.children.length,
+      index: 0,
+      root: point.root,
+    });
+    nodesInsert(tx, nextChildren, { at: [...parentPath, 0], root: point.root });
     const eqIndex = nextChildren.indexOf(eqNode);
     const afterIdx = eqIndex !== -1 ? eqIndex + 1 : nextChildren.length - 1;
     const nextPoint: Point = {
@@ -466,13 +491,13 @@ const EQUATION_HTML_TRANSFER_FORMAT = {
   encode: ({ editor, slice }: { editor: Editor; slice: unknown }) => {
     const children = ContentSlice.isContentSlice(slice) ? slice.content : slice;
     if (
-      !editor.api.html ||
+      !editor.kit.pluginsByKey.has('html') ||
       !Array.isArray(children) ||
       !containsEquation(children)
     ) {
       return null;
     }
-    const result = editor.api.html.serialize({ children });
+    const result = htmlSerialize(editor, { children });
     return result.ok ? result.data : null;
   },
   mimeType: 'text/html',
@@ -505,7 +530,7 @@ const buildMathCommandMiddlewares = (
   ) => unknown
 ) => {
   const selectPrevEquationOnDeleteBackward = (cmdEditor: Editor): boolean => {
-    const sel = cmdEditor.read.selection();
+    const sel = selectionGet(cmdEditor);
     if (
       sel?.kind === 'text' &&
       sel.anchor.offset === 0 &&
@@ -519,7 +544,7 @@ const buildMathCommandMiddlewares = (
     ) {
       const selRoot = selectionRoot(sel);
       const prevIdx = sel.anchor.path[0] - 1;
-      const prevBlock = cmdEditor.read.node([prevIdx], selRoot);
+      const prevBlock = nodeGet(cmdEditor, [prevIdx], selRoot);
       if (
         prevBlock &&
         isElementNode(prevBlock) &&
@@ -546,6 +571,14 @@ const buildMathCommandMiddlewares = (
 
   return [
     around('delete', ({ editor: cmdEditor, input, next }) => {
+      if (
+        input &&
+        typeof input === 'object' &&
+        'at' in input &&
+        (input as { readonly at?: unknown }).at !== undefined
+      ) {
+        return next();
+      }
       const direction =
         input && typeof input === 'object' && 'direction' in input
           ? (input as { readonly direction?: string }).direction
@@ -569,7 +602,7 @@ const buildMathCommandMiddlewares = (
       return next();
     }),
     around('insertText', ({ editor: cmdEditor, next }) => {
-      const sel = cmdEditor.read.selection();
+      const sel = selectionGet(cmdEditor);
       if (sel?.kind === 'text' && isInsideEquation(cmdEditor, sel.anchor)) {
         return false;
       }
@@ -577,6 +610,199 @@ const buildMathCommandMiddlewares = (
     }),
   ];
 };
+
+/** Placement options when inserting or upserting a block equation. */
+export interface BlockEquationInsertOptions {
+  readonly after?: Path;
+  readonly at?: Path;
+  readonly before?: Path;
+  readonly replaceEmpty?: boolean;
+  readonly root?: string;
+  readonly select?: boolean;
+}
+
+/** Placement options when inserting an inline equation. */
+export interface InlineEquationInsertOptions {
+  readonly at?: Path | Point;
+  readonly root?: string;
+  readonly select?: boolean;
+}
+
+/** Inserts a block-level equation element on `target`. */
+export function equationInsert(
+  target: Editor | Transaction,
+  props?: Readonly<Record<string, unknown>>,
+  opts?: BlockEquationInsertOptions
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const latex = props ? readEquationLatex(props) : '';
+    const node: ElementNode = {
+      ...props,
+      children: [{ text: '' }],
+      latex,
+      type: 'equation',
+    };
+    if (Array.isArray(opts?.at) && opts.at.length > 0) {
+      const parentPath = opts.at.slice(0, -1);
+      const idx = opts.at.at(-1) ?? 0;
+      nodesInsert(tx, [node], { at: [...parentPath, idx], root: opts.root });
+      if (opts.select) {
+        const pt = pointsStart(tx, opts.at, opts.root);
+        if (pt) selectionSet(tx, pt);
+      }
+      return true;
+    }
+    const currentBlock =
+      !opts?.after && !opts?.before ? nodesBlock(tx) : undefined;
+    const inserted = blocksInsert(tx, node, {
+      ...(currentBlock ? { after: currentBlock[1] } : {}),
+      replaceEmpty: opts?.replaceEmpty ?? true,
+      ...opts,
+    });
+    return inserted !== false && inserted !== undefined;
+  });
+}
+
+/** Updates properties on the targeted or active block equation on `target`. */
+export function equationSet(
+  target: Editor | Transaction,
+  patch: Readonly<Record<string, unknown>>,
+  opts?: { readonly at?: Path; readonly root?: string }
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const resolved = resolveEquationTarget(tx, ['equation'], opts);
+    if (!resolved) return false;
+    const normalized = normalizeEquationPatch(patch);
+    if (Object.keys(normalized).length === 0) return false;
+    nodesSet(tx, normalized, { at: resolved.path, root: resolved.root });
+    return true;
+  });
+}
+
+/** Inserts or upserts a block-level equation element on `target`. */
+export function equationUpsert(
+  target: Editor | Transaction,
+  props?: Readonly<Record<string, unknown>>,
+  opts?: BlockEquationInsertOptions
+): boolean {
+  return equationInsert(target, props, {
+    replaceEmpty: true,
+    ...opts,
+  });
+}
+
+/** Inserts an inline equation element on `target`. */
+export function inlineEquationInsert(
+  target: Editor | Transaction,
+  props?: Readonly<Record<string, unknown>>,
+  opts?: InlineEquationInsertOptions
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const sel = tx.selection();
+    const root =
+      opts?.root ??
+      (sel && typeof sel.root === 'string' ? sel.root : undefined);
+
+    let latex = props ? readEquationLatex(props) : '';
+
+    if (Array.isArray(opts?.at)) {
+      if (opts.at.length < 2) return false;
+      const eqNode: ElementNode = {
+        ...props,
+        children: [{ text: '' }],
+        latex,
+        type: 'inlineEquation',
+      };
+      const parentPath = opts.at.slice(0, -1);
+      const idx = opts.at.at(-1) ?? 0;
+      nodesInsert(tx, [eqNode, { text: '' }], {
+        at: [...parentPath, idx],
+        root,
+      });
+      if (opts.select) {
+        const pt = pointsStart(tx, [...parentPath, idx], root);
+        if (pt) selectionSet(tx, pt);
+      }
+      return true;
+    }
+
+    if (isPointLike(opts?.at)) {
+      if (opts.at.path.length < 2) return false;
+    } else {
+      if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
+        return false;
+      }
+      const isExpanded =
+        sel.anchor.offset !== sel.focus.offset ||
+        sel.anchor.path.length !== sel.focus.path.length ||
+        sel.anchor.path.some((v, idx) => v !== sel.focus.path[idx]);
+      if (isExpanded && !hasExplicitLatex(props)) {
+        latex = textString(tx, sel, root);
+      }
+    }
+
+    const eqNode: ElementNode = {
+      ...props,
+      children: [{ text: '' }],
+      latex,
+      type: 'inlineEquation',
+    };
+    const before = tx.getValue();
+    nodesInsert(tx, eqNode, {
+      ...(isPointLike(opts?.at) ? { at: opts.at } : {}),
+      ...(root !== undefined ? { root } : {}),
+      ...(opts?.select !== undefined ? { select: opts.select } : {}),
+    });
+    return tx.getValue() !== before;
+  });
+}
+
+/** Updates properties on the targeted or active inline equation on `target`. */
+export function inlineEquationSet(
+  target: Editor | Transaction,
+  patch: Readonly<Record<string, unknown>>,
+  opts?: { readonly at?: Path; readonly root?: string }
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const resolved = resolveEquationTarget(
+      tx,
+      ['inlineEquation', 'inline_equation'],
+      opts
+    );
+    if (!resolved) return false;
+    const normalized = normalizeEquationPatch(patch);
+    if (Object.keys(normalized).length === 0) return false;
+    nodesSet(tx, normalized, { at: resolved.path, root: resolved.root });
+    return true;
+  });
+}
+
+/** Updates an existing inline equation or inserts a new one on `target`. */
+export function inlineEquationUpsert(
+  target: Editor | Transaction,
+  props?: Readonly<Record<string, unknown>>,
+  opts?: {
+    readonly at?: Path;
+    readonly root?: string;
+    readonly select?: boolean;
+  }
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const existing = resolveEquationTarget(
+      tx,
+      ['inlineEquation', 'inline_equation'],
+      opts
+    );
+    if (existing) {
+      const normalized = normalizeEquationPatch(props);
+      if (Object.keys(normalized).length > 0) {
+        nodesSet(tx, normalized, { at: existing.path, root: existing.root });
+      }
+      return true;
+    }
+    return inlineEquationInsert(tx, props, opts);
+  });
+}
 
 /** Headless plugin providing block math equations, commands, and codecs. */
 export const MathPlugin = definePlugin({
@@ -586,14 +812,16 @@ export const MathPlugin = definePlugin({
     return {
       insertEquation: (index: number, latex: string) => {
         ed.tx((tx) => {
-          tx.insertNodes([], index, [
-            { children: [{ text: '' }], latex, tex: latex, type: 'equation' },
-          ]);
+          nodesInsert(
+            tx,
+            [{ children: [{ text: '' }], latex, tex: latex, type: 'equation' }],
+            { at: [index] }
+          );
         });
       },
       updateEquation: (path: Path, latex: string) => {
         ed.tx((tx) => {
-          tx.setNodeProps(path, { latex, tex: latex });
+          nodesSet(tx, { latex, tex: latex }, { at: path });
         });
       },
     };
@@ -692,71 +920,19 @@ export const MathPlugin = definePlugin({
   },
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
-    const insertBlock = (
-      props?: Readonly<Record<string, unknown>>,
-      opts?: {
-        readonly after?: Path;
-        readonly at?: Path;
-        readonly before?: Path;
-        readonly replaceEmpty?: boolean;
-        readonly root?: string;
-        readonly select?: boolean;
-      }
-    ): boolean => {
-      const latex = props ? readEquationLatex(props) : '';
-      const node: ElementNode = {
-        ...props,
-        children: [{ text: '' }],
-        latex,
-        type: 'equation',
-      };
-      if (Array.isArray(opts?.at) && opts.at.length > 0) {
-        const parentPath = opts.at.slice(0, -1);
-        const idx = opts.at.at(-1) ?? 0;
-        tx.insertNodes(parentPath, idx, [node], opts.root);
-        if (opts.select) {
-          const pt = tx.points.start(opts.at, opts.root);
-          if (pt) tx.selection.set(pt);
-        }
-        return true;
-      }
-      const currentBlock =
-        !opts?.after && !opts?.before ? tx.nodes.block() : undefined;
-      const inserted = tx.blocks.insert(node, {
-        ...(currentBlock ? { after: currentBlock[1] } : {}),
-        replaceEmpty: opts?.replaceEmpty ?? true,
-        ...opts,
-      });
-      return inserted !== false && inserted !== undefined;
-    };
     return {
-      insert: insertBlock,
+      insert: (
+        props?: Readonly<Record<string, unknown>>,
+        opts?: BlockEquationInsertOptions
+      ): boolean => equationInsert(tx, props, opts),
       set: (
         patch: Readonly<Record<string, unknown>>,
         opts?: { readonly at?: Path; readonly root?: string }
-      ): boolean => {
-        const target = resolveEquationTarget(tx, ['equation'], opts);
-        if (!target) return false;
-        const normalized = normalizeEquationPatch(patch);
-        if (Object.keys(normalized).length === 0) return false;
-        tx.setNodeProps(target.path, normalized, target.root);
-        return true;
-      },
+      ): boolean => equationSet(tx, patch, opts),
       upsert: (
         props?: Readonly<Record<string, unknown>>,
-        opts?: {
-          readonly after?: Path;
-          readonly at?: Path;
-          readonly before?: Path;
-          readonly replaceEmpty?: boolean;
-          readonly root?: string;
-          readonly select?: boolean;
-        }
-      ): boolean =>
-        insertBlock(props, {
-          replaceEmpty: true,
-          ...opts,
-        }),
+        opts?: BlockEquationInsertOptions
+      ): boolean => equationUpsert(tx, props, opts),
     };
   },
 }).extend(() => ({
@@ -862,86 +1038,15 @@ export const BaseInlineEquationPlugin = definePlugin({
   },
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
-    const set = (
-      patch: Readonly<Record<string, unknown>>,
-      opts?: { readonly at?: Path; readonly root?: string }
-    ): boolean => {
-      const target = resolveEquationTarget(
-        tx,
-        ['inlineEquation', 'inline_equation'],
-        opts
-      );
-      if (!target) return false;
-      const normalized = normalizeEquationPatch(patch);
-      if (Object.keys(normalized).length === 0) return false;
-      tx.setNodeProps(target.path, normalized, target.root);
-      return true;
-    };
-    const insertInline = (
-      props?: Readonly<Record<string, unknown>>,
-      opts?: {
-        readonly at?: Path | Point;
-        readonly root?: string;
-        readonly select?: boolean;
-      }
-    ): boolean => {
-      const sel = tx.selection();
-      const root =
-        opts?.root ??
-        (sel && typeof sel.root === 'string' ? sel.root : undefined);
-
-      let latex = props ? readEquationLatex(props) : '';
-
-      if (Array.isArray(opts?.at)) {
-        if (opts.at.length < 2) return false;
-        const eqNode: ElementNode = {
-          ...props,
-          children: [{ text: '' }],
-          latex,
-          type: 'inlineEquation',
-        };
-        const parentPath = opts.at.slice(0, -1);
-        const idx = opts.at.at(-1) ?? 0;
-        tx.insertNodes(parentPath, idx, [eqNode, { text: '' }], root);
-        if (opts.select) {
-          const pt = tx.points.start([...parentPath, idx], root);
-          if (pt) tx.selection.set(pt);
-        }
-        return true;
-      }
-
-      if (isPointLike(opts?.at)) {
-        if (opts.at.path.length < 2) return false;
-      } else {
-        if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
-          return false;
-        }
-        const isExpanded =
-          sel.anchor.offset !== sel.focus.offset ||
-          sel.anchor.path.length !== sel.focus.path.length ||
-          sel.anchor.path.some((v, idx) => v !== sel.focus.path[idx]);
-        if (isExpanded && !hasExplicitLatex(props)) {
-          latex = tx.text.string(sel, root);
-        }
-      }
-
-      const eqNode: ElementNode = {
-        ...props,
-        children: [{ text: '' }],
-        latex,
-        type: 'inlineEquation',
-      };
-      const before = tx.getValue();
-      tx.nodes.insert(eqNode, {
-        ...(isPointLike(opts?.at) ? { at: opts.at } : {}),
-        ...(root !== undefined ? { root } : {}),
-        ...(opts?.select !== undefined ? { select: opts.select } : {}),
-      });
-      return tx.getValue() !== before;
-    };
     return {
-      insert: insertInline,
-      set,
+      insert: (
+        props?: Readonly<Record<string, unknown>>,
+        opts?: InlineEquationInsertOptions
+      ): boolean => inlineEquationInsert(tx, props, opts),
+      set: (
+        patch: Readonly<Record<string, unknown>>,
+        opts?: { readonly at?: Path; readonly root?: string }
+      ): boolean => inlineEquationSet(tx, patch, opts),
       upsert: (
         props?: Readonly<Record<string, unknown>>,
         opts?: {
@@ -949,21 +1054,7 @@ export const BaseInlineEquationPlugin = definePlugin({
           readonly root?: string;
           readonly select?: boolean;
         }
-      ): boolean => {
-        const existing = resolveEquationTarget(
-          tx,
-          ['inlineEquation', 'inline_equation'],
-          opts
-        );
-        if (existing) {
-          const normalized = normalizeEquationPatch(props);
-          if (Object.keys(normalized).length > 0) {
-            tx.setNodeProps(existing.path, normalized, existing.root);
-          }
-          return true;
-        }
-        return insertInline(props, opts);
-      },
+      ): boolean => inlineEquationUpsert(tx, props, opts),
     };
   },
 }).extend(() => ({
@@ -1028,13 +1119,13 @@ const createBlockMathRule = (
     },
     apply: ({ point, selection, tx }) => {
       const root = selection?.root ?? point.root;
-      tx.deleteText(point.path, 0, point.offset, root);
-      tx.setNodeProps(
-        point.path.slice(0, -1),
+      textDeleteAt(tx, { offset: 0, path: point.path }, point.offset, root);
+      nodesSet(
+        tx,
         { latex: '', type: 'equation' },
-        root
+        { at: point.path.slice(0, -1), root }
       );
-      tx.selection.set({ ...point, offset: 0, root });
+      selectionSet(tx, { ...point, offset: 0, root });
     },
   };
 };

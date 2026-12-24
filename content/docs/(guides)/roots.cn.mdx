@@ -37,18 +37,18 @@ const editor = createEditor({
 
 ## 读取与写入根
 
-使用 `editor.read.children()` 读取主文档，按键读取额外的根。
+使用 `childrenGet(editor)` 读取主文档，按键读取额外的根。
 
 ```tsx
-const body = editor.read.children();
-const header = editor.read.root("header");
+const body = childrenGet(editor);
+const header = rootGet(editor, "header");
 ```
 
 在 `editor.update` 内部创建、分叉（fork）、替换或删除额外的根。
 
 ```tsx
 editor.update((tx) => {
-  tx.roots.create("aside:1", [
+  rootsCreate(tx, "aside:1", [
     { type: "paragraph", children: [{ text: "Aside" }] },
   ]);
 });
@@ -84,7 +84,7 @@ return (
 
 ## 内容根 [#content-roots]
 
-内容根（Content roots）将可独立寻址的可编辑根附着到另一个根中的元素上。`element.childRoots[slot]` 存储根键，分离的内容则保存在 `editor.read.root(rootKey)` 中。普通的结构化内容请继续保留在元素的 `children` 中。
+内容根（Content roots）将可独立寻址的可编辑根附着到另一个根中的元素上。`element.childRoots[slot]` 存储根键，分离的内容则保存在 `rootGet(editor, rootKey)` 中。普通的结构化内容请继续保留在元素的 `children` 中。
 
 ```tsx
 import { definePlugin, schema } from 'platejs/react';
@@ -115,10 +115,10 @@ const SyncedBlockPlugin = definePlugin('syncedBlock', {
 const bodyRoot = `synced-block:${crypto.randomUUID()}:body`;
 
 editor.update((tx) => {
-  tx.roots.create(bodyRoot, [
+  rootsCreate(tx, bodyRoot, [
     { type: "paragraph", children: [{ text: "Synced body" }] },
   ]);
-  tx.nodes.insert({
+  nodesInsert(tx, {
     type: "syncedBlock",
     childRoots: { body: bodyRoot },
     children: [{ text: "" }],
@@ -136,7 +136,7 @@ editor.update((tx) => {
 
 ```tsx
 editor.update((tx) => {
-  tx.roots.fork(nextRoot, { at: path, slot: "body" });
+  rootsFork(tx, nextRoot, { at: path, slot: "body" });
 });
 ```
 
@@ -236,7 +236,7 @@ const SyncedBlock = ({ attributes, element, slots }) => (
 
 在可编辑区域中按下撤销或重做快捷键时，如果创建该步骤的视图显示了同一个 `<EditorContent>` 内的另一个根，焦点会移动到该视图。例如在两个同步块副本中的第二个副本内输入文字，点击页面后再按 Mod+Z，焦点会回到第二个副本，光标也会回到输入之前的位置。当创建该步骤的视图已不存在、被隐藏或处于只读状态，当该视图位于 `<EditorContent>` 之外，或当该步骤的选区跨越了两个视图时，焦点会停留在按键所在的位置。对于插件历史效果在重放之后才完成结算的步骤（例如创建评论串），焦点同样不会移动。来自 `useEditorHistory` 的历史控件、绑定到历史记录的外部控件以及浏览器句柄的 `undo()`，都不会将焦点移动到创建该步骤的视图。
 
-当根中的块作为整体对象被选中时（例如画板中的图形），可以将焦点交给根自身的元素而非其可编辑区域。传入指向该元素的 ref 作为 `nodeSelectionFocus`，并为该元素设置 `contentEditable={false}`。当编辑器将焦点移入该根时（例如在撤销之后、点击选中根中的对象时，或调用 `editor.api.dom.focus()` 时），该元素会获得焦点。仅当根中未显示任何范围选区，且根自身的选区为空或为其顶层块的节点选区时，它才会获得焦点。当光标位于其他根期间该根保留了节点选区，一旦该元素持有焦点，该节点选区就会重新成为当前选区，从而使该元素处理的按键作用于它。如果该元素的焦点处理器将焦点留在其他元素上、请求将焦点移至别处或修改了选区，则该节点选区不会恢复。在更新或读取回调内部发起的焦点调用会改为聚焦可编辑区域。请确保该元素在多次渲染之间保持挂载；如果焦点调用之后的渲染替换了它，焦点将回落到页面上。继承了可编辑属性的元素会触发可编辑区域自身的焦点处理器，这在 Firefox 中会将焦点移回可编辑区域。除非该元素本身是控件（例如按钮），否则编辑器不会从中读取按键，因此它必须自行处理所需按键，例如通过 `useEditorHistory` 的 `onKeyDown` 处理撤销与重做。当创建步骤的视图或按下按键的视图渲染在传入了 `nodeSelectionFocus` 的槽位内时，撤销或重做按键会将焦点留在按键按下的位置。因此，在文档中按下撤销来撤销画板上的步骤时，焦点和光标仍留在文档中；在画板上按下撤销来撤销文档中的步骤时，焦点和光标仍留在画板上。
+当根中的块作为整体对象被选中时（例如画板中的图形），可以将焦点交给根自身的元素而非其可编辑区域。传入指向该元素的 ref 作为 `nodeSelectionFocus`，并为该元素设置 `contentEditable={false}`。当编辑器将焦点移入该根时（例如在撤销之后、点击选中根中的对象时，或调用 `focusEditor(editor)` 时），该元素会获得焦点。仅当根中未显示任何范围选区，且根自身的选区为空或为其顶层块的节点选区时，它才会获得焦点。当光标位于其他根期间该根保留了节点选区，一旦该元素持有焦点，该节点选区就会重新成为当前选区，从而使该元素处理的按键作用于它。如果该元素的焦点处理器将焦点留在其他元素上、请求将焦点移至别处或修改了选区，则该节点选区不会恢复。在更新或读取回调内部发起的焦点调用会改为聚焦可编辑区域。请确保该元素在多次渲染之间保持挂载；如果焦点调用之后的渲染替换了它，焦点将回落到页面上。继承了可编辑属性的元素会触发可编辑区域自身的焦点处理器，这在 Firefox 中会将焦点移回可编辑区域。除非该元素本身是控件（例如按钮），否则编辑器不会从中读取按键，因此它必须自行处理所需按键，例如通过 `useEditorHistory` 的 `onKeyDown` 处理撤销与重做。当创建步骤的视图或按下按键的视图渲染在传入了 `nodeSelectionFocus` 的槽位内时，撤销或重做按键会将焦点留在按键按下的位置。因此，在文档中按下撤销来撤销画板上的步骤时，焦点和光标仍留在文档中；在画板上按下撤销来撤销文档中的步骤时，焦点和光标仍留在画板上。
 
 ```tsx
 const Board = ({ attributes, children, slots }) => {

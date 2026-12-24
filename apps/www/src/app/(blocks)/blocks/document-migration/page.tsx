@@ -8,6 +8,7 @@ import {
   SlidersHorizontalIcon,
 } from 'lucide-react';
 import type { PersistedDocument } from 'platejs';
+import { persistedGet } from 'platejs';
 import {
   defineDocumentMigrations,
   migrateDocument,
@@ -89,7 +90,7 @@ export default function DocumentMigrationDemo() {
   const stepLabel = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
 
   const save = () => {
-    setSnapshot(editor.read.persisted({ selection: true }));
+    setSnapshot(persistedGet(editor, { selection: true }));
     setStage('saved');
   };
 

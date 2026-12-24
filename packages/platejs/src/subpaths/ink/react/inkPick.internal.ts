@@ -1,5 +1,11 @@
+import { redo, undo } from '../../../core';
 import {
-  BaseInkPlugin,
+  inkAdd,
+  inkCanRemoveMark,
+  inkMark,
+  inkReanchor,
+  inkRemove,
+  inkShownMarks,
   type InkBox,
   type InkMark,
   type InkRulerState,
@@ -43,7 +49,11 @@ import {
 } from './inkMeasure.internal';
 import { inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
-import { InkPlugin } from './inkPlugin.internal';
+import {
+  getInkViewStore,
+  inkSetPicked,
+  inkToggleLastTool,
+} from './inkPlugin.internal';
 import type { InkPresenceHandle } from './inkPresence.internal';
 import {
   clipSegmentToRect,
@@ -322,11 +332,9 @@ const applyPartialErase = (
     return;
   }
   editor.update((tx) => {
-    const ink = tx.plugin(BaseInkPlugin);
-
-    if (toRemove.length > 0) ink.remove(toRemove);
-    if (toReanchor.length > 0) ink.reanchor(toReanchor);
-    for (const input of toAdd) ink.add(input);
+    if (toRemove.length > 0) inkRemove(tx, toRemove);
+    if (toReanchor.length > 0) inkReanchor(tx, toReanchor);
+    for (const input of toAdd) inkAdd(tx, input);
   });
 };
 
@@ -358,7 +366,7 @@ const createInkPickController = ({
   onDragOffset,
   onErasingChange,
   painted,
-  picked = () => view.plugin(InkPlugin).viewStore.get('picked'),
+  picked = () => getInkViewStore(view).get('picked'),
   preview,
   tool,
   view,
@@ -555,7 +563,10 @@ const createInkPickController = ({
       );
     });
 
-    view.plugin(InkPlugin).api.setPicked(picks.map(({ mark }) => mark.id));
+    inkSetPicked(
+      view,
+      picks.map(({ mark }) => mark.id)
+    );
   };
 
   const end = () => {
@@ -817,17 +828,16 @@ const createInkPickController = ({
             const cur = picked();
             const { id } = hit.mark;
 
-            view
-              .plugin(InkPlugin)
-              .api.setPicked(
-                event.shiftKey
-                  ? cur.includes(id)
-                    ? cur.filter((x) => x !== id)
-                    : [...cur, id]
-                  : [id]
-              );
+            inkSetPicked(
+              view,
+              event.shiftKey
+                ? cur.includes(id)
+                  ? cur.filter((x) => x !== id)
+                  : [...cur, id]
+                : [id]
+            );
           } else if (!event.shiftKey) {
-            view.plugin(InkPlugin).api.setPicked([]);
+            inkSetPicked(view, []);
           }
         } else {
           pick(current.loop);
@@ -838,12 +848,11 @@ const createInkPickController = ({
       }
 
       collectEraseHits(current, release);
-      const { read } = view.plugin(InkPlugin);
       const isPartial =
         current.tool.type === 'erase' && current.tool.mode === 'partial';
       const { path: erasePath, radius: eraseRadius } = current;
       const toRemove = [...current.pendingIds].filter((id) => {
-        const mark = read.mark(id);
+        const mark = inkMark(view, id);
 
         return mark !== undefined && canErase(mark);
       });
@@ -865,7 +874,7 @@ const createInkPickController = ({
           );
         } else {
           editor.update((tx) => {
-            tx.plugin(BaseInkPlugin).remove(toRemove);
+            inkRemove(tx, toRemove);
           });
         }
       }
@@ -913,9 +922,9 @@ export const attachInkRouter = ({
   tool?: () => InkTool | null;
   view: Editor;
 }>) => {
-  const tools = view.plugin(InkPlugin).viewStore;
+  const tools = getInkViewStore(view);
   const readOnly = () =>
-    view.read.view.isReadOnly() || readShownPreview(view) !== undefined;
+    view.state.readOnly || readShownPreview(view) !== undefined;
   const tool =
     customTool ??
     (() => (readOnly() || tools.get('hidden') ? null : tools.get('tool')));
@@ -923,7 +932,7 @@ export const attachInkRouter = ({
   let cachedShownList: ReadonlyArray<{ id: string }> | undefined;
   let cachedShownSet = new Set<object>();
   const isShownMark = (mark: { id: string }) => {
-    const list = view.plugin(InkPlugin).read.shownMarks();
+    const list = inkShownMarks(view);
 
     if (list !== cachedShownList) {
       cachedShownList = list;
@@ -950,10 +959,7 @@ export const attachInkRouter = ({
     canErase:
       customCanErase ??
       ((mark) => {
-        if (
-          !isShownMark(mark) ||
-          !view.plugin(InkPlugin).read.canRemoveMark(mark.id)
-        ) {
+        if (!isShownMark(mark) || !inkCanRemoveMark(view, mark.id)) {
           return false;
         }
         const active = tool();
@@ -971,7 +977,7 @@ export const attachInkRouter = ({
       customHolds ??
       ((mark) =>
         tools.get('digitizedMode') !== 'hide'
-          ? view.plugin(InkPlugin).read.mark(mark.id) === mark
+          ? inkMark(view, mark.id) === mark
           : isShownMark(mark)),
     layer,
     onAnchorFlash: surface.flashAnchors,
@@ -1337,14 +1343,12 @@ export const attachInkRouter = ({
         ) {
           return;
         }
-        const history = editor.plugin(HistoryPlugin);
-
-        if (!history.installed) return;
+        if (!editor.kit?.pluginsByKey?.has(HistoryPlugin.key)) return;
         if (tap.maxFingers === 2) {
-          history.api.undo();
+          undo(editor);
           onGesture?.('undo');
         } else {
-          history.api.redo();
+          redo(editor);
           onGesture?.('redo');
         }
       },
@@ -1387,7 +1391,7 @@ export const attachInkRouter = ({
             // native-override: consume stylus barrel double-tap to switch ink tools without opening browser context menus
             e.preventDefault();
             cancel();
-            if (view.plugin(InkPlugin).api.toggleLastTool()) {
+            if (inkToggleLastTool(view)) {
               onGesture?.('toggle-tool');
             }
 

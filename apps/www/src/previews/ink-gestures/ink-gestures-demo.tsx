@@ -14,16 +14,24 @@ import {
   type Path,
   type Value,
   isElementNode,
+  nodesById,
+  resolveDOMNode,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredGroups, authoredView } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
   type InkBox,
   type InkLine,
   type InkMark,
   strokeToSvgPath,
+  inkCopy,
+  inkMarks,
 } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import {
+  inkMeasureAnchor,
+  inkSetTool,
+  inkSetFingerDraws,
+} from 'platejs/ink/react';
 import {
   EditorRoot,
   measureRangeAnchors,
@@ -245,11 +253,11 @@ const playTourStep = async (
   if (!layer) return from;
   for (let at = from; at < TOUR.length; at += 1) {
     const item = TOUR[at];
-    const entry = editor.read.nodes.byId(item.blockId);
-    const el = entry ? editor.api.dom.resolveDOMNode(entry.key) : null;
+    const entry = nodesById(editor, item.blockId);
+    const el = entry ? resolveDOMNode(editor, entry.key) : null;
 
     if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' });
-    const a = editor.plugin(InkPlugin).api.measureAnchor({
+    const a = inkMeasureAnchor(editor, {
       blockId: item.blockId,
       kind: 'text',
       occurrence: 0,
@@ -371,14 +379,14 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
   ) => {
     const authored = editor.plugin(AuthoredPlugin);
     const prev = new Set(
-      authored.installed ? authored.read.groups().map((g) => g.id) : []
+      authored.installed ? authoredGroups(editor).map((g) => g.id) : []
     );
 
     if (!run()) return false;
-    const view = authored.installed ? authored.read.view() : null;
+    const view = authored.installed ? authoredView(editor) : null;
 
     if (authored.installed) {
-      const groups = authored.read.groups();
+      const groups = authoredGroups(editor);
       const created = groups.find((g) => !prev.has(g.id)) ?? groups.at(-1);
 
       if (created) setActiveId(created.id);
@@ -467,8 +475,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
   );
 
   const handleCommit = React.useEffectEvent(() => {
-    const ink = editor.plugin(InkPlugin);
-    const added = ink.read.marks().filter((m) => {
+    const added = inkMarks(editor).filter((m) => {
       if (seenIdsRef.current.has(m.id)) return false;
       seenIdsRef.current.add(m.id);
 
@@ -477,12 +484,12 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
 
     if (!enabled || added.length !== 1) return;
     const [mark] = added;
-    const dominant = pickDominantInkBlock(mark, (id) => ink.read.copy(id));
+    const dominant = pickDominantInkBlock(mark, (id) => inkCopy(editor, id));
 
     if (!dominant) return;
     const { block: markBlock, copy } = dominant;
-    const entry = editor.read.nodes.byId(copy.block);
-    const blockEl = entry ? editor.api.dom.resolveDOMNode(entry.key) : null;
+    const entry = nodesById(editor, copy.block);
+    const blockEl = entry ? resolveDOMNode(editor, entry.key) : null;
 
     if (
       !entry ||
@@ -513,11 +520,9 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
   });
 
   React.useEffect(() => {
-    const ink = editor.plugin(InkPlugin);
-
-    ink.api.setTool(PEN);
-    ink.api.setFingerDraws(true);
-    seenIdsRef.current = new Set(ink.read.marks().map((m) => m.id));
+    inkSetTool(editor, PEN);
+    inkSetFingerDraws(editor, true);
+    seenIdsRef.current = new Set(inkMarks(editor).map((m) => m.id));
 
     return editor.subscribeCommit(handleCommit);
   }, [editor]);
@@ -528,7 +533,8 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
     if (!showCue || !canvas) return undefined;
     let [frame, tries] = [0, 0];
     const measure = () => {
-      const a = editor.plugin(InkPlugin).api.measureAnchor(
+      const a = inkMeasureAnchor(
+        editor,
         {
           blockId: TOUR[0].blockId,
           kind: 'text',
@@ -583,7 +589,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
   const playNext = async () => {
     setPlaying(true);
     setEnabled(true);
-    editor.plugin(InkPlugin).api.setTool(PEN);
+    inkSetTool(editor, PEN);
     await nextFrame();
     setStep(await playTourStep(editor, canvasRef.current, step));
     setPlaying(false);

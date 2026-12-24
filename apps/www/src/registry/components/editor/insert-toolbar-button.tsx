@@ -37,23 +37,43 @@ import {
   type PluginTransaction,
   pathNext,
   selectionRoot,
+  focusEditor as plateFocusEditor,
+  nodesBlock,
+  schemaCanPlace,
+  selectionGet,
+  blockquoteInsert,
+  blocksInsert,
+  codeBlockInsert,
+  headingInsert,
+  horizontalRuleInsert,
+  listInsert,
 } from 'platejs';
-import { BaseBoardPlugin } from 'platejs/board';
-import { BaseCalloutPlugin } from 'platejs/callout';
-import { BaseColumnGroupPlugin } from 'platejs/column';
-import { BaseDatePlugin } from 'platejs/date';
-import { BaseDetailsPlugin } from 'platejs/details';
-import { BaseFootnotePlugin } from 'platejs/footnote';
-import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
-import { BaseImagePlugin, BaseMediaEmbedPlugin } from 'platejs/media';
+import { BaseBoardPlugin, boardInsert } from 'platejs/board';
+import { BaseCalloutPlugin, calloutInsert } from 'platejs/callout';
+import { BaseColumnGroupPlugin, columnGroupInsert } from 'platejs/column';
+import { BaseDatePlugin, dateInsert } from 'platejs/date';
+import { BaseDetailsPlugin, detailsInsert } from 'platejs/details';
+import { BaseFootnotePlugin, footnoteInsert } from 'platejs/footnote';
+import {
+  BaseEquationPlugin,
+  BaseInlineEquationPlugin,
+  equationInsert,
+  inlineEquationInsert,
+} from 'platejs/math';
+import {
+  BaseImagePlugin,
+  BaseMediaEmbedPlugin,
+  imageInsert,
+  mediaEmbedInsert,
+} from 'platejs/media';
 import {
   type Editor,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
-import { BaseTablePlugin } from 'platejs/table';
-import { BaseTocPlugin } from 'platejs/toc';
+import { BaseTablePlugin, tableInsert } from 'platejs/table';
+import { BaseTocPlugin, tocInsert } from 'platejs/toc';
 import * as React from 'react';
 
 import {
@@ -75,15 +95,16 @@ import {
 import { useToolbarOverlayHold } from '@/registry/components/editor/toolbar-overlay';
 import { getConfiguredHeadingLevels } from '@/registry/lib/turn-into-block';
 
-import { linkPlugin } from './link';
+import { hasLinkForm, triggerLink } from './link';
 import {
   MediaUrlAlertDialog,
   MediaUrlPlugin,
   type MediaUrlTarget,
+  openMediaUrlDialog,
   useLocalMediaUrlDialog,
 } from './media-url-dialog';
 
-type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
+type CanTransaction = PluginTransaction;
 
 type Item = {
   icon: React.ReactNode;
@@ -128,7 +149,6 @@ function getGroups(
   const column = editor.plugin(BaseColumnGroupPlugin);
   const equation = editor.plugin(BaseEquationPlugin);
   const board = editor.plugin(BaseBoardPlugin);
-  const link = editor.plugin(linkPlugin);
   const date = editor.plugin(BaseDatePlugin);
   const footnote = editor.plugin(BaseFootnotePlugin);
   const inlineEquation = editor.plugin(BaseInlineEquationPlugin);
@@ -140,7 +160,11 @@ function getGroups(
       label: 'Paragraph',
       value: PLUGINS.paragraph,
       insert: (tx) =>
-        tx.plugin(BaseParagraphPlugin).insert({}, { select: true }),
+        blocksInsert(
+          tx,
+          { children: [{ text: '' }], type: paragraph.schema.type },
+          { select: true }
+        ),
     });
   }
 
@@ -162,8 +186,7 @@ function getGroups(
         icon,
         label,
         value,
-        insert: (tx) =>
-          tx.plugin(BaseHeadingPlugin).insert({ level }, { select: true }),
+        insert: (tx) => headingInsert(tx, { level }, { select: true }),
       });
     });
   }
@@ -174,8 +197,7 @@ function getGroups(
       icon: <TableIcon />,
       label: 'Table',
       value: PLUGINS.table,
-      insert: (tx) =>
-        tx.plugin(BaseTablePlugin).insert({ header: true }, { select: true }),
+      insert: (tx) => tableInsert(tx, { header: true }, { select: true }),
     });
   }
 
@@ -185,8 +207,7 @@ function getGroups(
       icon: <FileCodeIcon />,
       label: 'Code',
       value: PLUGINS.codeBlock,
-      insert: (tx) =>
-        tx.plugin(BaseCodeBlockPlugin).insert({}, { select: true }),
+      insert: (tx) => codeBlockInsert(tx, {}, { select: true }),
     });
   }
 
@@ -196,8 +217,7 @@ function getGroups(
       icon: <QuoteIcon />,
       label: 'Quote',
       value: PLUGINS.blockquote,
-      insert: (tx) =>
-        tx.plugin(BaseBlockquotePlugin).insert({}, { select: true }),
+      insert: (tx) => blockquoteInsert(tx, {}, { select: true }),
     });
   }
 
@@ -207,7 +227,7 @@ function getGroups(
       icon: <LightbulbIcon />,
       label: 'Callout',
       value: PLUGINS.callout,
-      insert: (tx) => tx.plugin(BaseCalloutPlugin).insert({}, { select: true }),
+      insert: (tx) => calloutInsert(tx, {}, { select: true }),
     });
   }
 
@@ -217,8 +237,7 @@ function getGroups(
       icon: <MinusIcon />,
       label: 'Divider',
       value: PLUGINS.horizontalRule,
-      insert: (tx) =>
-        tx.plugin(BaseHorizontalRulePlugin).insert({}, { select: true }),
+      insert: (tx) => horizontalRuleInsert(tx, {}, { select: true }),
     });
   }
 
@@ -248,8 +267,7 @@ function getGroups(
         icon,
         label,
         value,
-        insert: (tx) =>
-          tx.plugin(BaseListPlugin).insert({ type }, { select: true }),
+        insert: (tx) => listInsert(tx, { type }, { select: true }),
       });
     });
   }
@@ -260,7 +278,7 @@ function getGroups(
       icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
       label: 'Details',
       value: PLUGINS.details,
-      insert: (tx) => tx.plugin(BaseDetailsPlugin).insert({}, { select: true }),
+      insert: (tx) => detailsInsert(tx, {}, { select: true }),
     });
   }
 
@@ -271,9 +289,7 @@ function getGroups(
       icon: <ImageIcon />,
       label: 'Image',
       preflight: (tx) =>
-        tx
-          .plugin(BaseImagePlugin)
-          .insert({ url: 'https://platejs.org/' }, { select: true }),
+        imageInsert(tx, { url: 'https://platejs.org/' }, { select: true }),
       value: PLUGINS.image,
       onSelect: () => {
         openMediaUrl(BaseImagePlugin);
@@ -288,9 +304,7 @@ function getGroups(
       icon: <FilmIcon />,
       label: 'Embed',
       preflight: (tx) =>
-        tx
-          .plugin(BaseMediaEmbedPlugin)
-          .insert({ url: 'https://platejs.org/' }, { select: true }),
+        mediaEmbedInsert(tx, { url: 'https://platejs.org/' }, { select: true }),
       value: PLUGINS.mediaEmbed,
       onSelect: () => {
         openMediaUrl(BaseMediaEmbedPlugin);
@@ -304,7 +318,7 @@ function getGroups(
       icon: <TableOfContentsIcon />,
       label: 'Table of contents',
       value: PLUGINS.toc,
-      insert: (tx) => tx.plugin(BaseTocPlugin).insert({}, { select: true }),
+      insert: (tx) => tocInsert(tx, {}, { select: true }),
     });
   }
 
@@ -315,10 +329,7 @@ function getGroups(
         icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
         label: `${columns} columns`,
         value: columns === 2 ? 'action_two_columns' : 'action_three_columns',
-        insert: (tx) =>
-          tx
-            .plugin(BaseColumnGroupPlugin)
-            .insert({ columns }, { select: true }),
+        insert: (tx) => columnGroupInsert(tx, { columns }, { select: true }),
       });
     }
   }
@@ -330,8 +341,7 @@ function getGroups(
       icon: <RadicalIcon />,
       label: 'Equation',
       value: PLUGINS.equation,
-      insert: (tx) =>
-        tx.plugin(BaseEquationPlugin).insert({}, { select: true }),
+      insert: (tx) => equationInsert(tx, {}, { select: true }),
     });
   }
 
@@ -341,29 +351,22 @@ function getGroups(
       icon: <PenToolIcon />,
       label: 'Board',
       value: PLUGINS.board,
-      insert: (tx) =>
-        tx.plugin(BaseBoardPlugin).insert({}, { select: true }) !== undefined,
+      insert: (tx) => boardInsert(tx, {}, { select: true }) !== undefined,
     });
   }
 
-  if (link.installed && 'trigger' in link.api) {
+  if (hasLinkForm(editor)) {
     inline.push({
       focusEditor: false,
       icon: <Link2Icon />,
       label: 'Link',
       value: PLUGINS.link,
       onSelect: () => {
-        const current = editor.plugin(linkPlugin);
-
-        if (
-          !current.installed ||
-          !('trigger' in current.api) ||
-          editor.read.view.isReadOnly()
-        ) {
+        if (!hasLinkForm(editor) || editor.state.readOnly) {
           return;
         }
 
-        current.api.trigger({ focused: true });
+        triggerLink(editor, { focused: true });
       },
     });
   }
@@ -373,7 +376,7 @@ function getGroups(
       icon: <CalendarIcon />,
       label: 'Date',
       value: PLUGINS.date,
-      insert: (tx) => tx.plugin(BaseDatePlugin).insert({}, { select: true }),
+      insert: (tx) => dateInsert(tx, {}, { select: true }),
     });
   }
 
@@ -382,7 +385,7 @@ function getGroups(
       icon: <SuperscriptIcon />,
       label: 'Footnote',
       value: 'action_footnote',
-      insert: (tx) => tx.plugin(BaseFootnotePlugin).insert(),
+      insert: (tx) => footnoteInsert(tx),
     });
   }
 
@@ -392,8 +395,7 @@ function getGroups(
       icon: <RadicalIcon />,
       label: 'Inline Equation',
       value: PLUGINS.inlineEquation,
-      insert: (tx) =>
-        tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
+      insert: (tx) => inlineEquationInsert(tx, {}, { select: true }),
     });
   }
 
@@ -417,14 +419,14 @@ const getNoRefusedItems = () => noRefusedItems;
 // Each check is a dry run of the item's own insert, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection) return noRefusedItems;
 
   const activeRoot = selectionRoot(selection);
   const blockEntry =
     activeRoot && activeRoot !== 'main'
-      ? editor.read.nodes.block({ at: selection })
+      ? nodesBlock(editor, { at: selection })
       : undefined;
   const nextNestedPath = blockEntry ? pathNext(blockEntry[1]) : undefined;
 
@@ -435,7 +437,8 @@ const getRefusedItems = (editor: Editor) => {
         activeRoot &&
         activeRoot !== 'main' &&
         nextNestedPath &&
-        !editor.read.schema.canPlace(
+        !schemaCanPlace(
+          editor,
           [{ children: [{ text: '' }], type: blockType }],
           { at: nextNestedPath, replace: false, root: activeRoot }
         )
@@ -491,8 +494,8 @@ export function MobileBottomSheet({
     if (open || !pendingFocusRef.current) return;
 
     pendingFocusRef.current = false;
-    if (!editor.read.view.isReadOnly()) {
-      editor.api.dom.focus();
+    if (!editor.state.readOnly) {
+      plateFocusEditor(editor);
     }
   }, [editor, open]);
 
@@ -500,8 +503,8 @@ export function MobileBottomSheet({
     ({ focusEditor = false } = {}) => {
       if (focusEditor) pendingFocusRef.current = true;
       onOpenChange(false);
-      if (focusEditor && !editor.read.view.isReadOnly()) {
-        editor.api.dom.focus();
+      if (focusEditor && !editor.state.readOnly) {
+        plateFocusEditor(editor);
       }
     },
     [editor, onOpenChange]
@@ -586,7 +589,7 @@ function InsertBlockSheetBody({
                     disabled={disabled}
                     type="button"
                     onClick={() => {
-                      if (editor.read.view.isReadOnly()) return;
+                      if (editor.state.readOnly) return;
 
                       if (insert) {
                         close({ focusEditor });
@@ -594,7 +597,7 @@ function InsertBlockSheetBody({
                           insert(tx);
                         });
                         if (focusEditor) {
-                          editor.api.dom.focus();
+                          plateFocusEditor(editor);
                         }
                       } else {
                         close();
@@ -629,7 +632,7 @@ export function InsertBlockSheet({
     const mediaUrl = editor.plugin(MediaUrlPlugin);
 
     if (mediaUrl.installed) {
-      mediaUrl.api.open(plugin, { select: true });
+      openMediaUrlDialog(editor, plugin, { select: true });
     } else {
       localUrlDialog.open(plugin, { select: true });
     }
@@ -664,7 +667,7 @@ export function InsertToolbarButton() {
     const mediaUrl = editor.plugin(MediaUrlPlugin);
 
     if (mediaUrl.installed) {
-      mediaUrl.api.open(plugin, { select: true });
+      openMediaUrlDialog(editor, plugin, { select: true });
     } else {
       localUrlDialog.open(plugin, { select: true });
     }
@@ -689,9 +692,9 @@ export function InsertToolbarButton() {
           className="flex max-h-[min(500px,var(--available-height,var(--radix-dropdown-menu-content-available-height,500px)))] min-w-0 flex-col overflow-y-auto"
           align="start"
           onFinalFocus={(event) => {
-            if (!editor.read.view.isReadOnly()) {
+            if (!editor.state.readOnly) {
               event.preventDefault();
-              editor.api.dom.focus();
+              plateFocusEditor(editor);
             }
           }}
         >
@@ -712,7 +715,7 @@ export function InsertToolbarButton() {
                     disabled={refused.includes(value)}
                     finalFocus={focusEditor ? undefined : false}
                     onSelect={() => {
-                      if (editor.read.view.isReadOnly()) return;
+                      if (editor.state.readOnly) return;
                       if (insert) {
                         editor.update((tx) => {
                           insert(tx);

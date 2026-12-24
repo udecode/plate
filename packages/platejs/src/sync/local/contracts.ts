@@ -1,7 +1,6 @@
 import {
   type CapabilitySlot,
   cloneValue,
-  createPortToken,
   definePlugin,
   type DocumentValue,
   type Editor,
@@ -9,8 +8,10 @@ import {
   isSafeObjectKey,
   sameValue,
   type SessionHost,
+  valueGet,
 } from '../../core';
 import { validateSharedStateRecords } from '../../core/persistence';
+import { LOCAL_SYNC_INTERNAL_PORT } from '../api';
 import { buildDocumentDiffSteps } from '../ot-primitives';
 import {
   BlindRelayCore,
@@ -580,7 +581,11 @@ function createInternalLocalOplog(
   const { docId } = options;
   const peer = options.peerId ?? options.e2ee?.identity.deviceId ?? 'local';
   const readLiveDoc = (): DocumentValue | undefined =>
-    host ? host.getValue() : options.editor?.read.value();
+    host
+      ? host.getValue()
+      : options.editor
+        ? valueGet(options.editor)
+        : undefined;
   let currentDoc: DocumentValue = cloneValue(
     options.initialValue ??
       readLiveDoc() ?? {
@@ -595,7 +600,7 @@ function createInternalLocalOplog(
       );
     }
     validateSharedStateRecords(doc.records);
-    options.editor?.read.schema.assertDocument(doc, { unknown: 'preserve' });
+    options.editor?.state.schema.assertDocument(doc, { unknown: 'preserve' });
   };
   validateDocument(currentDoc);
   const initial: OplogState = {
@@ -1223,7 +1228,7 @@ function createInternalLocalOplog(
           ) {
             return;
           }
-          currentDoc = cloneValue(options.editor.read.value());
+          currentDoc = cloneValue(valueGet(options.editor));
           counter += 1;
           localCommitCount += 1;
           vv[peer] = counter;
@@ -1838,9 +1843,7 @@ export const LOCAL_SYNC_CAPABILITY_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.localSync');
 /** Internal editor port token exposing the local-sync API. */
-export const LOCAL_SYNC_INTERNAL_PORT =
-  /*#__PURE__*/
-  createPortToken<LocalSyncApi>('LocalSyncInternalPort');
+export { LOCAL_SYNC_INTERNAL_PORT };
 
 function createDefaultLocalSyncApi(
   options?: LocalSyncPluginOptions,
@@ -2144,7 +2147,9 @@ function createDefaultLocalSyncApi(
       await readyPromise;
       const resolvedKeys = new Set(Object.keys(resolutions));
       const baseValue = cloneValue(
-        host ? host.getValue() : (editor?.read.value() ?? oplog.document())
+        host
+          ? host.getValue()
+          : ((editor ? valueGet(editor) : undefined) ?? oplog.document())
       );
       const nextChildren = [...baseValue.children];
       let touched = false;

@@ -20,6 +20,30 @@ import {
   type NodeKey,
   isElementNode,
   nodeText,
+  blocksDuplicate,
+  blurEditor,
+  childrenGet,
+  cutClipboard,
+  focusEditor,
+  getEditorRootElement,
+  indicateEditorDrag,
+  nodesAbove,
+  nodesBlock,
+  nodesById,
+  nodesGet,
+  nodesParent,
+  nodesPath,
+  nodesSet,
+  resolveDOMNode,
+  resolveEditorDragTarget,
+  resolveWindow,
+  selectionGet,
+  selectionNodeEntries,
+  selectionNodeMode,
+  transferCheck,
+  transferMove,
+  transferNodes,
+  RemoveNodes,
 } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
@@ -27,6 +51,12 @@ import {
   BLOCK_LINK_KEYS,
   type DndBlockActions,
   DUPLICATE_BLOCK_KEYS,
+  dndInsertBlockBelow,
+  dndIsDraggable,
+  dndSelectBlocks,
+  dndBlockActions,
+  dndBlockSelection,
+  dndHasTableCellSelection,
 } from 'platejs/dnd';
 import {
   type ActiveEdgeDrop,
@@ -41,7 +71,13 @@ import {
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseFootnoteDefinitionPlugin } from 'platejs/footnote';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  BaseLockPlugin,
+  isLocked,
+  isOwnLocked,
+  lockNodes,
+  unlockNodes,
+} from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
   type Editor,
@@ -457,7 +493,7 @@ function HandleActionItem({
     <DropdownMenuItem
       aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
       disabled={disabled}
-      finalFocus={() => editor.api.dom.focus()}
+      finalFocus={() => focusEditor(editor)}
       onSelect={run}
     >
       {icon}
@@ -748,12 +784,12 @@ export function HandleActionsMenu({
           ) {
             event.preventDefault();
             onOpenChange(false);
-            editor.api.dom.focus();
+            focusEditor(editor);
           }
         }}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <BlockMenuSearch footer={footer}>
@@ -779,10 +815,8 @@ export function HandleActionItems({
 // A slash plugin opens on typed input only, so the new block gets a real
 // beforeinput once the editor holds focus.
 const typeSlash = (editor: Editor) => {
-  const editorRoot = editor.api.dom.root();
-  const win = editor.api.dom.resolveWindow() as
-    | (Window & typeof globalThis)
-    | null;
+  const editorRoot = getEditorRootElement(editor);
+  const win = resolveWindow(editor);
   const active = win?.document.activeElement ?? null;
 
   if (
@@ -810,7 +844,7 @@ const addBlockBelow = (editor: Editor, element: ElementNode) => {
   let slash = false;
 
   if (
-    !editor.plugin(BaseDndPlugin).api.insertBlockBelow(element, {
+    !dndInsertBlockBelow(editor, element, {
       onInsert: ({ hasPlugin }) => {
         slash = hasPlugin('slashCommand');
       },
@@ -819,7 +853,7 @@ const addBlockBelow = (editor: Editor, element: ElementNode) => {
     return;
   }
 
-  editor.api.dom.focus();
+  focusEditor(editor);
 
   if (slash) requestAnimationFrame(() => typeSlash(editor));
 };
@@ -859,11 +893,7 @@ const isBlockDraggable = (
   element: ElementNode,
   path: readonly number[]
 ): boolean => {
-  if (
-    !editor
-      .plugin(BaseDndPlugin)
-      .read.isDraggable(element, { depth: path.length })
-  ) {
+  if (!dndIsDraggable(editor, element, { depth: path.length })) {
     return false;
   }
 
@@ -871,7 +901,7 @@ const isBlockDraggable = (
   // inline marker row (emoji or backlink number), so hovering it should
   // activate the parent's outer handle instead of overlapping the marker.
   if (path.length > 1 && path.at(-1) === 0) {
-    const parent = editor.read.nodes.parent(element)?.[0];
+    const parent = nodesParent(editor, element)?.[0];
 
     if (isElementNode(parent)) {
       const callout = editor.plugin(BaseCalloutPlugin);
@@ -1261,7 +1291,7 @@ const hasDraggableBlockChildren = (
   element: ElementNode
 ): boolean =>
   element.children.some(
-    (child) => isElementNode(child) && editor.read.schema.isBlock(child)
+    (child) => isElementNode(child) && editor.state.schema.isBlock(child)
   );
 
 const resolveDraggableElement = (
@@ -1275,7 +1305,7 @@ const resolveDraggableElement = (
 
   if (!nodeKey) return null;
 
-  const entry = editor.read.nodes.get(nodeKey);
+  const entry = nodesGet(editor, nodeKey);
 
   if (
     !entry ||
@@ -1447,7 +1477,7 @@ const resolveChildDraggableAtPoint = (
 
       if (!isElementNode(child)) return null;
 
-      const domNode = editor.api.dom.resolveDOMNode(child);
+      const domNode = resolveDOMNode(editor, child);
 
       if (
         !(domNode instanceof HTMLElement) ||
@@ -1525,7 +1555,7 @@ const resolveActiveHoveredDescendant = (
 ): ResolvedDraggable | null => {
   if (!currentHoveredKey) return null;
 
-  const hoveredEntry = editor.read.nodes.get(currentHoveredKey);
+  const hoveredEntry = nodesGet(editor, currentHoveredKey);
 
   if (!hoveredEntry || !isElementNode(hoveredEntry[0])) return null;
 
@@ -1593,7 +1623,7 @@ const resolveDraggableAtPoint = (
   clientY: number | null,
   currentHoveredKey: NodeKey | null = null
 ): ResolvedDraggable | null => {
-  if (editor.read.view.isReadOnly()) return null;
+  if (editor.state.readOnly) return null;
 
   const hasCoords =
     clientX !== null &&
@@ -1614,9 +1644,7 @@ const resolveDraggableAtPoint = (
     ) {
       if (hasCoords) {
         const nearestKey = nearestEl.getAttribute('data-editor-node-key');
-        const nearestEntry = nearestKey
-          ? editor.read.nodes.get(nearestKey)
-          : null;
+        const nearestEntry = nearestKey ? nodesGet(editor, nearestKey) : null;
 
         if (
           nearestEntry &&
@@ -1733,7 +1761,7 @@ const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
     }
   };
 
-  visit(editor.read.children(), []);
+  visit(childrenGet(editor), []);
 
   return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
 };
@@ -1762,7 +1790,7 @@ const resolveKeyboardBlockMenuTarget = (
       if (nodeKey) return { element: currentNode, nodeKey };
     }
 
-    const parentEntry = editor.read.nodes.parent(currentNode);
+    const parentEntry = nodesParent(editor, currentNode);
 
     if (!parentEntry || !isElementNode(parentEntry[0])) break;
 
@@ -1837,21 +1865,18 @@ function HandleActionsMenuContent({
 }) {
   const contextMenuExtension = React.useContext(BlockHandleMenuContext);
   const menuExtension = explicitMenuExtension ?? contextMenuExtension;
-  const dnd = editor.plugin(BaseDndPlugin);
-  const nodes = () => editor.read.transfer.nodes({ node: element });
-  const blockSelection = () => dnd.read.blockSelection(element);
+  const nodes = () => transferNodes(editor, { node: element });
+  const blockSelection = () => dndBlockSelection(editor, element);
   const move = (to: 'next' | 'previous', announce: string) => {
-    editor.api.transfer.move({ announce, nodes: nodes(), to });
+    transferMove(editor, { announce, nodes: nodes(), to });
   };
   const setLocked = (locked: boolean) => {
     const keys = nodes();
 
     editor.update((tx) => {
-      const lock = tx.plugin(BaseLockPlugin);
-
       for (const key of keys) {
-        if (locked) lock.lock({ at: key });
-        else lock.unlock({ at: key });
+        if (locked) lockNodes(tx, { at: key });
+        else unlockNodes(tx, { at: key });
       }
     });
   };
@@ -1861,7 +1886,7 @@ function HandleActionsMenuContent({
       label:
         direction === 'previous' ? 'Move beside previous' : 'Move beside next',
       run: () => {
-        editor.api.transfer.move({
+        transferMove(editor, {
           announce: 'Moved beside',
           nodes: menu.keys,
           to,
@@ -1919,7 +1944,7 @@ function HandleActionsMenuContent({
 
             if (at) {
               editor.update((tx) => {
-                tx.blocks.duplicate({ at });
+                blocksDuplicate(tx, { at });
               });
             }
           }}
@@ -1943,7 +1968,11 @@ function HandleActionsMenuContent({
           onSelect={() => {
             const at = blockSelection();
 
-            if (at) editor.update.nodes.remove({ at });
+            if (at) {
+              editor.update((tx) => {
+                tx.run(RemoveNodes, { options: { at } });
+              });
+            }
           }}
         />
       </BlockMenuQuickActions>
@@ -1978,7 +2007,7 @@ function HandleActionsMenuContent({
             icon: <ScissorsIcon />,
             label: 'Cut',
             run: () => {
-              void editor.api.dom.clipboard.cut({ at: nodes() });
+              void cutClipboard(editor, { at: nodes() });
             },
           },
           ...lockAction,
@@ -2043,7 +2072,7 @@ function DndBlockGutterOverlay({
   const entry = useEditorSelector(
     editor,
     (innerEditor) => {
-      const found = innerEditor.read.nodes.get(nodeKey);
+      const found = nodesGet(innerEditor, nodeKey);
 
       if (!found || !isElementNode(found[0])) return null;
 
@@ -2252,7 +2281,7 @@ function DndBlockGutterOverlay({
         openMenu(event, editor, element, nodeKey, menuExtension);
       }}
       onContextMenu={(event) => {
-        editor.plugin(BaseDndPlugin).api.selectBlocks(element);
+        dndSelectBlocks(editor, element);
 
         const editable = editableRef.current;
         const contextTarget = editable?.parentElement;
@@ -2605,7 +2634,7 @@ const shouldDndOverlayStartActive = (editor: Editor): boolean => {
   const win = globalThis.window;
 
   if (win && decodeBlockHash(win.location.hash)) return true;
-  if (editor.read.selection() !== null) return true;
+  if (selectionGet(editor) !== null) return true;
   if (collectOwnLockedKeys(editor).length > 0) return true;
 
   return false;
@@ -2667,14 +2696,14 @@ function ActiveDndOverlayController({
   const editor = useEditor();
   const [ownerDoc, setOwnerDoc] = React.useState<Document | undefined>(
     () =>
-      editor.api.dom.resolveWindow()?.document ??
+      resolveWindow(editor)?.document ??
       (typeof document === 'undefined' ? undefined : document)
   );
 
   React.useLayoutEffect(() => {
     const nextDoc =
       editableRef.current?.ownerDocument ??
-      editor.api.dom.resolveWindow()?.document ??
+      resolveWindow(editor)?.document ??
       (typeof document === 'undefined' ? undefined : document);
 
     // oxlint-disable-next-line plate/no-unreasoned-state-sync -- iframe editableRef.current.ownerDocument is only readable after commit; expires 2027-03-15; approved zbeyens
@@ -2692,10 +2721,10 @@ function ActiveDndOverlayController({
   );
   const hasTableCellSelection = useEditorSelector(
     (innerEditor) => {
-      if (innerEditor.read.selection() === null) return false;
+      if (selectionGet(innerEditor) === null) return false;
       const dnd = innerEditor.plugin(BaseDndPlugin);
 
-      return dnd.installed && dnd.read.hasTableCellSelection();
+      return dnd.installed && dndHasTableCellSelection(innerEditor);
     },
     { dependsOn: 'selection' }
   );
@@ -2716,13 +2745,13 @@ function ActiveDndOverlayController({
 
   const nodeSelectedKeys = useEditorSelector(
     (innerEditor) => {
-      if (!innerEditor.read.selection.nodeMode()) {
+      if (!selectionNodeMode(innerEditor)) {
         return EMPTY_NODE_KEYS;
       }
 
       const keys: NodeKey[] = [];
 
-      for (const [node, path] of innerEditor.read.selection.nodes()) {
+      for (const [node, path] of selectionNodeEntries(innerEditor)) {
         if (
           !isElementNode(node) ||
           !isBlockDraggable(innerEditor, node, path)
@@ -3295,10 +3324,8 @@ function ActiveDndOverlayController({
 
   const openMenu = React.useCallback<DndOverlayStateValue['openMenu']>(
     (event, targetEditor, element, nodeKey, menuExtension) => {
-      const dnd = targetEditor.plugin(BaseDndPlugin);
-
-      dnd.api.selectBlocks(element);
-      const actions = dnd.read.blockActions(element);
+      dndSelectBlocks(targetEditor, element);
+      const actions = dndBlockActions(targetEditor, element);
       const buttonEl = event.currentTarget;
       const blockEl = findBlockElement(editableRef.current, nodeKey);
 
@@ -3329,7 +3356,7 @@ function ActiveDndOverlayController({
       isCoarsePointer ||
       inkDrawActive ||
       isInkFrozenEditable(editable) ||
-      editor.read.view.isReadOnly()
+      editor.state.readOnly
     ) {
       return false;
     }
@@ -3337,7 +3364,7 @@ function ActiveDndOverlayController({
     if (actionsOpenKeyRef.current !== null) {
       actionsOpenKeyRef.current = null;
       setActiveMenu(null);
-      editor.api.dom.focus();
+      focusEditor(editor);
 
       return true;
     }
@@ -3345,13 +3372,11 @@ function ActiveDndOverlayController({
     const target = resolveKeyboardBlockMenuTarget(editor, editable);
 
     if (!target) return false;
-
-    const dnd = editor.plugin(BaseDndPlugin);
     const blockEl = findBlockElement(editable, target.nodeKey);
 
     blockEl?.scrollIntoView({ block: 'nearest' });
-    dnd.api.selectBlocks(target.element);
-    const actions = dnd.read.blockActions(target.element);
+    dndSelectBlocks(editor, target.element);
+    const actions = dndBlockActions(editor, target.element);
     const view = editable.ownerDocument.defaultView;
     const rtl = view?.getComputedStyle(blockEl ?? editable).direction === 'rtl';
 
@@ -3483,7 +3508,7 @@ function subscribeColdDndWake({
     : undefined;
   const stopCommit = editor.subscribeCommit(({ changed }) => {
     if (
-      (changed.has('selection') && editor.read.selection() !== null) ||
+      (changed.has('selection') && selectionGet(editor) !== null) ||
       (changed.has('document') && collectOwnLockedKeys(editor).length > 0)
     ) {
       wake();
@@ -3492,7 +3517,7 @@ function subscribeColdDndWake({
 
   const win =
     editable?.ownerDocument.defaultView ??
-    editor.api.dom.resolveWindow() ??
+    resolveWindow(editor) ??
     globalThis.window;
   const stopHash = win
     ? subscribeSharedHashChange(win, () => {
@@ -3566,7 +3591,7 @@ function DndOverlayProvider({
         editable.ownerDocument.defaultView?.matchMedia?.('(pointer: coarse)')
           .matches ||
         isInkFrozenEditable(editable) ||
-        editor.read.view.isReadOnly()
+        editor.state.readOnly
       ) {
         return false;
       }
@@ -3631,17 +3656,17 @@ const findBlockKeyForHash = (
   editor: Editor,
   hashId: string
 ): NodeKey | null => {
-  const byId = editor.read.nodes.byId(hashId);
+  const byId = nodesById(editor, hashId);
 
   if (byId) return byId.key;
 
   if (hashId.startsWith('heading-')) {
-    const byHeadingId = editor.read.nodes.byId(hashId.slice('heading-'.length));
+    const byHeadingId = nodesById(editor, hashId.slice('heading-'.length));
 
     if (byHeadingId) return byHeadingId.key;
   }
 
-  const byKey = editor.read.nodes.get(hashId)?.[0];
+  const byKey = nodesGet(editor, hashId)?.[0];
 
   return isElementNode(byKey) ? (editor.key(byKey) ?? null) : null;
 };
@@ -3664,7 +3689,7 @@ function DndBlockHashTarget({
     let timer: ReturnType<typeof setTimeout> | null = null;
     let highlighted: HTMLElement | null = null;
     const frame = requestAnimationFrame(() => {
-      const root = editor.api.dom.root();
+      const root = getEditorRootElement(editor);
 
       if (!root) return;
 
@@ -3700,7 +3725,7 @@ function DndBlockHashNavigator({ editor }: { editor: Editor }) {
     id: string | null;
     seq: number;
   }>(() => {
-    const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+    const win = resolveWindow(editor) ?? globalThis.window;
 
     return {
       id: win ? decodeBlockHash(win.location.hash) : null,
@@ -3709,7 +3734,7 @@ function DndBlockHashNavigator({ editor }: { editor: Editor }) {
   });
 
   React.useEffect(() => {
-    const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+    const win = resolveWindow(editor) ?? globalThis.window;
 
     if (!win) return undefined;
 
@@ -3794,7 +3819,7 @@ const collectMobileDragKeys = (
   element: ElementNode,
   path: readonly number[]
 ): readonly NodeKey[] => {
-  const baseKeys = [...editor.read.transfer.nodes({ node: element })];
+  const baseKeys = [...transferNodes(editor, { node: element })];
 
   if (baseKeys.length === 0) {
     const key = editor.key(element);
@@ -3807,11 +3832,11 @@ const collectMobileDragKeys = (
     const parentPath = path.slice(0, -1);
     const baseIdx = path.at(-1) ?? 0;
     const parentEntry =
-      parentPath.length > 0 ? editor.read.nodes.get(parentPath) : null;
+      parentPath.length > 0 ? nodesGet(editor, parentPath) : null;
     const siblings =
       parentEntry && isElementNode(parentEntry[0])
         ? parentEntry[0].children
-        : editor.read.children();
+        : childrenGet(editor);
 
     for (let i = baseIdx + 1; i < siblings.length; i += 1) {
       const sibling = siblings[i];
@@ -3892,7 +3917,7 @@ const createMobileDragGhost = (
   };
 
   if (
-    editor.read.schema.isVoid(element) ||
+    editor.state.schema.isVoid(element) ||
     COMPACT_DRAG_TYPES.has(element.type)
   ) {
     return buildCompact();
@@ -3996,7 +4021,7 @@ const resolveMobileDropWithIndent = (
   }
 
   const edge = rawTarget.dropEdge ?? rawTarget.edge;
-  const targetEntry = editor.read.nodes.get(rawTarget.targetPath);
+  const targetEntry = nodesGet(editor, rawTarget.targetPath);
   const targetNode = targetEntry?.[0];
   let prevBlock: unknown = null;
 
@@ -4008,7 +4033,7 @@ const resolveMobileDropWithIndent = (
     if (idx > 0) {
       const prevPath = [...rawTarget.targetPath.slice(0, -1), idx - 1];
 
-      prevBlock = editor.read.nodes.get(prevPath)?.[0] ?? null;
+      prevBlock = nodesGet(editor, prevPath)?.[0] ?? null;
     }
   }
 
@@ -4071,7 +4096,7 @@ const commitMobileBlockDrop = (
   let donorListId: string | undefined;
 
   if (baseListKind !== null) {
-    const targetEntry = editor.read.nodes.get(rawTarget.targetPath);
+    const targetEntry = nodesGet(editor, rawTarget.targetPath);
     let prevSib: unknown = null;
 
     if (edge === 'after') {
@@ -4081,7 +4106,7 @@ const commitMobileBlockDrop = (
 
       if (idx > 0) {
         prevSib =
-          editor.read.nodes.get([
+          nodesGet(editor, [
             ...rawTarget.targetPath.slice(0, -1),
             idx - 1,
           ])?.[0] ?? null;
@@ -4101,7 +4126,7 @@ const commitMobileBlockDrop = (
   }
 
   editor.update({ history: 'new-batch' }, (tx) => {
-    const canMove = editor.read.transfer.check({
+    const canMove = transferCheck(editor, {
       nodes: dragKeys,
       to: {
         edge,
@@ -4114,9 +4139,9 @@ const commitMobileBlockDrop = (
 
     if (indentDelta !== 0 || donorListId !== undefined) {
       for (const key of dragKeys) {
-        const preMovePath = editor.read.nodes.path(key);
+        const preMovePath = nodesPath(editor, key);
         const preMoveNode = preMovePath
-          ? editor.read.nodes.get(preMovePath)?.[0]
+          ? nodesGet(editor, preMovePath)?.[0]
           : null;
 
         if (!preMovePath || !isElementNode(preMoveNode)) continue;
@@ -4137,12 +4162,12 @@ const commitMobileBlockDrop = (
         }
 
         if (Object.keys(props).length > 0) {
-          tx.nodes.set(props, { at: preMovePath });
+          nodesSet(tx, props, { at: preMovePath });
         }
       }
     }
 
-    editor.api.transfer.move({
+    transferMove(editor, {
       nodes: dragKeys,
       to: {
         edge,
@@ -4210,12 +4235,13 @@ function MobileRightBlockHandle({
       const lock = currentEditor.plugin(BaseLockPlugin);
 
       if (pinnedKey) {
-        const pinnedEntry = currentEditor.read.nodes.get(pinnedKey);
+        const pinnedEntry = nodesGet(currentEditor, pinnedKey);
 
         if (pinnedEntry && isElementNode(pinnedEntry[0])) {
-          const ownLocked = lock.installed && lock.read.isOwnLocked(pinnedKey);
+          const ownLocked =
+            lock.installed && isOwnLocked(currentEditor, pinnedKey);
           const inheritedLocked =
-            lock.installed && lock.read.isLocked(pinnedKey) && !ownLocked;
+            lock.installed && isLocked(currentEditor, pinnedKey) && !ownLocked;
 
           return {
             element: pinnedEntry[0],
@@ -4229,10 +4255,10 @@ function MobileRightBlockHandle({
 
       if (!editorFocused) return null;
 
-      const selection = currentEditor.read.selection();
-      const selectedNodes = currentEditor.read.selection.nodes();
+      const selection = selectionGet(currentEditor);
+      const selectedNodes = selectionNodeEntries(currentEditor);
       const blockEntry = selection?.focus
-        ? currentEditor.read.nodes.block({
+        ? nodesBlock(currentEditor, {
             at: selection.focus.path,
             mode: 'lowest',
           })
@@ -4246,7 +4272,7 @@ function MobileRightBlockHandle({
       let currentPath = blockEntry[1];
 
       while (currentPath.length > 0) {
-        const found = currentEditor.read.nodes.get(currentPath);
+        const found = nodesGet(currentEditor, currentPath);
 
         if (
           found &&
@@ -4266,9 +4292,9 @@ function MobileRightBlockHandle({
 
       if (!nodeKey) return null;
 
-      const ownLocked = lock.installed && lock.read.isOwnLocked(nodeKey);
+      const ownLocked = lock.installed && isOwnLocked(currentEditor, nodeKey);
       const inheritedLocked =
-        lock.installed && lock.read.isLocked(nodeKey) && !ownLocked;
+        lock.installed && isLocked(currentEditor, nodeKey) && !ownLocked;
 
       return {
         element: candidate[0],
@@ -4455,7 +4481,8 @@ function MobileRightBlockHandle({
         ghost.node.style.transform = `translate3d(${ghostX}px, ${ghostY}px, 0)`;
       }
 
-      const rawTarget = editor.api.dom.drag.resolveTarget(
+      const rawTarget = resolveEditorDragTarget(
+        editor,
         { clientX, clientY },
         { nodes: dragKeys }
       );
@@ -4468,7 +4495,7 @@ function MobileRightBlockHandle({
       );
 
       lastResolution = resolution;
-      editor.api.dom.drag.indicate(resolution?.indicatedTarget ?? null);
+      indicateEditorDrag(editor, resolution?.indicatedTarget ?? null);
     };
 
     const tickAutoScroll = () => {
@@ -4531,7 +4558,7 @@ function MobileRightBlockHandle({
         el.removeAttribute('data-editor-dragging');
       }
       draggedDomEls = [];
-      editor.api.dom.drag.indicate(null);
+      indicateEditorDrag(editor, null);
       setDraggingNodeKey(null);
       tryReleasePointer(button, pointerId);
       if (cleanupDragRef.current === teardown) {
@@ -4554,7 +4581,7 @@ function MobileRightBlockHandle({
         suppressNextClickRef.current = true;
         setDraggingNodeKey(nodeKey);
         onMenuOpenChange(false);
-        editor.api.dom.blur();
+        blurEditor(editor);
 
         dragKeys = collectMobileDragKeys(editor, element, path);
         draggedDomEls = [];
@@ -4703,7 +4730,7 @@ function DndAfterEditableActive({
   React.useEffect(() => {
     const doc =
       overlayState.editableRef.current?.ownerDocument ??
-      editor.api.dom.resolveWindow()?.document ??
+      resolveWindow(editor)?.document ??
       globalThis.document;
 
     if (!doc) return undefined;
@@ -4758,13 +4785,13 @@ function DndAfterEditableActive({
         // Leading table cells already display the row drag handle along their
         // start border, so a nested block handle would sit side-by-side with it.
         if (table.installed) {
-          const cellEntry = currentEditor.read.nodes.above({
+          const cellEntry = nodesAbove(currentEditor, {
             at: key,
             match: (node) => isElementNode(node) && node.type === 'tableCell',
           });
 
           if (cellEntry && cellEntry[1].at(-1) === 0) {
-            const blockNode = currentEditor.read.nodes.get(key)?.[0];
+            const blockNode = nodesGet(currentEditor, key)?.[0];
             const isIndentedOrList =
               isElementNode(blockNode) &&
               (Boolean((blockNode as { listType?: unknown }).listType) ||
@@ -4778,8 +4805,8 @@ function DndAfterEditableActive({
 
         if (
           lock.installed &&
-          lock.read.isLocked(key) &&
-          !lock.read.isOwnLocked(key)
+          isLocked(currentEditor, key) &&
+          !isOwnLocked(currentEditor, key)
         ) {
           inherited.push(key);
 
@@ -4789,7 +4816,7 @@ function DndAfterEditableActive({
           if (
             !isSuppressed &&
             Boolean(
-              currentEditor.read.nodes.above({
+              nodesAbove(currentEditor, {
                 at: key,
                 match: (node) =>
                   isElementNode(node) &&
@@ -5040,9 +5067,9 @@ export const DndPlugin = BaseReactDndPlugin.extend({
     openBlockMenu: {
       keys: BLOCK_MENU_KEYS,
       handler: ({ editor }) => {
-        if (editor.read.view.isReadOnly()) return false;
+        if (editor.state.readOnly) return false;
 
-        const win = editor.api.dom.resolveWindow();
+        const win = resolveWindow(editor);
         const active = win?.document.activeElement ?? null;
         const ElementCtor = win?.Element ?? Element;
 

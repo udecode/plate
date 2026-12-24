@@ -292,7 +292,7 @@ Import `PromptEditorPlugin` and `PROMPT_EDITOR_RECEIVE_TAG` from `platejs/prompt
 ```ts
 import { createEditor } from 'platejs';
 import { BaseMentionPlugin } from 'platejs/mention';
-import { PromptEditorPlugin } from 'platejs/prompt-editor';
+import { PromptEditorPlugin, promptEditorSubmit, promptEditorSyncValue } from 'platejs/prompt-editor';
 
 const editor = createEditor({
   plugins: [
@@ -307,13 +307,11 @@ const editor = createEditor({
     }),
   ],
 });
-
-const prompt = editor.plugin(PromptEditorPlugin);
-prompt.api.syncValue('Review <mention ref="docs/spec.md">Spec</mention>');
-prompt.api.submit();
+promptEditorSyncValue(editor, 'Review <mention ref="docs/spec.md">Spec</mention>');
+promptEditorSubmit(editor);
 ```
 
-`PromptEditorPlugin` provides literal `text/plain` and `text/markdown` paste normalization preserving blank lines, `replaceSlice` unknown-chip stripping (retaining chips present in the draft or accepted by `isKnownChip`), active-trigger `CopilotPlugin` suppression (regardless of plugin order), IME-safe plain `Enter` submission (`shortcuts.send` and `api.submit()`), and controlled value sync (`read.message()`, `update.setMessage()`, and `api.syncValue()`).
+`PromptEditorPlugin` provides literal `text/plain` and `text/markdown` paste normalization preserving blank lines, `replaceSlice` unknown-chip stripping (retaining chips present in the draft or accepted by `isKnownChip`), active-trigger `CopilotPlugin` suppression (regardless of plugin order), IME-safe plain `Enter` submission (`shortcuts.send` and `promptEditorSubmit(editor)`), and controlled value sync (`promptEditorMessage(editor)`, `promptEditorSetMessage(editor, value)`, and `promptEditorSyncValue(editor, value)`).
 
 ## Limits
 

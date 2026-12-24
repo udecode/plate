@@ -1,6 +1,12 @@
 'use client';
 
-import { defineEditorSchema, type EditorDocumentValue, schema } from 'platejs';
+import {
+  defineEditorSchema,
+  type EditorDocumentValue,
+  schema,
+  childrenGet,
+  nodesRemove,
+} from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -104,14 +110,12 @@ const UnknownPreserveExample = () => {
 
   const tryDeleteChildRootBlock = () => {
     try {
-      const index = editor.read
-        .children()
-        .findIndex(
-          (node) => 'type' in node && node.type === 'futureSyncedBlock'
-        );
+      const index = childrenGet(editor).findIndex(
+        (node) => 'type' in node && node.type === 'futureSyncedBlock'
+      );
       if (index !== -1) {
         editor.update((tx) => {
-          tx.nodes.remove({ at: [index] });
+          nodesRemove(tx, { at: [index] });
         });
       }
       setLastError('allowed');

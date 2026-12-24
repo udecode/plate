@@ -40,8 +40,8 @@ const editor = useCreateEditor({
 
 const switchUser = (nextUserId: string) => {
   setSnapshot({
-    commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-    document: editor.read.value(),
+    commentAnchors: commentsAnchors(editor),
+    document: valueGet(editor),
   });
   setUserId(nextUserId);
 };
@@ -89,7 +89,7 @@ const switchUser = (nextUserId: string) => {
 
 ```typescript
 const isBold = useEditorSelector((editor) => {
-  return editor.read.marks()?.bold === true;
+  return marksGet(editor)?.bold === true;
 });
 ```
 
@@ -99,7 +99,7 @@ const isBold = useEditorSelector((editor) => {
 const rootEditor = useRootEditor("header");
 const headerCount = useEditorSelector(
   rootEditor,
-  (editor) => editor.read.children().length,
+  (editor) => childrenGet(editor).length,
   { dependsOn: "document" }
 );
 ```
@@ -108,8 +108,8 @@ const headerCount = useEditorSelector(
 
 ```typescript
 const marks = useEditorSelector((editor) => ({
-  bold: editor.read.marks()?.bold === true,
-  italic: editor.read.marks()?.italic === true,
+  bold: marksGet(editor)?.bold === true,
+  italic: marksGet(editor)?.italic === true,
 }));
 ```
 
@@ -127,12 +127,12 @@ const marks = useEditorSelector((editor) => ({
 ```typescript
 // Include "document" when reading selection because a block
 // selection's end offset follows the selected block's text length.
-const selection = useEditorSelector((editor) => editor.read.selection(), {
+const selection = useEditorSelector((editor) => selectionGet(editor), {
   dependsOn: ["selection", "document"],
 });
 
 const readOnly = useEditorSelector(
-  (editor) => editor.read.view.isReadOnly(),
+  (editor) => editor.state.readOnly,
   { dependsOn: "readOnly" }
 );
 ```
@@ -141,7 +141,7 @@ const readOnly = useEditorSelector(
 
 ```typescript
 const matchingText = useEditorSelector((editor) =>
-  editor.read.text.string([]).includes(query)
+  textString(editor, []).includes(query)
 );
 ```
 
@@ -216,9 +216,9 @@ return (
 
 传入 `options.root` 时，控件会跟随 `useRootEditor` 为该根所跟随的视图，并且无论 DOM 焦点位于何处，`history.undo()` 和 `history.redo()` 都在该视图中运行。每次调用都会读取对应的根以及该根当前的视图。当没有任何 `EditorContent` 显示该根时，控件处于关闭状态且命令不执行任何操作。
 
-未传入 `options.editor` 和 `options.root` 时，控件会跟随下一次撤销或重做将回退的那条变更。历史记录是文档级的，因此撤销会通过用户最近使用过的可写 `EditorContent`，回退文档中最新的一条变更（无论该变更位于哪个根）。`canUndo` 和 `canRedo` 各自独立反映对应方向的状态，因此可能出现撤销可用而重做不可用的情况（例如重做目标变更修改了一个当前没有任何 `EditorContent` 显示的根）。`editor.read.history.hasUndo()` 和 `hasRedo()` 读取整个文档的历史记录，可用于区分历史为空与控件无法触达目标变更。
+未传入 `options.editor` 和 `options.root` 时，控件会跟随下一次撤销或重做将回退的那条变更。历史记录是文档级的，因此撤销会通过用户最近使用过的可写 `EditorContent`，回退文档中最新的一条变更（无论该变更位于哪个根）。`canUndo` 和 `canRedo` 各自独立反映对应方向的状态，因此可能出现撤销可用而重做不可用的情况（例如重做目标变更修改了一个当前没有任何 `EditorContent` 显示的根）。`canUndo(editor)` 和 `hasRedo()` 读取整个文档的历史记录，可用于区分历史为空与控件无法触达目标变更。
 
-当没有任何已显示且可写的 `EditorContent` 能够触达下一次撤销或重做将要修改的根时，未传入 `options.editor` 和 `options.root` 的控件处于关闭状态。当没有 `EditorContent` 显示该根，或显示该根的所有 `EditorContent` 都处于只读状态时，就会发生这种情况。控件处于关闭状态时，其命令不执行任何操作。由元素持有的内容根（例如脚注正文）在自身有 `EditorContent` 显示时按其自身的 `EditorContent` 计入，否则通过持有其宿主元素的根计入，因为虚拟化窗口页面会随宿主元素一起卸载正文。`EditorContent` 内部的撤销与重做快捷键遵循相同规则。传入 `options.editor` 或 `options.root` 的控件会跳过该规则，直接回退下一条变更（无论其位于何处），行为与 `editor.api.history.undo()` 一致。传入 `options.editor` 时，即使没有 `EditorContent` 运行该编辑器，控件也可能保持开启，但此时其命令不执行任何操作。当任意控件对应的视图处于只读状态或正在组合输入文本时，`canUndo` 和 `canRedo` 均为 `false`。
+当没有任何已显示且可写的 `EditorContent` 能够触达下一次撤销或重做将要修改的根时，未传入 `options.editor` 和 `options.root` 的控件处于关闭状态。当没有 `EditorContent` 显示该根，或显示该根的所有 `EditorContent` 都处于只读状态时，就会发生这种情况。控件处于关闭状态时，其命令不执行任何操作。由元素持有的内容根（例如脚注正文）在自身有 `EditorContent` 显示时按其自身的 `EditorContent` 计入，否则通过持有其宿主元素的根计入，因为虚拟化窗口页面会随宿主元素一起卸载正文。`EditorContent` 内部的撤销与重做快捷键遵循相同规则。传入 `options.editor` 或 `options.root` 的控件会跳过该规则，直接回退下一条变更（无论其位于何处），行为与 `undo(editor)` 一致。传入 `options.editor` 时，即使没有 `EditorContent` 运行该编辑器，控件也可能保持开启，但此时其命令不执行任何操作。当任意控件对应的视图处于只读状态或正在组合输入文本时，`canUndo` 和 `canRedo` 均为 `false`。
 
 将 `history.onKeyDown` 作为编辑器旁控件（例如标题输入框）的 `onKeyDown` 传入，即可为其提供撤销与重做快捷键。该处理器仅在命令实际执行时消费快捷键，其余按键全部交由浏览器处理。[集合根](/cn/docs/roots#集合根)展示了在看板焦点元素上的用法。
 
@@ -227,7 +227,7 @@ return (
 当应用代码自身需要获取执行结果时，请使用模型服务。它会跳过上述规则，因此能够回放当前没有视图显示的变更。该调用同步返回；只有实时会话回放会返回带有 `settled` Promise 的 `pending` 结果：
 
 ```typescript
-const result = editor.api.history.undo();
+const result = undo(editor);
 const outcome = result.status === "pending" ? await result.settled : result;
 ```
 
@@ -261,7 +261,7 @@ const outcome = result.status === "pending" ? await result.settled : result;
 当 UI 明确知道目标根时，优先使用 `useRootEditor(root)`。在所有 `EditorContent` 外部，`useEditor()` 已经会自动跟随持有光标的根。而在 `EditorContent` 内部，`useEditor()` 返回的是该编辑区域对应的编辑器，因此当内部组件必须追踪全局选区所在的根时，请从 `useModelEditor()` 中选出光标所在的根，再传给 `useRootEditor`：
 
 ```tsx
-import { selectionRoot } from "platejs";
+import { selectionRoot, selectionGet } from "platejs";
 import {
   useEditorSelector,
   useModelEditor,
@@ -271,7 +271,7 @@ import {
 const model = useModelEditor();
 const activeRoot = useEditorSelector(
   model,
-  (current) => selectionRoot(current.read.selection()),
+  (current) => selectionRoot(selectionGet(current)),
   { dependsOn: "selection" }
 );
 const editor = useRootEditor(activeRoot);
@@ -300,7 +300,7 @@ const editor = useRootEditor(activeRoot);
 ```tsx
 const note = useRootEditor("note");
 
-return <button onClick={() => note.api.dom.focus()}>Edit note</button>;
+return <button onClick={() => focusEditor(note)}>Edit note</button>;
 ```
 
 当其 `EditorRoot` 中没有任何 `EditorContent` 显示该根时，`editable()` 返回 `null` 且 `focus()` 不执行任何操作，即使另一个 `EditorRoot` 中的 `EditorContent` 持有光标也是如此。传入 DOM 节点、事件或指针坐标的调用会在持有它们的根对应的视图中运行（前提是该视图属于同一个 `EditorRoot`），具体说明见[视图](/cn/docs/api/dom#视图)。
@@ -323,11 +323,11 @@ return <button onClick={() => note.api.dom.focus()}>Edit note</button>;
 
 #### `useEditorScrollElement(editor): HTMLElement | null`
 
-订阅为 `editor` 注册的滚动容器元素（与 `editor.api.dom.scroll()` 返回的元素相同）。
+订阅为 `editor` 注册的滚动容器元素（与 `scrollEditor(editor)` 返回的元素相同）。
 
 #### `useEditorScrollElementRef(editor, options?): (element: HTMLElement | null) => void`
 
-创建一个 ref 回调，用于为 `editor` 注册滚动容器元素（例如带滚动条的 `<main>` 祖先元素）。文档中的每个编辑器都会从 `editor.api.dom.scroll()` 读取该容器，虚拟化可编辑区域也会跟随其滚动。传入 `{ fallback: true }` 可使该注册仅在没有其他滚动元素注册时生效。
+创建一个 ref 回调，用于为 `editor` 注册滚动容器元素（例如带滚动条的 `<main>` 祖先元素）。文档中的每个编辑器都会从 `scrollEditor(editor)` 读取该容器，虚拟化可编辑区域也会跟随其滚动。传入 `{ fallback: true }` 可使该注册仅在没有其他滚动元素注册时生效。
 
 #### `useRootChrome(root?, options?): RootChromeController`
 
@@ -388,7 +388,7 @@ const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
 
 #### `usePath(selector?, options?)`
 
-在元素渲染器内部订阅当前元素的路径，或订阅从该路径派生的值。在已渲染元素之外调用时会抛出错误。请仅在渲染期间展示或派生实时路径状态的 UI 中使用；事件处理器可以直接调用 `editor.read.nodes.path(element)`，并在元素未挂载时提前返回。
+在元素渲染器内部订阅当前元素的路径，或订阅从该路径派生的值。在已渲染元素之外调用时会抛出错误。请仅在渲染期间展示或派生实时路径状态的 UI 中使用；事件处理器可以直接调用 `nodesPath(editor, element)`，并在元素未挂载时提前返回。
 
 ```tsx
 const depth = usePath((path) => path.length);
@@ -452,7 +452,7 @@ const hidden = lines.length === 0;
 在支持选项参数的 Hook 上，`equalityFn` 可替换上述比较逻辑。传入 `equalityFn: Object.is` 即可按引用比较单次调用的结果。当选择器恰好只在内容变化时才返回新对象（例如文档的 `children`）时，可使用它只检查一次引用，而无需逐值比较。当组件必须在选择器每次构造新对象时都重新渲染时，也适用该选项。
 
 ```typescript
-const children = useEditorSelector((editor) => editor.read.children(), {
+const children = useEditorSelector((editor) => childrenGet(editor), {
   equalityFn: Object.is,
 });
 ```
@@ -461,7 +461,7 @@ const children = useEditorSelector((editor) => editor.read.children(), {
 
 ```typescript
 const version = useEditorSelector(
-  (editor) => editor.read.runtime.snapshot().version
+  (editor) => lastCommitGet(editor)?.version ?? 0
 );
 ```
 

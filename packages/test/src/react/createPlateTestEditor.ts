@@ -5,6 +5,7 @@ import {
   type RenderResult,
 } from '@testing-library/react';
 import { parseHotkey } from 'is-hotkey';
+import { selectionSet } from 'platejs';
 import {
   type BasePluginInput,
   type CreateEditorOptions,
@@ -271,7 +272,9 @@ export const createTestEditor = async <
       },
       selectAll: async () =>
         act(async () => {
-          editor.update.selection.set([]);
+          editor.update((tx) => {
+            selectionSet(tx, []);
+          });
         }),
       triggerKeyboardEvent,
       type,

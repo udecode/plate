@@ -20,15 +20,27 @@ import {
   schema,
   type Value,
   nodeText,
+  InsertText,
+  nodesEntries,
+  nodesFind,
+  nodesGet,
+  valueGet,
+  linkParseDraft,
+  linkUpsert,
 } from 'platejs';
 import { exportDocx } from 'platejs/docx';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
-import { MarkdownPlugin } from 'platejs/markdown';
+import {
+  MarkdownPlugin,
+  markdownParse,
+  markdownSerialize,
+} from 'platejs/markdown';
 import { BaseMentionPlugin } from 'platejs/mention';
 import {
   BaseReferencePlugin,
   evaluateReferenceDrift,
   extractDocumentReferences,
+  referenceInsert,
   type ReferenceInsertInput,
 } from 'platejs/reference';
 
@@ -249,7 +261,7 @@ const runUrlPolicyFamily = (
         ],
         initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
       });
-      const upserted = freshEditor.update.link.upsert({
+      const upserted = linkUpsert(freshEditor, {
         at: {
           anchor: { offset: 0, path: [0, 0] },
           focus: { offset: 5, path: [0, 0] },
@@ -259,7 +271,7 @@ const runUrlPolicyFamily = (
       });
       if (
         upserted === true ||
-        JSON.stringify(freshEditor.read.value()).includes(
+        JSON.stringify(valueGet(freshEditor)).includes(
           `"type":"${PLUGINS.link}"`
         )
       ) {
@@ -296,7 +308,7 @@ const runUrlPolicyFamily = (
       plugins: [BaseParagraphPlugin, BaseLinkPlugin],
       initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
     });
-    const paddedUpsert = paddedEditor.update.link.upsert({
+    const paddedUpsert = linkUpsert(paddedEditor, {
       at: {
         anchor: { offset: 0, path: [0, 0] },
         focus: { offset: 5, path: [0, 0] },
@@ -304,7 +316,7 @@ const runUrlPolicyFamily = (
       },
       url: '  https://platejs.org/docs  ',
     });
-    const paddedLink = paddedEditor.read.nodes.find({
+    const paddedLink = nodesFind(paddedEditor, {
       at: [],
       type: BaseLinkPlugin,
     });
@@ -491,8 +503,10 @@ const runLinkRulesAndWrapFamily = (
         [{ children: [{ text: tc.input }], type: 'paragraph' }],
         tc.input.length
       );
-      editor.update.text.insert(' ');
-      const linkEntry = editor.read.nodes.find({
+      editor.update((tx) => {
+        tx.run(InsertText, { text: ' ' });
+      });
+      const linkEntry = nodesFind(editor, {
         at: [],
         type: BaseLinkPlugin,
       });
@@ -502,7 +516,7 @@ const runLinkRulesAndWrapFamily = (
           `expected url ${tc.expectedUrl} for ${JSON.stringify(tc.input)}, got ${JSON.stringify(linkEntry?.[0])}`
         );
       }
-      const block0 = editor.read.nodes.get([0])?.[0];
+      const block0 = nodesGet(editor, [0])?.[0];
       const pText = block0 ? nodeText(block0) : '';
       if (!pText.endsWith(tc.expectedTail)) {
         push(
@@ -532,8 +546,10 @@ const runLinkRulesAndWrapFamily = (
       ' link](https://en.wikipedia.org/wiki/Foo_(bar)'.length,
       [0, 2]
     );
-    editor.update.text.insert(')');
-    const linkEntry = editor.read.nodes.find({ at: [], type: BaseLinkPlugin });
+    editor.update((tx) => {
+      tx.run(InsertText, { text: ')' });
+    });
+    const linkEntry = nodesFind(editor, { at: [], type: BaseLinkPlugin });
     if (
       !linkEntry ||
       linkEntry[0].url !== 'https://en.wikipedia.org/wiki/Foo_(bar)'
@@ -555,8 +571,10 @@ const runLinkRulesAndWrapFamily = (
       [{ children: [{ text: badText }], type: 'paragraph' }],
       badText.length
     );
-    badEditor.update.text.insert(')');
-    const badLink = badEditor.read.nodes.find({ at: [], type: BaseLinkPlugin });
+    badEditor.update((tx) => {
+      tx.run(InsertText, { text: ')' });
+    });
+    const badLink = nodesFind(badEditor, { at: [], type: BaseLinkPlugin });
     if (badLink !== undefined) {
       push(
         'link-rules:markdown-emoji-and-balanced-parens',
@@ -575,8 +593,10 @@ const runLinkRulesAndWrapFamily = (
       ],
       'https://example.com'.length
     );
-    editor.update.text.insert(' ');
-    const codeBlockLink = editor.read.nodes.find({
+    editor.update((tx) => {
+      tx.run(InsertText, { text: ' ' });
+    });
+    const codeBlockLink = nodesFind(editor, {
       at: [],
       type: BaseLinkPlugin,
     });
@@ -593,8 +613,10 @@ const runLinkRulesAndWrapFamily = (
       ],
       'https://example.com'.length
     );
-    markEditor.update.text.insert(' ');
-    const codeMarkLink = markEditor.read.nodes.find({
+    markEditor.update((tx) => {
+      tx.run(InsertText, { text: ' ' });
+    });
+    const codeMarkLink = nodesFind(markEditor, {
       at: [],
       type: BaseLinkPlugin,
     });
@@ -642,9 +664,9 @@ const runLinkRulesAndWrapFamily = (
 
     // Block 0 contains a mention so link cannot wrap the whole block 0 range;
     // the existing link inside block 0 must NOT be destroyed if block 0 refuses.
-    editor.update.link.upsert({ url: 'https://new.example' });
+    linkUpsert(editor, { url: 'https://new.example' });
     const linksInBlock0 = [
-      ...editor.read.nodes.entries({ at: [0], type: BaseLinkPlugin }),
+      ...nodesEntries(editor, { at: [0], type: BaseLinkPlugin }),
     ];
     if (linksInBlock0.length === 0) {
       push(
@@ -677,7 +699,7 @@ const runLinkRulesAndWrapFamily = (
       plugins: [BaseParagraphPlugin, BaseLinkPlugin],
     });
 
-    const noopRes = noopEditor.update.link.upsert({
+    const noopRes = linkUpsert(noopEditor, {
       text: 'docs',
       url: 'https://platejs.org',
     });
@@ -719,15 +741,17 @@ const runLinkRulesAndWrapFamily = (
       [{ children: [{ text: `hi ${token}` }], type: 'paragraph' }],
       `hi ${token}`.length
     );
-    editor.update.text.insert(' ');
-    const found = editor.read.nodes.find({ at: [], type: BaseLinkPlugin });
+    editor.update((tx) => {
+      tx.run(InsertText, { text: ' ' });
+    });
+    const found = nodesFind(editor, { at: [], type: BaseLinkPlugin });
     if (!found || found[0].url !== expectedUrl) {
       push(
         caseId,
         `seed autolink for ${JSON.stringify(token)} expected ${expectedUrl}, got ${JSON.stringify(found?.[0]?.url)}`
       );
     }
-    const block0 = editor.read.nodes.get([0])?.[0];
+    const block0 = nodesGet(editor, [0])?.[0];
     const text = block0 ? nodeText(block0) : '';
     if (text !== `hi ${token} `) {
       push(
@@ -772,7 +796,7 @@ const runReferenceCodecFamily = (
       let threw = false;
       try {
         editor.update((tx) => {
-          tx.plugin(BaseReferencePlugin).insert({ ref: badRef });
+          referenceInsert(tx, { ref: badRef });
         });
       } catch (error) {
         threw = error instanceof TypeError;
@@ -900,12 +924,12 @@ const runReferenceCodecFamily = (
       plugins,
     });
 
-    const mdRes = editor.api.markdown.serialize();
+    const mdRes = markdownSerialize(editor);
     if (!mdRes.ok) {
       push(caseId, `Markdown serialize failed: ${JSON.stringify(mdRes)}`);
       continue;
     }
-    const mdParsed = editor.api.markdown.parse(mdRes.data);
+    const mdParsed = markdownParse(editor, mdRes.data);
     if (!mdParsed.ok) {
       push(
         caseId,
@@ -926,7 +950,7 @@ const runReferenceCodecFamily = (
       push(caseId, error instanceof Error ? error.message : String(error));
     }
 
-    const htmlRes = serializeHtml(editor.read.value(), { plugins });
+    const htmlRes = serializeHtml(valueGet(editor), { plugins });
     if (!htmlRes.ok) {
       push(caseId, `HTML serialize failed: ${JSON.stringify(htmlRes)}`);
       continue;
@@ -1480,8 +1504,6 @@ const runDraftAndAnchorFamily = async (
       plugins: [BaseParagraphPlugin, BaseLinkPlugin],
       initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
     });
-    const { parseDraft } = editor.plugin(BaseLinkPlugin).api;
-
     const expectedValid = [
       ['example.com', 'https://example.com'],
       ['example.com/my file.pdf', 'https://example.com/my%20file.pdf'],
@@ -1494,7 +1516,7 @@ const runDraftAndAnchorFamily = async (
     ] as const;
 
     for (const [input, expectedUrl] of expectedValid) {
-      const res = parseDraft(input);
+      const res = linkParseDraft(editor, input);
       if (!res.ok || res.url !== expectedUrl) {
         push(
           'draft:parity-and-classification',
@@ -1507,7 +1529,7 @@ const runDraftAndAnchorFamily = async (
         plugins: [BaseParagraphPlugin, BaseLinkPlugin],
         initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
       });
-      const upserted = probe.update.link.upsert({
+      const upserted = linkUpsert(probe, {
         at: {
           anchor: { offset: 0, path: [0, 0] },
           focus: { offset: 5, path: [0, 0] },
@@ -1532,7 +1554,7 @@ const runDraftAndAnchorFamily = async (
       'localhost:999999',
       'https://example.com\\path',
     ]) {
-      const res = parseDraft(invalid);
+      const res = linkParseDraft(editor, invalid);
       if (res.ok || res.reason !== 'invalid') {
         push(
           'draft:parity-and-classification',
@@ -1547,7 +1569,7 @@ const runDraftAndAnchorFamily = async (
       'blob:https://example.com/1',
       'ftp://example.com/x',
     ]) {
-      const res = parseDraft(disallowed);
+      const res = linkParseDraft(editor, disallowed);
       if (res.ok || res.reason !== 'disallowed') {
         push(
           'draft:parity-and-classification',
@@ -1706,7 +1728,7 @@ const runDraftAndAnchorFamily = async (
       plugins: [BaseParagraphPlugin, BaseLinkPlugin],
       initialValue: [{ children: [{ text: 'x' }], type: 'paragraph' }],
     });
-    const res = editor.plugin(BaseLinkPlugin).api.parseDraft(`${host}:${port}`);
+    const res = linkParseDraft(editor, `${host}:${port}`);
     if (res.ok || res.reason !== 'invalid') {
       push(
         caseId,

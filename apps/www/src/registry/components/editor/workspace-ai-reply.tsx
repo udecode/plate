@@ -27,7 +27,7 @@ import {
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import { projectDeck } from 'platejs/deck';
 import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { markdownParseSlice } from 'platejs/markdown';
 import { type Editor, createEditor } from 'platejs/react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
@@ -811,9 +811,9 @@ export function AssistantMessage({
           <Button
             data-workspace-ai-insert-diagram=""
             onClick={() => {
-              const parsed = markdownEditor
-                .plugin(MarkdownPlugin)
-                .api.parseSlice(mermaidFence, { lossPolicy: 'allow' });
+              const parsed = markdownParseSlice(markdownEditor, mermaidFence, {
+                lossPolicy: 'allow',
+              });
 
               if (parsed.ok && isElementList(parsed.slice.content)) {
                 setDiagramFailed(!onInsertBlocks(parsed.slice.content));

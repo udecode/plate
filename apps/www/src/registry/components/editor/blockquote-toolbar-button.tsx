@@ -1,12 +1,14 @@
 'use client';
 
 import { QuoteIcon } from 'lucide-react';
+import { focusEditor, nodesAbove } from 'platejs';
 import {
   BlockquotePlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
+  blockquoteToggle,
 } from 'platejs/react';
 import type * as React from 'react';
 
@@ -42,7 +44,7 @@ function MountedBlockquoteToolbarButton(
   const pressed = useEditorSelector(
     (current) =>
       current.plugin(BlockquotePlugin).installed &&
-      current.read.nodes.above({
+      nodesAbove(current, {
         match: (node) => 'type' in node && node.type === BlockquotePlugin.name,
       }) !== undefined,
     { dependsOn: ['document', 'selection'] }
@@ -58,14 +60,14 @@ function MountedBlockquoteToolbarButton(
         props.onClick?.(event);
         if (event.defaultPrevented) return;
         if (
-          editor.read.view.isReadOnly() ||
+          editor.state.readOnly ||
           !editor.plugin(BlockquotePlugin).installed
         ) {
           return;
         }
 
-        editor.plugin(BlockquotePlugin).update.toggle();
-        editor.api.dom.focus();
+        blockquoteToggle(editor);
+        focusEditor(editor);
       }}
     >
       {props.children ?? <QuoteIcon />}

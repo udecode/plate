@@ -7,7 +7,7 @@ import {
   ImageIcon,
   LinkIcon,
 } from 'lucide-react';
-import { PLUGINS } from 'platejs';
+import { PLUGINS, focusEditor } from 'platejs';
 import type {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -15,7 +15,7 @@ import type {
   BaseVideoPlugin,
 } from 'platejs/media';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
-import { type UploadKind, UploadPlugin } from 'platejs/upload';
+import { type UploadKind, UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 import { useFilePicker } from 'use-file-picker';
 
@@ -35,6 +35,7 @@ import {
 import {
   MediaUrlAlertDialog,
   MediaUrlPlugin,
+  openMediaUrlDialog,
   useLocalMediaUrlDialog,
 } from './media-url-dialog';
 
@@ -136,7 +137,7 @@ function MediaToolbarButtonView({
       const upload = editor.plugin(UploadPlugin);
       if (!upload.installed) return;
 
-      upload.update.submit(updatedFiles, { kind: currentConfig.kind });
+      uploadSubmit(editor, updatedFiles, { kind: currentConfig.kind });
     },
   });
 
@@ -175,7 +176,7 @@ function MediaToolbarButtonView({
             }}
             onFinalFocus={(event) => {
               event.preventDefault();
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
             align="start"
             alignOffset={-32}
@@ -198,7 +199,7 @@ function MediaToolbarButtonView({
                   const mediaUrl = editor.plugin(MediaUrlPlugin);
 
                   if (mediaUrl.installed) {
-                    mediaUrl.api.open(plugin);
+                    openMediaUrlDialog(editor, plugin);
                   } else {
                     localUrlDialog.open(plugin);
                   }

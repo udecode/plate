@@ -23,6 +23,7 @@ import {
   provide,
   subscribeEditorViewState,
   type TextNode,
+  nodeKey,
 } from '../core';
 import type { DOMSpec } from '../dom';
 import { ContentHole } from './content-hole';
@@ -173,7 +174,7 @@ export function buildNativeLeafSpecFn(
       ...(placement
         ? {
             placement,
-            textKey: editor.read.key(leaf),
+            textKey: nodeKey(editor, leaf),
           }
         : {}),
     };
@@ -188,7 +189,7 @@ const GET_SERVER_MARK_SNAPSHOT = () => EMPTY_MARK_SNAPSHOT;
 function createFallbackMarkSnapshot(editor: Editor, editable: HTMLElement) {
   let cached: MarkHostSnapshot | undefined;
   return (): MarkHostSnapshot => {
-    const version = editor.read.docVersion();
+    const version = editor.state.docVersion;
     const hosts = Array.from(
       editable.querySelectorAll<HTMLElement>('[data-editor-dom-sync-reason]')
     ).filter((h) => h.closest('[data-editor]') === editable);

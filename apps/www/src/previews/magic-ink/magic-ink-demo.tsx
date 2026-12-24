@@ -13,8 +13,16 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import { BaseInkPlugin, type InkTool } from 'platejs/ink';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import { type InkTool, inkMarks, inkRemove } from 'platejs/ink';
+import {
+  InkContent,
+  InkPlugin,
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+  inkSetDigitizedMode,
+  inkSetFingerDraws,
+  inkSetTool,
+} from 'platejs/ink/react';
 import {
   EditorRoot,
   useCreateEditor,
@@ -168,25 +176,24 @@ function MagicPaperOverlay() {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
 
   const measure = React.useCallback(() => {
-    const ink = editor.plugin(InkPlugin).api;
     const next: Record<string, MeasuredBox> = {};
     for (const action of actions) {
       if (action.kind === 'rewrite-word') {
         const hit =
-          ink.measureAnchor({
+          inkMeasureAnchor(editor, {
             blockId: action.blockId,
             end: action.end,
             kind: 'range',
             start: action.start,
           }) ??
-          ink.measureAnchor({
+          inkMeasureAnchor(editor, {
             blockId: action.blockId,
             kind: 'text',
             text: action.fromWord,
           });
         if (hit) next[actionKeyOf(action)] = hit.box;
       } else if (action.kind === 'split-block') {
-        const hit = ink.measureAnchor({
+        const hit = inkMeasureAnchor(editor, {
           blockId: action.blockId,
           end: action.offset + 1,
           kind: 'range',
@@ -200,7 +207,7 @@ function MagicPaperOverlay() {
           };
         }
       } else {
-        const hit = ink.measureAnchor({
+        const hit = inkMeasureAnchor(editor, {
           blockId: action.blockId,
           kind: 'block',
         });
@@ -460,19 +467,18 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   );
 
   React.useEffect(() => {
-    const ink = editor.plugin(InkPlugin);
-    ink.api.setTool(TOOLS.magic);
-    ink.api.setFingerDraws(true);
-    ink.api.setDigitizedMode('hide');
+    inkSetTool(editor, TOOLS.magic);
+    inkSetFingerDraws(editor, true);
+    inkSetDigitizedMode(editor, 'hide');
 
-    if (seededRef.current || ink.read.marks().length > 0) return undefined;
+    if (seededRef.current || inkMarks(editor).length > 0) return undefined;
 
     let raf = 0;
     let attempts = 0;
     const trySeed = () => {
-      if (seededRef.current || ink.read.marks().length > 0) return;
+      if (seededRef.current || inkMarks(editor).length > 0) return;
       const ready = M.INITIAL_MAGIC_INK_SEEDS.every((seed) => {
-        const hit = ink.api.measureAnchor(seed.target);
+        const hit = inkMeasureAnchor(editor, seed.target);
         return Boolean(hit && hit.box.width >= 20 && hit.box.height >= 12);
       });
       if (!ready) {
@@ -492,9 +498,9 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
           samples: seed.samples,
         };
         if (seed.target.kind === 'block') {
-          ink.api.addAnchoredMark({ ...base, target: seed.target });
+          inkAddAnchoredMark(editor, { ...base, target: seed.target });
         } else {
-          ink.api.addAnchoredMark({ ...base, target: seed.target });
+          inkAddAnchoredMark(editor, { ...base, target: seed.target });
         }
       }
     };
@@ -552,13 +558,12 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   const runnableCount = actions.filter(M.isActionRunnable).length;
 
   const setMode = (next: DockMode) => {
-    const ink = editor.plugin(InkPlugin).api;
     if (next === 'edit') {
-      ink.setTool(null);
+      inkSetTool(editor, null);
       return;
     }
-    ink.setFingerDraws(true);
-    ink.setTool(TOOLS[next]);
+    inkSetFingerDraws(editor, true);
+    inkSetTool(editor, TOOLS[next]);
   };
 
   const runMagic = React.useCallback(() => {
@@ -594,8 +599,7 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   const overlayState = React.useMemo<OverlayState>(
     () => ({
       actions,
-      onClear: (markIds) =>
-        editor.update((tx) => tx.plugin(BaseInkPlugin).remove(markIds)),
+      onClear: (markIds) => editor.update((tx) => inkRemove(tx, markIds)),
       onReplace: (key, val) => setReplacements((p) => ({ ...p, [key]: val })),
       onRun: runMagic,
       onStructure: (blockId, target) =>

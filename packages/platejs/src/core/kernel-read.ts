@@ -5,6 +5,7 @@ import {
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
   getDocRootNodes,
+  SURFACE_RUNTIMES,
   withPluginProperties,
 } from './commit-pipeline';
 import type { EditorRead, EditorReadView } from './editor-types';
@@ -236,6 +237,11 @@ export function createKernelRead(
   );
 
   Object.defineProperties(read, {
+    '~state': {
+      configurable: true,
+      enumerable: false,
+      get: () => rt.getEditor()['~state'],
+    },
     schema: {
       configurable: true,
       enumerable: true,
@@ -255,6 +261,7 @@ export function createKernelRead(
     },
   });
 
+  SURFACE_RUNTIMES.set(read, rt);
   return withPluginProperties(read, (key) => {
     const editor = rt.getEditor();
     const entry = editor.kit.pluginsByKey.get(key);

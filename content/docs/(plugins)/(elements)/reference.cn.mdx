@@ -108,11 +108,14 @@ export const editor = createEditor({
 
 ### 插入引用或固定引文
 
-在事务中调用 `update.insert`。当引用落在块末尾时，传入 `{ trailingSpace: true }` 以插入尾部空格。
+在事务中调用 `referenceInsert`。当引用落在块末尾时，传入 `{ trailingSpace: true }` 以插入尾部空格。
 
 ```tsx
+import { referenceInsert } from 'platejs/reference';
+
 editor.update((tx) => {
-  tx.plugin(BaseReferencePlugin).insert(
+  referenceInsert(
+    tx,
     {
       blockId: 'clause-4',
       label: 'Security Policy # Clause 4',

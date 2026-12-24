@@ -11,6 +11,8 @@ import {
   pathEquals,
   type Selection,
   type Transaction,
+  nodesReplace,
+  textDeleteAt,
 } from '../../core';
 import { DECIDE_NON_PROGRESS_ABORT } from '../contracts';
 import {
@@ -413,7 +415,12 @@ function applyPhase1Removals(
       ) {
         if (isTextNode(target)) {
           if (target.text.length > 0) {
-            tx.deleteText(item.path, 0, target.text.length, item.root);
+            textDeleteAt(
+              tx,
+              { offset: 0, path: item.path },
+              target.text.length,
+              item.root
+            );
           }
           // Clear all formatting marks too so an emptied bold line stays plain.
           const clearPatch: Record<string, unknown> = {
@@ -473,7 +480,7 @@ function applyPostRemoveDonations(
     walkDocPreOrder(tx.getValue(), (node, path, root) => {
       if (!root && isElementNode(node) && node.id) {
         const id = movedIds.get(node.id);
-        if (id) tx.nodes.replace({ ...node, id }, { at: path, root });
+        if (id) nodesReplace(tx, { ...node, id }, { at: path, root });
       }
       return false;
     });
@@ -502,7 +509,8 @@ function applyPostRemoveDonations(
       return cid !== null && donation.donorDeleteIds.has(cid);
     });
     if (!isReplacementBlock) continue;
-    tx.nodes.replace(
+    nodesReplace(
+      tx,
       { ...survivor, id: donation.donorId },
       { at: [...donation.parentPath, 0], root: donation.root }
     );

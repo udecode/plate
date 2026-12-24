@@ -22,8 +22,20 @@ import {
   openSpeculativeLane,
   isElementNode,
   isTextNode,
+  childrenGet,
+  Delete,
+  InsertBreak,
+  InsertText,
+  marksAdd,
+  marksGet,
+  marksRemove,
+  nodesGet,
+  selectionGet,
+  selectionSet,
+  valueGet,
+  SetNodes,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredViewMode } from 'platejs/authored';
 import {
   type DocAudioMode,
   type DocAudioPlaybackManifest,
@@ -42,7 +54,7 @@ import {
   sanitizeAudioButtonProps,
   summarizeSpeechBlocks,
 } from 'platejs/doc-audio';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type Editor,
   type EditorElementProps,
@@ -73,7 +85,16 @@ import {
   BaseAudioButtonPlugin,
   BaseDocAudioPlugin,
   DOC_AUDIO_SPECULATIVE_LANE_PREFIX,
+  docAudioClearActiveCue,
+  docAudioRequestPlayback,
+  docAudioSetActiveCue,
   extractAcceptedDocSpeechBlocks,
+} from './doc-audio-plugin';
+
+export {
+  docAudioClearActiveCue,
+  docAudioRequestPlayback,
+  docAudioSetActiveCue,
 } from './doc-audio-plugin';
 
 export const AudioButtonPlugin = toReactPlugin(BaseAudioButtonPlugin);
@@ -144,7 +165,7 @@ const NO_CUES: readonly DocAudioVttCue[] = [];
 const canDictateAtSelection = (
   editor: Editor
 ): { ok: true } | { ok: false; reason: string } => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   if (!selection) {
     return {
       ok: false,
@@ -153,14 +174,8 @@ const canDictateAtSelection = (
   }
   const authored = editor.plugin(AuthoredPlugin);
   if (authored.installed) {
-    const viewMode = (
-      authored.api as { getView?: () => { mode?: string } }
-    ).getView?.();
-    if (
-      viewMode?.mode === 'preview' ||
-      viewMode?.mode === 'accepted' ||
-      viewMode?.mode === 'original'
-    ) {
+    const viewMode = authoredViewMode(editor);
+    if (viewMode === 'accepted' || viewMode === 'proposed') {
       return {
         ok: false,
         reason: 'Dictation is disabled in Authored preview mode.',
@@ -168,21 +183,16 @@ const canDictateAtSelection = (
     }
   }
   const lock = editor.plugin(BaseLockPlugin);
-  if (lock.installed) {
-    const isLocked = (
-      lock.read as { isLocked?: (path?: readonly number[]) => boolean }
-    ).isLocked?.(selection.focus.path);
-    if (isLocked) {
-      return { ok: false, reason: 'Selected block is locked.' };
-    }
+  if (lock.installed && isLocked(editor, selection.focus.path)) {
+    return { ok: false, reason: 'Selected block is locked.' };
   }
   return { ok: true };
 };
 
 /** Places the caret at the end of the document when the view has no selection. */
 export function ensureDictationSelection(editor: Editor) {
-  if (editor.read.selection()) return;
-  const blocks = editor.read.children();
+  if (selectionGet(editor)) return;
+  const blocks = childrenGet(editor);
   const lastIdx = blocks.length - 1;
   const lastBlock = blocks[lastIdx];
   if (!isElementNode(lastBlock) || lastBlock.children.length === 0) {
@@ -190,10 +200,12 @@ export function ensureDictationSelection(editor: Editor) {
   }
   const lastChildIdx = lastBlock.children.length - 1;
   const lastChild = lastBlock.children[lastChildIdx];
-  if (isTextNode(lastChild)) {
-    editor.update.selection.set({
-      offset: lastChild.text.length,
-      path: [lastIdx, lastChildIdx],
+  if (isTextNode(lastChild) && !editor.state.readOnly) {
+    editor.update((tx) => {
+      selectionSet(tx, {
+        offset: lastChild.text.length,
+        path: [lastIdx, lastChildIdx],
+      });
     });
   }
 }
@@ -242,10 +254,10 @@ export function applyVoiceDictationActions(
     }
 
     if (action.kind === 'insert-text') {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       let prefix = '';
       if (sel) {
-        const leaf = editor.read.nodes.get(sel.focus.path)?.[0];
+        const leaf = nodesGet(editor, sel.focus.path)?.[0];
         if (isTextNode(leaf) && sel.focus.offset > 0) {
           const prevChar = leaf.text[sel.focus.offset - 1];
           if (prevChar && !/\s/.test(prevChar)) {
@@ -253,40 +265,50 @@ export function applyVoiceDictationActions(
           }
         }
       }
-      editor.update.text.insert(`${prefix}${action.text}`);
+      editor.update((tx) => {
+        tx.run(InsertText, { text: `${prefix}${action.text}` });
+      });
       applied += 1;
       continue;
     }
 
     if (action.kind === 'punctuation') {
-      editor.update.text.insert(action.text);
+      editor.update((tx) => {
+        tx.run(InsertText, { text: action.text });
+      });
       applied += 1;
       continue;
     }
 
     if (action.kind === 'new-paragraph') {
-      editor.update.break.insert();
+      editor.update((tx) => {
+        tx.run(InsertBreak);
+      });
       applied += 1;
       continue;
     }
 
     if (action.kind === 'new-line') {
-      editor.update.break.insertSoft();
+      editor.update((tx) => {
+        tx.run(InsertText, { text: '\n' });
+      });
       applied += 1;
       continue;
     }
 
     if (action.kind === 'delete-last-word') {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (sel) {
-        const leaf = editor.read.nodes.get(sel.focus.path)?.[0];
+        const leaf = nodesGet(editor, sel.focus.path)?.[0];
         if (isTextNode(leaf) && sel.focus.offset > 0) {
           const before = leaf.text.slice(0, sel.focus.offset);
           const match = /(\s*\S+)\s*$/.exec(before);
           const charsToDelete = match ? match[0].length : 0;
           if (charsToDelete > 0) {
             for (let i = 0; i < charsToDelete; i++) {
-              editor.update.text.deleteBackward({ unit: 'character' });
+              editor.update((tx) => {
+                tx.run(Delete, { unit: 'character', direction: 'backward' });
+              });
             }
             applied += 1;
           }
@@ -297,48 +319,62 @@ export function applyVoiceDictationActions(
 
     if (action.kind === 'toggle-mark') {
       const markKey = action.mark;
-      const currentMarks = editor.read.marks?.() ?? {};
+      const currentMarks = marksGet(editor) ?? {};
       if ((currentMarks as Record<string, unknown>)[markKey]) {
-        editor.update.marks.remove(markKey);
+        editor.update((tx) => {
+          marksRemove(tx, markKey);
+        });
       } else {
-        editor.update.marks.add(markKey, true);
+        editor.update((tx) => {
+          marksAdd(tx, markKey, true);
+        });
       }
       applied += 1;
       continue;
     }
 
     if (action.kind === 'set-block') {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!sel || sel.focus.path.length === 0) continue;
       const firstIndex = sel.focus.path[0];
       if (typeof firstIndex !== 'number') continue;
       const topPath = [firstIndex];
-      const topNode = editor.read.nodes.get(topPath)?.[0];
+      const topNode = nodesGet(editor, topPath)?.[0];
       if (!isElementNode(topNode)) continue;
       if (action.blockType === 'p') {
-        editor.update.nodes.set(
-          { indent: undefined, listType: undefined, type: PLUGINS.paragraph },
-          { at: topPath }
-        );
+        editor.update((tx) => {
+          tx.run(SetNodes, {
+            options: { at: topPath },
+            props: {
+              indent: undefined,
+              listType: undefined,
+              type: PLUGINS.paragraph,
+            },
+          });
+        });
       } else if (
         action.blockType === 'h1' ||
         action.blockType === 'h2' ||
         action.blockType === 'h3'
       ) {
         const level = Number(action.blockType[1]);
-        editor.update.nodes.set(
-          { level, type: PLUGINS.heading },
-          { at: topPath }
-        );
+        editor.update((tx) => {
+          tx.run(SetNodes, {
+            options: { at: topPath },
+            props: { level, type: PLUGINS.heading },
+          });
+        });
       } else if (action.blockType === 'ul' || action.blockType === 'ol') {
-        editor.update.nodes.set(
-          {
-            indent: 1,
-            listType: action.blockType === 'ul' ? 'bulleted' : 'numbered',
-            type: PLUGINS.paragraph,
-          },
-          { at: topPath }
-        );
+        editor.update((tx) => {
+          tx.run(SetNodes, {
+            options: { at: topPath },
+            props: {
+              indent: 1,
+              listType: action.blockType === 'ul' ? 'bulleted' : 'numbered',
+              type: PLUGINS.paragraph,
+            },
+          });
+        });
       }
       applied += 1;
     }
@@ -395,7 +431,7 @@ export function AudioButtonElement(
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          editor.plugin(BaseDocAudioPlugin).api.requestPlayback(sanitized);
+          docAudioRequestPlayback(editor, sanitized);
         }}
       >
         <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -565,7 +601,7 @@ export function DocAudioPlayer({
   React.useEffect(
     () => () => {
       cleanupPlayback();
-      editor.plugin(BaseDocAudioPlugin).api.clearActiveCue();
+      docAudioClearActiveCue(editor);
     },
     [cleanupPlayback, editor]
   );
@@ -576,9 +612,9 @@ export function DocAudioPlayer({
       nextTabId: string | null,
       nextSpeed: number
     ): readonly DocAudioVttCue[] => {
-      const mountedRoot = editor.read.view.root() ?? 'main';
+      const mountedRoot = editor.state.root ?? 'main';
       const snapshot: EditorDocumentValue =
-        documentSnapshot ?? editor.read.value();
+        documentSnapshot ?? valueGet(editor);
       const hasMultiRootSnapshot = Boolean(
         snapshot &&
         typeof snapshot === 'object' &&
@@ -634,12 +670,11 @@ export function DocAudioPlayer({
       index: number,
       nextStatus: 'idle' | 'paused' | 'playing'
     ) => {
-      const { api } = editor.plugin(BaseDocAudioPlugin);
       if (!cue || nextStatus === 'idle') {
-        api.clearActiveCue();
+        docAudioClearActiveCue(editor);
         return;
       }
-      api.setActiveCue({
+      docAudioSetActiveCue(editor, {
         blockIds:
           cue.sourceBlockIds.length > 0 ? cue.sourceBlockIds : [cue.blockId],
         cueIndex: index,
@@ -1014,7 +1049,7 @@ export function DocAudioPlayer({
     if (playbackScopeRef.current === playbackScope) return;
     playbackScopeRef.current = playbackScope;
     cleanupPlayback();
-    editor.plugin(BaseDocAudioPlugin).api.clearActiveCue();
+    docAudioClearActiveCue(editor);
   }, [cleanupPlayback, editor, playbackScope]);
 
   const stopPlayback = React.useCallback(() => {
@@ -1469,13 +1504,13 @@ export function VoiceTypingBar({
         return;
       }
 
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
       if (!selection) {
         discardLane();
         return;
       }
 
-      const currentRoot = editor.read.view.root() ?? 'main';
+      const currentRoot = editor.state.root ?? 'main';
       if (laneRef.current && laneRootRef.current !== currentRoot) {
         discardLane();
       }

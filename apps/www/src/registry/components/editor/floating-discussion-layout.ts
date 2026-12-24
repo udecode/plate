@@ -2,14 +2,27 @@ import {
   type Editor,
   type Range,
   rangeStart as plateRangeStart,
+  resolveDOMNode,
 } from 'platejs';
-import type {
-  AuthoredChangeGroup,
-  AuthoredPlugin,
-  AuthoredViewBlock,
-  AuthoredViewBlockTarget,
+import {
+  type AuthoredChangeGroup,
+  type AuthoredViewBlock,
+  type AuthoredViewBlockTarget,
+  authoredChanges,
+  authoredGroupOf,
+  authoredOutcome,
+  type AuthoredPlugin,
+  authoredView as readAuthoredView,
+  authoredViewBlocks,
 } from 'platejs/authored';
-import type { BaseCommentsPlugin, PendingComment } from 'platejs/comments';
+import {
+  type BaseCommentsPlugin,
+  commentsAttachment,
+  commentsGetSnapshot,
+  commentsGetThreads,
+  commentsPendingRange,
+  type PendingComment,
+} from 'platejs/comments';
 import {
   measureRangeAnchors,
   projectViewportRectToContainer,
@@ -280,7 +293,7 @@ export type MeasureFloatingDiscussionAnchorsOptions = Readonly<{
 /**
  * Measures vertical anchor tops for all floating discussion items in a single
  * batched `#22` `measureRangeAnchors` read (sharing one container frame),
- * falling back to `editor.read.authored.viewBlocks` when preview hides a range
+ * falling back to `authoredViewBlocks` when preview hides a range
  * and to the item's top-level block when a range paints no box.
  */
 export function measureFloatingDiscussionAnchorTops(
@@ -318,11 +331,10 @@ export function measureFloatingDiscussionAnchorTops(
     editable,
   });
 
-  const authoredPortal = options?.authoredPlugin
-    ? editor.plugin(options.authoredPlugin)
-    : null;
-  const authoredRead = authoredPortal?.installed ? authoredPortal.read : null;
-  const authoredView = authoredRead?.view?.();
+  const hasAuthored = Boolean(
+    options?.authoredPlugin && editor.plugin(options.authoredPlugin).installed
+  );
+  const authoredView = hasAuthored ? readAuthoredView(editor) : null;
   const inPreview =
     authoredView !== null &&
     authoredView !== undefined &&
@@ -345,8 +357,9 @@ export function measureFloatingDiscussionAnchorTops(
       continue;
     }
 
-    if (authoredRead && typeof authoredRead.viewBlocks === 'function') {
-      const viewBlocks = authoredRead.viewBlocks(
+    if (hasAuthored) {
+      const viewBlocks = authoredViewBlocks(
+        editor,
         item.kind === 'suggestion'
           ? { groupId: item.id }
           : { range: item.range }
@@ -367,7 +380,7 @@ export function measureFloatingDiscussionAnchorTops(
     }
 
     const start = plateRangeStart(item.range);
-    if (start.root === editor.read.view.root()) {
+    if (start.root === editor.state.root) {
       const key = editor.key([start.path[0]]);
       if (key) fallbackBlockKeys.set(item.id, key);
     }
@@ -395,7 +408,7 @@ export function measureFloatingDiscussionAnchorTops(
 
   for (const [id, key] of fallbackBlockKeys) {
     if (!key) continue;
-    const node = editor.api.dom.resolveDOMNode(key);
+    const node = resolveDOMNode(editor, key);
     if (!node) continue;
     const rawRect = node.getBoundingClientRect();
     if (!isPaintedRect(rawRect)) continue;
@@ -552,31 +565,37 @@ export function readFloatingDiscussionItems(
   const commentsPortal = editor.plugin(options.commentsPlugin);
   if (!commentsPortal.installed) return [];
 
-  const comments = commentsPortal.api;
-  const snapshot = comments.getSnapshot();
+  const ed = editor as Editor;
+  const snapshot = commentsGetSnapshot(ed);
   const visible = new Set(
     options.visibleThreadIds ?? snapshot.visibleThreadIds
   );
   const groupThreads = new Map<string, Set<string>>();
   const items: FloatingDiscussionItem[] = [];
 
-  const authoredPortal =
-    options.includeSuggestions && options.authoredPlugin
-      ? editor.plugin(options.authoredPlugin)
-      : null;
-  const authoredRead = authoredPortal?.installed ? authoredPortal.read : null;
+  const hasAuthored = Boolean(
+    options.includeSuggestions &&
+    options.authoredPlugin &&
+    editor.plugin(options.authoredPlugin).installed
+  );
+  const authoredAdapter = hasAuthored
+    ? {
+        groupOf: (changeId: string) => authoredGroupOf(ed, changeId),
+        outcome: (id: string) => authoredOutcome(ed, id),
+      }
+    : null;
 
-  for (const thread of comments.getThreads()) {
+  for (const thread of commentsGetThreads(ed)) {
     if (thread.resolution) continue;
 
     if (thread.target.type === 'change') {
-      if (!authoredRead) continue;
+      if (!authoredAdapter) continue;
       if (options.visibleThreadIds && !visible.has(thread.id)) continue;
 
       const resolvedGroupIds = resolvePendingChangeThreadGroupIds(
         { target: thread.target },
-        comments.attachment(thread.id),
-        authoredRead
+        commentsAttachment(ed, thread.id),
+        authoredAdapter
       );
       for (const groupId of resolvedGroupIds) {
         let bucket = groupThreads.get(groupId);
@@ -590,7 +609,7 @@ export function readFloatingDiscussionItems(
     }
 
     if (!visible.has(thread.id)) continue;
-    const attachment = comments.attachment(thread.id);
+    const attachment = commentsAttachment(ed, thread.id);
     if (
       attachment?.type === 'range' &&
       attachment.status === 'attached' &&
@@ -600,26 +619,25 @@ export function readFloatingDiscussionItems(
     }
   }
 
-  if (authoredRead) {
-    const read = authoredRead;
+  if (hasAuthored) {
     const groups = new Map<
       string,
       { group: AuthoredChangeGroup; range: Range }
     >();
     const seenCursors = new Set<string>();
     for (let cursor: string | undefined; ;) {
-      const { cursor: nextCursor, items: pageItems } = read.changes({
+      const { cursor: nextCursor, items: pageItems } = authoredChanges(ed, {
         cursor,
         limit: 200,
       });
       for (const change of pageItems) {
-        const group = read.groupOf(change.id);
+        const group = authoredGroupOf(ed, change.id);
         const range =
           change.ranges[0] ??
-          (group && read.viewBlocks
-            ? read
-                .viewBlocks({ groupId: group.id })
-                .find((block) => block.ranges.length > 0)?.ranges[0]
+          (group
+            ? authoredViewBlocks(ed, { groupId: group.id }).find(
+                (block) => block.ranges.length > 0
+              )?.ranges[0]
             : undefined);
         if (!group || !range) continue;
         // A group's card anchors at its earliest change, whatever order the
@@ -648,7 +666,7 @@ export function readFloatingDiscussionItems(
     }
   }
 
-  const pendingRange = comments.pendingRange();
+  const pendingRange = commentsPendingRange(ed);
   if (snapshot.pending && pendingRange) {
     items.push({
       id: FLOATING_DISCUSSION_PENDING_ID,

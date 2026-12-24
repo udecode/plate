@@ -7,6 +7,14 @@ import {
   type Path,
   nodeText,
   pathEquals,
+  focusEditor,
+  getEditableElement,
+  nodesBlocks,
+  nodesGet,
+  resolveDOMNode,
+  resolveRange,
+  selectionGet,
+  selectionSet,
 } from 'platejs';
 import {
   BookmarkPlugin,
@@ -17,6 +25,14 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
+  bookmarkCurrent,
+  bookmarkJump,
+  bookmarkRemove,
+  bookmarkCanSet,
+  bookmarkFind,
+  bookmarkList,
+  bookmarkRename,
+  bookmarkSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -340,8 +356,8 @@ const findBookmarkDomNode = (
   editable: HTMLElement,
   item: BookmarkListItem
 ): HTMLElement | null => {
-  const entry = editor.read.nodes.get(item.path);
-  const direct = entry ? editor.api.dom.resolveDOMNode(entry[0]) : null;
+  const entry = nodesGet(editor, item.path);
+  const direct = entry ? resolveDOMNode(editor, entry[0]) : null;
 
   if (direct instanceof HTMLElement && editable.contains(direct)) {
     return direct;
@@ -388,7 +404,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
       if (!portal.installed) return [] as readonly BookmarkListItem[];
 
-      return portal.read.list().map((entry) => ({
+      return bookmarkList(current).map((entry) => ({
         href: entry.href,
         key: `${current.key(entry.node) ?? entry.path.join('.')}:${entry.slug}`,
         path: entry.path,
@@ -713,7 +729,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       event.preventDefault();
       setOpenBookmark(null);
       setCopyError(null);
-      editor.api.dom.focus();
+      focusEditor(editor);
     };
 
     doc.addEventListener('pointerdown', handlePointerDown, true);
@@ -728,12 +744,12 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
   if (!bookmarkPortal.installed || bookmarks.length === 0) return null;
 
   const handleRemove = (slug: string) => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    editor.plugin(BookmarkPlugin).update.remove(slug);
+    bookmarkRemove(editor, slug);
     setOpenBookmark(null);
     setCopyError(null);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const renderIndicator = (item: MeasuredBookmarkIndicator) => {
@@ -927,13 +943,13 @@ export function BookmarkToolbarButton(
 }
 
 function readSuggestedBookmarkSlug(
-  editor: Pick<ReturnType<typeof useEditor>, 'read'>,
+  editor: ReturnType<typeof useEditor>,
   currentSlug: string | null
 ) {
   if (currentSlug) return currentSlug;
 
-  const firstBlock = editor.read.selection()
-    ? editor.read.nodes.blocks({ mode: 'lowest' })[0]?.[0]
+  const firstBlock = selectionGet(editor)
+    ? nodesBlocks(editor, { mode: 'lowest' })[0]?.[0]
     : undefined;
 
   return firstBlock
@@ -980,17 +996,17 @@ function MountedBookmarkToolbarButton(
         };
       }
 
-      const currentEntry = portal.read.current();
+      const currentEntry = bookmarkCurrent(current);
       const currentSlug = currentEntry?.slug ?? null;
 
       return {
-        bookmarks: portal.read.list().map(({ href, path, slug, text }) => ({
+        bookmarks: bookmarkList(current).map(({ href, path, slug, text }) => ({
           href,
           key: `${path.join('.')}:${slug}`,
           slug,
           text,
         })),
-        canSet: portal.read.canSet(),
+        canSet: bookmarkCanSet(current),
         currentSlug,
         suggestedSlug: readSuggestedBookmarkSlug(current, currentSlug),
       };
@@ -1001,9 +1017,9 @@ function MountedBookmarkToolbarButton(
   if (!bookmarkPlugin.installed) return null;
 
   const syncDomSelectionIfMissing = () => {
-    if (editor.read.selection()) return;
+    if (selectionGet(editor)) return;
 
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     const domSelection = editable?.ownerDocument.getSelection();
 
     if (
@@ -1015,13 +1031,11 @@ function MountedBookmarkToolbarButton(
       return;
     }
 
-    const range = editor.api.dom.resolveRange(domSelection, {
-      exactMatch: false,
-    });
+    const range = resolveRange(editor, domSelection);
 
-    if (range) {
+    if (range && !editor.state.readOnly) {
       editor.update({ history: 'skip' }, (tx) => {
-        tx.selection.set(range);
+        selectionSet(tx, range);
       });
     }
   };
@@ -1029,8 +1043,7 @@ function MountedBookmarkToolbarButton(
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
       syncDomSelectionIfMissing();
-      const currentSlug =
-        editor.plugin(BookmarkPlugin).read.current()?.slug ?? null;
+      const currentSlug = bookmarkCurrent(editor)?.slug ?? null;
       setDraftSlug(readSuggestedBookmarkSlug(editor, currentSlug));
     }
     setOpen(nextOpen);
@@ -1040,7 +1053,7 @@ function MountedBookmarkToolbarButton(
   const handleSubmit = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
     const clean = stripLeadingHash(draftSlug);
 
@@ -1051,9 +1064,7 @@ function MountedBookmarkToolbarButton(
 
       return;
     }
-
-    const portal = editor.plugin(BookmarkPlugin);
-    const collision = portal.read.find(clean);
+    const collision = bookmarkFind(editor, clean);
 
     if (
       collision &&
@@ -1066,8 +1077,8 @@ function MountedBookmarkToolbarButton(
     }
 
     const ok = snapshot.currentSlug
-      ? portal.update.rename(snapshot.currentSlug, clean)
-      : portal.update.set(clean);
+      ? bookmarkRename(editor, snapshot.currentSlug, clean)
+      : bookmarkSet(editor, clean);
 
     if (!ok) {
       setError('Place the cursor in a paragraph or heading to add a bookmark.');
@@ -1077,13 +1088,13 @@ function MountedBookmarkToolbarButton(
 
     setError(null);
     setOpen(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const handleRemove = (slug: string) => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    editor.plugin(BookmarkPlugin).update.remove(slug);
+    bookmarkRemove(editor, slug);
     setError(null);
     if (snapshot.currentSlug?.toLowerCase() === slug.toLowerCase()) {
       setDraftSlug('');
@@ -1091,7 +1102,7 @@ function MountedBookmarkToolbarButton(
   };
 
   const handleJump = (slug: string) => {
-    editor.plugin(BookmarkPlugin).api.jump(slug);
+    bookmarkJump(editor, slug);
     setOpen(false);
   };
 
@@ -1132,7 +1143,7 @@ function MountedBookmarkToolbarButton(
         className="w-96 max-w-[calc(100vw-1.5rem)] p-3"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         {!readOnly && (

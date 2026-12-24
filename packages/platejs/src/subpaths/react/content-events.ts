@@ -10,6 +10,7 @@ import {
   pathEquals,
   type Range,
   type Selection,
+  selectionGet,
 } from '../../core';
 import { isObj } from '../../core/plugin-utils';
 import { isComposingKeyEvent } from '../../dom';
@@ -160,7 +161,7 @@ export function bindContentEvents(
     onInteract,
   } = options;
   const h = () => handlersRef.current;
-  const isRo = () => Boolean(editor?.read.view.isReadOnly());
+  const isRo = () => Boolean(editor?.state.readOnly);
   const actEl = () => el.ownerDocument?.activeElement;
   const setFlag = (key: 'composing' | 'focused', val: boolean) => {
     if (!editor) return;
@@ -214,7 +215,7 @@ export function bindContentEvents(
       if (handle.spec.editOnly && isRo()) continue;
       const synth = kd ? toSynth(ev, 4) : (shared ??= toSynth(ev));
       const res = fn({
-        api: editor.plugin(handle).api,
+        api: Reflect.get(editor.plugin(handle), 'api'),
         editor,
         event: synth,
         onPasteResult: h().onPasteResult,
@@ -470,7 +471,7 @@ export function bindContentEvents(
     const ls = getHandlers(editor).get('pointerSelectionEnd');
     const onEnd = h().onPointerSelectionEnd;
     if (!ls && !onEnd) return;
-    let m: Selection | null = editor.read.selection();
+    let m: Selection | null = selectionGet(editor);
     if (
       m?.kind !== 'text' ||
       (m.anchor.offset === m.focus.offset &&
@@ -486,7 +487,7 @@ export function bindContentEvents(
         if (m?.kind !== 'text') return;
         if (handle.spec.editOnly && isRo()) continue;
         fn({
-          api: editor.plugin(handle).api,
+          api: Reflect.get(editor.plugin(handle), 'api'),
           editor,
           selection: { anchor: m.anchor, focus: m.focus },
         });

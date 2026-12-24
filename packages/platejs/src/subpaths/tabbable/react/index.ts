@@ -14,6 +14,17 @@ import {
   pathIsBefore,
   rangeEnd,
   rangeStart,
+  focusEditor,
+  getEditableElement,
+  nodeGet,
+  nodesIsVoid,
+  nodesPath,
+  pointsAfter,
+  pointsBefore,
+  pointsStart,
+  resolveNode,
+  selectionGet,
+  selectionNodeEntries,
 } from '../../../core';
 import { getActiveElement } from '../../../dom';
 import {
@@ -244,8 +255,8 @@ function findEnclosingVoid(
 ): readonly [Descendant, Path] | undefined {
   for (let len = point.path.length; len >= 1; len -= 1) {
     const ancestorPath = point.path.slice(0, len);
-    const node = editor.read.node(ancestorPath, point.root);
-    if (node && isElementNode(node) && editor.read.nodes.isVoid(node)) {
+    const node = nodeGet(editor, ancestorPath, point.root);
+    if (node && isElementNode(node) && nodesIsVoid(editor, node)) {
       return [node, ancestorPath];
     }
   }
@@ -259,14 +270,14 @@ function caretPointOutsideVoids(
 ): Point | null {
   const forward = direction === 'forward';
   let point: Point | null = forward
-    ? (editor.read.points.after(path) ?? null)
-    : (editor.read.points.start(path) ?? null);
+    ? (pointsAfter(editor, path) ?? null)
+    : (pointsStart(editor, path) ?? null);
   let voidEntry = point ? findEnclosingVoid(editor, point) : undefined;
 
   while (voidEntry) {
     point = forward
-      ? (editor.read.points.after(voidEntry[1]) ?? null)
-      : (editor.read.points.before(voidEntry[1]) ?? null);
+      ? (pointsAfter(editor, voidEntry[1]) ?? null)
+      : (pointsBefore(editor, voidEntry[1]) ?? null);
     voidEntry = point ? findEnclosingVoid(editor, point) : undefined;
   }
 
@@ -316,11 +327,8 @@ function findTabDestination(
     return point ? { point, type: 'point' } : null;
   }
 
-  const selection = editor.read.selection();
-  const selectedNodes =
-    typeof editor.read.selection.nodes === 'function'
-      ? editor.read.selection.nodes()
-      : [];
+  const selection = selectionGet(editor);
+  const selectedNodes = selectionNodeEntries(editor);
   const selectionPath: Path =
     (direction === 'forward'
       ? selectedNodes.at(-1)?.[1]
@@ -397,7 +405,7 @@ function TabbableEffects(): null {
   React.useEffect(() => {
     if (readOnly) return undefined;
 
-    const editorDOMNode = editor.api.dom.editable();
+    const editorDOMNode = getEditableElement(editor);
 
     if (!editorDOMNode) return undefined;
 
@@ -458,11 +466,11 @@ function TabbableEffects(): null {
           return null;
         }
 
-        const node = editor.api.dom.resolveNode(domNode);
+        const node = resolveNode(editor, domNode);
 
         if (!node || !isNode(node)) return null;
 
-        const path = editor.read.nodes.path(node);
+        const path = nodesPath(editor, node);
 
         if (!path) return null;
 
@@ -588,7 +596,7 @@ function TabbableEffects(): null {
               },
               { origin: 'tabbable:focus', save: false }
             );
-            editor.api.dom.focus();
+            focusEditor(editor);
             break;
           }
         }
@@ -649,7 +657,7 @@ export const TabbablePlugin = toReactPlugin(
       insertTabbableEntries: () => [],
       isTabbable: ({ editor, entry }) =>
         isElementNode(entry.node) &&
-        Boolean(editor.read.schema?.isVoid?.(entry.node.type)),
+        Boolean(editor.state.schema?.isVoid?.(entry.node.type)),
       query: () => true,
     }),
   })

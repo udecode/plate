@@ -20,7 +20,7 @@ docs:
 - 重置选区完整覆盖的块的对齐、行高和缩进。
 - 保留列表层级、标题级别、链接、评论和建议。
 - 光标处只清除接下来输入的文字会带上的样式。
-- `Mod+\` 快捷键和绑定的 `editor.update.formatting.clear` 方法。
+- `Mod+\` 快捷键和独立的 `formattingClear` 辅助函数。
 - `formatting` 插件点，用于其他插件添加的块样式。
 
 </PackageInfo>
@@ -90,8 +90,8 @@ export const editor = createEditor({
 `clear` 作用于选区，或作用于传入的 `at` 范围。
 
 ```tsx
-editor.update.formatting.clear();
-editor.update.formatting.clear({
+formattingClear(editor);
+formattingClear(editor, {
   at: {
     anchor: { offset: 0, path: [0, 0] },
     focus: { offset: 5, path: [0, 0] },
@@ -146,11 +146,11 @@ export const ShadePlugin = definePlugin("shade", {
 
 | 接口 | 归属 | 作用 |
 | --- | --- | --- |
-| `BaseFormattingPlugin` | `platejs` | 带 `clear` 更新方法的无头插件。 |
+| `BaseFormattingPlugin` | `platejs` | 与 `formattingClear` 配套的无头格式化插件。 |
 | `FormattingPlugin` | `platejs/react` | 带 `Mod+\` 快捷键的 React 插件。 |
 | `formatting` | `platejs` | 块样式及保留它们的块的插件点。 |
 | `FormattingKit` | Registry 套件 | 添加 `FormattingPlugin`。 |
-| `ClearFormattingToolbarButton` | Registry UI | 调用 `formatting.clear` 并显示快捷键的工具栏按钮。 |
+| `ClearFormattingToolbarButton` | Registry UI | 调用 `formattingClear(editor)` 并显示快捷键的工具栏按钮。 |
 
 ## API 参考
 
@@ -158,15 +158,14 @@ export const ShadePlugin = definePlugin("shade", {
 | --- | --- | --- |
 | `FormattingPlugin` | `platejs/react` | React 清除格式插件。 |
 | `BaseFormattingPlugin` | `platejs` | 无头清除格式插件。 |
-| `editor.update.formatting.clear(options?)` | `platejs` | 清除选区或 `options.at` 中的格式。 |
-| `tx.formatting.clear(options?)` | `platejs` | 用于更大原子更新的事务形式。 |
+| `formattingClear(editor, options?)` | `platejs` | 清除选区或 `options.at` 中的格式（接受 `editor` 或 `tx`）。 |
 | `formatting.of(contribution)` | `platejs` | 从插件提供 `block` 属性和 `keeps` 判断。 |
 
 ## 选项
 
 | 选项 | 接口 | 用途 |
 | --- | --- | --- |
-| `at` | `formatting.clear` | 要清除的范围，默认为选区。 |
+| `at` | `formattingClear` | 要清除的范围，默认为选区。 |
 | `block` | `formatting.of` | 从完整覆盖的块上去掉的元素属性。 |
 | `keeps` | `formatting.of` | 按属性给出的判断，接收 `{ index, node, path, siblings }`，返回 true 时该块保留这个属性。 |
 

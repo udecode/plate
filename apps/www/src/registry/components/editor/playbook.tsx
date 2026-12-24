@@ -12,10 +12,42 @@ import {
   MapPinIcon,
   MessageSquareTextIcon,
 } from 'lucide-react';
-import { isElementNode, isTextNode } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
-import { BaseCommentsPlugin } from 'platejs/comments';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  type NodeKey,
+  isElementNode,
+  isTextNode,
+  scrollEditorIntoView,
+  nodesById,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  textDelete,
+  textInsert,
+  nodeKey,
+  nodesEntries,
+  selectionGet,
+  valueGet,
+} from 'platejs';
+import {
+  AuthoredPlugin,
+  projectAuthoredDocument,
+  authoredChanges,
+  authoredGroupMembers,
+  authoredGroupOf,
+  authoredPropose,
+  authoredWithdraw,
+} from 'platejs/authored';
+import {
+  BaseCommentsPlugin,
+  commentsCreateThread,
+  commentsSetActive,
+} from 'platejs/comments';
+import {
+  BaseLockPlugin,
+  lockNodes,
+  unlockNodes,
+  isOwnLocked,
+} from 'platejs/lock';
 import { useIsOwnLocked } from 'platejs/lock/react';
 import {
   type ClauseEvaluationResult,
@@ -191,9 +223,8 @@ function ClauseLockButton({
               editor.update((tx) => {
                 const at = editor.key(element);
                 if (!at) return;
-                const lock = tx.plugin(BaseLockPlugin);
-                if (locked) lock.unlock({ at });
-                else lock.lock({ at });
+                if (locked) unlockNodes(tx, { at });
+                else lockNodes(tx, { at });
               });
             }}
             onMouseDown={(event) => event.preventDefault()}
@@ -507,7 +538,7 @@ const createOccurrenceId = (clauseId: string) =>
   `occ_${clauseId}_${crypto.randomUUID().slice(0, 8)}`;
 
 const readTopLevel = (editor: Editor) =>
-  editor.read((state) => state.value().children);
+  editor.read((state) => valueGet(state).children);
 
 const findOccurrenceKey = (editor: Editor, occurrenceId: string) => {
   const node = [...readTopLevel(editor)]
@@ -518,14 +549,14 @@ const findOccurrenceKey = (editor: Editor, occurrenceId: string) => {
     );
 
   return node?.id
-    ? editor.read((state) => state.nodes.byId(node.id)?.key)
+    ? editor.read((state) => nodesById(state, node.id)?.key)
     : undefined;
 };
 
 const resolveInsertIndex = (editor: Editor) =>
   editor.read((state) => {
-    const selection = state.selection();
-    const count = state.value().children.length;
+    const selection = selectionGet(state);
+    const count = valueGet(state).children.length;
 
     if (!selection || !('anchor' in selection)) return count;
 
@@ -577,7 +608,7 @@ export function applyClauseInsertion(
   let changeId: string | undefined;
   const inserted = editor.update.result((tx) => {
     if (options?.tracked) {
-      changeId = tx.plugin(AuthoredPlugin).propose({
+      changeId = authoredPropose(tx, {
         data: {
           clauseId: rule.clauseId,
           occurrenceId: clauseOccurrenceId,
@@ -588,7 +619,7 @@ export function applyClauseInsertion(
         },
       });
     }
-    tx.nodes.insert(node, { at: [at] });
+    nodesInsert(tx, node, { at: [at] });
   });
 
   if (inserted.status !== 'committed') return { ok: false, reason: 'refused' };
@@ -606,9 +637,8 @@ export function applyClauseInsertion(
   if (key !== undefined) {
     try {
       locked =
-        editor.update.result((tx) =>
-          tx.plugin(BaseLockPlugin).lock({ at: key })
-        ).status === 'committed';
+        editor.update.result((tx) => lockNodes(tx, { at: key })).status ===
+        'committed';
     } catch {
       locked = false;
     }
@@ -622,10 +652,10 @@ export function applyClauseInsertion(
   if (key !== undefined) {
     try {
       const removed = editor.update.result((tx) => {
-        const entry = tx.nodes.get(key);
+        const entry = nodesGet(tx, key);
         if (!entry) return false;
         const [, path] = entry;
-        tx.nodes.remove({ at: path });
+        nodesRemove(tx, { at: path });
         return true;
       });
       rolledBack = removed.status === 'committed' && removed.value;
@@ -664,26 +694,22 @@ const collectOwnLockedKeys = (editor: Editor, blockIds: readonly string[]) => {
   const lock = editor.plugin(BaseLockPlugin);
   if (!lock.installed) return [];
 
-  const keys: Array<Parameters<typeof lock.read.isOwnLocked>[0]> = [];
+  const keys: NodeKey[] = [];
   const seen = new Set<unknown>();
 
   editor.read((state) => {
     for (const id of blockIds) {
-      const rootEntry = state.nodes.byId(id);
+      const rootEntry = nodesById(state, id);
       if (!rootEntry) continue;
-      for (const [node, path] of state.nodes.entries({ at: rootEntry.path })) {
+      for (const [node, path] of nodesEntries(state, { at: rootEntry.path })) {
         if (
           typeof node === 'object' &&
           node !== null &&
           'locked' in node &&
           (node as { locked?: unknown }).locked === true
         ) {
-          const key = state.key(node);
-          if (
-            key !== undefined &&
-            !seen.has(key) &&
-            lock.read.isOwnLocked(path)
-          ) {
+          const key = nodeKey(state, node);
+          if (key != null && !seen.has(key) && isOwnLocked(editor, path)) {
             seen.add(key);
             keys.push(key);
           }
@@ -745,7 +771,7 @@ export function applyFallbackSwap(
   options?: Readonly<{ unlockLocked?: boolean }>
 ): FallbackSwapResult {
   const projected = projectAuthoredDocument(
-    editor.read((state) => state.value()),
+    editor.read((state) => valueGet(state)),
     { editor, projection: 'proposed' }
   );
 
@@ -790,7 +816,7 @@ export function applyFallbackSwap(
   if (lockedKeys.length > 0) {
     const unlocked = editor.update.result((tx) => {
       for (const key of lockedKeys) {
-        tx.plugin(BaseLockPlugin).unlock({ at: key });
+        unlockNodes(tx, { at: key });
       }
     });
 
@@ -828,7 +854,7 @@ export function applyFallbackSwap(
       const paths: number[] = [];
 
       for (const id of fresh.blockIds) {
-        const entry = tx.nodes.byId(id);
+        const entry = nodesById(tx, id);
 
         if (!entry || entry.path.length !== 1) return false;
         paths.push(entry.path[0]);
@@ -855,7 +881,7 @@ export function applyFallbackSwap(
           )
         : [];
 
-      changeId = tx.plugin(AuthoredPlugin).propose({
+      changeId = authoredPropose(tx, {
         data: {
           clauseId: plan.clauseId,
           clauseVersion: plan.clauseVersion,
@@ -883,9 +909,9 @@ export function applyFallbackSwap(
 
         // Last edit first, so earlier offsets stay valid.
         for (const { from, insert, to } of [...edits].reverse()) {
-          if (insert) tx.text.insert(insert, { at: toPoint(to) });
+          if (insert) textInsert(tx, insert, { at: toPoint(to) });
           if (to > from) {
-            tx.text.delete({
+            textDelete(tx, {
               at: { anchor: toPoint(from), focus: toPoint(to) },
             });
           }
@@ -895,20 +921,20 @@ export function applyFallbackSwap(
       }
 
       for (const index of [...paths].sort((a, b) => b - a)) {
-        tx.nodes.remove({ at: [index] });
+        nodesRemove(tx, { at: [index] });
       }
 
       // A tracked removal keeps the old blocks in place, so the replacement
       // lands after whichever of them survive.
       const surviving = fresh.blockIds.flatMap((id) => {
-        const entry = tx.nodes.byId(id);
+        const entry = nodesById(tx, id);
 
         return entry ? [entry.path[0]] : [];
       });
       const at =
         surviving.length > 0 ? Math.max(...surviving) + 1 : Math.min(...paths);
 
-      tx.nodes.insert(replacementNode, { at: [at] });
+      nodesInsert(tx, replacementNode, { at: [at] });
 
       return true;
     });
@@ -921,7 +947,7 @@ export function applyFallbackSwap(
     if (lockedKeys.length > 0) {
       const relocked = editor.update.result((tx) => {
         for (const key of lockedKeys) {
-          tx.plugin(BaseLockPlugin).lock({ at: key });
+          lockNodes(tx, { at: key });
         }
       });
       rolledBackLock = relocked.status === 'committed';
@@ -1044,12 +1070,10 @@ export async function applyClauseProposal(
   if (!comments.installed) {
     return { changeId, clauseOccurrenceId, ok: true };
   }
-
-  const authored = editor.plugin(AuthoredPlugin);
-  const group = authored.read.groupOf(changeId);
+  const group = authoredGroupOf(editor, changeId);
   const targetId = group?.id ?? changeId;
   const members = group
-    ? authored.read.groupMembers(group.id)?.map((member) => ({
+    ? authoredGroupMembers(editor, group.id)?.map((member) => ({
         id: member.id,
         incarnations: [...member.incarnations],
       }))
@@ -1059,9 +1083,9 @@ export async function applyClauseProposal(
     options?.commentBody?.trim() ||
     buildProposalCommentBody(input.rule, input.position, input.playbook);
 
-  let threadResult: Awaited<ReturnType<typeof comments.api.createThread>>;
+  let threadResult: Awaited<ReturnType<typeof commentsCreateThread>>;
   try {
-    threadResult = await comments.api.createThread({
+    threadResult = await commentsCreateThread(editor, {
       body: commentText,
       data: {
         clauseId: input.rule.clauseId,
@@ -1082,16 +1106,16 @@ export async function applyClauseProposal(
   }
 
   if (threadResult.status !== 'applied') {
-    const pendingChange = authored.read
-      .changes()
-      .items.find((item) => item.id === changeId);
+    const pendingChange = authoredChanges(editor).items.find(
+      (item) => item.id === changeId
+    );
     let rolledBack = false;
     if (pendingChange) {
       const rollback = editor.update.result((tx) => {
-        tx.plugin(AuthoredPlugin).withdraw([pendingChange]);
+        authoredWithdraw(tx, [pendingChange]);
         if (lockedKeys.length > 0 && editor.plugin(BaseLockPlugin).installed) {
           for (const key of lockedKeys) {
-            tx.plugin(BaseLockPlugin).lock({ at: key });
+            lockNodes(tx, { at: key });
           }
         }
       });
@@ -1112,7 +1136,7 @@ export async function applyClauseProposal(
 function useDocumentReview(playbook: ClausePlaybook) {
   const editor = useEditor();
   const document = useEditorSelector(
-    (innerEditor) => innerEditor.read((state) => state.value()),
+    (innerEditor) => innerEditor.read((state) => valueGet(state)),
     { dependsOn: ['text', 'structure', 'properties', 'authored'] }
   );
 
@@ -1152,7 +1176,7 @@ const jumpToClauseBlock = (
 ): boolean => {
   const targetPath = editor.read((state) => {
     if (occurrenceId) {
-      const occBlock = [...state.value().children]
+      const occBlock = [...valueGet(state).children]
         .reverse()
         .find(
           (block) =>
@@ -1160,13 +1184,13 @@ const jumpToClauseBlock = (
             block.clauseOccurrenceId === occurrenceId
         );
       if (occBlock?.id) {
-        const entry = state.nodes.byId(occBlock.id);
+        const entry = nodesById(state, occBlock.id);
         if (entry) return entry.path;
       }
     }
 
     for (const id of blockIds) {
-      const entry = state.nodes.byId(id);
+      const entry = nodesById(state, id);
       if (entry) return entry.path;
     }
 
@@ -1175,7 +1199,7 @@ const jumpToClauseBlock = (
 
   if (!targetPath) return false;
 
-  editor.api.dom?.scrollIntoView(targetPath, {
+  scrollEditorIntoView(editor, targetPath, {
     block: 'center',
     scrollMode: 'if-needed',
   });
@@ -1263,8 +1287,7 @@ export function PlaybookProvider({
       const authored = innerEditor.plugin(AuthoredPlugin);
       if (!authored.installed) return '';
 
-      return authored.read
-        .changes()
+      return authoredChanges(innerEditor)
         .items.map((item) => item.id)
         .join('\0');
     },
@@ -1737,7 +1760,7 @@ function ProposalCard({
                     jump();
                     const comments = editor.plugin(BaseCommentsPlugin);
                     if (comments.installed && applied.commentThreadId) {
-                      comments.api.setActive([applied.commentThreadId]);
+                      commentsSetActive(editor, [applied.commentThreadId]);
                     }
                   }}
                 >

@@ -40,11 +40,10 @@ npx shadcn@latest add @plate/local-sync-status
 ```
 
 ```ts title="offline-editor.ts"
-import { createEditor } from "platejs";
+import { createEditor, textInsert } from "platejs";
 import {
   indexedDbStorageAdapter,
-  LocalSyncPlugin,
-} from "platejs/sync";
+  LocalSyncPlugin, localSyncFlush, localSyncWhenReady } from "platejs/sync";
 
 const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
 
@@ -60,17 +59,17 @@ const editor = createEditor({
   ],
 });
 
-await editor.api.localSync.whenReady();
+await localSyncWhenReady(editor);
 
 editor.update((tx) => {
-  tx.text.insert(" (saved locally)", { at: { offset: 13, path: [0, 0] } });
+  textInsert(tx, " (saved locally)", { at: { offset: 13, path: [0, 0] } });
 });
 
-await editor.api.localSync.flush();
+await localSyncFlush(editor);
 editor.destroy();
 ```
 
-在执行程序化写入前始终等待 `editor.api.localSync.whenReady()`，并在调用 `editor.destroy()` 前等待 `editor.api.localSync.flush()`，确保待写入分片完整落盘。
+在执行程序化写入前始终等待 `localSyncWhenReady(editor)`，并在调用 `editor.destroy()` 前等待 `localSyncFlush(editor)`，确保待写入分片完整落盘。
 
 ## 存储适配器
 
@@ -88,12 +87,12 @@ editor.destroy();
 通过 `editor.api.localSync`（或直接使用 `createLocalOplog`）在对等端、设备或文件之间交换二进制操作日志载荷：
 
 ```ts
-const delta = await editorA.api.localSync.export({
-  from: editorB.api.localSync.versionVector(),
+const delta = await localSyncExport(editorA, {
+  from: localSyncVersionVector(editorB),
   mode: "update",
 });
 
-const result = await editorB.api.localSync.importBatch([delta], {
+const result = await localSyncImportBatch(editorB, [delta], {
   strategy: "keep-conflicts",
 });
 
@@ -101,7 +100,7 @@ if (result.status === "conflict") {
   const resolutions = Object.fromEntries(
     result.conflicts.map((conflict) => [conflict.id, "parent" as const])
   );
-  await editorB.api.localSync.resolveConflicts(resolutions);
+  await localSyncResolveConflicts(editorB, resolutions);
 }
 ```
 
@@ -112,7 +111,7 @@ if (result.status === "conflict") {
 - `{ mode: 'snapshot' }`：包含完整因果历史的文档快照。
 - `{ mode: 'shallow-snapshot', frontiers? }`：锚定在 `frontiers` 的浅快照，用于控制冷启动载荷体积。
 
-调用 `await editor.api.localSync.compact({ shallow: true })` 可压缩历史分片以回收存储空间。
+调用 `await localSyncCompact(editor, { shallow: true })` 可压缩历史分片以回收存储空间。
 
 ## 端到端加密与盲中继
 
@@ -126,8 +125,7 @@ import {
   generateDeviceIdentity,
   LocalSyncPlugin,
   loopbackBlindRelayTransport,
-  memoryStorageAdapter,
-} from "platejs/sync";
+  memoryStorageAdapter, localSyncWhenReady } from "platejs/sync";
 
 const device = await generateDeviceIdentity();
 const genesis = await createGenesisKeyEpoch({
@@ -165,15 +163,15 @@ const editor = createEditor({
   ],
 });
 
-await editor.api.localSync.whenReady();
+await localSyncWhenReady(editor);
 ```
 
 核心 E2EE 与中继契约：
 
 - **默认不可导出密钥：** `generateDeviceIdentity()` 默认生成不可导出的 `CryptoKey`，可直接用于 IndexedDB 结构化克隆；仅在需要通过 `exportDeviceIdentity` 导出备份时传入 `{ extractable: true }`。
-- **密钥轮换与成员吊销：** 管理员通过 `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` 轮换纪元密钥，并调用 `await editor.api.localSync.rotateEpoch(next.epochRecord)` 安装新纪元。被吊销设备无法解封后续纪元密钥。
+- **密钥轮换与成员吊销：** 管理员通过 `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` 轮换纪元密钥，并调用 `await localSyncRotateEpoch(editor, next.epochRecord)` 安装新纪元。被吊销设备无法解封后续纪元密钥。
 - **零知识中继校验：** `createBlindRelay()` 在不持有明文解密密钥的情况下验证纪元链签名、写入者角色与 Ed25519 信封签名，并默认拒绝过期纪元写入（`rejectStaleEpochWrites: true`）。
-- **不可读信封保留：** 使用当前设备无权解封的纪元加密的信封会保留在 `editor.api.localSync.unreadable()` 中，不会中断文档水合。
+- **不可读信封保留：** 使用当前设备无权解封的纪元加密的信封会保留在 `localSyncUnreadable(editor)` 中，不会中断文档水合。
 
 ## 主权 E2EE 密钥库、配对与恢复
 
@@ -205,21 +203,21 @@ Plate Pro 提供 [`@plate-pro/vault-git`](/cn/docs/pro/slices/vault-git)，交�
 | `compactAfterOps` | `number` | 自动压缩的操作数量阈值。 |
 | `e2ee` | `LocalE2eeConfig` | 可选 WebCrypto 设备身份、纪元链与 `BlindRelayTransport`。 |
 
-### `editor.api.localSync`（`LocalSyncApi`）
+### 本地同步函数（`platejs/sync`）
 
-| 方法 | 说明 |
+| 函数 | 说明 |
 | --- | --- |
-| `status()` | 返回 `LocalSyncStatus`（`phase`、`activeEpochId`、`conflictCount`、`epochForked`、`frontiers`、`pendingDepsCount`、`unreadableCount`、`error?`）。 |
-| `subscribe(listener)` | 订阅状态变更，返回取消订阅函数。 |
-| `whenReady()` | 初始存储水合完成并解除只读保护后解析。 |
-| `flush()` | 将所有待写入的本地操作日志刷新至 `storage`（以及已配置的中继）。 |
-| `frontiers()` / `versionVector()` | 返回当前因果 `Frontiers` 或 `VersionVector`。 |
-| `export(mode)` | 导出 `'update'`、`'updates-in-range'`、`'snapshot'` 或 `'shallow-snapshot'` 二进制载荷。 |
-| `importBatch(payloads, options?)` | 导入二进制操作日志并返回可区分联合 `OplogImportResult`。 |
-| `conflicts()` / `resolveConflicts(resolutions)` | 读取或裁决待处理的冷合并冲突。 |
-| `compact(options?)` | 压缩已存储的操作日志分片并返回 `OplogCompactResult`。 |
-| `rotateEpoch(record)` | 安装经校验的后继 `KeyEpochRecord` 以完成密钥轮换。 |
-| `unreadable()` | 列出当前密钥无法解密的 `UnreadableEnvelope[]`。 |
+| `localSyncStatus(editor)` | 返回 `LocalSyncStatus`（`phase`、`activeEpochId`、`conflictCount`、`epochForked`、`frontiers`、`pendingDepsCount`、`unreadableCount`、`error?`）。 |
+| `localSyncSubscribe(editor, listener)` | 订阅状态变更，返回取消订阅函数。 |
+| `localSyncWhenReady(editor)` | 初始存储水合完成并解除只读保护后解析。 |
+| `localSyncFlush(editor)` | 将所有待写入的本地操作日志刷新至 `storage`（以及已配置的中继）。 |
+| `localSyncFrontiers(editor)` / `localSyncVersionVector(editor)` | 返回当前因果 `Frontiers` 或 `VersionVector`。 |
+| `localSyncExport(editor, mode)` | 导出 `'update'`、`'updates-in-range'`、`'snapshot'` 或 `'shallow-snapshot'` 二进制载荷。 |
+| `localSyncImportBatch(editor, payloads, options?)` | 导入二进制操作日志并返回可区分联合 `OplogImportResult`。 |
+| `localSyncConflicts(editor)` / `localSyncResolveConflicts(editor, resolutions)` | 读取或裁决待处理的冷合并冲突。 |
+| `localSyncCompact(editor, options?)` | 压缩已存储的操作日志分片并返回 `OplogCompactResult`。 |
+| `localSyncRotateEpoch(editor, record)` | 安装经校验的后继 `KeyEpochRecord` 以完成密钥轮换。 |
+| `localSyncUnreadable(editor)` | 列出当前密钥无法解密的 `UnreadableEnvelope[]`。 |
 
 ## 相关文档
 

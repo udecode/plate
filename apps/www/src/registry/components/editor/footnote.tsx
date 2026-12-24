@@ -2,8 +2,27 @@
 
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
-import { type ElementNode, type Path, nodeText } from 'platejs';
-import { createPageFootnotesLens } from 'platejs/footnote';
+import {
+  type ElementNode,
+  type Path,
+  nodeText,
+  focusEditor,
+  nodesParent,
+  textString,
+} from 'platejs';
+import {
+  createPageFootnotesLens,
+  footnoteCreateDefinition,
+  footnoteDefinition,
+  footnoteInsert,
+  footnoteIsDuplicateDefinition,
+  footnoteLabel,
+  footnoteNextRef,
+  footnoteNormalizeDuplicateDefinition,
+  footnoteReferences,
+  footnoteRefs,
+  footnoteSelectDefinition,
+} from 'platejs/footnote';
 import {
   FootnotePlugin,
   FootnoteDefinitionPlugin,
@@ -12,8 +31,10 @@ import {
   resolveFootnoteTargetDOMNode,
   useFootnoteHostEditor,
   useFootnoteLabel,
+  footnoteFocusDefinition,
+  footnoteFocusReference,
 } from 'platejs/footnote/react';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type Editor,
@@ -114,7 +135,7 @@ const focusFootnoteControl = (editor: Editor, path?: Path) => {
 const isPathLocked = (editor: Editor, path?: Path) => {
   const lock = editor.plugin(BaseLockPlugin);
 
-  return Boolean(path && lock.installed && lock.read.isLocked(path));
+  return Boolean(path && lock.installed && isLocked(editor, path));
 };
 
 const getDefinitionPreviewText = (entry?: readonly [ElementNode, Path]) =>
@@ -140,12 +161,12 @@ const getReferenceContextLabel = (
   path: Path,
   index: number
 ) => {
-  const parentEntry = editor.read.nodes.parent(path);
+  const parentEntry = nodesParent(editor, path);
   const fallback = `Reference ${index + 1}`;
 
   if (!parentEntry) return fallback;
 
-  const text = editor.read.text.string(parentEntry[1]);
+  const text = textString(editor, parentEntry[1]);
   const normalized = text.replace(/\s+/g, ' ').trim();
 
   if (!normalized) return fallback;
@@ -160,9 +181,9 @@ function InlineFootnoteLensFocus({ refId }: { refId: string }) {
 
   React.useLayoutEffect(() => {
     lensEditor.update((tx) => {
-      tx.plugin(FootnotePlugin).selectDefinition({ ref: refId });
+      footnoteSelectDefinition(tx, { ref: refId });
     });
-    lensEditor.api.dom.focus();
+    focusEditor(lensEditor);
   }, [lensEditor, refId]);
 
   return null;
@@ -176,10 +197,9 @@ function InlineFootnoteEditor({
   refId: string;
 }) {
   const modelEditor = useModelEditor();
-  const hostRoot = useEditorSelector(
-    (current) => current.read((state) => state.view.root()),
-    { dependsOn: ['state'] }
-  );
+  const hostRoot = useEditorSelector((current) => current.state.root, {
+    dependsOn: ['state'],
+  });
   const lens = React.useMemo(
     () =>
       createPageFootnotesLens([refId], {
@@ -218,7 +238,6 @@ export function FootnoteReferenceElement(
   const path = usePath();
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const footnote = editor.plugin(FootnotePlugin);
   const ref = element.ref ?? '';
   const label = useFootnoteLabel({ ref });
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
@@ -244,7 +263,7 @@ export function FootnoteReferenceElement(
   const modJumpedOnPointerDownRef = React.useRef(false);
   const open = openedBy !== null;
   const isResolved = useEditorSelector(
-    () => Boolean(ref && footnote.read.definition({ ref })),
+    () => Boolean(ref && footnoteDefinition(editor, { ref })),
     { dependsOn: FOOTNOTE_DEPENDENCIES }
   );
   if (editingInline && !isResolved) {
@@ -253,7 +272,7 @@ export function FootnoteReferenceElement(
   const previewText = useEditorSelector(
     () =>
       open && !editingInline && ref
-        ? getDefinitionPreviewText(footnote.read.definition({ ref }))
+        ? getDefinitionPreviewText(footnoteDefinition(editor, { ref }))
         : undefined,
     { dependsOn: FOOTNOTE_DEPENDENCIES }
   );
@@ -264,7 +283,7 @@ export function FootnoteReferenceElement(
   const definitionLocked = useEditorSelector(
     (current) => {
       if (!open || readOnly || !ref) return false;
-      const defPath = footnote.read.definition({ ref })?.[1];
+      const defPath = footnoteDefinition(editor, { ref })?.[1];
 
       return isPathLocked(current, defPath);
     },
@@ -305,13 +324,13 @@ export function FootnoteReferenceElement(
   const jumpToDefinition = () => {
     close();
 
-    if (!footnote.read.definition({ ref })) {
+    if (!footnoteDefinition(editor, { ref })) {
       if (readOnly || isPathLocked(editor, path)) return false;
 
-      footnote.update.createDefinition({ focus: false, ref });
+      footnoteCreateDefinition(editor, { focus: false, ref });
     }
 
-    return footnote.api.focusDefinition({ ref });
+    return footnoteFocusDefinition(editor, { ref });
   };
 
   return (
@@ -358,10 +377,13 @@ export function FootnoteReferenceElement(
                 // Mod+click already jumped on pointerdown or mousedown.
                 if (!readOnly && (event.metaKey || event.ctrlKey)) return;
                 if (readOnly) {
-                  if (footnote.read.definition({ ref }) && jumpToDefinition()) {
+                  if (
+                    footnoteDefinition(editor, { ref }) &&
+                    jumpToDefinition()
+                  ) {
                     focusFootnoteControl(
                       editor,
-                      footnote.read.definition({ ref })?.[1]
+                      footnoteDefinition(editor, { ref })?.[1]
                     );
                   }
 
@@ -493,7 +515,7 @@ export function FootnoteReferenceElement(
                           event.preventDefault();
                           event.stopPropagation();
                           close();
-                          footnote.api.focusReference({ ref });
+                          footnoteFocusReference(editor, { ref });
                         }}
                         onMouseDown={(event) => {
                           event.preventDefault();
@@ -570,7 +592,6 @@ export function FootnoteDefinitionElement(
   const hostEditor = useFootnoteHostEditor();
   const readOnly = useEditorReadOnly();
   const isProjected = hostEditor !== editor;
-  const footnote = hostEditor.plugin(FootnotePlugin);
   const ref = element.ref ?? '';
   const label = useFootnoteLabel({ ref });
   const [referencePickerOpen, setReferencePickerOpen] = React.useState(false);
@@ -585,15 +606,17 @@ export function FootnoteDefinitionElement(
         const isDuplicate =
           !isProjected &&
           !!path &&
-          footnote.read.isDuplicateDefinition({ path });
+          footnoteIsDuplicateDefinition(hostEditor, { path });
 
         return {
           duplicateReplacementRef: isDuplicate
-            ? footnote.read.nextRef()
+            ? footnoteNextRef(hostEditor)
             : undefined,
           isDuplicateDefinition: isDuplicate,
           referenceCount:
-            !isDuplicate && ref ? footnote.read.references({ ref }).length : 0,
+            !isDuplicate && ref
+              ? footnoteReferences(hostEditor, { ref }).length
+              : 0,
         };
       },
       { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameDefinitionState }
@@ -618,20 +641,20 @@ export function FootnoteDefinitionElement(
     hostEditor,
     (current) =>
       referencePickerOpen && !isDuplicateDefinition && ref
-        ? footnote.read
-            .references({ ref })
-            .map((entry: readonly [ElementNode, Path], index: number) => ({
+        ? footnoteReferences(hostEditor, { ref }).map(
+            (entry: readonly [ElementNode, Path], index: number) => ({
               index,
               label: getReferenceContextLabel(current, entry[1], index),
-            }))
+            })
+          )
         : CLOSED_REFERENCE_ITEMS,
     { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameReferenceItems }
   );
   const focusReference = (index = 0) => {
-    if (footnote.api.focusReference({ ref, index }) && readOnly) {
+    if (footnoteFocusReference(hostEditor, { ref, index }) && readOnly) {
       focusFootnoteControl(
         hostEditor,
-        footnote.read.references({ ref })[index]?.[1]
+        footnoteReferences(hostEditor, { ref })[index]?.[1]
       );
     }
   };
@@ -799,7 +822,7 @@ export function FootnoteDefinitionElement(
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  footnote.update.normalizeDuplicateDefinition({
+                  footnoteNormalizeDuplicateDefinition(hostEditor, {
                     ref: duplicateReplacementRef,
                     path,
                   });
@@ -880,7 +903,7 @@ const footnoteMatchBand = (
 };
 
 export function FootnoteComboboxContent() {
-  const { read: footnoteApi } = useEditor().plugin(FootnotePlugin);
+  const editor = useEditor();
   const numbering = usePluginStore(FootnotePlugin, (state) => state.numbering);
   const numberingFormat = usePluginStore(
     FootnotePlugin,
@@ -889,12 +912,12 @@ export function FootnoteComboboxContent() {
   const query = useInlineComboboxQuery().trim();
   const { footnotes, nextRef } = useEditorSelector<FootnoteOptions>(
     () => ({
-      footnotes: footnoteApi.refs().map((ref: string) => ({
-        label: footnoteApi.label({ ref }) ?? ref,
+      footnotes: footnoteRefs(editor).map((ref: string) => ({
+        label: footnoteLabel(editor, { ref }) ?? ref,
         ref,
-        text: getDefinitionPreviewText(footnoteApi.definition({ ref })),
+        text: getDefinitionPreviewText(footnoteDefinition(editor, { ref })),
       })),
-      nextRef: footnoteApi.nextRef(),
+      nextRef: footnoteNextRef(editor),
     }),
     { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameOptions }
   );
@@ -939,17 +962,14 @@ export function FootnoteComboboxContent() {
             onSelect={(tx) => {
               if (
                 createdRef &&
-                tx
-                  .plugin(FootnotePlugin)
-                  .refs()
-                  .some(
-                    (existing: string) => existing.toLowerCase() === lowerQuery
-                  )
+                footnoteRefs(editor).some(
+                  (existing: string) => existing.toLowerCase() === lowerQuery
+                )
               ) {
                 return false;
               }
 
-              tx.plugin(FootnotePlugin).insert({
+              footnoteInsert(tx, {
                 focusDefinition: false,
                 ...(createdRef ? { ref: createdRef } : {}),
               });
@@ -969,7 +989,7 @@ export function FootnoteComboboxContent() {
           <InlineComboboxItem
             key={ref}
             onSelect={(tx) => {
-              tx.plugin(FootnotePlugin).insert({ focusDefinition: false, ref });
+              footnoteInsert(tx, { focusDefinition: false, ref });
             }}
           >
             <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">

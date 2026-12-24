@@ -2,9 +2,15 @@
 
 import { cn } from 'cn';
 import { ArrowRightIcon, CheckIcon } from 'lucide-react';
-import { createEditor, HtmlPlugin } from 'platejs';
+import { createEditor, HtmlPlugin, valueGet } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
-import { BaseFieldPlugin, readFields } from 'platejs/field';
+import {
+  BaseFieldPlugin,
+  readFields,
+  fieldGetSubmission,
+  fieldList,
+  fieldUpdate,
+} from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import {
   EditorRoot,
@@ -154,7 +160,7 @@ function FieldWorkspace({
   const editor = useEditor();
   const modelEditor = useModelEditor();
   const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
-  const fields = useEditorSelector((c) => c.plugin(FieldPlugin).read.fields(), {
+  const fields = useEditorSelector((c) => fieldList(c), {
     dependsOn: 'document',
     equalityFn: Object.is,
   });
@@ -163,7 +169,7 @@ function FieldWorkspace({
   );
   const [role, setRole] = React.useState(lease.tenant);
   const [accepted, setAccepted] = React.useState(() =>
-    seededSubmissions(lease, editor.read.value())
+    seededSubmissions(lease, valueGet(editor))
   );
   const [shown, setShown] = React.useState<FieldSubmitted | null>(null);
   const [view, setView] = React.useState('summary');
@@ -184,7 +190,7 @@ function FieldWorkspace({
     tab === 'fill' && view === 'print'
       ? current?.ok
         ? current.document
-        : editor.read.value()
+        : valueGet(editor)
       : null;
   const printContextValue = React.useMemo(
     () => ({
@@ -220,9 +226,9 @@ function FieldWorkspace({
     runClosed(() => {
       const next = replaySubmission(
         accepted,
-        editor.read.value(),
+        valueGet(editor),
         fillRole,
-        (other) => editor.plugin(FieldPlugin).read.submission(other),
+        (other) => fieldGetSubmission(editor, other),
         lease
       );
       if (next.ok) setAccepted(next.accepted);
@@ -233,7 +239,7 @@ function FieldWorkspace({
     runClosed(() => {
       editor.update((tx) => {
         for (const [fieldId, value] of sampleAnswers(fields, lease)) {
-          tx.plugin(FieldPlugin).update(fieldId, { value });
+          fieldUpdate(tx, fieldId, { value });
         }
       });
       if (tab === 'fill') switchRole(lease.tenant);

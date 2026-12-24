@@ -136,13 +136,13 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 ## 提交、重试和查看任务
 
 ```tsx
-editor.plugin(UploadPlugin).update.submit(files, { after: blockKey });
-editor.plugin(UploadPlugin).update.submit(files, { kind: 'image' });
-editor.plugin(UploadPlugin).update.submit(files, { slot: draftKey });
-editor.plugin(UploadPlugin).update.retry(draftKey);
-editor.plugin(UploadPlugin).api.cancel(draftKey);
+uploadSubmit(editor, files, { after: blockKey });
+uploadSubmit(editor, files, { kind: 'image' });
+uploadSubmit(editor, files, { slot: draftKey });
+uploadRetry(editor, draftKey);
+uploadCancel(editor, draftKey);
 editor.plugin(UploadPlugin).store.get('accept', 'image');
-editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
+uploadFitsAfter(editor, draftKey);
 ```
 
 `submit` 接受 `File[]` 或 `FileList`。它在修改文档前验证整个批次，在提交后
@@ -161,17 +161,15 @@ editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
 `submit` 把草稿作为块插入。如果容器要把每个草稿包在自己的元素中，例如图库卡片或白板的[图片图形](/cn/docs/board#图片文件)，就由容器自己插入草稿。在同一次更新中，先用 `admit` 检查批次，插入它返回的草稿，再用 `fill` 指明每个文件的草稿：
 
 ```ts
-import { BaseUploadPlugin } from 'platejs/upload';
+import { BaseUploadPlugin, uploadAdmit } from 'platejs/upload';
+import { blocksInsert } from 'platejs';
 
 editor.update((tx) => {
-  const batch = tx.plugin(BaseUploadPlugin).admit(files, { kind: 'image' });
+  const batch = uploadAdmit(tx, files, { kind: 'image' });
 
   if (!batch || 'failure' in batch) return;
 
-  tx.blocks.insert(
-    batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
-    { at: [0] }
-  );
+  blocksInsert(tx, batch.drafts.map((draft) => ({ children: [draft], type: 'card' })), { at: [0] });
   batch.fill(
     batch.drafts.flatMap((_draft, index) => tx.key([index, 0]) ?? [])
   );

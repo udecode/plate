@@ -8,6 +8,7 @@ import {
   isTextNode,
   isElementNode,
   getPlainText,
+  valueGet,
 } from '../../core';
 import { evaluateSchema } from '../../core/plugin-points';
 import { isObj, nonEmptyString } from '../../core/plugin-utils';
@@ -155,11 +156,10 @@ export function serializePlainText(
     typeof source === 'object' &&
     source !== null &&
     !Array.isArray(source) &&
-    'read' in source &&
-    typeof source.read?.value === 'function';
+    '~state' in source;
   const editorSource = isEditorSource ? source : undefined;
   let doc: DocumentValue | readonly Descendant[] = editorSource
-    ? editorSource.read.value()
+    ? valueGet(editorSource)
     : (source as DocumentValue | readonly Descendant[]);
   if (
     (options?.projection === 'accepted' ||

@@ -1,11 +1,16 @@
 import {
+  blocksInsert,
   definePlugin,
+  type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
   pluginNodeType,
   type SessionHost,
   type TextNode,
+  type Transaction,
+  recordGet,
+  recordsGet,
 } from '../../core';
 import { registerCollabHistory } from '../../history/rebase';
 import { buildDatabaseExportTable } from './lib/databaseCalc';
@@ -439,9 +444,9 @@ export const BaseDatabasePlugin = definePlugin({
     const ed = editor;
     return {
       getRow: (tableId: string, rowId: string) =>
-        ed.read.record(`db:${tableId}`, rowId) as DatabaseRow | undefined,
+        recordGet(ed, `db:${tableId}`, rowId) as DatabaseRow | undefined,
       listRows: (tableId: string): DatabaseRow[] => {
-        const recs = ed.read.records();
+        const recs = recordsGet(ed);
         const colKey = `db:${tableId}`;
         const col = Object.hasOwn(recs, colKey) ? recs[colKey] : {};
         return Object.values(col) as DatabaseRow[];
@@ -533,6 +538,38 @@ export const BaseDatabasePlugin = definePlugin({
 });
 
 export { BaseDatabasePlugin as DatabasePlugin };
+
+/** Inserts a database void block on `target` (`Editor` or `Transaction`). */
+export function databaseInsert(
+  target: Editor | Transaction,
+  props: Readonly<{
+    readonly databaseId: string;
+    readonly viewId?: string;
+    readonly [key: string]: unknown;
+  }>,
+  options?: Readonly<Record<string, unknown>>
+): boolean {
+  const run = (tx: Transaction): boolean => {
+    const inserted = blocksInsert(
+      tx,
+      {
+        ...props,
+        children: [{ text: '' }],
+        type: 'database',
+      },
+      options
+    );
+    return inserted !== undefined;
+  };
+  if ('tx' in target) {
+    let inserted = false;
+    target.update((tx) => {
+      inserted = run(tx);
+    });
+    return inserted;
+  }
+  return run(target);
+}
 
 /** Check whether an editor history entry contains a write effect for the given database. */
 export function isDatabaseHistoryEntry(

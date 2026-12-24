@@ -1,4 +1,5 @@
 import { pathIsAncestor, pathStartsWith } from '../clone';
+import type { ExtractPluginNode } from '../editor-types';
 import {
   extractFilterNodeTypes,
   findAncestor,
@@ -14,6 +15,7 @@ import { gridPaths, validPaths } from '../selected-cells';
 import { explicitRootOf, trySelectionRoot } from '../selection-root';
 import { normalizeMappedRoot } from '../step-mapping';
 import { commonPathLength, isPointLike, isRangeLike } from '../tx-delete';
+import { TX_DRAFT } from '../tx-internal';
 import { optRoot } from '../tx-utils';
 import {
   type Descendant,
@@ -58,11 +60,11 @@ export {
 
 /** Filter and traversal options for `nodesEntries`, `nodesFind`, `nodesSome`, and `nodesAbove`. */
 export interface QueryNodesOptions {
-  readonly at?: Path | Point | Selection | null;
+  readonly at?: any;
   readonly match?: (node: Descendant, path: Path) => boolean;
   readonly mode?: 'all' | 'highest' | 'lowest';
   readonly reverse?: boolean;
-  readonly root?: string;
+  readonly root?: string | null;
   readonly type?: unknown;
   readonly voids?: boolean;
   readonly [key: string]: unknown;
@@ -74,15 +76,38 @@ export interface QueryBlocksOptions {
   readonly coverage?: string;
   readonly match?: (node: ElementNode, path: Path) => boolean;
   readonly mode?: 'all' | 'highest' | 'lowest';
-  readonly root?: string;
+  readonly root?: string | null;
   readonly type?: unknown;
 }
 
 /** Finds a single `[node, path]` entry by path, point, selection, node reference, key, or id. */
+export function nodesGet<T extends Descendant>(
+  reader: Reader,
+  at: Path | Descendant | NodeKey | Point | Selection | string | undefined,
+  opts: {
+    readonly match: (node: Descendant, path: Path) => node is T;
+    readonly root?: string | null;
+  }
+): readonly [T, Path] | undefined;
+export function nodesGet<P extends { readonly key: string }>(
+  reader: Reader,
+  at: Path | Descendant | NodeKey | Point | Selection | string | undefined,
+  opts: Record<string, unknown> & { readonly type: P }
+): readonly [ExtractPluginNode<P> & Record<string, unknown>, Path] | undefined;
+export function nodesGet<T extends ElementNode>(
+  reader: Reader,
+  at: T,
+  opts?: string | Record<string, unknown> | null
+): readonly [T, Path] | undefined;
 export function nodesGet(
   reader: Reader,
   at?: Path | Descendant | NodeKey | Point | Selection | string,
-  opts?: string | Record<string, unknown>
+  opts?: string | Record<string, unknown> | null
+): readonly [Descendant, Path] | undefined;
+export function nodesGet(
+  reader: Reader,
+  at?: Path | Descendant | NodeKey | Point | Selection | string,
+  opts?: string | Record<string, unknown> | null
 ): readonly [Descendant, Path] | undefined {
   const root = isString(opts) ? opts : explicitRootOf(opts);
   const locPath = Array.isArray(at)
@@ -110,7 +135,7 @@ export function nodesGet(
 export function nodesParent(
   reader: Reader,
   at: Path | Descendant | NodeKey,
-  root?: string
+  root?: string | null
 ): readonly [ElementNode, Path] | undefined {
   const path = Array.isArray(at) ? at : nodesPath(reader, at, root);
   if (!path || path.length <= 1) return undefined;
@@ -123,7 +148,7 @@ export function nodesParent(
 export function nodesChildren(
   reader: Reader,
   at?: Path | Selection | string,
-  root?: string
+  root?: string | null
 ): readonly Descendant[] {
   if (isString(at)) return childrenGet(reader, at);
   if (!Array.isArray(at) || !at.length) return childrenGet(reader, root);
@@ -132,6 +157,26 @@ export function nodesChildren(
 }
 
 /** Lazily iterates `[node, path]` entries matching `opts` in visible document order. */
+export function nodesEntries<T extends Descendant>(
+  reader: Reader,
+  opts: QueryNodesOptions & {
+    readonly match: (node: Descendant, path: Path) => node is T;
+  }
+): IterableIterator<readonly [T, Path]>;
+export function nodesEntries<P extends { readonly key: string }>(
+  reader: Reader,
+  opts: QueryNodesOptions & { readonly type: P }
+): IterableIterator<
+  readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
+>;
+export function nodesEntries(
+  reader: Reader,
+  opts: QueryNodesOptions & { readonly type: string }
+): IterableIterator<readonly [ElementNode, Path]>;
+export function nodesEntries(
+  reader: Reader,
+  opts?: QueryNodesOptions
+): IterableIterator<readonly [Descendant, Path]>;
 export function* nodesEntries(
   reader: Reader,
   opts?: QueryNodesOptions
@@ -139,7 +184,7 @@ export function* nodesEntries(
   const rawAt = opts?.at;
   let scopePath: Path | null = null;
   let bounds: readonly [Path, Path] | null = null;
-  let root = opts?.root;
+  let root: string | undefined = opts?.root ?? undefined;
   if (Array.isArray(rawAt)) {
     scopePath = rawAt.length ? (rawAt as Path) : null;
   } else if (isString(rawAt) || isNumber(rawAt)) {
@@ -199,13 +244,42 @@ export const nodesFind = (reader: Reader, opts?: QueryNodesOptions) =>
 export const nodesSome = (reader: Reader, opts?: QueryNodesOptions): boolean =>
   !nodesEntries(reader, opts ? withTextSelAt(reader, opts) : opts).next().done;
 
+type QueryAboveOptions = {
+  readonly at?: unknown;
+  readonly match?: (node: ElementNode, path: Path) => boolean;
+  readonly root?: string;
+  readonly type?: unknown;
+  readonly [key: string]: unknown;
+};
+
 /** Returns the nearest matching ancestor `[ElementNode, Path]` above `opts.at` (or selection). */
+export function nodesAbove<T extends ElementNode>(
+  reader: Reader,
+  opts: QueryAboveOptions & {
+    readonly match: (node: ElementNode, path: Path) => node is T;
+  }
+): readonly [T, Path] | undefined;
+export function nodesAbove<P extends { readonly key: string }>(
+  reader: Reader,
+  opts: QueryAboveOptions & { readonly type: P }
+): readonly [ExtractPluginNode<P> & Record<string, unknown>, Path] | undefined;
 export function nodesAbove(
   reader: Reader,
-  opts?: QueryNodesOptions
+  opts?: QueryAboveOptions
+): readonly [ElementNode, Path] | undefined;
+export function nodesAbove(
+  reader: Reader,
+  opts?: QueryAboveOptions
 ): readonly [ElementNode, Path] | undefined {
-  const state = readStateOf(reader);
-  const rawAt = opts?.at !== undefined ? opts.at : state.selection;
+  const rawAt: any = opts?.at ?? readStateOf(reader).selection;
+  if (
+    !opts?.at &&
+    opts?.root &&
+    rawAt?.kind === 'text' &&
+    (rawAt.root ?? 'main') !== opts.root
+  ) {
+    return undefined;
+  }
   const isKey = isNumber(rawAt) || isString(rawAt);
   const hit = isKey
     ? findNodeEntryWithRoot(reader, rawAt, opts?.root)
@@ -215,7 +289,9 @@ export function nodesAbove(
     : hit
       ? [hit.entry[1]]
       : isRangeLike(rawAt)
-        ? [rawAt.anchor.path, rawAt.focus.path]
+        ? TX_DRAFT in reader
+          ? [rawAt.anchor.path]
+          : [rawAt.anchor.path, rawAt.focus.path]
         : isObj(rawAt) && rawAt.kind === 'node' && Array.isArray(rawAt.paths)
           ? (rawAt.paths as readonly Path[])
           : isObj(rawAt) && Array.isArray(rawAt.path)
@@ -327,7 +403,7 @@ export function nodesBlock(
 export function nodesById(
   reader: Reader,
   id: string | undefined,
-  root?: string
+  root?: string | null
 ) {
   const state = readStateOf(reader);
   const hit = id ? findNodeEntryWithRoot(reader, id, root, true) : null;

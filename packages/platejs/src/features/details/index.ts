@@ -4,6 +4,7 @@ import {
   createPortToken,
   definePlugin,
   type Descendant,
+  DetailsPolicyPort,
   type Editor,
   type ElementNode,
   getPlainText,
@@ -16,6 +17,7 @@ import {
   isEditorDryRun,
   isElementNode,
   isTextNode,
+  ListCommandPort,
   LockPolicyPort,
   type NodeKey,
   type Path,
@@ -33,7 +35,25 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot,
+  blocksInsert,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  nodesBlocks,
+  nodesGet,
+  nodesSplit,
+  pointsBefore,
+  pointsStart,
+  rootsGet,
+  selectionGet,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesSet,
+  selectionSet,
 } from '../../core';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import {
   getActiveViewCaretActor,
   holdsDraftCaret,
@@ -54,6 +74,12 @@ export interface DetailsElement extends ElementNode {
   readonly id?: string;
   readonly open?: boolean;
   readonly type: 'details';
+}
+
+/** Options specifying the target location and root for details transforms. */
+export interface DetailsTargetOptions {
+  readonly at?: unknown;
+  readonly root?: string;
 }
 
 /** Configuration options for the details and summary plugins. */
@@ -259,7 +285,7 @@ function findNodeEntryByKey(
       const child = nodes[i];
       if (!isElementNode(child)) continue;
       const path = [...prefix, i];
-      const childKey = editor.read.key(child, root);
+      const childKey = nodeKey(editor, child, root);
       if (
         (childKey !== null &&
           childKey !== undefined &&
@@ -275,7 +301,7 @@ function findNodeEntryByKey(
     }
     return null;
   };
-  return walk(editor.read.children(root), []);
+  return walk(childrenGet(editor, root), []);
 }
 
 function findDetailsAncestorsInRead(
@@ -288,8 +314,8 @@ function findDetailsAncestorsInRead(
   for (let depth = 1; depth < path.length; depth += 1) {
     const ancestorPath = path.slice(0, depth);
     const node = draft
-      ? draft.nodes.get(ancestorPath, root)?.[0]
-      : editor.read.node(ancestorPath, root);
+      ? nodesGet(draft, ancestorPath, root)?.[0]
+      : nodeGet(editor, ancestorPath, root);
     if (node && isElementNode(node) && node.type === 'details') {
       results.push([node, ancestorPath, path[depth]]);
     }
@@ -380,7 +406,7 @@ function unwrapDetailsInTx(
   onUnwrapOpen?: (node: ElementNode) => void
 ): UnwrapResult | null {
   const normRoot = normalizeRoot(root);
-  const entry = tx.nodes.get(detailsPath, normRoot);
+  const entry = nodesGet(tx, detailsPath, normRoot);
   const detailsNode = entry?.[0];
   if (
     !detailsNode ||
@@ -433,21 +459,25 @@ function unwrapDetailsInTx(
   };
 
   if (title.type === 'summary') {
-    tx.setNodeProps(
-      [...detailsPath, 0],
+    nodesSet(
+      tx,
       { type: releasedTitle.type, level: releasedTitle.level },
-      normRoot
+      { at: [...detailsPath, 0], root: normRoot }
     );
   }
   for (let i = bodyCount; i >= 0; i -= 1) {
-    tx.moveNode(
-      [...detailsPath, i],
-      [...parentPath, detailsIdx + 1],
-      normRoot,
-      normRoot
-    );
+    nodesMove(tx, {
+      at: [...detailsPath, i],
+      to: [...parentPath, detailsIdx + 1],
+      root: normRoot,
+    });
   }
-  tx.removeNodes(parentPath, detailsIdx, 1, normRoot);
+  nodesReplaceChildren(tx, [], {
+    at: parentPath,
+    count: 1,
+    index: detailsIdx,
+    root: normRoot,
+  });
 
   if (prevSel && normalizeRoot(prevSel.root) === normRoot) {
     if (prevSel.kind === 'text') {
@@ -492,7 +522,7 @@ function collectTargetBlocks(
   root?: string
 ): Array<readonly [ElementNode, Path]> {
   const normRoot = normalizeRoot(root);
-  const getNode = (p: Path) => tx.nodes.get(p, normRoot)?.[0];
+  const getNode = (p: Path) => nodesGet(tx, p, normRoot)?.[0];
 
   if (Array.isArray(at)) {
     const node = getNode(at as Path);
@@ -517,7 +547,7 @@ function collectTargetBlocks(
   }
 
   if (sel.kind === 'text' || ('anchor' in sel && 'focus' in sel)) {
-    const raw = tx.nodes.blocks({ at: sel, mode: 'lowest', root: normRoot });
+    const raw = nodesBlocks(tx, { at: sel, mode: 'lowest', root: normRoot });
     if (raw.length > 0) {
       return raw.filter((e): e is readonly [ElementNode, Path] =>
         isElementNode(e[0])
@@ -537,7 +567,7 @@ function resolveSiblingSpanForWrap(
   root?: string
 ): Array<readonly [ElementNode, Path]> {
   const normRoot = normalizeRoot(root);
-  const getNode = (p: Path) => tx.nodes.get(p, normRoot)?.[0];
+  const getNode = (p: Path) => nodesGet(tx, p, normRoot)?.[0];
   const raw = collectTargetBlocks(tx, editor, at, normRoot);
   if (raw.length === 0) return [];
   if (raw.length === 1) return raw;
@@ -608,7 +638,8 @@ type DetailsStore = StateStore<BaseDetailsViewState>;
 interface DetailsInternalPortApi {
   readonly getTransaction: () => Transaction | undefined;
   readonly registerView: (view: Editor, store: DetailsStore) => void;
-  readonly getView: (view: Editor) => DetailsStore | undefined;
+  readonly getView: (view: Editor) => DetailsStore;
+  readonly getStore: (view: Editor) => DetailsStore;
   readonly open: (
     store: DetailsStore,
     keys: Iterable<NodeKey | string>
@@ -621,7 +652,31 @@ interface DetailsInternalPortApi {
 }
 
 const DETAILS_INTERNAL_PORT =
+  /*#__PURE__*/
   createPortToken<DetailsInternalPortApi>('details.internal');
+
+function createFallbackDetailsStore(): DetailsStore {
+  let state: BaseDetailsViewState = { openKeys: new Set<NodeKey | string>() };
+  const listeners = new Set<() => void>();
+  const get = ((key?: 'openKeys') =>
+    key === 'openKeys' ? state.openKeys : state) as DetailsStore['get'];
+  return {
+    get,
+    set: ((key: 'openKeys', value: Set<NodeKey | string>) => {
+      if (key === 'openKeys') {
+        state = { openKeys: value };
+        for (const listener of listeners) listener();
+      }
+    }) as DetailsStore['set'],
+    snapshot: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  } as DetailsStore;
+}
 
 function isChildViewEditor(ed: Editor): boolean {
   const parent = (ed as { readonly editor?: unknown }).editor;
@@ -638,11 +693,18 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
         for (const [store, keys] of pending) applyOpenKeys(store, keys, true);
         pending.clear();
       };
-      const getView = (source: Editor) => {
+      const getStore = (view: Editor): DetailsStore => {
+        let store = stores.get(view);
+        if (!store) {
+          store = createFallbackDetailsStore();
+          stores.set(view, store);
+        }
+        return store;
+      };
+      const getView = (source: Editor): DetailsStore => {
         const actor = getActiveViewCaretActor(source);
         const view = isChildViewEditor(actor) ? actor : source;
-        if (!stores.has(view)) view.plugin(BaseDetailsPlugin);
-        return stores.get(view);
+        return getStore(view);
       };
       const getActiveOpenChecker = () => {
         const editor = host.getEditor?.() as Editor | undefined;
@@ -653,7 +715,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
           root?: string,
           override?: NodeKey | string | null
         ) => {
-          const key = override ?? editor.read.key(node, root);
+          const key = override ?? nodeKey(editor, node, root);
           const open = getOpenKeysSet(store);
           return (
             Boolean(key && pending.get(store)?.has(key)) ||
@@ -662,9 +724,27 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
           );
         };
       };
+      host.registerPort(DetailsPolicyPort, {
+        isOpen: (ed, key) => detailsIsOpen(ed, key),
+      });
       host.registerPort(DETAILS_INTERNAL_PORT, {
         getTransaction: () => activeTx,
-        registerView: (view, store) => stores.set(view, store),
+        registerView: (view, store) => {
+          const prev = stores.get(view);
+          if (prev && prev !== store) {
+            const prevKeys = getOpenKeysSet(prev);
+            if (prevKeys.size > 0) applyOpenKeys(store, prevKeys, true);
+            const queued = pending.get(prev);
+            if (queued) {
+              pending.delete(prev);
+              let nextQueued = pending.get(store);
+              if (!nextQueued) pending.set(store, (nextQueued = new Set()));
+              for (const k of queued) nextQueued.add(k);
+            }
+          }
+          stores.set(view, store);
+        },
+        getStore,
         getView,
         open: (store, keys) => {
           if (host.isDryRun?.()) return;
@@ -716,26 +796,26 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               opts?.at === undefined &&
               isCollapsedTextSelection(sel) &&
               list.some(
-                (n) => isElementNode(n) && !base.read.schema.isInline(n.type)
+                (n) => isElementNode(n) && !base.state.schema.isInline(n.type)
               )
             ) {
               const root = normalizeRoot(opts?.root ?? sel.root);
               const path = sel.anchor.path.slice(0, -1);
               const section = isFirstChildOfDetails(
-                (p) => tx.nodes.get(p, root)?.[0],
+                (p) => nodesGet(tx, p, root)?.[0],
                 path
               );
               if (
                 section &&
                 !isPointAtEdge(sel.anchor, section[0].children[0], path, true)
               ) {
-                tx.nodes.split({ at: sel.anchor, root });
-                tx.setNodeProps(
-                  [...section[1], 1],
+                nodesSplit(tx, { at: sel.anchor, root });
+                nodesSet(
+                  tx,
                   { type: 'paragraph', level: undefined },
-                  root
+                  { at: [...section[1], 1], root }
                 );
-                tx.insertNodes(section[1], 1, list, root);
+                nodesInsert(tx, list, { at: [...section[1], 1], root });
                 return;
               }
             }
@@ -745,7 +825,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
             if (props.type && props.type !== 'summary') {
               const sel = tx.selection();
               const root = normalizeRoot(opts?.root ?? sel?.root);
-              const targets = tx.nodes.blocks({
+              const targets = nodesBlocks(tx, {
                 at: opts?.at ?? sel,
                 mode: 'lowest',
                 root,
@@ -763,14 +843,14 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
             const root = normalizeRoot(opts?.root ?? sel?.root);
             const editor = host.getEditor?.() as Editor | undefined;
             if (!editor || !origInsert) return origDuplicate(opts);
-            const readNode = (path: Path) => tx.nodes.get(path, root)?.[0];
+            const readNode = (path: Path) => nodesGet(tx, path, root)?.[0];
             const path =
               opts?.at === undefined && sel?.kind === 'text'
                 ? findLowestBlockPath(readNode, editor, sel.anchor.path)?.[1]
                 : Array.isArray(opts?.at)
                   ? opts.at
                   : typeof opts?.at === 'string'
-                    ? tx.nodes.get(opts.at, root)?.[1]
+                    ? nodesGet(tx, opts.at, root)?.[1]
                     : undefined;
             if (!path) return origDuplicate(opts);
             const hit = findLowestDetailsForPath(readNode, path);
@@ -804,7 +884,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                   (typeof opts?.root === 'string' ? opts.root : undefined) ??
                     (sel?.kind === 'text' ? sel.root : undefined)
                 );
-                const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+                const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
                 let refPath: Path | null = null;
                 if (opts?.after !== undefined) {
                   if (Array.isArray(opts.after) && opts.after.length > 0) {
@@ -849,7 +929,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                   ? (rawAt as { readonly root: string }).root
                   : undefined;
               const root = normalizeRoot(opts?.root ?? rawAtRoot ?? sel?.root);
-              const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+              const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
 
               const targetEntries: Array<readonly [ElementNode, Path]> = [];
               const seenPaths = new Set<string>();
@@ -875,7 +955,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               } else if (Array.isArray(rawAt)) {
                 pushEntry(getNode(rawAt as Path), rawAt as Path);
               } else if (rawAt === undefined && sel?.kind === 'text') {
-                for (const entry of tx.nodes.blocks({
+                for (const entry of nodesBlocks(tx, {
                   at: sel,
                   mode: 'lowest',
                   root,
@@ -916,7 +996,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                   }
                 }
                 if (Object.keys(patch).length > 0) {
-                  tx.setNodeProps(path, patch, root);
+                  nodesSet(tx, patch, { at: path, root });
                 }
               }
               return true;
@@ -977,7 +1057,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               root: string | undefined
             ): Array<readonly [ElementNode, Path]> => {
               const sel = tx.selection();
-              const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+              const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
               if (sel?.kind === 'node') {
                 const out: Array<readonly [ElementNode, Path]> = [];
                 for (const p of sel.paths) {
@@ -986,7 +1066,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                 }
                 return out;
               }
-              return tx.nodes.blocks({ mode: 'lowest', root });
+              return nodesBlocks(tx, { mode: 'lowest', root });
             };
 
             txRec.plugin = (handle: unknown) => {
@@ -1005,7 +1085,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                   toggle: (...args: unknown[]) => {
                     const sel = tx.selection();
                     const root = normalizeRoot(sel?.root);
-                    const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+                    const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
                     const blocks = collectTxTargetBlocks(root);
                     if (
                       blocks.some(([, p]) =>
@@ -1025,7 +1105,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                   set: (...args: unknown[]) => {
                     const sel = tx.selection();
                     const root = normalizeRoot(sel?.root);
-                    const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+                    const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
                     const blocks = collectTxTargetBlocks(root);
                     const detailsPaths: Path[] = [];
                     for (const [, p] of blocks) {
@@ -1089,64 +1169,39 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
   };
 }
 
-/** Headless plugin providing collapsible details toggle blocks and state. */
-export const BaseDetailsPlugin = definePlugin({
-  __nodeType: pluginNodeType<DetailsElement>(),
-  capabilities: [createDetailsCapability()],
-  dependencies: [BaseDetailsSummaryPlugin],
-  // Avoid native <details> inside contenteditable="true" where Chrome blocks cross-item selection (w3c/editing#538).
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-details-element': 'true',
-        'data-open': el.open === true ? 'true' : 'false',
-      },
-      tag: 'div',
-    }),
-  },
-  initialViewState: (): BaseDetailsViewState => ({
-    openKeys: new Set<NodeKey | string>(),
-  }),
-  key: 'details',
-  node: {
-    content: 'block*',
-    contentPrefix: [{ properties: {}, type: 'summary' }],
-    type: 'details',
-  },
-  options: defaultDetailsOptions,
-  renderStatic: (_node, childrenHtml) => `<details>${childrenHtml}</details>`,
-  stateFields: (): BaseDetailsViewState => ({
-    openKeys: new Set<NodeKey | string>(),
-  }),
-}).extend((extCtx) => {
-  const { editor } = extCtx;
-  const viewStore = (extCtx.viewStore ??
-    extCtx.store) as StateStore<BaseDetailsViewState>;
-
+function createDetailsRuntime(editor: Editor) {
   const unwrappedOpenNodes = new WeakSet<ElementNode>();
-  const port = editor.getPort(DETAILS_INTERNAL_PORT);
-  port?.registerView(editor, viewStore);
+  const getPort = () => editor.getPort(DETAILS_INTERNAL_PORT);
+  const localFallbackStore = createFallbackDetailsStore();
+  const getOwnStore = (): DetailsStore =>
+    getPort()?.getStore(editor) ?? localFallbackStore;
 
   const scheduleOpenPath = (path: Path, root?: string) => {
+    const port = getPort();
     const tx = port?.getTransaction();
-    const node = tx?.nodes.get(path, root)?.[0];
+    const node = tx ? nodesGet(tx, path, root)?.[0] : undefined;
     const key = node ? tx?.key(node) : undefined;
-    if (key) port?.open(port.getView(editor) ?? viewStore, [key]);
+    if (key) port?.open(port.getView(editor), [key]);
   };
-  const isOpen = (key: NodeKey | string, store = viewStore) =>
-    Boolean(port?.pending(store, key)) ||
-    hasOpenKey(getOpenKeysSet(store), key);
+  const isOpen = (key: NodeKey | string, store?: DetailsStore) => {
+    const resolved = store ?? getOwnStore();
+    return (
+      Boolean(getPort()?.pending(resolved, key)) ||
+      hasOpenKey(getOpenKeysSet(resolved), key)
+    );
+  };
 
   const isDetailsNodeOpen = (
     node: ElementNode,
     root?: string,
     keyOverride?: NodeKey | string | null,
-    store = viewStore
+    store?: DetailsStore
   ) => {
-    const key = keyOverride ?? editor.read.key(node, root);
+    const resolved = store ?? getOwnStore();
+    const key = keyOverride ?? nodeKey(editor, node, root);
     return (
-      Boolean(key && isOpen(key, store)) ||
-      (typeof node.id === 'string' && isOpen(node.id, store))
+      Boolean(key && isOpen(key, resolved)) ||
+      (typeof node.id === 'string' && isOpen(node.id, resolved))
     );
   };
   const isDetailsNodeOpenFor = (
@@ -1154,7 +1209,13 @@ export const BaseDetailsPlugin = definePlugin({
     node: ElementNode,
     root?: string,
     key?: NodeKey | string | null
-  ) => isDetailsNodeOpen(node, root, key, port?.getView(target) ?? viewStore);
+  ) =>
+    isDetailsNodeOpen(
+      node,
+      root,
+      key,
+      getPort()?.getView(target) ?? getOwnStore()
+    );
 
   let lastHandledCommit: unknown = null;
   const handleCommit = (payload?: unknown) => {
@@ -1175,7 +1236,7 @@ export const BaseDetailsPlugin = definePlugin({
       for (const n of nodes) {
         if (!isElementNode(n)) continue;
         if (n.type === 'details' && unwrappedOpenNodes.has(n)) {
-          const key = editor.read.key(n, normalizeRoot(stepRoot));
+          const key = nodeKey(editor, n, normalizeRoot(stepRoot));
           if (key !== null && key !== undefined) restoredKeys.push(key);
         }
         if (n.children.length > 0) scanRestored(n.children, stepRoot);
@@ -1196,7 +1257,7 @@ export const BaseDetailsPlugin = definePlugin({
       }
     }
     if (restoredKeys.length > 0) {
-      applyOpenKeys(viewStore, restoredKeys, true);
+      applyOpenKeys(getOwnStore(), restoredKeys, true);
     }
   };
 
@@ -1214,7 +1275,7 @@ export const BaseDetailsPlugin = definePlugin({
     targetEditor: Editor,
     draft?: Transaction
   ) => {
-    const sel = draft ? draft.selection() : targetEditor.read.selection();
+    const sel = draft ? draft.selection() : selectionGet(targetEditor);
     if (!isCollapsedTextSelection(sel)) return;
     const selRoot = normalizeRoot(sel.root);
     const ancestors = findDetailsAncestorsInRead(
@@ -1260,8 +1321,10 @@ export const BaseDetailsPlugin = definePlugin({
   const setOpen = (key: NodeKey | string, open: boolean): void => {
     if (open && isEditorDryRun(editor)) return;
 
-    const draft = editor.getPort(DETAILS_INTERNAL_PORT)?.getTransaction();
-    const live = draft ? draft.selection() : editor.read.selection();
+    const port = getPort();
+    const viewStore = getOwnStore();
+    const draft = port?.getTransaction();
+    const live = draft ? draft.selection() : selectionGet(editor);
     const ownsCaret =
       draft && live ? holdsDraftCaret(editor, live) : holdsViewCaret(editor);
     const sel = ownsCaret ? live : resolveParkedViewCaret(editor);
@@ -1270,7 +1333,7 @@ export const BaseDetailsPlugin = definePlugin({
 
     if (
       !open &&
-      !editor.read.view?.isReadOnly?.() &&
+      !editor?.state.readOnly &&
       entry &&
       entry[0].type === 'details'
     ) {
@@ -1323,7 +1386,7 @@ export const BaseDetailsPlugin = definePlugin({
 
     const keysToUpdate: Array<NodeKey | string> = [key];
     if (entry) {
-      const resolvedKey = editor.read.key(entry[0], selRoot);
+      const resolvedKey = nodeKey(editor, entry[0], selRoot);
       if (resolvedKey !== null && resolvedKey !== undefined) {
         keysToUpdate.push(resolvedKey);
       }
@@ -1335,8 +1398,16 @@ export const BaseDetailsPlugin = definePlugin({
     }
   };
 
+  const toggleOpen = (key: NodeKey | string): boolean => {
+    const willOpen = !isOpen(key);
+    setOpen(key, willOpen);
+    return willOpen;
+  };
+
   const reveal = (target: Path | Point | Range | NodeKey | string): boolean => {
-    const selRoot = normalizeRoot(editor.read.view?.root?.());
+    const port = getPort();
+    const viewStore = getOwnStore();
+    const selRoot = normalizeRoot(editor?.state.root);
     const paths: Array<{ readonly path: Path; readonly root?: string }> = [];
 
     if (typeof target === 'string') {
@@ -1358,14 +1429,12 @@ export const BaseDetailsPlugin = definePlugin({
 
     const base = (editor as Editor & { editor?: Editor }).editor ?? editor;
     const visited = new Set<string>();
-    const draft = editor.getPort(DETAILS_INTERNAL_PORT)?.getTransaction();
+    const draft = port?.getTransaction();
     const closedKeys = new Set<NodeKey | string>();
     for (const item of paths) {
       if (item.root && !visited.has(item.root)) {
         visited.add(item.root);
-        const info = base.read
-          .roots()
-          .find((entry) => entry.root === item.root);
+        const info = rootsGet(base).find((entry) => entry.root === item.root);
         for (const owner of info?.owners ?? []) {
           paths.push({ path: owner.path, root: normalizeRoot(owner.root) });
         }
@@ -1380,7 +1449,7 @@ export const BaseDetailsPlugin = definePlugin({
         if (childIdx === 0) continue;
         const key = draft
           ? draft.key(detailsNode)
-          : base.read.key(detailsNode, item.root);
+          : nodeKey(base, detailsNode, item.root);
         if (key && !isDetailsNodeOpen(detailsNode, item.root, key)) {
           closedKeys.add(key);
         }
@@ -1395,10 +1464,7 @@ export const BaseDetailsPlugin = definePlugin({
     return true;
   };
 
-  const targetRoot = (
-    tx: Transaction,
-    opts?: { readonly at?: unknown; readonly root?: string }
-  ) => {
+  const targetRoot = (tx: Transaction, opts?: DetailsTargetOptions) => {
     const at = opts?.at;
     if (at && typeof at === 'object') {
       if ('anchor' in at && 'focus' in at) {
@@ -1414,16 +1480,16 @@ export const BaseDetailsPlugin = definePlugin({
       }
     }
     return normalizeRoot(
-      opts?.root ?? editor.read.view.root() ?? tx.selection()?.root
+      opts?.root ?? editor.state.root ?? tx.selection()?.root
     );
   };
 
   const unwrapDetails = (
     tx: Transaction,
-    opts?: { readonly at?: unknown; readonly root?: string }
+    opts?: DetailsTargetOptions
   ): boolean => {
     const root = targetRoot(tx, opts);
-    const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+    const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
     const rawBlocks = collectTargetBlocks(tx, editor, opts?.at, root);
     if (rawBlocks.length === 0) return false;
     // Prefer innermost targeted blocks when an outer container and a descendant are both returned.
@@ -1482,7 +1548,7 @@ export const BaseDetailsPlugin = definePlugin({
 
   const wrapDetails = (
     tx: Transaction,
-    opts?: { readonly at?: unknown; readonly root?: string }
+    opts?: DetailsTargetOptions
   ): boolean => {
     const root = targetRoot(tx, opts);
     const blocks = resolveSiblingSpanForWrap(tx, editor, opts?.at, root);
@@ -1491,17 +1557,17 @@ export const BaseDetailsPlugin = definePlugin({
 
     const parentPath = first[1].slice(0, -1);
     if (parentPath.length > 0) {
-      const parentEntry = tx.nodes.get(parentPath, root);
+      const parentEntry = nodesGet(tx, parentPath, root);
       if (
         parentEntry &&
         isElementNode(parentEntry[0]) &&
-        !editor.read.schema.canInsert(parentEntry[0].type, 'details')
+        !editor.state.schema.canInsert(parentEntry[0].type, 'details')
       ) {
         return false;
       }
     } else if (
       root === undefined &&
-      !editor.read.schema.canInsert('root', 'details')
+      !editor.state.schema.canInsert('root', 'details')
     ) {
       return false;
     }
@@ -1525,9 +1591,7 @@ export const BaseDetailsPlugin = definePlugin({
     const firstIsText = isTextBlockForSummary(editor, first[0]);
     const installed = editor.kit.pluginsByKey.get('heading');
     const headingLevel =
-      firstIsText &&
-      installed?.handle.spec.commands &&
-      typeof editor.plugin(installed.handle).commands?.setHeading === 'function'
+      firstIsText && installed?.handle.spec.commands
         ? readHeadingLevel(first[0])
         : undefined;
     const summary: DetailsSummaryElement = firstIsText
@@ -1552,13 +1616,13 @@ export const BaseDetailsPlugin = definePlugin({
     };
 
     if (root && parentPath.length === 0) {
-      const info = editor.read.roots().find((entry) => entry.root === root);
+      const info = rootsGet(editor).find((entry) => entry.root === root);
       for (const owner of info?.owners ?? []) {
-        const node = tx.nodes.get(owner.path, owner.root)?.[0];
+        const node = nodesGet(tx, owner.path, owner.root)?.[0];
         if (
           node &&
           isElementNode(node) &&
-          editor.read.schema.findForbiddenContentRootType?.(
+          editor.state.schema.findForbiddenContentRootType?.(
             node.type,
             owner.slot,
             [detailsNode]
@@ -1570,8 +1634,13 @@ export const BaseDetailsPlugin = definePlugin({
     }
 
     const prevSel = tx.selection();
-    tx.removeNodes(parentPath, firstIdx, blocks.length, root);
-    tx.insertNodes(parentPath, firstIdx, [detailsNode], root);
+    nodesReplaceChildren(tx, [], {
+      at: parentPath,
+      count: blocks.length,
+      index: firstIdx,
+      root,
+    });
+    nodesInsert(tx, [detailsNode], { at: [...parentPath, firstIdx], root });
 
     const detailsPath: Path = [...parentPath, firstIdx];
     const lastIdx = firstIdx + blocks.length - 1;
@@ -1610,7 +1679,7 @@ export const BaseDetailsPlugin = definePlugin({
         ...(prevSel.root ? { root: prevSel.root } : {}),
       });
     } else {
-      const startPt = tx.points.start([...detailsPath, 0], root);
+      const startPt = pointsStart(tx, [...detailsPath, 0], root);
       if (startPt) {
         tx.setSelection({
           anchor: startPt,
@@ -1638,7 +1707,7 @@ export const BaseDetailsPlugin = definePlugin({
     const namedRoot =
       typeof at === 'string'
         ? Object.keys(tx.getValue().roots ?? {}).find((name) =>
-            editor.read.nodes.get(at, name)
+            nodesGet(editor, at, name)
           )
         : undefined;
     const root = normalizeRoot(namedRoot ?? optRoot);
@@ -1659,14 +1728,14 @@ export const BaseDetailsPlugin = definePlugin({
       sel?.kind === 'text' &&
       sel.anchor.path.length > 1
     ) {
-      const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+      const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
       const lowestBlock = findLowestBlockPath(getNode, editor, sel.anchor.path);
       if (lowestBlock && lowestBlock[1].length > 1) {
         nestedAfter = lowestBlock[1];
       }
     }
 
-    const inserted = tx.blocks.insert(element, {
+    const inserted = blocksInsert(tx, element, {
       ...(nestedAfter ? { after: nestedAfter } : {}),
       ...(mode === 'upsert' ? { replaceEmpty: true } : {}),
       ...options,
@@ -1679,7 +1748,7 @@ export const BaseDetailsPlugin = definePlugin({
     scheduleOpenPath(insertedPath, root);
 
     if (options?.select) {
-      const startPt = tx.points.start([...insertedPath, 0], root);
+      const startPt = pointsStart(tx, [...insertedPath, 0], root);
       if (startPt) {
         tx.setSelection({
           anchor: startPt,
@@ -1695,10 +1764,10 @@ export const BaseDetailsPlugin = definePlugin({
 
   const toggleDetails = (
     tx: Transaction,
-    opts?: { readonly at?: unknown; readonly root?: string }
+    opts?: DetailsTargetOptions
   ): boolean => {
     const root = targetRoot(tx, opts);
-    const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+    const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
     const blocks = collectTargetBlocks(tx, editor, opts?.at, root);
     if (blocks.length === 0) return false;
 
@@ -1710,6 +1779,184 @@ export const BaseDetailsPlugin = definePlugin({
 
     return allInDetails ? unwrapDetails(tx, opts) : wrapDetails(tx, opts);
   };
+
+  return {
+    clampSelectionOutOfClosedDetails,
+    handleCommit,
+    insertOrUpsertDetails,
+    isDetailsNodeOpen,
+    isDetailsNodeOpenFor,
+    isOpen,
+    rememberIfOpen,
+    reveal,
+    setOpen,
+    toggleDetails,
+    toggleOpen,
+    unwrapDetails,
+    wrapDetails,
+  };
+}
+
+type DetailsRuntime = ReturnType<typeof createDetailsRuntime>;
+
+const DETAILS_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<Editor, DetailsRuntime>();
+
+function getDetailsRuntime(editor: Editor): DetailsRuntime {
+  let rt = DETAILS_RUNTIMES.get(editor);
+  if (!rt) {
+    rt = createDetailsRuntime(editor);
+    DETAILS_RUNTIMES.set(editor, rt);
+  }
+  return rt;
+}
+
+const resolveDetailsTxEditor = (tx: Transaction): Editor | undefined =>
+  (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
+  (getTxDraft(tx)?.params.editor as Editor | undefined);
+
+function runDetailsTxOp(
+  target: Editor | Transaction,
+  op: (rt: DetailsRuntime, tx: Transaction) => boolean
+): boolean {
+  if (!('tx' in target)) {
+    const editor = resolveDetailsTxEditor(target);
+    if (!editor) return false;
+    return op(getDetailsRuntime(editor), target);
+  }
+  let result = false;
+  const commit = target.tx((tx) => {
+    result = op(getDetailsRuntime(target), tx);
+  });
+  if (
+    commit === null &&
+    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
+  ) {
+    return false;
+  }
+  return result;
+}
+
+/** Returns whether the details block identified by `key` is currently open in `editor`. */
+export const detailsIsOpen = (editor: Editor, key: NodeKey | string): boolean =>
+  getDetailsRuntime(editor).isOpen(key);
+
+/** Sets the open state of the details block identified by `key` in `editor`. */
+export const detailsSetOpen = (
+  editor: Editor,
+  key: NodeKey | string,
+  open: boolean
+): void => {
+  getDetailsRuntime(editor).setOpen(key, open);
+};
+
+/** Toggles the open state of the details block identified by `key` in `editor`. */
+export const detailsToggleOpen = (
+  editor: Editor,
+  key: NodeKey | string
+): boolean => getDetailsRuntime(editor).toggleOpen(key);
+
+/** Opens all closed ancestor details blocks enclosing `target` in `editor`. */
+export const detailsReveal = (
+  editor: Editor,
+  target: Path | Point | Range | NodeKey | string
+): boolean => getDetailsRuntime(editor).reveal(target);
+
+/** Inserts a new details block in `target`. */
+export const detailsInsert = (
+  target: Editor | Transaction,
+  properties?: Readonly<Record<string, unknown>>,
+  options?: Readonly<Record<string, unknown>>
+): boolean =>
+  runDetailsTxOp(target, (rt, tx) =>
+    rt.insertOrUpsertDetails(tx, 'insert', properties, options)
+  );
+
+/** Inserts a details block, replacing an empty block when applicable, in `target`. */
+export const detailsUpsert = (
+  target: Editor | Transaction,
+  properties?: Readonly<Record<string, unknown>>,
+  options?: Readonly<Record<string, unknown>>
+): boolean =>
+  runDetailsTxOp(target, (rt, tx) =>
+    rt.insertOrUpsertDetails(tx, 'upsert', properties, options)
+  );
+
+/** Toggles wrapping or unwrapping details blocks for the selection or target in `target`. */
+export const detailsToggle = (
+  target: Editor | Transaction,
+  opts?: DetailsTargetOptions
+): boolean => runDetailsTxOp(target, (rt, tx) => rt.toggleDetails(tx, opts));
+
+/** Unwraps the targeted details blocks back into sibling blocks in `target`. */
+export const detailsUnwrap = (
+  target: Editor | Transaction,
+  opts?: DetailsTargetOptions
+): boolean => runDetailsTxOp(target, (rt, tx) => rt.unwrapDetails(tx, opts));
+
+/** Wraps the targeted blocks in a new details block in `target`. */
+export const detailsWrap = (
+  target: Editor | Transaction,
+  opts?: DetailsTargetOptions
+): boolean => runDetailsTxOp(target, (rt, tx) => rt.wrapDetails(tx, opts));
+
+/** Headless plugin providing collapsible details toggle blocks and state. */
+export const BaseDetailsPlugin = definePlugin({
+  __nodeType: pluginNodeType<DetailsElement>(),
+  activate: ({ editor, store, viewStore }) => {
+    const ed = editor as Editor;
+    const resolvedStore = (viewStore ?? store) as DetailsStore;
+    ed.getPort(DETAILS_INTERNAL_PORT)?.registerView(ed, resolvedStore);
+    return undefined;
+  },
+  capabilities: [createDetailsCapability()],
+  dependencies: [BaseDetailsSummaryPlugin],
+  // Avoid native <details> inside contenteditable="true" where Chrome blocks cross-item selection (w3c/editing#538).
+  dom: {
+    element: (el) => ({
+      attrs: {
+        'data-details-element': 'true',
+        'data-open': el.open === true ? 'true' : 'false',
+      },
+      tag: 'div',
+    }),
+  },
+  initialViewState: (): BaseDetailsViewState => ({
+    openKeys: new Set<NodeKey | string>(),
+  }),
+  key: 'details',
+  node: {
+    content: 'block*',
+    contentPrefix: [{ properties: {}, type: 'summary' }],
+    type: 'details',
+  },
+  options: defaultDetailsOptions,
+  renderStatic: (_node, childrenHtml) => `<details>${childrenHtml}</details>`,
+  stateFields: (): BaseDetailsViewState => ({
+    openKeys: new Set<NodeKey | string>(),
+  }),
+}).extend((extCtx) => {
+  const { editor } = extCtx;
+  const viewStore = (extCtx.viewStore ??
+    extCtx.store) as StateStore<BaseDetailsViewState>;
+
+  editor.getPort(DETAILS_INTERNAL_PORT)?.registerView(editor, viewStore);
+  const rt = getDetailsRuntime(editor);
+  const {
+    clampSelectionOutOfClosedDetails,
+    handleCommit,
+    insertOrUpsertDetails,
+    isDetailsNodeOpenFor,
+    isOpen,
+    rememberIfOpen,
+    reveal,
+    setOpen,
+    toggleDetails,
+    toggleOpen,
+    unwrapDetails,
+    wrapDetails,
+  } = rt;
 
   return {
     contributions: [
@@ -1724,7 +1971,7 @@ export const BaseDetailsPlugin = definePlugin({
             return null;
           }
           const parent = path.slice(0, -1);
-          const container = tx.nodes.get(parent, root);
+          const container = nodesGet(tx, parent, root);
           if (
             !container ||
             !isElementNode(container[0]) ||
@@ -1750,11 +1997,7 @@ export const BaseDetailsPlugin = definePlugin({
       isOpen: (key: NodeKey | string): boolean => isOpen(key),
       reveal,
       setOpen,
-      toggleOpen: (key: NodeKey | string): boolean => {
-        const willOpen = !isOpen(key);
-        setOpen(key, willOpen);
-        return willOpen;
-      },
+      toggleOpen,
     }),
     commands: ({ around }) => [
       around('replaceSlice', ({ editor: target, input, next }) => {
@@ -1778,11 +2021,11 @@ export const BaseDetailsPlugin = definePlugin({
         });
       }),
       around('insertNodes', ({ editor: cmdEditor, input, next, tx }) => {
-        const sel = tx ? tx.selection() : cmdEditor.read.selection();
+        const sel = tx ? tx.selection() : selectionGet(cmdEditor);
         if (!isCollapsedTextSelection(sel)) return next();
         const selRoot = normalizeRoot(sel.root);
         const getNode = (p: Path) =>
-          tx ? tx.nodes.get(p, selRoot)?.[0] : cmdEditor.read.node(p, selRoot);
+          tx ? nodesGet(tx, p, selRoot)?.[0] : nodeGet(cmdEditor, p, selRoot);
         const detailsHit = findLowestDetailsForPath(getNode, sel.anchor.path);
         if (!detailsHit) return next();
         const [detailsNode, detailsPath] = detailsHit;
@@ -1814,14 +2057,12 @@ export const BaseDetailsPlugin = definePlugin({
         const parentPath = detailsPath.slice(0, -1);
         const afterIdx = (detailsPath.at(-1) ?? 0) + 1;
         const insertAfter = (activeTx: Transaction) => {
-          activeTx.insertNodes(
-            parentPath,
-            afterIdx,
-            nodes as readonly Descendant[],
-            selRoot
-          );
+          nodesInsert(activeTx, nodes as readonly Descendant[], {
+            at: [...parentPath, afterIdx],
+            root: selRoot,
+          });
           const insertedPath = [...parentPath, afterIdx];
-          const startPt = activeTx.points.start(insertedPath, selRoot);
+          const startPt = pointsStart(activeTx, insertedPath, selRoot);
           if (startPt) {
             activeTx.setSelection({
               anchor: startPt,
@@ -1840,11 +2081,11 @@ export const BaseDetailsPlugin = definePlugin({
         );
       }),
       around('blocks.insert', ({ editor: cmdEditor, input, next, tx }) => {
-        const sel = tx ? tx.selection() : cmdEditor.read.selection();
+        const sel = tx ? tx.selection() : selectionGet(cmdEditor);
         if (!isCollapsedTextSelection(sel)) return next();
         const selRoot = normalizeRoot(sel.root);
         const getNode = (p: Path) =>
-          tx ? tx.nodes.get(p, selRoot)?.[0] : cmdEditor.read.node(p, selRoot);
+          tx ? nodesGet(tx, p, selRoot)?.[0] : nodeGet(cmdEditor, p, selRoot);
         const detailsHit = findLowestDetailsForPath(getNode, sel.anchor.path);
         if (!detailsHit) return next();
         const [detailsNode, detailsPath] = detailsHit;
@@ -1873,14 +2114,14 @@ export const BaseDetailsPlugin = definePlugin({
         });
       }),
       around('insertBreak', ({ editor: cmdEditor, next, tx: draft }) => {
-        const sel = draft ? draft.selection() : cmdEditor.read.selection();
+        const sel = draft ? draft.selection() : selectionGet(cmdEditor);
         if (!isCollapsedTextSelection(sel)) return next();
 
         const selRoot = normalizeRoot(sel.root);
         const getNode = (p: Path) =>
           draft
-            ? draft.nodes.get(p, selRoot)?.[0]
-            : cmdEditor.read.node(p, selRoot);
+            ? nodesGet(draft, p, selRoot)?.[0]
+            : nodeGet(cmdEditor, p, selRoot);
         const detailsHit = findLowestDetailsForPath(getNode, sel.anchor.path);
         if (!detailsHit) return next();
 
@@ -1891,12 +2132,10 @@ export const BaseDetailsPlugin = definePlugin({
 
         const insertParagraphAfterDetails = () =>
           cmdEditor.tx((tx) => {
-            tx.insertNodes(
-              parentPath,
-              detailsIdx + 1,
-              [{ children: [{ text: '' }], type: 'paragraph' }],
-              selRoot
-            );
+            nodesInsert(tx, [{ children: [{ text: '' }], type: 'paragraph' }], {
+              at: [...parentPath, detailsIdx + 1],
+              root: selRoot,
+            });
             const pt: Point = {
               offset: 0,
               path: [...parentPath, detailsIdx + 1, 0],
@@ -1957,11 +2196,10 @@ export const BaseDetailsPlugin = definePlugin({
                   ...(selRoot ? { root: selRoot } : {}),
                 });
               } else {
-                tx.insertNodes(
-                  detailsPath,
-                  1,
+                nodesInsert(
+                  tx,
                   [{ children: [{ text: '' }], type: 'paragraph' }],
-                  selRoot
+                  { at: [...detailsPath, 1], root: selRoot }
                 );
                 const pt: Point = {
                   offset: 0,
@@ -2000,11 +2238,19 @@ export const BaseDetailsPlugin = definePlugin({
         return next();
       }),
       around('delete', ({ editor: cmdEditor, input, next, tx: draft }) => {
+        if (
+          input &&
+          typeof input === 'object' &&
+          'at' in input &&
+          (input as { readonly at?: unknown }).at !== undefined
+        ) {
+          return next();
+        }
         const direction =
           input && typeof input === 'object' && 'direction' in input
             ? (input as { readonly direction?: string }).direction
             : undefined;
-        const sel = draft ? draft.selection() : cmdEditor.read.selection();
+        const sel = draft ? draft.selection() : selectionGet(cmdEditor);
         if (
           sel?.kind === 'node' &&
           sel.paths.length === 1 &&
@@ -2016,7 +2262,7 @@ export const BaseDetailsPlugin = definePlugin({
           const index = path.at(-1) ?? 0;
           const prevPath = [...parent, index - 1];
           const prev =
-            index > 0 ? cmdEditor.read.node(prevPath, root) : undefined;
+            index > 0 ? nodeGet(cmdEditor, prevPath, root) : undefined;
           if (
             prev &&
             isElementNode(prev) &&
@@ -2031,8 +2277,13 @@ export const BaseDetailsPlugin = definePlugin({
             );
             if (pt) {
               cmdEditor.tx((writer) => {
-                writer.removeNodes(parent, index, 1, root);
-                writer.selection.set(pt);
+                nodesReplaceChildren(writer, [], {
+                  at: parent,
+                  count: 1,
+                  index,
+                  root,
+                });
+                selectionSet(writer, pt);
               });
               return true;
             }
@@ -2045,7 +2296,7 @@ export const BaseDetailsPlugin = definePlugin({
           direction !== 'forward'
         ) {
           const selRoot = normalizeRoot(sel.root);
-          const getNode = (p: Path) => cmdEditor.read.node(p, selRoot);
+          const getNode = (p: Path) => nodeGet(cmdEditor, p, selRoot);
           const [startPt, endPt] = rangeEdges(sel);
           const blockHit = findLowestBlockPath(
             getNode,
@@ -2089,10 +2340,7 @@ export const BaseDetailsPlugin = definePlugin({
               ) {
                 closedMatch = [prevSibling, prevSiblingPath];
               } else {
-                const prevPoint = cmdEditor.read.points.before(
-                  startPt,
-                  selRoot
-                );
+                const prevPoint = pointsBefore(cmdEditor, startPt, selRoot);
                 if (prevPoint) {
                   const prevAncestors = findDetailsAncestorsInRead(
                     cmdEditor,
@@ -2121,7 +2369,12 @@ export const BaseDetailsPlugin = definePlugin({
                 );
                 if (summaryEnd) {
                   cmdEditor.tx((tx) => {
-                    tx.removeNodes(blockParent, blockIdx, 1, selRoot);
+                    nodesReplaceChildren(tx, [], {
+                      at: blockParent,
+                      count: 1,
+                      index: blockIdx,
+                      root: selRoot,
+                    });
                     tx.setSelection({
                       anchor: summaryEnd,
                       focus: summaryEnd,
@@ -2138,7 +2391,7 @@ export const BaseDetailsPlugin = definePlugin({
 
         if (isCollapsedTextSelection(sel)) {
           const selRoot = normalizeRoot(sel.root);
-          const getNode = (p: Path) => cmdEditor.read.node(p, selRoot);
+          const getNode = (p: Path) => nodeGet(cmdEditor, p, selRoot);
           const blockHit = findLowestBlockPath(
             getNode,
             cmdEditor,
@@ -2158,7 +2411,7 @@ export const BaseDetailsPlugin = definePlugin({
             isPointAtEdge(sel.anchor, blockHit[0], blockHit[1], false)
           ) {
             const [blockNode, blockPath] = blockHit;
-            const prevPoint = cmdEditor.read.points.before(sel.anchor, selRoot);
+            const prevPoint = pointsBefore(cmdEditor, sel.anchor, selRoot);
             if (prevPoint) {
               const prevAncestors = findDetailsAncestorsInRead(
                 cmdEditor,
@@ -2191,12 +2444,12 @@ export const BaseDetailsPlugin = definePlugin({
                     getPlainText([blockNode]) === '';
                   cmdEditor.tx((tx) => {
                     if (isEmptyParagraph) {
-                      tx.removeNodes(
-                        blockPath.slice(0, -1),
-                        blockPath.at(-1) ?? 0,
-                        1,
-                        selRoot
-                      );
+                      nodesReplaceChildren(tx, [], {
+                        at: blockPath.slice(0, -1),
+                        count: 1,
+                        index: blockPath.at(-1) ?? 0,
+                        root: selRoot,
+                      });
                     }
                     tx.setSelection({
                       anchor: summaryEnd,
@@ -2312,15 +2565,15 @@ export const BaseDetailsPlugin = definePlugin({
         if (tx) {
           const sel = tx.selection();
           const root = normalizeRoot(sel?.root);
-          const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+          const getNode = (p: Path) => nodesGet(tx, p, root)?.[0];
           const blocks = collectTargetBlocks(tx, cmdEditor, undefined, root);
           if (hasSummaryInSelection(getNode, blocks)) return false;
           return next();
         }
 
-        const sel = cmdEditor.read.selection();
+        const sel = selectionGet(cmdEditor);
         const root = normalizeRoot(sel?.root);
-        const getNode = (p: Path) => cmdEditor.read.node(p, root);
+        const getNode = (p: Path) => nodeGet(cmdEditor, p, root);
         if (sel?.kind === 'text') {
           const anchorBlock = findLowestBlockPath(
             getNode,
@@ -2384,7 +2637,7 @@ export const BaseDetailsPlugin = definePlugin({
         const runWithTx = (activeTx: Transaction, runNext: () => unknown) => {
           const sel = activeTx.selection();
           const root = normalizeRoot(sel?.root);
-          const getNode = (p: Path) => activeTx.nodes.get(p, root)?.[0];
+          const getNode = (p: Path) => nodesGet(activeTx, p, root)?.[0];
           const blocks = collectTargetBlocks(
             activeTx,
             cmdEditor,
@@ -2431,7 +2684,7 @@ export const BaseDetailsPlugin = definePlugin({
 
           for (const info of unwrapped) {
             const titlePath = [...info.parentPath, info.detailsIdx];
-            const titleNode = activeTx.nodes.get(titlePath, root)?.[0];
+            const titleNode = nodesGet(activeTx, titlePath, root)?.[0];
             const titleIndent =
               titleNode &&
               isElementNode(titleNode) &&
@@ -2441,21 +2694,21 @@ export const BaseDetailsPlugin = definePlugin({
                 : 1;
             for (let j = 0; j < info.bodyCount; j += 1) {
               const bodyPath = [...info.parentPath, info.detailsIdx + 1 + j];
-              const bodyNode = activeTx.nodes.get(bodyPath, root)?.[0];
+              const bodyNode = nodesGet(activeTx, bodyPath, root)?.[0];
               if (!bodyNode || !isElementNode(bodyNode)) continue;
               const existingIndent =
                 typeof bodyNode.indent === 'number' && bodyNode.indent > 0
                   ? bodyNode.indent
                   : 0;
-              activeTx.setNodeProps(
-                bodyPath,
+              nodesSet(
+                activeTx,
                 {
                   indent:
                     existingIndent > 0
                       ? existingIndent + titleIndent
                       : titleIndent + 1,
                 },
-                root
+                { at: bodyPath, root }
               );
             }
           }
@@ -2467,9 +2720,9 @@ export const BaseDetailsPlugin = definePlugin({
           return runWithTx(tx, () => next());
         }
 
-        const sel = cmdEditor.read.selection();
+        const sel = selectionGet(cmdEditor);
         const root = normalizeRoot(sel?.root);
-        const getNode = (p: Path) => cmdEditor.read.node(p, root);
+        const getNode = (p: Path) => nodeGet(cmdEditor, p, root);
         const hasSummaryTarget =
           sel?.kind === 'text' &&
           (() => {
@@ -2484,12 +2737,11 @@ export const BaseDetailsPlugin = definePlugin({
 
         let res: unknown = false;
         cmdEditor.tx((innerTx) => {
-          res = runWithTx(innerTx, () => {
-            const listPlugin = innerTx.plugin({ key: 'list' } as any) as
-              | { readonly set?: (opts: unknown) => unknown }
-              | undefined;
-            return listPlugin?.set ? listPlugin.set(input) : false;
-          });
+          res = runWithTx(
+            innerTx,
+            () =>
+              cmdEditor.getPort(ListCommandPort)?.set(innerTx, input) ?? false
+          );
         });
         return res;
       }),
@@ -2500,7 +2752,7 @@ export const BaseDetailsPlugin = definePlugin({
         ) => {
           const sel = activeTx.selection();
           const root = normalizeRoot(sel?.root);
-          const getNode = (p: Path) => activeTx.nodes.get(p, root)?.[0];
+          const getNode = (p: Path) => nodesGet(activeTx, p, root)?.[0];
           const blocks = collectTargetBlocks(
             activeTx,
             cmdEditor,
@@ -2546,9 +2798,9 @@ export const BaseDetailsPlugin = definePlugin({
           return unwrapSummaryForCode(tx, () => next());
         }
 
-        const sel = cmdEditor.read.selection();
+        const sel = selectionGet(cmdEditor);
         const root = normalizeRoot(sel?.root);
-        const getNode = (p: Path) => cmdEditor.read.node(p, root);
+        const getNode = (p: Path) => nodeGet(cmdEditor, p, root);
         const block =
           sel?.kind === 'text'
             ? findLowestBlockPath(getNode, cmdEditor, sel.anchor.path)
@@ -2559,14 +2811,7 @@ export const BaseDetailsPlugin = definePlugin({
 
         let res = false;
         cmdEditor.tx((innerTx) => {
-          res = Boolean(
-            unwrapSummaryForCode(innerTx, () => {
-              const codePlugin = innerTx.plugin({ key: 'codeBlock' } as any) as
-                | { readonly toggle?: () => boolean }
-                | undefined;
-              return codePlugin?.toggle ? codePlugin.toggle() : false;
-            })
-          );
+          res = Boolean(unwrapSummaryForCode(innerTx, () => next()));
         });
         return res;
       }),
@@ -2589,18 +2834,18 @@ export const BaseDetailsPlugin = definePlugin({
             if (first.type !== 'summary' && !isListElement(first)) {
               const headingLvl = readHeadingLevel(first);
               if (headingLvl !== undefined) {
-                tx.setNodeProps(
-                  [...path, 0],
+                nodesSet(
+                  tx,
                   { level: headingLvl, type: 'summary' },
-                  root
+                  { at: [...path, 0], root }
                 );
                 return;
               }
               if (first.type === 'paragraph') {
-                tx.setNodeProps(
-                  [...path, 0],
+                nodesSet(
+                  tx,
                   { level: undefined, type: 'summary' },
-                  root
+                  { at: [...path, 0], root }
                 );
                 return;
               }
@@ -2610,7 +2855,7 @@ export const BaseDetailsPlugin = definePlugin({
             );
             if (info && isListElement(first)) {
               const titlePath = [...info.parentPath, info.detailsIdx];
-              const titleNode = tx.nodes.get(titlePath, root)?.[0];
+              const titleNode = nodesGet(tx, titlePath, root)?.[0];
               const titleIndent =
                 titleNode &&
                 isElementNode(titleNode) &&
@@ -2620,21 +2865,21 @@ export const BaseDetailsPlugin = definePlugin({
                   : 1;
               for (let j = 0; j < info.bodyCount; j += 1) {
                 const bodyPath = [...info.parentPath, info.detailsIdx + 1 + j];
-                const bodyNode = tx.nodes.get(bodyPath, root)?.[0];
+                const bodyNode = nodesGet(tx, bodyPath, root)?.[0];
                 if (!bodyNode || !isElementNode(bodyNode)) continue;
                 const existingIndent =
                   typeof bodyNode.indent === 'number' && bodyNode.indent > 0
                     ? bodyNode.indent
                     : 0;
-                tx.setNodeProps(
-                  bodyPath,
+                nodesSet(
+                  tx,
                   {
                     indent:
                       existingIndent > 0
                         ? existingIndent + titleIndent
                         : titleIndent + 1,
                   },
-                  root
+                  { at: bodyPath, root }
                 );
               }
             }
@@ -2644,10 +2889,10 @@ export const BaseDetailsPlugin = definePlugin({
           for (let i = 1; i < node.children.length; i += 1) {
             const child = node.children[i];
             if (isElementNode(child) && child.type === 'summary') {
-              tx.setNodeProps(
-                [...path, i],
+              nodesSet(
+                tx,
                 { level: undefined, type: 'paragraph' },
-                root
+                { at: [...path, i], root }
               );
             }
           }
@@ -2662,10 +2907,10 @@ export const BaseDetailsPlugin = definePlugin({
     shortcuts: {
       resetSummaryHeading: {
         handler: ({ editor: scEditor }: { readonly editor: Editor }) => {
-          const sel = scEditor.read.selection();
+          const sel = selectionGet(scEditor);
           if (!sel || sel.kind !== 'text') return false;
           const selRoot = normalizeRoot(sel.root);
-          const getNode = (p: Path) => scEditor.read.node(p, selRoot);
+          const getNode = (p: Path) => nodeGet(scEditor, p, selRoot);
           const detailsHit = findLowestDetailsForPath(getNode, sel.anchor.path);
           if (!detailsHit || sel.anchor.path[detailsHit[1].length] !== 0) {
             return false;
@@ -2681,7 +2926,11 @@ export const BaseDetailsPlugin = definePlugin({
           }
           if (summary.level !== undefined) {
             scEditor.tx((tx) => {
-              tx.setNodeProps(summaryPath, { level: undefined }, selRoot);
+              nodesSet(
+                tx,
+                { level: undefined },
+                { at: summaryPath, root: selRoot }
+              );
             });
           }
           return true;

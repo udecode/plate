@@ -46,7 +46,7 @@ export const getStoredDocxCommentEditor = (editor: Editor): Editor => {
   }
 
   const isPreviewing = readAuthoredView(owner)?.preview !== undefined;
-  const isScopedRoot = owner.read.view.root() !== undefined;
+  const isScopedRoot = owner.state.root !== undefined;
 
   if (!isPreviewing && !isScopedRoot) return owner;
 

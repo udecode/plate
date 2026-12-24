@@ -51,8 +51,8 @@ const editor = useCreateEditor({
 
 const switchUser = (nextUserId: string) => {
   setSnapshot({
-    commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-    document: editor.read.value(),
+    commentAnchors: commentsAnchors(editor),
+    document: valueGet(editor),
   });
   setUserId(nextUserId);
 };
@@ -115,7 +115,7 @@ UI does not need to open a read boundary by hand.
 
 ```typescript
 const isBold = useEditorSelector((editor) => {
-  return editor.read.marks()?.bold === true;
+  return marksGet(editor)?.bold === true;
 });
 ```
 
@@ -127,7 +127,7 @@ editor's `EditorRoot` provider:
 const rootEditor = useRootEditor("header");
 const headerCount = useEditorSelector(
   rootEditor,
-  (editor) => editor.read.children().length,
+  (editor) => childrenGet(editor).length,
   { dependsOn: "document" }
 );
 ```
@@ -138,8 +138,8 @@ only when a value inside it changes, as
 
 ```typescript
 const marks = useEditorSelector((editor) => ({
-  bold: editor.read.marks()?.bold === true,
-  italic: editor.read.marks()?.italic === true,
+  bold: marksGet(editor)?.bold === true,
+  italic: marksGet(editor)?.italic === true,
 }));
 ```
 
@@ -162,12 +162,12 @@ invalid entry throws `TypeError` synchronously during render.
 ```typescript
 // Include "document" when reading selection because a block
 // selection's end offset follows the selected block's text length.
-const selection = useEditorSelector((editor) => editor.read.selection(), {
+const selection = useEditorSelector((editor) => selectionGet(editor), {
   dependsOn: ["selection", "document"],
 });
 
 const readOnly = useEditorSelector(
-  (editor) => editor.read.view.isReadOnly(),
+  (editor) => editor.state.readOnly,
   { dependsOn: "readOnly" }
 );
 ```
@@ -179,7 +179,7 @@ rendering editor content.
 
 ```typescript
 const matchingText = useEditorSelector((editor) =>
-  editor.read.text.string([]).includes(query)
+  textString(editor, []).includes(query)
 );
 ```
 
@@ -285,7 +285,7 @@ back the document's latest change in whichever root that change is, through the
 writable `EditorContent` the user used most recently. `canUndo` and `canRedo`
 each answer for their own direction, so undo can be on while redo is off
 because its change edits a root no `EditorContent` shows.
-`editor.read.history.hasUndo()` and `hasRedo()` read the whole document's
+`canUndo(editor)` and `hasRedo()` read the whole document's
 history, so they tell an empty history from a change the control cannot reach.
 
 A control without `options.editor` and `options.root` is off while no shown,
@@ -297,7 +297,7 @@ that an element owns, such as a footnote's body, counts through its own
 owner, because a windowed page unmounts the body with its owner. The undo and
 redo shortcuts inside an `EditorContent` follow the same rule. A control with
 `options.editor` or `options.root` skips the rule and takes back the next change
-wherever it is, as `editor.api.history.undo()` does. With `options.editor`, it
+wherever it is, as `undo(editor)` does. With `options.editor`, it
 can stay on while no `EditorContent` runs that editor, and its commands then do
 nothing. While any control's view is read-only or composes text, `canUndo` and
 `canRedo` are `false`.
@@ -320,7 +320,7 @@ the rule above, so it replays a change no view shows. It returns synchronously;
 only a live-session replay returns `pending` with a `settled` promise:
 
 ```typescript
-const result = editor.api.history.undo();
+const result = undo(editor);
 const outcome = result.status === "pending" ? await result.settled : result;
 ```
 
@@ -373,7 +373,7 @@ select the caret's root from `useModelEditor()` and pass it to `useRootEditor`
 when an inner component must track the global selection root:
 
 ```tsx
-import { selectionRoot } from "platejs";
+import { selectionRoot, selectionGet } from "platejs";
 import {
   useEditorSelector,
   useModelEditor,
@@ -383,7 +383,7 @@ import {
 const model = useModelEditor();
 const activeRoot = useEditorSelector(
   model,
-  (current) => selectionRoot(current.read.selection()),
+  (current) => selectionRoot(selectionGet(current)),
   { dependsOn: "selection" }
 );
 const editor = useRootEditor(activeRoot);
@@ -462,7 +462,7 @@ view it edits, even after focus moves to the button:
 ```tsx
 const note = useRootEditor("note");
 
-return <button onClick={() => note.api.dom.focus()}>Edit note</button>;
+return <button onClick={() => focusEditor(note)}>Edit note</button>;
 ```
 
 While no `EditorContent` in its `EditorRoot` shows the root, `editable()`
@@ -498,13 +498,13 @@ server rendering or when no editable host is mounted for `editor`.
 #### `useEditorScrollElement(editor): HTMLElement | null`
 
 Subscribe to the registered scroll container element for `editor` (the same
-element returned by `editor.api.dom.scroll()`).
+element returned by `scrollEditor(editor)`).
 
 #### `useEditorScrollElementRef(editor, options?): (element: HTMLElement | null) => void`
 
 Create a ref callback that registers the scroll container element for `editor`,
 such as a scrolling `<main>` ancestor. Every editor of the document reads that
-container from `editor.api.dom.scroll()`, and virtualized editables follow its
+container from `scrollEditor(editor)`, and virtualized editables follow its
 scroll. Pass `{ fallback: true }` so the registration applies only while no
 other scroll element is registered.
 
@@ -585,7 +585,7 @@ Pass `options.equalityFn` to replace the default
 Subscribe to the current element's path inside an element renderer, or to a
 value derived from it. It throws outside a rendered element. Use this only for
 UI that displays or derives live path state during render; event handlers can
-call `editor.read.nodes.path(element)` and return early when it is not mounted.
+call `nodesPath(editor, element)` and return early when it is not mounted.
 
 ```tsx
 const depth = usePath((path) => path.length);
@@ -698,7 +698,7 @@ value. Use it too when the component must render each time the selector builds
 a new object.
 
 ```typescript
-const children = useEditorSelector((editor) => editor.read.children(), {
+const children = useEditorSelector((editor) => childrenGet(editor), {
   equalityFn: Object.is,
 });
 ```
@@ -708,7 +708,7 @@ increases it by one:
 
 ```typescript
 const version = useEditorSelector(
-  (editor) => editor.read.runtime.snapshot().version
+  (editor) => lastCommitGet(editor)?.version ?? 0
 );
 ```
 

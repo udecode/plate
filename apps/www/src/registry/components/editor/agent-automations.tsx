@@ -15,7 +15,13 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { type Descendant, type Editor, createEditorView } from 'platejs';
+import {
+  type Descendant,
+  type Editor,
+  createEditorView,
+  nodesInsert,
+  valueGet,
+} from 'platejs';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -39,7 +45,7 @@ import {
   planAutomationTaskFire,
   validateSkillSpec,
 } from 'platejs/ai/automations';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -222,7 +228,7 @@ export async function runScheduledAgentTask(
   if (!fire.ok) return blocked(fire.detail);
   if (!skill) return blocked(`Skill "${task.skillId}" is missing.`);
 
-  const draft = await produce({ skill, task });
+  const automationDraft = await produce({ skill, task });
   const taskOverrides = mergeStricter(task.approvalOverrides, toolOverrides);
   const evaluate = (toolName: string, connector?: AgentConnectorManifest) =>
     evaluateToolGovernance({
@@ -239,13 +245,13 @@ export async function runScheduledAgentTask(
   // only a deny stops the write.
   let changeId: string | null = null;
   const write = evaluate('artifact.propose_diff');
-  if (write.decision !== 'deny' && draft.blocks.length > 0) {
+  if (write.decision !== 'deny' && automationDraft.blocks.length > 0) {
     const id = `automation:${task.id}:${crypto.randomUUID()}`;
-    const at = editor.read.value().children.length;
+    const at = valueGet(editor).children.length;
     createEditorView(editor, { authorId: AGENT_AUTOMATION_AUTHOR_ID }).update(
       (tx) => {
         tx.history.newBatch();
-        tx.plugin(AuthoredPlugin).propose({
+        authoredPropose(tx, {
           changeId: id,
           data: {
             kind: 'agent-automation',
@@ -253,7 +259,7 @@ export async function runScheduledAgentTask(
             taskId: task.id,
           },
         });
-        tx.nodes.insert([...draft.blocks], { at: [at] });
+        nodesInsert(tx, [...automationDraft.blocks], { at: [at] });
       }
     );
     changeId = id;
@@ -261,7 +267,7 @@ export async function runScheduledAgentTask(
 
   const approvals: ToolApprovalRequest[] = [];
   const denied: string[] = [];
-  for (const call of draft.toolCalls) {
+  for (const call of automationDraft.toolCalls) {
     const connector = call.connectorId
       ? connectorsById[call.connectorId]
       : undefined;

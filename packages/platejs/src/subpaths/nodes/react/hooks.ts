@@ -8,6 +8,11 @@ import {
   pathCompare,
   pathEquals,
   type NodeKey,
+  blockAt,
+  nodeGet,
+  nodesGet,
+  nodesPath,
+  selectionGet,
 } from '../../../core';
 import {
   ElementContext,
@@ -41,7 +46,7 @@ export function useSelectionFragmentProp<T>(options: {
 }): T | undefined {
   return useEditorSelector(
     (ed) => {
-      const sel = ed.read.selection();
+      const sel = selectionGet(ed);
       const evalBlocks = (
         blocks: readonly Descendant[]
       ): T | undefined | typeof FRAGMENT_PROP_NO_MATCH => {
@@ -107,7 +112,7 @@ export function useSelectionFragmentProp<T>(options: {
           return true;
         };
         for (let i = minTop; i <= maxTop; i += 1) {
-          const block = ed.read.blockAt(i, sel.root);
+          const block = blockAt(ed, i, sel.root);
           if (block) collectLowestInRange(block, [i]);
         }
         const result = evalBlocks(blocks);
@@ -131,7 +136,7 @@ export function useSelectionFragmentProp<T>(options: {
         }
         const blocks: ElementNode[] = [];
         for (const p of cellPaths) {
-          const node = ed.read.node(p, selRoot);
+          const node = nodeGet(ed, p, selRoot);
           if (node) collectDescendantBlocks(node, blocks);
         }
         const result = evalBlocks(blocks);
@@ -144,7 +149,7 @@ export function useSelectionFragmentProp<T>(options: {
         const selRoot = typeof sel.root === 'string' ? sel.root : undefined;
         const blocks: ElementNode[] = [];
         for (const p of sel.paths) {
-          const node = ed.read.node(p, selRoot);
+          const node = nodeGet(ed, p, selRoot);
           if (node) collectDescendantBlocks(node, blocks);
         }
         const result = evalBlocks(blocks);
@@ -240,7 +245,7 @@ export function useElementSelected(
 
   return useStore(useEditorSub(editor), () => {
     if (!editor) return false;
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (!sel || sel.kind === 'record') return false;
     const selRoot = sel.root === 'main' ? undefined : sel.root;
     const targetRoot = ctxRoot === 'main' ? undefined : ctxRoot;
@@ -249,12 +254,12 @@ export function useElementSelected(
       (Array.isArray(explicitAt)
         ? explicitAt
         : explicitAt !== null && explicitAt !== undefined
-          ? editor.read.nodes.path(explicitAt, targetRoot)
+          ? nodesPath(editor, explicitAt, targetRoot)
           : null) ??
       (ctxNodeKey !== null && ctxNodeKey !== undefined
-        ? editor.read.nodes.path(ctxNodeKey, targetRoot)
+        ? nodesPath(editor, ctxNodeKey, targetRoot)
         : null) ??
-      (ctxElement ? editor.read.nodes.path(ctxElement, targetRoot) : null) ??
+      (ctxElement ? nodesPath(editor, ctxElement, targetRoot) : null) ??
       ctxPath;
     if (!path || path.length === 0) return false;
     if (mode === 'node' || mode === 'object') {
@@ -325,14 +330,18 @@ function useElementProjection<T>(
     : undefined;
   const readEntry = () => {
     const entry =
-      nodeKey != null ? editor?.read.nodes.get(nodeKey, root) : undefined;
+      nodeKey != null
+        ? editor
+          ? nodesGet(editor, nodeKey, root)
+          : undefined
+        : undefined;
     let node = entry?.[0] ?? fallback?.element;
     let path = entry?.[1] ?? fallback?.path ?? DEFAULT_ELEMENT_PATH;
     while (node && isElementNode(node)) {
       if (!type || node.type === type) break;
       path = path.slice(0, -1);
       node = path.length
-        ? (editor?.read.node(path, root) ?? undefined)
+        ? ((editor ? nodeGet(editor, path, root) : undefined) ?? undefined)
         : undefined;
     }
     if (!node || !isElementNode(node)) {
@@ -384,7 +393,7 @@ function useElementProjection<T>(
     eq,
     nodeKey ?? fallback,
     selector,
-    () => editor?.read.version()
+    () => editor?.state.version
   );
 }
 

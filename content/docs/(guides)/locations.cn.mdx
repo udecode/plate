@@ -32,7 +32,7 @@ const children = [
 
 ```ts
 editor.update((tx) => {
-  tx.selection.set([]);
+  selectionSet(tx, []);
 });
 ```
 
@@ -56,15 +56,15 @@ type NodeTarget<N extends Descendant = Descendant> = Location | N;
 当组件代码已经持有该元素时，可直接传入节点。Plate 会在执行读取或更新前解析其当前路径。
 
 ```ts
-editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+editor.update((tx) => { nodesSet(tx, { icon: "🔥" }, { at: calloutElement }); });
 ```
 
 即使经过属性更新和节点移动，该目标仍会跟踪同一个逻辑节点。只有当该节点属于当前编辑器 root 时它才能解析成功。已移除、游离、属于其他编辑器或不同 root 的节点无法解析，因此写入操作不会生效。
 
-当你需要的返回值就是路径本身时，使用 `editor.read.nodes.path(...)`。当目标无法解析时，它返回 `undefined`。
+当你需要的返回值就是路径本身时，使用 `nodesPath(editor, ...)`。当目标无法解析时，它返回 `undefined`。
 
 ```ts
-const path = editor.read.nodes.path(calloutElement);
+const path = nodesPath(editor, calloutElement);
 ```
 
 `Location` 仍然只是 `Path | Point | Range`。节点仅在公开编辑器生命周期边界处被接受；纯位置工具函数仍只操作结构化位置。诸如 `tx.nodes.move({ to })` 中的目标字段仍须使用显式路径。
@@ -139,12 +139,12 @@ const headerRange = {
 编辑器选区类型为 `EditorSelection | null`：表示单个文本选区或单个带方向的精确节点选区。核心层负责映射、序列化和 DOM 投影。
 
 ```ts
-const selection = editor.read((state) => state.selection());
+const selection = editor.read((state) => selectionGet(state));
 ```
 
 ```ts
 editor.update((tx) => {
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { path: [0, 0], offset: 0 },
     focus: { path: [0, 0], offset: 15 },
   });
@@ -155,20 +155,16 @@ editor.update((tx) => {
 
 ```ts
 editor.update((tx) => {
-  tx.selection.set(null);
+  selectionSet(tx, null);
 });
 ```
 
 使用读取辅助方法获取常见的编辑器派生点与范围。
 
 ```ts
-const start = editor.read((state) => state.points.start([0]));
-const end = editor.read((state) => state.points.end([0]));
-const unhung = editor.read((state) => {
-  const selection = state.selection();
-
-  return selection ? state.ranges.unhang(selection, { voids: true }) : null;
-});
+const start = editor.read((state) => pointsStart(state, [0]));
+const end = editor.read((state) => pointsEnd(state, [0]));
+const blockRange = editor.read((state) => rangesGet(state, [0]));
 ```
 
 查看 [Path API](/cn/docs/api/path)、[Point API](/cn/docs/api/point) 和 [Range API](/cn/docs/api/range) 获取完整辅助函数列表。
@@ -199,11 +195,11 @@ editor.update((tx) => {
     deletion: "nearest",
   });
 
-  tx.nodes.unwrap();
+  nodesUnwrap(tx);
 
   const mapped = target.resolve();
 
-  if (mapped) tx.selection.set(mapped);
+  if (mapped) selectionSet(tx, mapped);
 });
 ```
 

@@ -8,7 +8,7 @@ import {
   RotateCcwIcon,
   TableIcon,
 } from 'lucide-react';
-import { nodeText } from 'platejs';
+import { nodeText, nodesPath, pointsEnd, selectionSet } from 'platejs';
 import type {
   DataSourceDefinition,
   PortalAccessRule,
@@ -368,9 +368,13 @@ function AutomationStatusPill({
 
   const focusCell = () => {
     if (readOnly) return;
-    const path = editor.read.nodes.path(element);
-    const point = path ? editor.read.points.end(path) : null;
-    if (point) editor.update.selection.set(point);
+    const path = nodesPath(editor, element);
+    const point = path ? pointsEnd(editor, path) : null;
+    if (point) {
+      editor.update((tx) => {
+        selectionSet(tx, point);
+      });
+    }
   };
 
   return (

@@ -15,6 +15,7 @@ import {
   SquarePenIcon,
   XIcon,
 } from 'lucide-react';
+import { nodesById, scrollEditorIntoView } from 'platejs';
 import type { EditorAgent, EditorAgentAccess } from 'platejs/ai';
 import {
   type UseWebMCPOptions,
@@ -290,7 +291,7 @@ function AgentChatSession({
     () =>
       new DefaultChatTransport<UIMessage>({
         prepareSendMessagesRequest: ({ body, id, messages }) => {
-          const { api, apiKey, model } = getAIConfig();
+          const { api: apiEndpoint, apiKey, model } = getAIConfig();
           const envelope = {
             ...body,
             agent: {
@@ -318,7 +319,7 @@ function AgentChatSession({
           );
 
           return {
-            api,
+            api: apiEndpoint,
             body: {
               ...envelope,
               messages: windowAgentChatMessages(
@@ -498,10 +499,10 @@ function AgentChatSession({
 
   const jumpToCite = (cite: PromptCite) => {
     if (cite.source === 'document' && cite.blockId) {
-      const target = editor.read.nodes.byId(cite.blockId);
+      const target = nodesById(editor, cite.blockId);
 
       if (target) {
-        editor.api.dom.scrollIntoView(target.path, { scrollMode: 'if-needed' });
+        scrollEditorIntoView(editor, target.path, { scrollMode: 'if-needed' });
 
         return;
       }

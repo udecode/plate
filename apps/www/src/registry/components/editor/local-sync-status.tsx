@@ -18,7 +18,11 @@ import type {
   EditorBranchConflictKind,
 } from 'platejs';
 import { useOptionalEditor } from 'platejs/react';
-import type { LocalSyncApi, LocalSyncStatus } from 'platejs/sync';
+import {
+  LOCAL_SYNC_INTERNAL_PORT,
+  type LocalSyncApi,
+  type LocalSyncStatus,
+} from 'platejs/sync';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -225,7 +229,13 @@ const useLocalSync = (
 ) => {
   const contextEditor = useOptionalEditor();
   const api =
-    localSync ?? editor?.api.localSync ?? readLocalSyncApi(contextEditor);
+    localSync ??
+    (editor &&
+    'getPort' in editor &&
+    typeof (editor as any).getPort === 'function'
+      ? (editor as any).getPort(LOCAL_SYNC_INTERNAL_PORT)
+      : undefined) ??
+    readLocalSyncApi(contextEditor);
   const getSnapshot = React.useCallback(
     () => (api ? readSnapshot(api) : null),
     [api]

@@ -96,12 +96,12 @@ const editor = useCreateEditor({
 在 `editor.update` 中调用 `lock`、`unlock` 或 `toggle`。省略 `at` 时作用于当前选区，也可以传入位置或 `NodeKey`。
 
 ```tsx
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, lockNodes, toggleLock, unlockNodes } from 'platejs/lock';
 
 editor.update((tx) => {
-  tx.plugin(BaseLockPlugin).lock();
-  tx.plugin(BaseLockPlugin).unlock({ at: [0] });
-  tx.plugin(BaseLockPlugin).toggle({ at: blockKey });
+  lockNodes(tx);
+  unlockNodes(tx, { at: [0] });
+  toggleLock(tx, { at: blockKey });
 });
 ```
 
@@ -112,13 +112,13 @@ editor.update((tx) => {
 判断某个操作是否允许修改区块时使用 `isLocked`（包含祖先和父级内容根的锁定）。判断移除、移动或剪切容器或多区块选区是否会触及自身、祖先、后代或所属内容根中的任何锁定节点时使用 `containsLocked`。渲染切换按钮和自身锁定徽章时使用 `isOwnLocked`，以便锁定容器内的子区块显示**已被父级锁定**，而不是提供无效的解锁按钮。
 
 ```tsx
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, containsLocked, isLocked, isOwnLocked } from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
 // 命令式读取
-const effective = editor.plugin(BaseLockPlugin).read.isLocked();
-const subtreeLocked = editor.plugin(BaseLockPlugin).read.containsLocked([0]);
-const own = editor.plugin(BaseLockPlugin).read.isOwnLocked([0]);
+const effective = isLocked(editor);
+const subtreeLocked = containsLocked(editor, [0]);
+const own = isOwnLocked(editor, [0]);
 
 // React Hook（传入 NodeKey 可将重渲染限定在单个节点）
 const isSelectionLocked = useIsLocked();
@@ -148,7 +148,7 @@ export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
 
 将 `LockKit` 与 `AIKit`、`MarkdownKit` 和 `SuggestionKit` 组合使用，可让 AI 绕过锁定条款与锁定单元格，只改写未锁定的正文与表格单元格。
 
-- **文档改写：** 客户端使用 `serializeAIEditContext(editor, { filter })` 序列化选区，为每个选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）并收集只读摘要。`AIPlugin` 缓存流式响应，完成后调用 `editor.api.markdown.parsePlaceholders` 在 Markdown AST 阶段解析占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`finish()` 返回 `{ status: 'refused', refusal }`，界面通过 `AIPlugin` store 的 `error` 展示错误。
+- **文档改写：** 客户端使用 `serializeAIEditContext(editor, { filter })` 序列化选区，为每个选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）并收集只读摘要。`AIPlugin` 缓存流式响应，完成后调用 `markdownParsePlaceholders` 在 Markdown AST 阶段解析占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`finish()` 返回 `{ status: 'refused', refusal }`，界面通过 `AIPlugin` store 的 `error` 展示错误。
 - **全锁定选区：** 当选中的所有区块或单元格均处于锁定或隐藏状态时，`hasEditableAISelection(editor, { filter })` 在发送网络请求前直接返回 `false`。摘要与解释（`generate`）请求使用 `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers: true })` 读取锁定文本，不修改编辑器。
 - **锁定表格单元格：** 多单元格 AI 表格编辑向 `editor.plugin(AIPlugin).api.start(...)` 传入固定的 `tableCells` 白名单，并在 `pushTableCell` 中实时复检可写性。若单元格已锁定或在请求途中被锁定，`pushTableCell` 返回 `{ status: 'refused', refusal }`，不改动锁定单元格。
 
@@ -211,7 +211,7 @@ const server = createSyncServer({
 - **区块边缘按 Enter：** 在锁定区块中间按 `Enter` 会被拒绝；在锁定区块的最开头或最末尾按 `Enter` 会在其前后插入父容器默认的未锁定兄弟区块（在文档根层级为段落）。
 - **撤销历史与建议模式：** 单独的 `.lock()`、`.unlock()` 和 `.toggle()` 不会进入撤销栈，并在建议模式下直接生效而不生成格式建议。如果本地撤销或重做步骤会修改当前锁定的区块，该回放会被拦截且保留撤销栈。
 - **服务端同步准入（`'sync-admit'`）：** 当 `SyncServer` 房间编辑器安装了 `BaseLockPlugin` 时，带有 `'sync-admit'` 标签的对端候选写入会执行相同的锁定守卫，并返回带 `code: 'block-locked'` 的非滥用 `'policy'` 回执；不含 `'sync-admit'` 的已落盘广播与可信 `server.run` 回合正常生效。锁定包含待审建议的区块后，对端 `decide` 提交会被拒绝，直到具备 `edit` 权限的对端先解锁该区块。
-- **HTML、Markdown 与 DOCX：** 编程式 `editor.api.html.serialize()` 与 `editor.api.html.parse()` 会往返保留 `data-editor-html-locked="true"`，剪贴板粘贴会移除 `locked`。Markdown 序列化会输出 `markdown-property-omitted` 警告，`exportDocx` 会输出 `property-dropped` 警告。
+- **HTML、Markdown 与 DOCX：** 编程式 `htmlSerialize(editor)` 与 `htmlParse(editor)` 会往返保留 `data-editor-html-locked="true"`，剪贴板粘贴会移除 `locked`。Markdown 序列化会输出 `markdown-property-omitted` 警告，`exportDocx` 会输出 `property-dropped` 警告。
 
 ## 插件
 
@@ -225,45 +225,56 @@ const server = createSyncServer({
 
 ## API 参考
 
-### `tx.plugin(BaseLockPlugin).lock(options?)`
+从 `platejs/lock` 导入独立锁定辅助函数。
+
+### `lockNodes(editor, options?)`
 
 锁定目标区块或当前选区。
 
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="options" type="LockTargetOptions" optional>
     目标区块位置或 `NodeKey`（`{ at?: Location | NodeKey }`），默认作用于当前选区。
   </APIItem>
 </APIParameters>
 
-### `tx.plugin(BaseLockPlugin).unlock(options?)`
+### `unlockNodes(editor, options?)`
 
 解锁目标区块或当前选区。
 
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="options" type="LockTargetOptions" optional>
     目标区块位置或 `NodeKey`（`{ at?: Location | NodeKey }`），默认作用于当前选区。
   </APIItem>
 </APIParameters>
 
-### `tx.plugin(BaseLockPlugin).toggle(options?)`
+### `toggleLock(editor, options?)`
 
 切换目标区块或当前选区的锁定状态。
 
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="options" type="LockTargetOptions" optional>
     目标区块位置或 `NodeKey`（`{ at?: Location | NodeKey }`），默认作用于当前选区。
   </APIItem>
 </APIParameters>
 
-### `editor.plugin(BaseLockPlugin).read.isLocked(at?)`
+### `isLocked(editor, at?)`
 
 当 `at`（或当前选区）自身带有 `locked: true`、位于锁定祖先内或属于锁定的内容根时返回 `true`。
 
-### `editor.plugin(BaseLockPlugin).read.containsLocked(at?)`
+### `containsLocked(editor, at?)`
 
 当目标位置、`NodeKey`、`NodeKey[]` 或当前选区自身被锁定、位于锁定祖先内，或包含任何被锁定的后代或所属内容根时返回 `true`。
 
-### `editor.plugin(BaseLockPlugin).read.isOwnLocked(at?)`
+### `isOwnLocked(editor, at?)`
 
 仅当目标区块自身带有 `locked: true` 时返回 `true`。
 
@@ -283,9 +294,9 @@ const server = createSyncServer({
 
 来自 `platejs/lock` 的类型守卫，当 `editor.update.result()` 或 `onRefusal` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
 
-### `editor.api.markdown.parsePlaceholders(source, options)`
+### `markdownParsePlaceholders(editor, source, options)`
 
-来自 `platejs/markdown` 的 `MarkdownApi` 方法，在执行完整安全检查预处理后，将包含自闭合区块占位标签（如 `LOCKED_BLOCK_PLACEHOLDER_TAG`）的 Markdown 响应解析为扁平的 `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` 分段列表。
+来自 `platejs/markdown` 的辅助函数，在执行完整安全检查预处理后，将包含自闭合区块占位标签（如 `LOCKED_BLOCK_PLACEHOLDER_TAG`）的 Markdown 响应解析为扁平的 `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` 分段列表。
 
 ### `hasEditableAISelection(editor, refs?)`
 

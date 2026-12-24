@@ -1,3 +1,4 @@
+import { textDelete, textInsert, valueGet } from 'platejs';
 import type { PromptSlotSpec } from 'platejs/ai/prompt';
 import {
   type AgentStarterAccessMode,
@@ -13,6 +14,7 @@ import {
   type StarterInkPayload,
   type StarterTablePayload,
 } from 'platejs/ai/starter';
+import { authoredPropose } from 'platejs/authored';
 import { createEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -258,7 +260,7 @@ const proposeLaunchDocEdits = () => {
 
   editor.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'agent-pricing' });
+    authoredPropose(tx, { changeId: 'agent-pricing' });
     for (const [from, to] of [
       ['25%', '20%'],
       ['$22', '$18'],
@@ -266,8 +268,8 @@ const proposeLaunchDocEdits = () => {
       const start = PRICING_TEXT.indexOf(from);
       const end = start + from.length;
 
-      tx.text.insert(to, { at: { offset: end, path: [pricing, 0] } });
-      tx.text.delete({
+      textInsert(tx, to, { at: { offset: end, path: [pricing, 0] } });
+      textDelete(tx, {
         at: {
           anchor: { offset: start, path: [pricing, 0] },
           focus: { offset: end, path: [pricing, 0] },
@@ -277,13 +279,13 @@ const proposeLaunchDocEdits = () => {
   });
   editor.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({ changeId: 'agent-usage-alert' });
-    tx.text.insert('Send an 80% usage alert before any overage charge.', {
+    authoredPropose(tx, { changeId: 'agent-usage-alert' });
+    textInsert(tx, 'Send an 80% usage alert before any overage charge.', {
       at: { offset: RISKS_TEXT.length, path: [risks, 0] },
     });
   });
 
-  return editor.read.value();
+  return valueGet(editor);
 };
 
 const LAUNCH_DOC_V3 = proposeLaunchDocEdits();

@@ -1,5 +1,10 @@
-import { AuthoredPlugin } from '../../authored';
-import { type ElementNode, type Path, nodeText } from '../../core';
+import {
+  CommentsPort,
+  type ElementNode,
+  type Path,
+  nodeText,
+  nodesBlocks,
+} from '../../core';
 import {
   getParagraphType,
   isLensPathPrunedContainer,
@@ -19,6 +24,7 @@ import {
 } from './editorAgentBlocks.internal';
 import type { EditorAgentRuntimeContext } from './editorAgentContext.internal';
 import type {
+  CommentAttachment,
   CommentChangeTargetStatus,
   CommentMutationResult,
   CommentThread,
@@ -64,8 +70,9 @@ export const runListComments = (
     });
 
   const commentsPlugin = editor.plugin(COMMENTS_PLUGIN_HANDLE);
+  const commentsPort = editor.getPort(CommentsPort);
 
-  if (isRootHidden || !commentsPlugin.installed) {
+  if (isRootHidden || !commentsPlugin.installed || !commentsPort) {
     return emptyCommentsResult();
   }
 
@@ -90,7 +97,7 @@ export const runListComments = (
     blockFilterPath = targetEntry[1];
   }
 
-  const threads = commentsPlugin.api.getThreads();
+  const threads = commentsPort.getThreads(editor) as readonly CommentThread[];
   const visibleThreads: Array<
     Readonly<{
       attached: boolean;
@@ -130,7 +137,10 @@ export const runListComments = (
       continue;
     }
 
-    const attachment = commentsPlugin.api.attachment(thread.id);
+    const attachment = commentsPort.attachment(editor, thread.id) as
+      | CommentAttachment
+      | null
+      | undefined;
     const visibility = inspectCommentThreadVisibility(
       editor,
       thread,
@@ -310,8 +320,9 @@ export const runComment = async (
   } = ctx;
 
   const commentsPlugin = editor.plugin(COMMENTS_PLUGIN_HANDLE);
+  const commentsPort = editor.getPort(CommentsPort);
 
-  if (!commentsPlugin.installed) {
+  if (!commentsPlugin.installed || !commentsPort) {
     return makeError(
       'denied',
       'BaseCommentsPlugin is required to manage comments.',
@@ -319,7 +330,7 @@ export const runComment = async (
     );
   }
 
-  if (editor.read.view.isReadOnly()) {
+  if (editor.state.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -368,7 +379,6 @@ export const runComment = async (
     { children: [{ text }], type: paragraphType },
   ];
   const authorView = getAuthorView();
-  const authorCommentsApi = authorView.plugin(COMMENTS_PLUGIN_HANDLE).api;
   const signalOption = signal ? { signal } : {};
   const execCommentMutation = async <T>(
     run: () => Promise<CommentMutationResult<T>>,
@@ -413,9 +423,14 @@ export const runComment = async (
       );
     }
 
-    const thread = commentsPlugin.api.getThread(threadId);
+    const thread = commentsPort.getThread(editor, threadId) as
+      | CommentThread
+      | undefined;
     const attachment = thread
-      ? commentsPlugin.api.attachment(thread.id)
+      ? (commentsPort.attachment(editor, thread.id) as
+          | CommentAttachment
+          | null
+          | undefined)
       : undefined;
     const visibility = thread
       ? inspectCommentThreadVisibility(
@@ -457,14 +472,17 @@ export const runComment = async (
 
       return execCommentMutation(
         () =>
-          authorCommentsApi.reply(
+          commentsPort.reply(
+            authorView,
             thread.id,
             makeBodyValue(input.body as string),
             signalOption
-          ),
+          ) as Promise<CommentMutationResult<void>>,
         `Failed to reply to comment thread "${threadId}"`,
         () => {
-          const updatedThread = commentsPlugin.api.getThread(thread.id);
+          const updatedThread = commentsPort.getThread(editor, thread.id) as
+            | CommentThread
+            | undefined;
           const appendedMessage =
             updatedThread?.messages.find(
               (item) => !beforeMessageIds.has(item.id)
@@ -505,18 +523,20 @@ export const runComment = async (
 
       return execCommentMutation(
         () =>
-          action === 'edit'
-            ? authorCommentsApi.edit(
+          (action === 'edit'
+            ? commentsPort.edit(
+                authorView,
                 thread.id,
                 messageId,
                 makeBodyValue(input.body as string),
                 signalOption
               )
-            : authorCommentsApi.removeMessage(
+            : commentsPort.removeMessage(
+                authorView,
                 thread.id,
                 messageId,
                 signalOption
-              ),
+              )) as Promise<CommentMutationResult<void>>,
         `Failed to ${action} comment message "${messageId}"`,
         () => ({
           affectedBlockIds,
@@ -555,15 +575,15 @@ export const runComment = async (
 
     return execCommentMutation(
       () =>
-        action === 'resolve'
-          ? authorCommentsApi.resolve(thread.id, {
+        (action === 'resolve'
+          ? commentsPort.resolve(authorView, thread.id, {
               ...signalOption,
               history: 'skip',
             })
-          : authorCommentsApi.reopen(thread.id, {
+          : commentsPort.reopen(authorView, thread.id, {
               ...signalOption,
               history: 'skip',
-            }),
+            })) as Promise<CommentMutationResult<void>>,
       `Failed to ${action} comment thread "${threadId}"`,
       () => ({
         affectedBlockIds,
@@ -598,7 +618,7 @@ export const runComment = async (
   if (typeof input.changeId === 'string') {
     const { changeId } = input;
 
-    if (isRootHidden || !editor.plugin(AuthoredPlugin).installed) {
+    if (isRootHidden || !editor.kit.pluginsByKey.has('authored')) {
       return makeError(
         'not_found',
         `Pending change "${changeId}" was not found.`,
@@ -626,7 +646,7 @@ export const runComment = async (
 
     for (const change of group.changes) {
       for (const range of change.ranges) {
-        for (const [node] of editor.read.nodes.blocks({ at: range })) {
+        for (const [node] of nodesBlocks(editor, { at: range })) {
           const blockId = resolveBlockId(editor, node);
 
           if (blockId && !seenBlockIds.has(blockId)) {
@@ -639,7 +659,7 @@ export const runComment = async (
 
     return execCommentMutation(
       () =>
-        authorCommentsApi.createThread({
+        commentsPort.createThread(authorView, {
           body: bodyValue,
           ...(threadData ? { data: threadData } : {}),
           history: 'skip',
@@ -650,11 +670,14 @@ export const runComment = async (
             ...(group.members.length > 0 ? { members: group.members } : {}),
             type: 'change',
           },
-        }),
+        }) as Promise<CommentMutationResult<string>>,
       `Failed to create comment on change "${changeId}"`,
       (createdThreadId) => {
-        const createdMessage =
-          commentsPlugin.api.getThread(createdThreadId)?.messages[0];
+        const createdMessage = (
+          commentsPort.getThread(editor, createdThreadId) as
+            | CommentThread
+            | undefined
+        )?.messages[0];
 
         return {
           affectedBlockIds: Object.freeze(affectedBlockIds),
@@ -710,7 +733,7 @@ export const runComment = async (
 
   if (
     quote !== undefined &&
-    (editor.read.schema.isVoid(node) || nodeText(node).length === 0)
+    (editor.state.schema.isVoid(node) || nodeText(node).length === 0)
   ) {
     return makeError(
       'invalid',
@@ -719,11 +742,11 @@ export const runComment = async (
     );
   }
 
-  const hasAuthored = editor.plugin(AuthoredPlugin).installed;
+  const hasAuthored = editor.kit.pluginsByKey.has('authored');
 
   return execCommentMutation(
     () =>
-      authorCommentsApi.createThread({
+      commentsPort.createThread(authorView, {
         body: bodyValue,
         ...(threadData ? { data: threadData } : {}),
         history: 'skip',
@@ -739,11 +762,14 @@ export const runComment = async (
             : {}),
           type: 'element',
         },
-      }),
+      }) as Promise<CommentMutationResult<string>>,
     `Failed to create comment on block "${blockId}"`,
     (createdThreadId) => {
-      const createdMessage =
-        commentsPlugin.api.getThread(createdThreadId)?.messages[0];
+      const createdMessage = (
+        commentsPort.getThread(editor, createdThreadId) as
+          | CommentThread
+          | undefined
+      )?.messages[0];
 
       return {
         affectedBlockIds: Object.freeze([nodeId]),

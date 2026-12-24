@@ -1,7 +1,17 @@
 import type * as React from 'react';
 
 import {
-  BaseInkPlugin,
+  getEditableElement,
+  getEditorRootElement,
+  redo,
+  undo,
+} from '../../../core';
+import {
+  inkCanRemoveMark,
+  inkMark,
+  inkReanchor,
+  inkRemove,
+  inkShownMarks,
   type InkBox,
   type InkDigitizedMode,
   type InkSample,
@@ -128,7 +138,8 @@ export const trySetPointerCapture = (target: Element, pointerId: number) => {
 };
 
 export const editableOf = (view: Editor): HTMLElement | null => {
-  const mounted = view.api.dom.editable?.() ?? view.api.dom.root?.() ?? null;
+  const mounted =
+    getEditableElement(view) ?? getEditorRootElement(view) ?? null;
 
   return mounted instanceof HTMLElement ? mounted : null;
 };
@@ -424,7 +435,6 @@ export const reanchorPlacedMarks = ({
   const origin = explicitOrigin ?? (layer ? inkLayerOriginOf(layer) : null);
 
   if (!origin || items.length === 0) return [];
-  const readInk = view.plugin(BaseInkPlugin).read;
   const resolver = createDocumentAnchorResolver(view, origin);
   const anchored: Array<{
     flashRects: readonly InkBox[];
@@ -437,7 +447,7 @@ export const reanchorPlacedMarks = ({
 
     if (
       item.digitized ||
-      !readInk.canRemoveMark(item.mark.id) ||
+      !inkCanRemoveMark(view, item.mark.id) ||
       (requireAll && sourceStrokes.length > 1)
     ) {
       if (requireAll) return [];
@@ -470,9 +480,10 @@ export const reanchorPlacedMarks = ({
   let reanchored: string[] = [];
 
   editor.update((tx) => {
-    reanchored = tx
-      .plugin(BaseInkPlugin)
-      .reanchor(anchored.map(({ id, input }) => ({ id, input })));
+    reanchored = inkReanchor(
+      tx,
+      anchored.map(({ id, input }) => ({ id, input }))
+    );
   });
   if (reanchored.length > 0 && onAnchorFlash) {
     const ids = new Set(reanchored);
@@ -596,7 +607,7 @@ export const handleInkKeyDown = ({
   if (!event.repeat) heldKeys.delete(view);
 
   const isReadOnly =
-    view.read.view.isReadOnly() || readShownPreview(view) !== undefined;
+    view.state.readOnly || readShownPreview(view) !== undefined;
   let onInkSurface = false;
 
   if (editable && layer) {
@@ -635,12 +646,14 @@ export const handleInkKeyDown = ({
         (event.ctrlKey && !event.shiftKey && key === 'y'));
 
     if (isUndo || isRedo) {
-      if (isReadOnly || !editor.plugin(HistoryPlugin).installed) return false;
+      if (isReadOnly || !editor.kit?.pluginsByKey?.has(HistoryPlugin.key)) {
+        return false;
+      }
       // native-override: route active Draw undo and redo to editor history while the editable is DOM-frozen
       event.preventDefault();
       event.stopPropagation();
-      if (isUndo) editor.api.history.undo();
-      else editor.api.history.redo();
+      if (isUndo) undo(editor);
+      else redo(editor);
 
       return true;
     }
@@ -748,17 +761,16 @@ export const handleInkKeyDown = ({
     return false;
   }
 
-  const readInk = view.plugin(BaseInkPlugin).read;
   const shown =
     state.tool.type === 'lasso' && state.picked.length > 0
-      ? new Set(readInk.shownMarks().map((m) => m.id))
+      ? new Set(inkShownMarks(view).map((m) => m.id))
       : null;
   const picks = shown
     ? state.picked.filter((id) => {
-        if (!readInk.mark(id)) return false;
+        if (!inkMark(view, id)) return false;
 
         return removes
-          ? shown.has(id) && readInk.canRemoveMark(id)
+          ? shown.has(id) && inkCanRemoveMark(view, id)
           : shown.has(id) || state.digitizedMode !== 'hide';
       })
     : [];
@@ -785,7 +797,7 @@ export const handleInkKeyDown = ({
   onCancelPicker?.();
   if (removes) {
     editor.update((tx) => {
-      tx.plugin(BaseInkPlugin).remove(picks);
+      inkRemove(tx, picks);
     });
   }
   setPicked([]);

@@ -1,4 +1,5 @@
 import type { Editor } from '../../../core';
+import { getEditableElement } from '../../../core';
 import {
   type PageLayoutPage,
   type PageLayoutSnapshot,
@@ -551,7 +552,7 @@ export function findEditableInside(
       return candidate;
     }
   }
-  const fromApi = editor?.api?.dom?.editable?.();
+  const fromApi = editor ? getEditableElement(editor) : undefined;
   return typeof HTMLElement !== 'undefined' &&
     fromApi instanceof HTMLElement &&
     fromApi.closest('[data-editor-page-breaks="true"]') === null

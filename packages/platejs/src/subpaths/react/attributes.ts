@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import type { NodeKey, Path, Range } from '../../core';
+import { resolveDOMNode } from '../../core';
 import { editOnly as isEditOnly } from '../../core/edit-only';
 import { ViewAttributesContext } from '../../react/plate-view-shared';
 import { isObj, UNITLESS_CSS, useIsomorphicLayoutEffect } from './dom-state';
@@ -178,7 +179,7 @@ function ViewAttributeLayer({
     if (disabled) return undefined;
     const applied: NavigationAppliedSnapshot[] = [];
     for (const { attributes, key } of entries) {
-      const node = editor.api.dom.resolveDOMNode(key);
+      const node = resolveDOMNode(editor, key);
       if (
         node instanceof HTMLElement &&
         !node.closest('[data-editor-widget]')

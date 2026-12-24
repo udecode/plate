@@ -14,6 +14,28 @@ import {
   type RangeAnchorHandle,
   type Selection,
   type Step,
+  blockAt,
+  blockCount,
+  childrenGet,
+  chunksGet,
+  Delete,
+  historySnapshot,
+  InsertBreak,
+  insertClipboardData,
+  InsertText,
+  nodeGet,
+  nodeKey as plateNodeKey,
+  nodesInsert,
+  nodesRemove,
+  nodesReplaceChildren,
+  redo,
+  rootsReplace,
+  selectionGet,
+  textDelete,
+  textInsertAt,
+  undo,
+  valueGet,
+  valueReplace,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { resolveSelectionRoot } from '../core/selection-root';
@@ -37,9 +59,60 @@ import type {
 /** Property key for the handle on an inspected editable element. */
 export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
 
+/** Typed handle attached to an inspected editable element under `BROWSER_HANDLE_KEY`. */
+export interface BrowserHandle {
+  readonly applyChange: (
+    change: unknown,
+    policy?: { readonly tags?: string | readonly string[] }
+  ) => void;
+  readonly applyValueChange: (
+    value: {
+      readonly children?: readonly Descendant[];
+      readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
+    },
+    policy?: { readonly tags?: string | readonly string[] }
+  ) => void;
+  readonly deleteBackward: () => void;
+  readonly deleteForward: () => void;
+  readonly deleteSlice: () => void;
+  readonly flush: () => void;
+  readonly getBlockTexts: () => string[];
+  readonly getDOMSelection: () => Range | null;
+  readonly getElementByPath: (path: Path) => HTMLElement | null;
+  readonly getModelSelection: () => Selection | null;
+  readonly getNodeKey: (path: Path) => NodeKey | null;
+  readonly getSelection: () =>
+    | (Selection & {
+        readonly anchor: Point;
+        readonly focus: Point;
+        readonly root?: string;
+      })
+    | null;
+  readonly getText: () => string;
+  readonly getValue: () => {
+    readonly children: readonly any[];
+    readonly roots?: Readonly<Record<string, readonly any[]>>;
+    readonly [key: string]: unknown;
+  };
+  readonly importDOMSelection: () => unknown;
+  readonly insertBreak: () => void;
+  readonly insertData: (payload: {
+    readonly fragment?: string | null;
+    readonly html?: string | null;
+    readonly text?: string | null;
+  }) => void;
+  readonly insertText: (text: string) => void;
+  readonly redo: () => void;
+  readonly selectAll: () => void;
+  readonly selectRange: (selection: Range) => void;
+  readonly setNativeDOMSelection: (selection: Range) => boolean;
+  readonly undo: () => void;
+  readonly [key: string]: unknown;
+}
+
 /** HTML element augmented with an optional attached Plate browser handle. */
 export type PliteBrowserHandleElement = HTMLElement & {
-  readonly [BROWSER_HANDLE_KEY]?: any;
+  readonly [BROWSER_HANDLE_KEY]?: BrowserHandle;
 };
 
 interface ViewSelectionBusEntry {
@@ -306,7 +379,7 @@ function findPathByNodeKey(
   for (let i = 0; i < nodes.length; i += 1) {
     const child = nodes[i];
     const path = [...prefix, i];
-    const childKey = editor.read.key(child, root);
+    const childKey = plateNodeKey(editor, child, root);
     if (childKey !== null && String(childKey) === targetStr) {
       return path;
     }
@@ -389,9 +462,9 @@ function resolveElementByPath(
     const topBlock = slotView.getBlockElement(path[0]);
     if (topBlock) return unwrapWidgetHostElement(topBlock);
   }
-  const targetNode = editor.read.node(path, root);
+  const targetNode = nodeGet(editor, path, root);
   if (targetNode) {
-    const key = editor.read.key(targetNode, root);
+    const key = plateNodeKey(editor, targetNode, root);
     if (key !== null) {
       const byKey = editable.querySelector<HTMLElement>(
         `[data-editor-node-key="${String(key)}"], [data-widget-key="${String(key)}"]`
@@ -519,7 +592,7 @@ export function browserHandle(options: MountInspection): () => void {
   if (!editable.hasAttribute('data-editor-node')) {
     editable.setAttribute('data-editor-node', 'value');
   }
-  const getBlock = (idx: number) => editor.read.blockAt(idx, root);
+  const getBlock = (idx: number) => blockAt(editor, idx, root);
   const INTERNAL_CONTROL_TAGS = new Set([
     'BUTTON',
     'INPUT',
@@ -744,7 +817,7 @@ export function browserHandle(options: MountInspection): () => void {
   ): Record<string, unknown> => {
     nextFrameId += 1;
     const frameId = nextFrameId;
-    const curSel = cloneSelectionForTrace(editor.read.selection());
+    const curSel = cloneSelectionForTrace(selectionGet(editor));
     const selBefore =
       opts.selectionBefore !== undefined ? opts.selectionBefore : curSel;
     const selAfter =
@@ -967,7 +1040,7 @@ export function browserHandle(options: MountInspection): () => void {
       const isInlineVoidNode = editor.kit.schema.isInline(modelNode.type);
       let voidMutated = false;
       if (!isInlineVoidNode) {
-        const blockKey = editor.read.key(modelNode, root);
+        const blockKey = plateNodeKey(editor, modelNode, root);
         const blockKeyStr = blockKey !== null ? String(blockKey) : '';
         if (container.getAttribute('data-editor-node') !== 'element') {
           container.setAttribute('data-editor-node', 'element');
@@ -1090,7 +1163,7 @@ export function browserHandle(options: MountInspection): () => void {
           contentRoot.removeAttribute('aria-hidden');
           voidMutated = true;
         }
-        const key = editor.read.key(modelNode.children[0], root);
+        const key = plateNodeKey(editor, modelNode.children[0], root);
         const keyStr = key !== null ? String(key) : '';
         let voidTextHost = contentRoot.querySelector<HTMLElement>(
           ':scope > [data-editor-node="text"]'
@@ -1156,7 +1229,7 @@ export function browserHandle(options: MountInspection): () => void {
     // Tag or repair single-leaf plain text blocks in-place while preserving non-owned attrs.
     if (modelNode.children.length === 1 && isTextNode(modelNode.children[0])) {
       const leaf = modelNode.children[0];
-      const key = editor.read.key(leaf, root);
+      const key = plateNodeKey(editor, leaf, root);
       const keyStr = key !== null ? String(key) : '';
       let textHost = contentRoot.querySelector<HTMLElement>(
         ':scope > [data-editor-node="text"]'
@@ -1377,7 +1450,7 @@ export function browserHandle(options: MountInspection): () => void {
                   } else {
                     const wrap = doc.createElement('span');
                     wrap.setAttribute('data-editor-node', 'text');
-                    const key = editor.read.key(leaf, root);
+                    const key = plateNodeKey(editor, leaf, root);
                     if (key !== null) {
                       wrap.setAttribute('data-editor-node-key', String(key));
                     }
@@ -1417,7 +1490,7 @@ export function browserHandle(options: MountInspection): () => void {
           const wrap = doc.createElement('span');
           wrap.setAttribute('data-editor-node', 'text');
           if (leaf) {
-            const key = editor.read.key(leaf, root);
+            const key = plateNodeKey(editor, leaf, root);
             if (key !== null) {
               wrap.setAttribute('data-editor-node-key', String(key));
             }
@@ -1457,7 +1530,7 @@ export function browserHandle(options: MountInspection): () => void {
             mutated = true;
           }
           if (leaf) {
-            const key = editor.read.key(leaf, root);
+            const key = plateNodeKey(editor, leaf, root);
             if (
               key !== null &&
               h.getAttribute('data-editor-node-key') !== String(key)
@@ -1478,15 +1551,16 @@ export function browserHandle(options: MountInspection): () => void {
     repairing = true;
     try {
       let repaired = false;
-      const children = editor.read.children(root);
+      const children = childrenGet(editor, root);
       if (
         !slotView.isVirtualized &&
         editable.children.length < children.length
       ) {
-        const chunks = editor.read.chunks(root);
+        const chunks = chunksGet(editor, root);
         slotView.mountAll(
           children,
-          (node) => editor.read.key(node, root) ?? (0 as unknown as NodeKey),
+          (node) =>
+            plateNodeKey(editor, node, root) ?? (0 as unknown as NodeKey),
           chunks
         );
         repaired = true;
@@ -1613,7 +1687,7 @@ export function browserHandle(options: MountInspection): () => void {
       return;
     }
     const event = rawEvent as KeyboardEvent;
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const selBefore = cloneSelectionForTrace(sel);
     const { key } = event;
     const isApple = isApplePlatform();
@@ -1645,7 +1719,7 @@ export function browserHandle(options: MountInspection): () => void {
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
       });
       scheduleMicrotask(() => {
-        const afterSel = cloneSelectionForTrace(editor.read.selection());
+        const afterSel = cloneSelectionForTrace(selectionGet(editor));
         entry.selectionAfter = afterSel;
         pushKernelTrace('repair', {
           command: null,
@@ -1695,7 +1769,7 @@ export function browserHandle(options: MountInspection): () => void {
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
       });
       scheduleMicrotask(() => {
-        entry.selectionAfter = cloneSelectionForTrace(editor.read.selection());
+        entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
       });
       return;
     }
@@ -1728,7 +1802,7 @@ export function browserHandle(options: MountInspection): () => void {
         isRangeSelection(sel) &&
         comparePoints(sel.anchor, sel.focus) === 0
       ) {
-        const children = editor.read.children(root);
+        const children = childrenGet(editor, root);
         if (key === 'ArrowUp') {
           const firstPt = findFirstLeafPoint(children);
           if (firstPt && comparePoints(sel.anchor, firstPt) === 0) {
@@ -1766,9 +1840,7 @@ export function browserHandle(options: MountInspection): () => void {
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
         scheduleMicrotask(() => {
-          entry.selectionAfter = cloneSelectionForTrace(
-            editor.read.selection()
-          );
+          entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
         });
         return;
       }
@@ -1797,9 +1869,7 @@ export function browserHandle(options: MountInspection): () => void {
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
         scheduleMicrotask(() => {
-          entry.selectionAfter = cloneSelectionForTrace(
-            editor.read.selection()
-          );
+          entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
         });
         return;
       }
@@ -1828,9 +1898,7 @@ export function browserHandle(options: MountInspection): () => void {
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
         scheduleMicrotask(() => {
-          entry.selectionAfter = cloneSelectionForTrace(
-            editor.read.selection()
-          );
+          entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
         });
         return;
       }
@@ -1859,9 +1927,7 @@ export function browserHandle(options: MountInspection): () => void {
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
         scheduleMicrotask(() => {
-          entry.selectionAfter = cloneSelectionForTrace(
-            editor.read.selection()
-          );
+          entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
         });
         return;
       }
@@ -1884,9 +1950,7 @@ export function browserHandle(options: MountInspection): () => void {
           selectionPolicy: { kind: 'none', reason: 'not-requested' },
         });
         scheduleMicrotask(() => {
-          entry.selectionAfter = cloneSelectionForTrace(
-            editor.read.selection()
-          );
+          entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
         });
         return;
       }
@@ -1927,7 +1991,7 @@ export function browserHandle(options: MountInspection): () => void {
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
       });
       scheduleMicrotask(() => {
-        entry.selectionAfter = cloneSelectionForTrace(editor.read.selection());
+        entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
       });
     }
   };
@@ -1963,7 +2027,7 @@ export function browserHandle(options: MountInspection): () => void {
       intent: classified.intent,
       nativeAllowed: false,
       ownership: 'model-owned',
-      selectionBefore: cloneSelectionForTrace(editor.read.selection()),
+      selectionBefore: cloneSelectionForTrace(selectionGet(editor)),
     });
   };
   const onBeforeInputBubble = (event: Event) => {
@@ -1984,12 +2048,12 @@ export function browserHandle(options: MountInspection): () => void {
         ? 'native-allowed'
         : 'model-owned';
       pendingBeforeInputEntry.selectionAfter = cloneSelectionForTrace(
-        editor.read.selection()
+        selectionGet(editor)
       );
       pendingBeforeInputEntry = null;
     }
     if (wasTextInsert && !isComposing) {
-      const selBeforeRepair = cloneSelectionForTrace(editor.read.selection());
+      const selBeforeRepair = cloneSelectionForTrace(selectionGet(editor));
       if (allowed) {
         pendingDeferredTextInsertRepair = { selBefore: selBeforeRepair };
       } else {
@@ -2004,7 +2068,7 @@ export function browserHandle(options: MountInspection): () => void {
               kind: 'repair-caret',
               reason: 'repair-caret-after-text-insert',
             },
-            selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+            selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
             selectionBefore: selBeforeRepair,
             selectionChangeOrigin: 'repair-induced',
             selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2013,7 +2077,7 @@ export function browserHandle(options: MountInspection): () => void {
         });
       }
     } else if (clipboardKind !== null && !isComposing) {
-      const selBeforeRepair = cloneSelectionForTrace(editor.read.selection());
+      const selBeforeRepair = cloneSelectionForTrace(selectionGet(editor));
       scheduleMicrotask(() => {
         pushKernelTrace('repair', {
           command: null,
@@ -2024,7 +2088,7 @@ export function browserHandle(options: MountInspection): () => void {
             kind: 'repair-caret',
             reason: 'repair-caret',
           },
-          selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+          selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
           selectionBefore: selBeforeRepair,
           selectionChangeOrigin: 'repair-induced',
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2043,7 +2107,7 @@ export function browserHandle(options: MountInspection): () => void {
     ) {
       return;
     }
-    const selBefore = cloneSelectionForTrace(editor.read.selection());
+    const selBefore = cloneSelectionForTrace(selectionGet(editor));
     pendingCutSelBefore = selBefore;
     pendingCutEntry = pushKernelTrace('cut', {
       command: { kind: 'delete-slice' },
@@ -2069,7 +2133,7 @@ export function browserHandle(options: MountInspection): () => void {
     const selBefore = pendingCutSelBefore;
     pendingCutEntry = null;
     pendingCutSelBefore = null;
-    const afterSel = cloneSelectionForTrace(editor.read.selection());
+    const afterSel = cloneSelectionForTrace(selectionGet(editor));
     if (entry) {
       entry.nativeAllowed = !rawEvent.defaultPrevented;
       entry.ownership = rawEvent.defaultPrevented
@@ -2084,7 +2148,7 @@ export function browserHandle(options: MountInspection): () => void {
         nativeAllowed: false,
         ownership: 'model-owned',
         repairPolicy: { kind: 'repair-caret', reason: 'repair-caret' },
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'repair-induced',
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2105,7 +2169,7 @@ export function browserHandle(options: MountInspection): () => void {
     pushKernelTrace('input', {
       nativeAllowed: true,
       ownership: 'native-allowed',
-      selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+      selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
     });
     if (pendingDeferredTextInsertRepair && !isComposing) {
       const deferred = pendingDeferredTextInsertRepair;
@@ -2120,7 +2184,7 @@ export function browserHandle(options: MountInspection): () => void {
             kind: 'repair-caret',
             reason: 'repair-caret-after-text-insert',
           },
-          selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+          selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
           selectionBefore: deferred.selBefore,
           selectionChangeOrigin: 'repair-induced',
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2137,7 +2201,7 @@ export function browserHandle(options: MountInspection): () => void {
       return;
     }
     sawBeforeInputInsertData = false;
-    const selBefore = cloneSelectionForTrace(editor.read.selection());
+    const selBefore = cloneSelectionForTrace(selectionGet(editor));
     const entry = pushKernelTrace('paste', {
       command: { kind: 'insert-data' },
       commandDefinition: {
@@ -2151,7 +2215,7 @@ export function browserHandle(options: MountInspection): () => void {
       selectionBefore: selBefore,
     });
     scheduleMicrotask(() => {
-      const afterSel = cloneSelectionForTrace(editor.read.selection());
+      const afterSel = cloneSelectionForTrace(selectionGet(editor));
       entry.nativeAllowed = !rawEvent.defaultPrevented;
       entry.ownership = rawEvent.defaultPrevented
         ? 'model-owned'
@@ -2203,14 +2267,14 @@ export function browserHandle(options: MountInspection): () => void {
       intent: 'insert-data',
       nativeAllowed: false,
       ownership: 'model-owned',
-      selectionBefore: cloneSelectionForTrace(editor.read.selection()),
+      selectionBefore: cloneSelectionForTrace(selectionGet(editor)),
     });
     scheduleMicrotask(() => {
       entry.nativeAllowed = !rawEvent.defaultPrevented;
       entry.ownership = rawEvent.defaultPrevented
         ? 'model-owned'
         : 'native-allowed';
-      entry.selectionAfter = cloneSelectionForTrace(editor.read.selection());
+      entry.selectionAfter = cloneSelectionForTrace(selectionGet(editor));
     });
   };
   const onSelectionChangeTrace = () => {
@@ -2231,7 +2295,7 @@ export function browserHandle(options: MountInspection): () => void {
         epochId: activeDeleteEpochId,
         nativeAllowed: false,
         ownership: 'model-owned',
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionChangeOrigin: 'repair-induced',
         selectionSource: 'model-owned',
       });
@@ -2240,7 +2304,7 @@ export function browserHandle(options: MountInspection): () => void {
     pushKernelTrace('selectionchange', {
       nativeAllowed: true,
       ownership: 'native-allowed',
-      selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+      selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
     });
   };
   editable.addEventListener('compositionstart', onCompositionStart, true);
@@ -2320,7 +2384,7 @@ export function browserHandle(options: MountInspection): () => void {
     }
     if (pendingBeforeInputEntry) {
       pendingBeforeInputEntry.selectionAfter = cloneSelectionForTrace(
-        commit.selectionAfter ?? editor.read.selection()
+        commit.selectionAfter ?? selectionGet(editor)
       );
     }
     if (commit.docChanged || commit.selectionChanged) {
@@ -2329,7 +2393,7 @@ export function browserHandle(options: MountInspection): () => void {
         nativeAllowed: false,
         ownership: 'model-owned',
         selectionAfter: cloneSelectionForTrace(
-          commit.selectionAfter ?? editor.read.selection()
+          commit.selectionAfter ?? selectionGet(editor)
         ),
         selectionBefore: cloneSelectionForTrace(commit.selectionBefore ?? null),
         selectionChangeOrigin:
@@ -2449,14 +2513,14 @@ export function browserHandle(options: MountInspection): () => void {
         (tx) => {
           if (Array.isArray(value.children)) {
             if (root) {
-              tx.roots.replace(root, value.children as readonly ElementNode[]);
+              rootsReplace(tx, root, value.children as readonly ElementNode[]);
             } else {
-              tx.value.replace(value.children as readonly ElementNode[]);
+              valueReplace(tx, value.children as readonly ElementNode[]);
             }
           }
           if (value.roots) {
             for (const [rootName, nodes] of Object.entries(value.roots)) {
-              tx.roots.replace(rootName, nodes);
+              rootsReplace(tx, rootName, nodes);
             }
           }
         },
@@ -2480,25 +2544,21 @@ export function browserHandle(options: MountInspection): () => void {
       return id;
     },
     deleteBackward: () => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!isRangeSelection(sel)) return;
       const selBefore = cloneSelectionForTrace(sel);
-      if (typeof editor.update?.text?.deleteBackward === 'function') {
-        editor.update.text.deleteBackward({
-          direction: 'backward',
+      editor.update((tx) => {
+        tx.run(Delete, {
           ...(root !== undefined ? { root } : {}),
+          direction: 'backward',
         });
-      } else {
-        editor.tx((tx) => {
-          tx.text.deleteBackward(root !== undefined ? { root } : undefined);
-        });
-      }
+      });
       pushKernelTrace('repair', {
         command: { direction: 'backward', kind: 'delete' },
         intent: 'delete',
         nativeAllowed: false,
         ownership: 'model-owned',
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'browser-handle',
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2507,31 +2567,21 @@ export function browserHandle(options: MountInspection): () => void {
       syncSelectionToDOM();
     },
     deleteForward: () => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!isRangeSelection(sel)) return;
       const selBefore = cloneSelectionForTrace(sel);
-      if (typeof editor.update?.text?.deleteForward === 'function') {
-        editor.update.text.deleteForward({
-          direction: 'forward',
+      editor.update((tx) => {
+        tx.run(Delete, {
           ...(root !== undefined ? { root } : {}),
-        });
-      } else if (typeof editor.update?.text?.delete === 'function') {
-        editor.update.text.delete({
           direction: 'forward',
-          reverse: false,
-          ...(root !== undefined ? { root } : {}),
         });
-      } else {
-        editor.tx((tx) => {
-          tx.text.deleteForward(root !== undefined ? { root } : undefined);
-        });
-      }
+      });
       pushKernelTrace('repair', {
         command: { direction: 'forward', kind: 'delete' },
         intent: 'delete',
         nativeAllowed: false,
         ownership: 'model-owned',
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'browser-handle',
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2540,7 +2590,7 @@ export function browserHandle(options: MountInspection): () => void {
       syncSelectionToDOM();
     },
     deleteSlice: () => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!sel) return;
       const selBefore = cloneSelectionForTrace(sel);
       if (sel.kind === 'node' && sel.paths.length > 0) {
@@ -2548,7 +2598,7 @@ export function browserHandle(options: MountInspection): () => void {
         editor.tx((tx) => {
           for (const p of sortedPaths) {
             if (p.length === 0) continue;
-            tx.removeNodes(p.slice(0, -1), p.at(-1) ?? 0, 1, root);
+            nodesRemove(tx, { at: p, ...(root !== undefined ? { root } : {}) });
           }
           const curVal = tx.getValue();
           const rootChildren = root
@@ -2557,12 +2607,10 @@ export function browserHandle(options: MountInspection): () => void {
               : []
             : curVal.children;
           if (rootChildren.length === 0) {
-            tx.insertNodes(
-              [],
-              0,
-              [{ children: [{ text: '' }], type: 'paragraph' }],
-              root
-            );
+            nodesInsert(tx, [{ children: [{ text: '' }], type: 'paragraph' }], {
+              at: [0],
+              ...(root !== undefined ? { root } : {}),
+            });
           }
           const updatedVal = tx.getValue();
           const nextChildren = root
@@ -2581,7 +2629,7 @@ export function browserHandle(options: MountInspection): () => void {
           }
         });
       } else if (isRangeSelection(sel)) {
-        const children = editor.read.children(root);
+        const children = childrenGet(editor, root);
         const docStart = findFirstLeafPoint(children);
         const docEnd = findLastLeafPoint(children);
         const [selStart, selEnd] =
@@ -2602,12 +2650,15 @@ export function browserHandle(options: MountInspection): () => void {
         );
         if (spansWholeDoc && hasTableOrContainer) {
           editor.tx((tx) => {
-            tx.removeNodes([], 0, children.length, root);
-            tx.insertNodes(
-              [],
-              0,
+            nodesReplaceChildren(
+              tx,
               [{ children: [{ text: '' }], type: 'paragraph' }],
-              root
+              {
+                at: [],
+                count: children.length,
+                index: 0,
+                ...(root !== undefined ? { root } : {}),
+              }
             );
             const pt: Point = {
               offset: 0,
@@ -2621,11 +2672,9 @@ export function browserHandle(options: MountInspection): () => void {
               ...(root !== undefined ? { root } : {}),
             });
           });
-        } else if (typeof editor.update?.text?.delete === 'function') {
-          editor.update.text.delete(root !== undefined ? { root } : undefined);
         } else {
-          editor.tx((tx) => {
-            tx.text.delete(root !== undefined ? { root } : undefined);
+          editor.update((tx) => {
+            tx.run(Delete, root !== undefined ? { root } : undefined);
           });
         }
       } else {
@@ -2637,7 +2686,7 @@ export function browserHandle(options: MountInspection): () => void {
         nativeAllowed: false,
         ownership: 'model-owned',
         repairPolicy: { kind: 'repair-caret', reason: 'repair-caret' },
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'browser-handle',
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -2657,7 +2706,7 @@ export function browserHandle(options: MountInspection): () => void {
             : [policy.tags];
       editor.tx(
         (tx) => {
-          tx.text.delete({
+          textDelete(tx, {
             at: { anchor: range.anchor, focus: range.focus },
             root,
           });
@@ -2667,8 +2716,8 @@ export function browserHandle(options: MountInspection): () => void {
       syncSelectionToDOM();
     },
     focus: () => {
-      if (!editor.read.selection()) {
-        const first = findFirstLeafPoint(editor.read.children(root));
+      if (!selectionGet(editor)) {
+        const first = findFirstLeafPoint(childrenGet(editor, root));
         if (first) {
           editor.tx((tx) => {
             tx.setSelection({
@@ -2680,7 +2729,7 @@ export function browserHandle(options: MountInspection): () => void {
           });
         }
       }
-      const curSel = editor.read.selection();
+      const curSel = selectionGet(editor);
       if (isRangeSelection(curSel)) {
         const anchorExt = findExternalTextSurface(curSel.anchor);
         const focusExt = findExternalTextSurface(curSel.focus);
@@ -2691,8 +2740,8 @@ export function browserHandle(options: MountInspection): () => void {
       }
       editable.focus({ preventScroll: true });
       if (
-        editor.read.selection() === null &&
-        editor.read.children(root).length === 0
+        selectionGet(editor) === null &&
+        childrenGet(editor, root).length === 0
       ) {
         const domSel = getSelectionForEditable(editable);
         if (
@@ -2706,14 +2755,14 @@ export function browserHandle(options: MountInspection): () => void {
       syncSelectionToDOM();
     },
     getBlockText: (index: number): string | null => {
-      const children = editor.read.children(root);
+      const children = childrenGet(editor, root);
       if (index < 0 || index >= children.length) return null;
       return collectNodeText(children[index], editor.kit.schema);
     },
     getBlockTexts: (): string[] =>
-      editor.read
-        .children(root)
-        .map((child) => collectNodeText(child, editor.kit.schema)),
+      childrenGet(editor, root).map((child) =>
+        collectNodeText(child, editor.kit.schema)
+      ),
     getDOMPhaseSchedulerDiagnostics: () => null,
     getDOMSelection: (): Range | null => resolveDOMSelectionRange(),
     getElementByPath: (path: Path): HTMLElement | null =>
@@ -2725,22 +2774,14 @@ export function browserHandle(options: MountInspection): () => void {
       return typeof fn === 'function' ? fn() : null;
     },
     getHistory: () => {
-      const historyFn = (
-        editor.read as unknown as {
-          readonly history?: () => {
-            readonly redos?: readonly unknown[];
-            readonly undos?: readonly unknown[];
-          };
-        }
-      ).history;
-      const snap = typeof historyFn === 'function' ? historyFn() : null;
+      const snap = historySnapshot(editor);
       return {
         redos: snap?.redos ? [...snap.redos] : [],
         undos: snap?.undos ? [...snap.undos] : [],
       };
     },
     getInputState: () => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       let modelOwnedDOMCoverageSelection = false;
       if (isRangeSelection(sel)) {
         const isPointInCoverage = (pt: Point): boolean => {
@@ -2814,7 +2855,7 @@ export function browserHandle(options: MountInspection): () => void {
     getLastCommit: () => summarizeCommit(editor.lastCommit()),
     getLastPasteVersion: () => lastPasteVersion,
     getModelSelection: (): Selection | null => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!sel) return null;
       const readPointRoot = (point?: {
         readonly root?: string;
@@ -2831,15 +2872,15 @@ export function browserHandle(options: MountInspection): () => void {
       return sel;
     },
     getNodeKey: (path: Path): string | null => {
-      const key = editor.read.key(path, root);
+      const key = plateNodeKey(editor, path, root);
       return key === null ? null : String(key);
     },
     getPathByNodeKey: (nodeKey: NodeKey): Path | null =>
-      findPathByNodeKey(editor, nodeKey, editor.read.children(root), root),
+      findPathByNodeKey(editor, nodeKey, childrenGet(editor, root), root),
     getProjectedNativeAffordanceMatrix: () =>
       getProjectedNativeAffordanceMatrix(),
     getSelectionRoot: (): string | undefined => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!sel) return undefined;
       const rawSelRoot =
         sel.kind === 'multi-range'
@@ -2850,7 +2891,7 @@ export function browserHandle(options: MountInspection): () => void {
       return selRoot === viewRoot ? selRoot : undefined;
     },
     getSelection: (): Range | null => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!sel) return null;
       const readPointRoot = (point?: {
         readonly root?: string;
@@ -2895,7 +2936,7 @@ export function browserHandle(options: MountInspection): () => void {
       const resolvePathEndpoints = (
         path: Path
       ): { readonly end: Point; readonly start: Point } | null => {
-        const node = editor.read.node(path, selRoot);
+        const node = nodeGet(editor, path, selRoot);
         if (!node) return null;
         if (isTextNode(node)) {
           return {
@@ -2951,11 +2992,10 @@ export function browserHandle(options: MountInspection): () => void {
     },
     getText: (path?: Path): string => {
       if (path && path.length > 0) {
-        const node = editor.read.node(path, root);
+        const node = nodeGet(editor, path, root);
         return node ? collectNodeText(node, editor.kit.schema) : '';
       }
-      return editor.read
-        .children(root)
+      return childrenGet(editor, root)
         .map((child) => collectNodeText(child, editor.kit.schema))
         .join('');
     },
@@ -2964,11 +3004,11 @@ export function browserHandle(options: MountInspection): () => void {
       if (rawSession && !rawSession.destroyed) {
         return rawSession.value();
       }
-      return editor.read.value();
+      return valueGet(editor);
     },
     getViewSelection: () => readSharedViewSelection(editor),
     importDOMSelection: (): Range | null => {
-      const selBefore = cloneSelectionForTrace(editor.read.selection());
+      const selBefore = cloneSelectionForTrace(selectionGet(editor));
       const resolved = resolveDOMSelectionRange();
       if (resolved) {
         editor.tx(
@@ -2988,7 +3028,7 @@ export function browserHandle(options: MountInspection): () => void {
         intent: null,
         nativeAllowed: true,
         ownership: 'native-allowed',
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'browser-handle',
         selectionPolicy: { kind: 'import-dom', reason: 'unknown-selection' },
@@ -2999,22 +3039,18 @@ export function browserHandle(options: MountInspection): () => void {
       return resolved;
     },
     insertBreak: () => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!isRangeSelection(sel)) return;
       const selBefore = cloneSelectionForTrace(sel);
-      if (typeof editor.update?.break?.insert === 'function') {
-        editor.update.break.insert(root !== undefined ? { root } : undefined);
-      } else {
-        editor.tx((tx) => {
-          tx.break.insert(root !== undefined ? { root } : undefined);
-        });
-      }
+      editor.update((tx) => {
+        tx.run(InsertBreak, root !== undefined ? { root } : undefined);
+      });
       pushKernelTrace('repair', {
         command: { kind: 'insert-break', variant: 'paragraph' },
         intent: 'insert-break',
         nativeAllowed: false,
         ownership: 'model-owned',
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'browser-handle',
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -3028,33 +3064,25 @@ export function browserHandle(options: MountInspection): () => void {
       readonly text?: string | null;
     }) => {
       const dt = createFakeDataTransfer(payload);
-      const clipboardInsert = (
-        editor as unknown as {
-          readonly api?: {
-            readonly dom?: {
-              readonly clipboard?: {
-                readonly insertData?: (data: DataTransfer) => void;
-              };
-            };
-          };
-        }
-      ).api?.dom?.clipboard?.insertData;
-      if (typeof clipboardInsert === 'function') {
-        clipboardInsert(dt);
-      } else if (payload.text) {
-        const sel = editor.read.selection();
+      if (!insertClipboardData(editor, dt) && payload.text) {
+        const sel = selectionGet(editor);
         if (isRangeSelection(sel)) {
           editor.tx(
             (tx) => {
               if (comparePoints(sel.anchor, sel.focus) !== 0) {
-                tx.text.delete({
+                textDelete(tx, {
                   at: { anchor: sel.anchor, focus: sel.focus },
                   root,
                 });
               }
-              const cur = editor.read.selection();
+              const cur = selectionGet(editor);
               const pt = isRangeSelection(cur) ? cur.anchor : sel.anchor;
-              tx.insertText(pt.path, pt.offset, payload.text ?? '', root);
+              textInsertAt(
+                tx,
+                { offset: pt.offset, path: pt.path },
+                payload.text ?? '',
+                root
+              );
             },
             { origin: 'paste', tags: ['paste'] }
           );
@@ -3063,29 +3091,15 @@ export function browserHandle(options: MountInspection): () => void {
       syncSelectionToDOM();
     },
     insertText: (text: string) => {
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!isRangeSelection(sel)) return;
       const selBefore = cloneSelectionForTrace(sel);
-      if (typeof editor.update?.text?.insert === 'function') {
-        editor.update.text.insert(
+      editor.update((tx) => {
+        tx.run(InsertText, {
+          ...(root !== undefined ? { root } : {}),
           text,
-          root !== undefined ? { root } : undefined
-        );
-      } else {
-        const activeMarks = editor.read.marks();
-        editor.tx((tx) => {
-          if (comparePoints(sel.anchor, sel.focus) !== 0) {
-            tx.text.delete({
-              at: { anchor: sel.anchor, focus: sel.focus },
-              root,
-            });
-          }
-          if (activeMarks !== null) {
-            tx.setStoredMarks(activeMarks);
-          }
-          tx.text.insert(text, { root });
         });
-      }
+      });
       pushKernelTrace('repair', {
         command: { kind: 'insert-text', text },
         intent: 'text-insert',
@@ -3095,7 +3109,7 @@ export function browserHandle(options: MountInspection): () => void {
           kind: 'repair-caret',
           reason: 'repair-caret-after-text-insert',
         },
-        selectionAfter: cloneSelectionForTrace(editor.read.selection()),
+        selectionAfter: cloneSelectionForTrace(selectionGet(editor)),
         selectionBefore: selBefore,
         selectionChangeOrigin: 'browser-handle',
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
@@ -3116,27 +3130,14 @@ export function browserHandle(options: MountInspection): () => void {
             : [policy.tags];
       editor.tx(
         (tx) => {
-          tx.insertText(at.path, at.offset, text, root);
+          textInsertAt(tx, { offset: at.offset, path: at.path }, text, root);
         },
         tags ? { tags } : undefined
       );
       syncSelectionToDOM();
     },
     redo: () => {
-      const histApi = editor as unknown as {
-        readonly api?: {
-          readonly history?: { readonly redo?: () => unknown };
-        };
-        readonly redo?: () => unknown;
-        readonly tf?: { readonly redo?: () => unknown };
-      };
-      if (typeof histApi.api?.history?.redo === 'function') {
-        histApi.api.history.redo();
-      } else if (typeof histApi.redo === 'function') {
-        histApi.redo();
-      } else {
-        histApi.tf?.redo?.();
-      }
+      redo(editor);
       syncSelectionToDOM();
     },
     releaseRangeAnchor: (id: string): Range | null => {
@@ -3164,7 +3165,7 @@ export function browserHandle(options: MountInspection): () => void {
       }
       if (slotView.isVirtualized && path.length > 0 && slotView.scrollTo) {
         const blockIndex = path[0];
-        if (blockIndex < 0 || blockIndex >= editor.read.blockCount(root)) {
+        if (blockIndex < 0 || blockIndex >= blockCount(editor, root)) {
           return false;
         }
         const vSlot = slotView as MountedBlockSlotView & {
@@ -3225,7 +3226,7 @@ export function browserHandle(options: MountInspection): () => void {
       return false;
     },
     selectAll: () => {
-      const children = editor.read.children(root);
+      const children = childrenGet(editor, root);
       const start = findFirstLeafPoint(children);
       const end = findLastLeafPoint(children);
       if (!start || !end) return;
@@ -3336,20 +3337,7 @@ export function browserHandle(options: MountInspection): () => void {
       }
     },
     undo: () => {
-      const histApi = editor as unknown as {
-        readonly api?: {
-          readonly history?: { readonly undo?: () => unknown };
-        };
-        readonly tf?: { readonly undo?: () => unknown };
-        readonly undo?: () => unknown;
-      };
-      if (typeof histApi.api?.history?.undo === 'function') {
-        histApi.api.history.undo();
-      } else if (typeof histApi.undo === 'function') {
-        histApi.undo();
-      } else {
-        histApi.tf?.undo?.();
-      }
+      undo(editor);
       syncSelectionToDOM();
     },
     flush,

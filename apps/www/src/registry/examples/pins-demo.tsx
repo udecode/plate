@@ -1,6 +1,7 @@
 'use client';
 
 import { BookOpenIcon, PanelRightIcon, PencilIcon } from 'lucide-react';
+import { resolveWindow } from 'platejs';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,6 +22,7 @@ import {
   PinsPlugin,
   PinToolbarButton,
   pinQuoteFromText,
+  replaceDocumentPins,
   saveStoredPins,
   useDocumentPins,
 } from '@/registry/components/editor/pins';
@@ -54,10 +56,10 @@ function PinsDemoShell({
     const stored = loadStoredPins(PINS_DEMO_STORAGE_KEY, []);
 
     if (stored.length > 0) {
-      editor.plugin(PinsPlugin).api.replacePins(stored, { notifyOwner: false });
+      replaceDocumentPins(editor, stored, { notifyOwner: false });
     }
 
-    const ownerWindow = editor.api.dom.resolveWindow();
+    const ownerWindow = resolveWindow(editor);
     const targetId = ownerWindow
       ? parsePinParam(ownerWindow.location.search)
       : null;

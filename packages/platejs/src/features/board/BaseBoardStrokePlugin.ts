@@ -37,7 +37,9 @@ import {
 import {
   boardNanoid as nanoid,
   createBoardNode,
+  readInstalledBoardNodeType,
   readTxRootChildren,
+  resolveBoardTarget,
 } from './vnextBoardCore.internal';
 
 const toFraction = (value: number, from: number, length: number) =>
@@ -101,8 +103,10 @@ const insertStrokeInTx = (
     height: extent.height + 2 * reach,
     width: extent.width + 2 * reach,
   };
-  const framePlugin = editor.plugin(BaseBoardFramePlugin);
-  const frameType = framePlugin.installed ? framePlugin.schema.type : undefined;
+  const frameType = readInstalledBoardNodeType(
+    editor,
+    BaseBoardFramePlugin.key
+  );
   const shapes = readTxRootChildren(tx, root);
   const shapeId = nanoid();
 
@@ -211,3 +215,20 @@ export const BaseBoardStrokePlugin = definePlugin<
     };
   },
 });
+
+/** Inserts a freehand stroke shape onto `opts.board` in `target` and returns its `shapeId`. */
+export const boardStrokeInsert = (
+  target: Editor | Transaction,
+  input: BoardStrokeInsertInput,
+  opts: Readonly<{ board: NodeKey | string }>
+): string | undefined => {
+  const { editor, tx } = resolveBoardTarget(target);
+  const type =
+    readInstalledBoardNodeType(editor, BOARD_STROKE_TYPE) ?? BOARD_STROKE_TYPE;
+  if (tx) return insertStrokeInTx(editor, tx, type, input, opts);
+  let id: string | undefined;
+  editor.tx((innerTx) => {
+    id = insertStrokeInTx(editor, innerTx, type, input, opts);
+  });
+  return id;
+};

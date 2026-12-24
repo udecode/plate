@@ -13,8 +13,29 @@
  */
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import fc from 'fast-check';
+import {
+  Delete,
+  InsertText,
+  nodesMerge,
+  nodesMove,
+  nodesSet,
+  nodesSplit,
+  nodesUnwrap,
+  nodesWrap,
+  textInsert,
+  valueGet,
+  InsertNodes,
+  RemoveNodes,
+  SetNodes,
+} from 'platejs';
 
-import { AuthoredPlugin, projectAuthoredDocument } from '../src/authored';
+import {
+  authoredChanges,
+  authoredChanges as plateAuthoredChanges,
+  AuthoredPlugin,
+  authoredPropose,
+  projectAuthoredDocument,
+} from '../src/authored';
 import { type Descendant, isElementNode, isTextNode } from '../src/core';
 import { toDocxComments } from '../src/docx/export/lib/docxComments';
 import { exportDocx } from '../src/docx/export/lib/exportDocx';
@@ -43,6 +64,8 @@ import {
 } from '../src/docx/internal/xmlTree';
 import {
   BaseCommentsPlugin,
+  commentsApplyRemote,
+  commentsGetThreads,
   encodeCommentAnchor,
 } from '../src/features/comments';
 import { BaseFieldPlugin } from '../src/features/field';
@@ -59,7 +82,11 @@ import { BaseImagePlugin } from '../src/features/media';
 import { BaseMentionPlugin } from '../src/features/mention';
 import { BaseTablePlugin } from '../src/features/table';
 import { BaseTocPlugin } from '../src/features/toc';
-import { BasePaginationPlugin } from '../src/pagination';
+import {
+  BasePaginationPlugin,
+  paginationGetPage,
+  paginationSetPage,
+} from '../src/pagination';
 import {
   BaseBlockquotePlugin,
   BaseBoldPlugin,
@@ -736,7 +763,7 @@ const checkRoundTripAndIdempotency = async (
 
         // Visible text must survive round 1
         const expectedText = collectVisibleText(
-          editor.read((s) => s.value()).children
+          editor.read((s) => valueGet(s)).children
         );
         const actualText1 = collectVisibleText(imported1.document.children);
 
@@ -990,9 +1017,7 @@ const checkCommentsRoundTrip = async (
               `Expected fromDocxComments to adopt 2 comments, got ${JSON.stringify(adapted)}`
             );
           }
-          commentEditor
-            .plugin(BaseCommentsPlugin)
-            .api.applyRemote({ upserts: adapted.upserts });
+          commentsApplyRemote(commentEditor, { upserts: adapted.upserts });
           const reExportedComments = toDocxComments(commentEditor, {
             originals: adapted.originals,
             projection: 'proposed',
@@ -1104,27 +1129,32 @@ const checkAuthoredReviewRoundTrip = async (
         });
         const split = baseText.indexOf(' ') + 1;
 
-        view.update.text.insert(insertedText, {
-          at: {
-            anchor: { offset: split, path: [0, 0] },
-            focus: { offset: baseText.length, path: [0, 0] },
-          },
+        view.update((tx) => {
+          tx.run(InsertText, {
+            at: {
+              anchor: { offset: split, path: [0, 0] },
+              focus: { offset: baseText.length, path: [0, 0] },
+            },
+            text: insertedText,
+          });
         });
         if (makeBold) {
-          view.update.nodes.set(
-            { bold: true },
-            {
-              at: {
-                anchor: { offset: 0, path: [0, 0] },
-                focus: { offset: split - 1, path: [0, 0] },
+          view.update((tx) => {
+            tx.run(SetNodes, {
+              options: {
+                at: {
+                  anchor: { offset: 0, path: [0, 0] },
+                  focus: { offset: split - 1, path: [0, 0] },
+                },
+                match: isTextNode,
+                split: true,
               },
-              match: isTextNode,
-              split: true,
-            }
-          );
+              props: { bold: true },
+            });
+          });
         }
 
-        const currentDoc = editor.read((s) => s.value());
+        const currentDoc = editor.read((s) => valueGet(s));
         const expectedAccepted = collectVisibleText(
           projectAuthoredDocument(currentDoc, {
             projection: 'accepted',
@@ -1601,17 +1631,19 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     authored: { intent: 'propose' },
   });
 
-  reviewView.update.nodes.set(
-    { backgroundColor: '#ddeeff', code: true, color: '#ff0000' },
-    {
-      at: {
-        anchor: { offset: 0, path: [0, 0] },
-        focus: { offset: 2, path: [0, 0] },
+  reviewView.update((tx) => {
+    tx.run(SetNodes, {
+      options: {
+        at: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 2, path: [0, 0] },
+        },
+        match: isTextNode,
+        split: true,
       },
-      match: isTextNode,
-      split: true,
-    }
-  );
+      props: { backgroundColor: '#ddeeff', code: true, color: '#ff0000' },
+    });
+  });
 
   const richReviewExport = await exportDocx(reviewEditor, {
     projection: 'review',
@@ -1951,8 +1983,6 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
   });
-  const commentsApi = commentEditor.plugin(BaseCommentsPlugin).api;
-
   const seededComments = fromDocxComments(commentEditor, [
     {
       author: { name: 'Alice' },
@@ -1971,7 +2001,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
   ]);
 
-  commentsApi.applyRemote({
+  commentsApplyRemote(commentEditor, {
     upserts: seededComments.upserts,
   });
   const adapterOut = toDocxComments(commentEditor, {
@@ -2220,18 +2250,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(forgedZeroRevEditor, {
     authored: { intent: 'propose' },
-  }).update.nodes.set(
-    { bold: true },
-    {
-      at: {
-        anchor: { offset: 0, path: [0, 0] },
-        focus: { offset: 9, path: [0, 0] },
+  }).update((tx) => {
+    tx.run(SetNodes, {
+      options: {
+        at: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 9, path: [0, 0] },
+        },
+        match: isTextNode,
+        split: true,
       },
-      match: isTextNode,
-      split: true,
-    }
-  );
-  const forgedZeroRevVal = structuredClone(forgedZeroRevEditor.read.value());
+      props: { bold: true },
+    });
+  });
+  const forgedZeroRevVal = structuredClone(valueGet(forgedZeroRevEditor));
   const forgedLeaf = (
     forgedZeroRevVal.children[0] as { children: Array<Record<string, unknown>> }
   ).children[0];
@@ -2728,10 +2760,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(lockedReviewEditor, {
     authored: { intent: 'propose' },
-  }).update.text.insert(' ok', {
-    at: { offset: 8, path: [0, 0] },
+  }).update((tx) => {
+    tx.run(InsertText, { at: { offset: 8, path: [0, 0] }, text: ' ok' });
   });
-  lockedReviewEditor.update.nodes.set({ locked: true }, { at: [0] });
+  lockedReviewEditor.update((tx) => {
+    tx.run(SetNodes, { options: { at: [0] }, props: { locked: true } });
+  });
   const lockedExport = await exportDocx(lockedReviewEditor, {
     projection: 'review',
   });
@@ -3003,8 +3037,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     authored: { intent: 'propose' },
   });
 
-  splitView.update.nodes.split({ at: { offset: 5, path: [0, 0] } });
-  builtReserveSeedEditor.update.nodes.set({ locked: true }, { at: [0] });
+  splitView.update((tx) => {
+    nodesSplit(tx, { at: { offset: 5, path: [0, 0] } });
+  });
+  builtReserveSeedEditor.update((tx) => {
+    tx.run(SetNodes, { options: { at: [0] }, props: { locked: true } });
+  });
   const splitExport = await exportDocx(builtReserveSeedEditor, {
     projection: 'review',
   });
@@ -3055,9 +3093,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     return `${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
   };
-  const baseSplitValue = structuredClone(builtReserveSeedEditor.read.value());
-  const splitChangeId =
-    builtReserveSeedEditor.read.authored.changes().items[0]?.id;
+  const baseSplitValue = structuredClone(valueGet(builtReserveSeedEditor));
+  const splitChangeId = authoredChanges(builtReserveSeedEditor).items[0]?.id;
 
   if (!splitChangeId) {
     throw new Error(
@@ -3164,7 +3201,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
   ]);
 
-  replyEditor.update.nodes.remove({ at: [1] });
+  replyEditor.update((tx) => {
+    tx.run(RemoveNodes, { options: { at: [1] } });
+  });
   const exportedReplyComments = toDocxComments(replyEditor, {
     originals: replyOriginals.originals,
     projection: 'proposed',
@@ -3414,7 +3453,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(captionedImgEditor, {
     authored: { intent: 'propose' },
-  }).update.text.insert(' edited', { at: { offset: 7, path: [0, 0] } });
+  }).update((tx) => {
+    tx.run(InsertText, { at: { offset: 7, path: [0, 0] }, text: ' edited' });
+  });
   const captionedImgExport = await exportDocx(captionedImgEditor, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -3649,7 +3690,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     createEditorView(colorEd, {
       authored: { intent: 'propose' },
-    }).update.text.insert(' ok', { at: { offset: 7, path: [0, 0] } });
+    }).update((tx) => {
+      tx.run(InsertText, { at: { offset: 7, path: [0, 0] }, text: ' ok' });
+    });
     const colorExp = await exportDocx(colorEd, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -3695,7 +3738,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     createEditorView(taskEd, {
       authored: { intent: 'propose' },
-    }).update.nodes.set({ checked: nextChecked }, { at: [0] });
+    }).update((tx) => {
+      tx.run(SetNodes, {
+        options: { at: [0] },
+        props: { checked: nextChecked },
+      });
+    });
     const taskExp = await exportDocx(taskEd, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -3728,15 +3776,24 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   > = [
     {
       action: (view) =>
-        view.update.nodes.insert(
-          { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
-          { at: [1] }
-        ),
+        view.update((tx) => {
+          tx.run(InsertNodes, {
+            nodes: {
+              children: [{ text: '' }],
+              latex: 'E=mc^2',
+              type: 'equation',
+            },
+            options: { at: [1] },
+          });
+        }),
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'blockEquation-insert',
     },
     {
-      action: (view) => view.update.nodes.remove({ at: [1] }),
+      action: (view) =>
+        view.update((tx) => {
+          tx.run(RemoveNodes, { options: { at: [1] } });
+        }),
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
@@ -3745,15 +3802,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.insert(
-          { children: [{ text: '' }], type: 'horizontalRule' },
-          { at: [1] }
-        ),
+        view.update((tx) => {
+          tx.run(InsertNodes, {
+            nodes: { children: [{ text: '' }], type: 'horizontalRule' },
+            options: { at: [1] },
+          });
+        }),
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'horizontalRule-insert',
     },
     {
-      action: (view) => view.update.nodes.remove({ at: [1] }),
+      action: (view) =>
+        view.update((tx) => {
+          tx.run(RemoveNodes, { options: { at: [1] } });
+        }),
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         { children: [{ text: '' }], type: 'horizontalRule' },
@@ -3762,22 +3824,27 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.insert(
-          {
-            children: [{ text: 'Cap' }],
-            naturalHeight: 80,
-            naturalWidth: 120,
-            type: 'image',
-            url: imgDataUrlA,
-            width: 120,
-          },
-          { at: [1] }
-        ),
+        view.update((tx) => {
+          tx.run(InsertNodes, {
+            nodes: {
+              children: [{ text: 'Cap' }],
+              naturalHeight: 80,
+              naturalWidth: 120,
+              type: 'image',
+              url: imgDataUrlA,
+              width: 120,
+            },
+            options: { at: [1] },
+          });
+        }),
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'captioned-image-insert',
     },
     {
-      action: (view) => view.update.nodes.remove({ at: [1] }),
+      action: (view) =>
+        view.update((tx) => {
+          tx.run(RemoveNodes, { options: { at: [1] } });
+        }),
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         {
@@ -4008,7 +4075,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(codeToParaEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.set({ type: 'paragraph' }, { at: [0] });
+  }).update((tx) => {
+    tx.run(SetNodes, { options: { at: [0] }, props: { type: 'paragraph' } });
+  });
   const codeToParaExp = await exportDocx(codeToParaEd, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -4057,7 +4126,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(numberedAlignEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.set({ textAlign: 'center' }, { at: [0] });
+  }).update((tx) => {
+    tx.run(SetNodes, { options: { at: [0] }, props: { textAlign: 'center' } });
+  });
   const numberedAlignExp = await exportDocx(numberedAlignEd, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -4102,19 +4173,23 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(twoAuthorHrEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.insert(
-    { children: [{ text: '' }], type: 'horizontalRule' },
-    { at: [1] }
-  );
+  }).update((tx) => {
+    tx.run(InsertNodes, {
+      nodes: { children: [{ text: '' }], type: 'horizontalRule' },
+      options: { at: [1] },
+    });
+  });
   const twoAuthorHrBobEd = createEditor({
-    initialValue: twoAuthorHrEd.read.value(),
+    initialValue: valueGet(twoAuthorHrEd),
     plugins: [...REVIEW_PLUGINS],
     userId: 'bob',
   });
 
   createEditorView(twoAuthorHrBobEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.remove({ at: [1] });
+  }).update((tx) => {
+    tx.run(RemoveNodes, { options: { at: [1] } });
+  });
   const twoAuthorHrExp = await exportDocx(twoAuthorHrBobEd, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -4156,7 +4231,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(imgWidthEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.set({ width: 200 }, { at: [0] });
+  }).update((tx) => {
+    tx.run(SetNodes, { options: { at: [0] }, props: { width: 200 } });
+  });
   const imgWidthExp = await exportDocx(imgWidthEd, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -4190,7 +4267,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(eqLatexEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.set({ latex: 'a^2+b^2=c^2' }, { at: [0] });
+  }).update((tx) => {
+    tx.run(SetNodes, { options: { at: [0] }, props: { latex: 'a^2+b^2=c^2' } });
+  });
   const eqLatexExp = await exportDocx(eqLatexEd, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -4228,7 +4307,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(customHlEd, {
     authored: { intent: 'propose' },
-  }).update.text.insert(' note', { at: { offset: 9, path: [0, 0] } });
+  }).update((tx) => {
+    tx.run(InsertText, { at: { offset: 9, path: [0, 0] }, text: ' note' });
+  });
   const customHlExp = await exportDocx(customHlEd, {
     lossPolicy: 'reject',
     projection: 'review',
@@ -4265,7 +4346,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   createEditorView(eqCommentEd, {
     authored: { intent: 'propose' },
-  }).update.nodes.remove({ at: [1] });
+  }).update((tx) => {
+    tx.run(RemoveNodes, { options: { at: [1] } });
+  });
   const eqCommentExp = await exportDocx(eqCommentEd, {
     comments: [
       {
@@ -4724,7 +4807,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }>
   > = [
     {
-      action: (view) => view.update.nodes.merge({ at: [1] }),
+      action: (view) =>
+        view.update((tx) => {
+          nodesMerge(tx, { at: [1] });
+        }),
       initial: [
         { children: [{ text: 'Hello ' }], type: 'paragraph' },
         { children: [{ text: 'World' }], type: 'paragraph' },
@@ -4733,12 +4819,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.split({ at: { offset: 6, path: [0, 0] } }),
+        view.update((tx) => {
+          nodesSplit(tx, { at: { offset: 6, path: [0, 0] } });
+        }),
       initial: [{ children: [{ text: 'Hello World' }], type: 'paragraph' }],
       name: 'para-split',
     },
     {
-      action: (view) => view.update.nodes.set({ latex: 'y^3' }, { at: [0, 1] }),
+      action: (view) =>
+        view.update((tx) => {
+          tx.run(SetNodes, {
+            options: { at: [0, 1] },
+            props: { latex: 'y^3' },
+          });
+        }),
       initial: [
         {
           children: [
@@ -4753,7 +4847,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.set({ url: 'https://b.example' }, { at: [0, 1] }),
+        view.update((tx) => {
+          tx.run(SetNodes, {
+            options: { at: [0, 1] },
+            props: { url: 'https://b.example' },
+          });
+        }),
       initial: [
         {
           children: [
@@ -4773,7 +4872,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       action: (view) =>
         view.update((tx) => {
-          tx.nodes.wrap(
+          nodesWrap(
+            tx,
             { children: [], type: 'link', url: 'https://a.example' },
             {
               at: {
@@ -4790,7 +4890,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       action: (view) =>
         view.update((tx) => {
-          tx.nodes.unwrap({ at: [0, 1] });
+          nodesUnwrap(tx, { at: [0, 1] });
         }),
       initial: [
         {
@@ -4811,14 +4911,19 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       action: (view) =>
         view.update((tx) => {
-          tx.nodes.wrap({ children: [], type: 'blockquote' }, { at: [0] });
+          nodesWrap(tx, { children: [], type: 'blockquote' }, { at: [0] });
         }),
       initial: [{ children: [{ text: 'Quoted' }], type: 'paragraph' }],
       name: 'blockquote-wrap',
     },
     {
       action: (view) =>
-        view.update.nodes.set({ url: imgDataUrlB }, { at: [0] }),
+        view.update((tx) => {
+          tx.run(SetNodes, {
+            options: { at: [0] },
+            props: { url: imgDataUrlB },
+          });
+        }),
       initial: [
         {
           children: [{ text: '' }],
@@ -4833,15 +4938,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.insert(
-          { children: [{ text: '' }], type: 'toc' },
-          { at: [1] }
-        ),
+        view.update((tx) => {
+          tx.run(InsertNodes, {
+            nodes: { children: [{ text: '' }], type: 'toc' },
+            options: { at: [1] },
+          });
+        }),
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'toc-insert',
     },
     {
-      action: (view) => view.update.nodes.remove({ at: [1] }),
+      action: (view) =>
+        view.update((tx) => {
+          tx.run(RemoveNodes, { options: { at: [1] } });
+        }),
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         { children: [{ text: '' }], type: 'toc' },
@@ -5569,7 +5679,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     createEditorView(ed, {
       authored: { intent: 'propose' },
-    }).update.text.insert('!', { at: { offset: 4, path: [1, 0] } });
+    }).update((tx) => {
+      tx.run(InsertText, { at: { offset: 4, path: [1, 0] }, text: '!' });
+    });
     const exp = await exportDocx(ed, { projection: 'review' });
 
     if (!exp.ok) {
@@ -6034,20 +6146,24 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(edA, {
         authored: { intent: 'propose' },
-      }).update.text.insert('$100', { at: { offset: 4, path: [0, 0] } });
+      }).update((tx) => {
+        tx.run(InsertText, { at: { offset: 4, path: [0, 0] }, text: '$100' });
+      });
       const edB = createEditor({
-        initialValue: edA.read.value(),
+        initialValue: valueGet(edA),
         plugins: [...REVIEW_PLUGINS],
         userId: 'bob',
       });
 
       createEditorView(edB, {
         authored: { intent: 'propose' },
-      }).update.text.delete({
-        at: {
-          anchor: { offset: 0, path: [0, 1] },
-          focus: { offset: 4, path: [0, 1] },
-        },
+      }).update((tx) => {
+        tx.run(Delete, {
+          at: {
+            anchor: { offset: 0, path: [0, 1] },
+            focus: { offset: 4, path: [0, 1] },
+          },
+        });
       });
       const exp = await exportDocx(edB, { projection: 'review' });
 
@@ -6088,16 +6204,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(edA, {
         authored: { intent: 'propose' },
-      }).update.nodes.set({ bold: true }, { at: [0, 0] });
+      }).update((tx) => {
+        tx.run(SetNodes, { options: { at: [0, 0] }, props: { bold: true } });
+      });
       const edB = createEditor({
-        initialValue: edA.read.value(),
+        initialValue: valueGet(edA),
         plugins: [...REVIEW_PLUGINS],
         userId: 'bob',
       });
 
       createEditorView(edB, {
         authored: { intent: 'propose' },
-      }).update.text.insert('!', { at: { offset: 5, path: [1, 0] } });
+      }).update((tx) => {
+        tx.run(InsertText, { at: { offset: 5, path: [1, 0] }, text: '!' });
+      });
       const exp = await exportDocx(edB, { projection: 'review' });
 
       if (!exp.ok) throw new Error('Format-only author spoof export failed.');
@@ -6134,19 +6254,23 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(edA, {
         authored: { intent: 'propose' },
-      }).update.nodes.insert(
-        { children: [{ text: '' }], type: 'horizontalRule' },
-        { at: [1] }
-      );
+      }).update((tx) => {
+        tx.run(InsertNodes, {
+          nodes: { children: [{ text: '' }], type: 'horizontalRule' },
+          options: { at: [1] },
+        });
+      });
       const edB = createEditor({
-        initialValue: edA.read.value(),
+        initialValue: valueGet(edA),
         plugins: [...REVIEW_PLUGINS],
         userId: 'bob',
       });
 
       createEditorView(edB, {
         authored: { intent: 'propose' },
-      }).update.text.insert(' B', { at: { offset: 6, path: [2, 0] } });
+      }).update((tx) => {
+        tx.run(InsertText, { at: { offset: 6, path: [2, 0] }, text: ' B' });
+      });
       const exp = await exportDocx(edB, { projection: 'review' });
 
       if (!exp.ok) throw new Error('Void HR author spoof export failed.');
@@ -6431,7 +6555,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(linkEd, {
         authored: { intent: 'propose' },
-      }).update.nodes.set({ url: 'https://new.example.com' }, { at: [0, 1] });
+      }).update((tx) => {
+        tx.run(SetNodes, {
+          options: { at: [0, 1] },
+          props: { url: 'https://new.example.com' },
+        });
+      });
       const linkExp = await exportDocx(linkEd, { projection: 'review' });
 
       if (!linkExp.ok) throw new Error('Link urlChange export failed.');
@@ -6456,7 +6585,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(capEd, {
         authored: { intent: 'propose' },
-      }).update.nodes.remove({ at: [1] });
+      }).update((tx) => {
+        tx.run(RemoveNodes, { options: { at: [1] } });
+      });
       const capExp = await exportDocx(capEd, { projection: 'review' });
 
       if (!capExp.ok) throw new Error('Deleted captioned image export failed.');
@@ -6474,7 +6605,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(tocEd, {
         authored: { intent: 'propose' },
-      }).update.nodes.remove({ at: [0] });
+      }).update((tx) => {
+        tx.run(RemoveNodes, { options: { at: [0] } });
+      });
       const tocExp = await exportDocx(tocEd, { projection: 'review' });
 
       if (!tocExp.ok) throw new Error('Deleted TOC export failed.');
@@ -6489,19 +6622,23 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(hrEdA, {
         authored: { intent: 'propose' },
-      }).update.nodes.insert(
-        { children: [{ text: '' }], type: 'horizontalRule' },
-        { at: [1] }
-      );
+      }).update((tx) => {
+        tx.run(InsertNodes, {
+          nodes: { children: [{ text: '' }], type: 'horizontalRule' },
+          options: { at: [1] },
+        });
+      });
       const hrEdB = createEditor({
-        initialValue: hrEdA.read.value(),
+        initialValue: valueGet(hrEdA),
         plugins: [...REVIEW_PLUGINS],
         userId: 'bob',
       });
 
       createEditorView(hrEdB, {
         authored: { intent: 'propose' },
-      }).update.nodes.remove({ at: [1] });
+      }).update((tx) => {
+        tx.run(RemoveNodes, { options: { at: [1] } });
+      });
       const hrExp = await exportDocx(hrEdB, { projection: 'review' });
 
       if (!hrExp.ok) throw new Error('Dual-marked HR export failed.');
@@ -6745,32 +6882,36 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(nestedA, {
         authored: { intent: 'propose' },
-      }).update.nodes.insert(
-        {
-          children: [{ children: [{ text: 'Quote' }], type: 'paragraph' }],
-          type: 'blockquote',
-        },
-        { at: [1] }
-      );
+      }).update((tx) => {
+        tx.run(InsertNodes, {
+          nodes: {
+            children: [{ children: [{ text: 'Quote' }], type: 'paragraph' }],
+            type: 'blockquote',
+          },
+          options: { at: [1] },
+        });
+      });
       const nestedB = createEditor({
-        initialValue: nestedA.read.value(),
+        initialValue: valueGet(nestedA),
         plugins: [...REVIEW_PLUGINS],
         userId: 'bob',
       });
 
       createEditorView(nestedB, {
         authored: { intent: 'propose' },
-      }).update.nodes.insert(
-        {
-          children: [{ text: 'Nested caption' }],
-          naturalHeight: 80,
-          naturalWidth: 120,
-          type: 'image',
-          url: imgDataUrlA,
-          width: 120,
-        },
-        { at: [1, 1] }
-      );
+      }).update((tx) => {
+        tx.run(InsertNodes, {
+          nodes: {
+            children: [{ text: 'Nested caption' }],
+            naturalHeight: 80,
+            naturalWidth: 120,
+            type: 'image',
+            url: imgDataUrlA,
+            width: 120,
+          },
+          options: { at: [1, 1] },
+        });
+      });
       const nestedExp = await exportDocx(nestedB, { projection: 'review' });
 
       if (!nestedExp.ok) {
@@ -6823,16 +6964,23 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(linkNestedA, {
         authored: { intent: 'propose' },
-      }).update.nodes.set({ url: 'https://new.example.com' }, { at: [0, 1] });
+      }).update((tx) => {
+        tx.run(SetNodes, {
+          options: { at: [0, 1] },
+          props: { url: 'https://new.example.com' },
+        });
+      });
       const linkNestedB = createEditor({
-        initialValue: linkNestedA.read.value(),
+        initialValue: valueGet(linkNestedA),
         plugins: [...REVIEW_PLUGINS],
         userId: 'bob',
       });
 
       createEditorView(linkNestedB, {
         authored: { intent: 'propose' },
-      }).update.text.insert('+', { at: { offset: 7, path: [0, 1, 0] } });
+      }).update((tx) => {
+        tx.run(InsertText, { at: { offset: 7, path: [0, 1, 0] }, text: '+' });
+      });
       const linkNestedExp = await exportDocx(linkNestedB, {
         projection: 'review',
       });
@@ -6897,7 +7045,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(listedEq, {
         authored: { intent: 'propose' },
-      }).update.nodes.set({ latex: 'x+y' }, { at: [0] });
+      }).update((tx) => {
+        tx.run(SetNodes, { options: { at: [0] }, props: { latex: 'x+y' } });
+      });
       const listedEqExp = await exportDocx(listedEq, {
         lossPolicy: 'reject',
         projection: 'review',
@@ -6944,7 +7094,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
       createEditorView(listedImg, {
         authored: { intent: 'propose' },
-      }).update.nodes.set({ width: 200 }, { at: [0] });
+      }).update((tx) => {
+        tx.run(SetNodes, { options: { at: [0] }, props: { width: 200 } });
+      });
       const listedImgExp = await exportDocx(listedImg, {
         lossPolicy: 'reject',
         projection: 'review',
@@ -7189,9 +7341,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         plugins: [...REVIEW_PLUGINS],
         userId: 'reviewer',
       });
-      const moveChanges = moveEditor.read.authored
-        .changes()
-        .items.filter((c) => c.authorId === 'Ben');
+      const moveChanges = authoredChanges(moveEditor).items.filter(
+        (c) => c.authorId === 'Ben'
+      );
 
       if (
         moveChanges.length !== 1 ||
@@ -7286,7 +7438,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       createEditorView(savedEditor, {
         authored: { intent: 'propose' },
         authorId: 'elena',
-      }).update.text.insert(' (revised)', { at: { offset: 14, path: [0, 0] } });
+      }).update((tx) => {
+        tx.run(InsertText, {
+          at: { offset: 14, path: [0, 0] },
+          text: ' (revised)',
+        });
+      });
 
       const savedExp = await exportDocx(savedEditor, { projection: 'review' });
 
@@ -7818,7 +7975,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
         createEditorView(ed, {
           authored: { intent: 'propose' },
-        }).update.text.insert(' revised', { at: { offset: 8, path: [1, 0] } });
+        }).update((tx) => {
+          tx.run(InsertText, {
+            at: { offset: 8, path: [1, 0] },
+            text: ' revised',
+          });
+        });
         const initial = await exportDocx(ed, { projection: 'review' });
 
         if (!initial.ok) throw new Error('Case 53 initial export failed');
@@ -7834,7 +7996,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           plugins: [...REVIEW_PLUGINS],
         });
 
-        ed2.update.text.insert(' updated', { at: { offset: 8, path: [0, 0] } });
+        ed2.update((tx) => {
+          tx.run(InsertText, {
+            at: { offset: 8, path: [0, 0] },
+            text: ' updated',
+          });
+        });
         const edited = await exportDocx(ed2, {
           projection: 'review',
           source: imp.source,
@@ -8096,11 +8263,21 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         createEditorView(ed, {
           authored: { intent: 'propose' },
           authorId: 'elena',
-        }).update.text.insert(' one', { at: { offset: 15, path: [0, 0] } });
+        }).update((tx) => {
+          tx.run(InsertText, {
+            at: { offset: 15, path: [0, 0] },
+            text: ' one',
+          });
+        });
         createEditorView(ed, {
           authored: { intent: 'propose' },
           authorId: 'marcus',
-        }).update.text.insert('Two: ', { at: { offset: 0, path: [0, 0] } });
+        }).update((tx) => {
+          tx.run(InsertText, {
+            at: { offset: 0, path: [0, 0] },
+            text: 'Two: ',
+          });
+        });
 
         const users: Record<string, { name: string }> = {
           ceo: { name: 'Chief Executive' },
@@ -8165,10 +8342,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           userId: 'elena',
         });
         const restoredAuthors = new Set(
-          restored
-            .plugin(AuthoredPlugin)
-            .read.changes()
-            .items.map((item) => item.authorId)
+          plateAuthoredChanges(restored).items.map((item) => item.authorId)
         );
 
         if (!restoredAuthors.has('elena') || !restoredAuthors.has('marcus')) {
@@ -8383,10 +8557,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       plugins: [...REVIEW_PLUGINS],
     });
     const authors60 = new Set(
-      nativeEd60
-        .plugin(AuthoredPlugin)
-        .read.changes()
-        .items.map((c) => c.authorId)
+      plateAuthoredChanges(nativeEd60).items.map((c) => c.authorId)
     );
 
     if (
@@ -8454,16 +8625,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     propEd62.update((tx) => {
-      tx.authored.propose({ changeId: 'elena:margin' });
-      tx.nodes.set({ marginLeft: 24 }, { at: [0] });
+      authoredPropose(tx, { changeId: 'elena:margin' });
+      nodesSet(tx, { marginLeft: 24 }, { at: [0] });
     });
     propEd62.update((tx) => {
-      tx.authored.propose({ changeId: 'marcus:height' });
-      tx.nodes.set({ height: 72 }, { at: [0, 1] });
+      authoredPropose(tx, { changeId: 'marcus:height' });
+      nodesSet(tx, { height: 72 }, { at: [0, 1] });
     });
     propEd62.update((tx) => {
-      tx.authored.propose({ changeId: 'alice:cell' });
-      tx.nodes.set(
+      authoredPropose(tx, { changeId: 'alice:cell' });
+      nodesSet(
+        tx,
         {
           backgroundColor: '#fef3c7',
           borders: {
@@ -8520,7 +8692,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       initialValue: imp62Review.document,
       plugins: [...REVIEW_PLUGINS],
     });
-    const changes62 = reviewEd62.plugin(AuthoredPlugin).read.changes().items;
+    const changes62 = plateAuthoredChanges(reviewEd62).items;
 
     if (changes62.length < 3) {
       throw new Error(
@@ -8580,8 +8752,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     resizeEd63.update((tx) => {
-      tx.authored.propose();
-      tx.nodes.set({ columnWidths: [220, 180] }, { at: [0] });
+      authoredPropose(tx);
+      nodesSet(tx, { columnWidths: [220, 180] }, { at: [0] });
     });
 
     const exp63 = await exportDocx(resizeEd63, {
@@ -8654,8 +8826,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     moveEd64.update((tx) => {
-      tx.authored.propose({ changeId: 'elena:move-1' });
-      tx.nodes.move({ at: [0], to: [2] });
+      authoredPropose(tx, { changeId: 'elena:move-1' });
+      nodesMove(tx, { at: [0], to: [2] });
     });
 
     const comment64: DocxComment = {
@@ -8871,7 +9043,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     if (!anchor66) {
       throw new Error('Case 66 failed to encode comment anchor');
     }
-    ed66.plugin(BaseCommentsPlugin).api.applyRemote({
+    commentsApplyRemote(ed66, {
       upserts: [
         {
           anchor: anchor66,
@@ -8967,11 +9139,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Case 66 fromDocxComments mismatch: ${JSON.stringify(adopted66)}`
       );
     }
-    re66
-      .plugin(BaseCommentsPlugin)
-      .api.applyRemote({ upserts: adopted66.upserts });
+    commentsApplyRemote(re66, { upserts: adopted66.upserts });
     const reactions66 = (
-      re66.plugin(BaseCommentsPlugin).api.getThreads()[0]?.messages[0]?.data as
+      commentsGetThreads(re66)[0]?.messages[0]?.data as
         | { reactions?: ReadonlyArray<{ emoji?: string }> }
         | undefined
     )?.reactions;
@@ -9030,7 +9200,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'elena',
     });
 
-    ed67.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed67, {
       margins: 72,
       preset: 'letter',
       sections: [
@@ -9057,7 +9227,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     suggestView67.update((tx) => {
-      tx.text.insert(' Rev2', {
+      textInsert(tx, ' Rev2', {
         at: { offset: 11, path: [0, 0], root: 'header:s0' },
       });
     });
@@ -9088,13 +9258,13 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       plugins: layoutPlugins67,
       userId: 'elena',
     });
-    const page67 = re67.plugin(BasePaginationPlugin).api.getPage();
+    const page67 = paginationGetPage(re67);
 
     if (
       page67.sections?.length !== 2 ||
       page67.sections[1]?.orientation !== 'landscape' ||
       page67.sections[1]?.columns?.count !== 2 ||
-      re67.plugin(AuthoredPlugin).read.changes().items.length < 1
+      plateAuthoredChanges(re67).items.length < 1
     ) {
       throw new Error(
         `Case 67 layout round-trip mismatch: ${JSON.stringify(page67)}`
@@ -9228,7 +9398,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       plugins: plugins69,
     });
 
-    ed69.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed69, {
       margins: 72,
       preset: 'letter',
       sections: [
@@ -9279,12 +9449,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     if (!reImp69.ok) throw new Error('Case 69 re-import failed.');
-    const page69 = createEditor({
-      initialValue: reImp69.document,
-      plugins: plugins69,
-    })
-      .plugin(BasePaginationPlugin)
-      .api.getPage();
+    const page69 = paginationGetPage(
+      createEditor({
+        initialValue: reImp69.document,
+        plugins: plugins69,
+      })
+    );
 
     if (
       page69.sections?.[1]?.columns !== undefined ||
@@ -9298,7 +9468,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
 
     // Editing setPage on a retained source must apply the new layout rather than reverting to source.
-    ed69b.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed69b, {
       margins: 48,
       orientation: 'landscape',
       preset: 'a4',
@@ -9318,12 +9488,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     if (!editedImp69.ok) {
       throw new Error('Case 69 edited layout import failed.');
     }
-    const editedPage69 = createEditor({
-      initialValue: editedImp69.document,
-      plugins: plugins69,
-    })
-      .plugin(BasePaginationPlugin)
-      .api.getPage();
+    const editedPage69 = paginationGetPage(
+      createEditor({
+        initialValue: editedImp69.document,
+        plugins: plugins69,
+      })
+    );
 
     if (
       editedPage69.orientation !== 'landscape' ||
@@ -9433,7 +9603,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    ed71.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed71, {
       headerRoots: { default: 'header:s0' },
       margins: 72,
       preset: 'letter',
@@ -9448,17 +9618,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     aliceView.update((tx) => {
-      tx.text.insert(' Draft', {
+      textInsert(tx, ' Draft', {
         at: { offset: 4, path: [0, 2], root: 'header:s0' },
       });
     });
     bobView.update((tx) => {
-      tx.text.insert(' v2', {
+      textInsert(tx, ' v2', {
         at: { offset: 3, path: [0, 3], root: 'header:s0' },
       });
     });
     bobView.update((tx) => {
-      tx.text.insert(' edited', {
+      textInsert(tx, ' edited', {
         at: { offset: 5, path: [0, 2] },
       });
     });
@@ -9540,8 +9710,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     if (firstEvent71) {
       firstEvent71.author = 'mallory';
     } else {
-      const liveChangeId71 = ed71.plugin(AuthoredPlugin).read.changes()
-        .items[0]?.id;
+      const liveChangeId71 = plateAuthoredChanges(ed71).items[0]?.id;
       if (!liveChangeId71) {
         throw new Error('Case 71 expected at least one live authored change.');
       }
@@ -9629,7 +9798,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     createEditorView(ed72, {
       authored: { intent: 'propose' },
       authorId: 'alice',
-    }).update.nodes.remove({ at: [0, 1] });
+    }).update((tx) => {
+      tx.run(RemoveNodes, { options: { at: [0, 1] } });
+    });
 
     const exp72 = await exportDocx(ed72, {
       lossPolicy: 'reject',
@@ -9665,7 +9836,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       plugins: [BaseParagraphPlugin, BasePaginationPlugin],
     });
 
-    ed72b.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed72b, {
       headerRoots: { default: 'header:top' },
       margins: 72,
       preset: 'letter',
@@ -9688,12 +9859,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     });
 
     if (!imp72b.ok) throw new Error('Case 72b multi-break import failed.');
-    const page72b = createEditor({
-      initialValue: imp72b.document,
-      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
-    })
-      .plugin(BasePaginationPlugin)
-      .api.getPage();
+    const page72b = paginationGetPage(
+      createEditor({
+        initialValue: imp72b.document,
+        plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      })
+    );
     const marginsOrder = page72b.sections?.map((s) => s.margins);
 
     if (
@@ -9881,7 +10052,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       plugins: plugins73,
     });
 
-    ed73b.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed73b, {
       headerRoots: { default: 'header:s0:default' },
       margins: 72,
       preset: 'letter',
@@ -10004,7 +10175,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    ed73c.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed73c, {
       margins: 72,
       preset: 'letter',
       sections: [
@@ -10015,10 +10186,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     createEditorView(ed73c, {
       authored: { intent: 'propose' },
       authorId: 'alice',
-    }).update.nodes.insert(
-      { children: [{ text: 'Proposed extra' }], type: 'paragraph' },
-      { at: [0] }
-    );
+    }).update((tx) => {
+      tx.run(InsertNodes, {
+        nodes: { children: [{ text: 'Proposed extra' }], type: 'paragraph' },
+        options: { at: [0] },
+      });
+    });
     const seed73c = await exportDocx(ed73c, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -10089,7 +10262,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       plugins: [BaseParagraphPlugin, BasePaginationPlugin],
     });
 
-    ed73d.plugin(BasePaginationPlugin).api.setPage({
+    paginationSetPage(ed73d, {
       footerRoots: { default: 'footer:s0:default' },
       margins: 72,
       preset: 'letter',

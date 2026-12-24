@@ -1,3 +1,9 @@
-export { AuthoredPlugin } from '../../authored';
-export { MarkdownPlugin, type MarkdownStream } from '../../markdown';
+export {
+  markdownParseInline,
+  MarkdownPlugin,
+  markdownSerialize,
+  markdownStream,
+  type MarkdownStream,
+  serializeMarkdown,
+} from '../../markdown';
 export { createAIEditorView } from './aiDraftRuntime.internal';

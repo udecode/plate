@@ -17,7 +17,20 @@ import {
   type Path,
   pluginNodeType,
   type Transaction,
+  blocksInsert,
+  nodeGet,
+  nodesAbove,
+  nodesBlock,
+  nodesGet,
+  pointsStart,
+  selectionGet,
+  selectionSet,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
+import { runBlockUpdate } from '../../core/tx-internal';
 
 /** Interactive action button descriptor rendered inside a callout block. */
 export type CalloutAction = Readonly<{
@@ -170,11 +183,23 @@ const isCalloutActions = (
   return true;
 };
 
-type CalloutProps = Pick<
+/** Props accepted when creating or wrapping a callout block. */
+export type CalloutProps = Pick<
   CalloutElement,
   'actions' | 'backgroundColor' | 'icon' | 'variant'
 >;
-type CalloutTarget = { readonly at?: Path | Point | NodeSelectionType };
+/** Target location option for callout block updates. */
+export type CalloutTarget = { readonly at?: Path | Point | NodeSelectionType };
+
+/** Options for upserting a callout block. */
+export interface CalloutUpsertOptions {
+  readonly after?: Path;
+  readonly at?: Path;
+  readonly before?: Path;
+  readonly replaceEmpty?: boolean;
+  readonly root?: string;
+  readonly select?: boolean;
+}
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', {
   granularity: 'grapheme',
@@ -292,6 +317,241 @@ function prepareCalloutHtmlDocument({ document }: { document: Document }) {
 
 const defaultCalloutOptions: BaseCalloutPluginOptions = {};
 
+const isCalloutPathLocked = (editor: Editor, path: Path, root?: string) =>
+  editor
+    .getPort(LockPolicyPort)
+    ?.isPathLocked(path, root, { includeDescendants: true });
+
+const resolveCalloutTargets = (
+  tx: Transaction,
+  editor: Editor,
+  at?: CalloutTarget['at']
+) => {
+  const sel = tx.selection();
+  const root =
+    at && 'root' in at
+      ? (at.root ?? undefined)
+      : (editor.state.root ?? sel?.root ?? undefined);
+  if (at && 'path' in at) return { paths: [at.path.slice(0, -1)], root };
+  if (at && 'paths' in at) return { paths: at.paths, root };
+  if (at) return { paths: [at], root };
+  if (sel?.kind === 'node') return { paths: sel.paths, root };
+  if (sel?.kind !== 'text') return { paths: [], root };
+  const a = sel.anchor.path.slice(0, -1);
+  const b = sel.focus.path.slice(0, -1);
+  let i = 0;
+  while (i < Math.min(a.length, b.length) - 1 && a[i] === b[i]) i += 1;
+  const start = Math.min(a[i], b[i]);
+  return {
+    paths: Array.from({ length: Math.abs(a[i] - b[i]) + 1 }, (_, idx) => [
+      ...a.slice(0, i),
+      start + idx,
+    ]),
+    root,
+  };
+};
+
+const findCalloutAt = (tx: Transaction, path: Path, root?: string) => {
+  for (let i = path.length; i > 0; i -= 1) {
+    const p = path.slice(0, i);
+    const node = nodesGet(tx, p, root)?.[0];
+    if (isElementNode(node) && node.type === 'callout') {
+      return { node, path: p };
+    }
+  }
+  return null;
+};
+
+const canReplaceCalloutAt = (
+  tx: Transaction,
+  path: Path,
+  children: readonly Descendant[],
+  root?: string
+) => {
+  if (path.length === 1) {
+    return children.every(
+      (child) => isElementNode(child) && tx.schema.canInsert('root', child.type)
+    );
+  }
+  const parent = nodesGet(tx, path.slice(0, -1), root)?.[0];
+  return (
+    isElementNode(parent) &&
+    (path.at(-1) ?? 0) >=
+      (tx.schema.nodes.get(parent.type)?.contentPrefix?.length ?? 0) &&
+    tx.schema.canPlace(children, { parent, replace: true })
+  );
+};
+
+/** Inserts a new callout container block on `target`. */
+export function calloutInsert(
+  target: Editor | Transaction,
+  props: CalloutProps = {},
+  options?: Parameters<Transaction['blocks']['insert']>[1]
+): boolean {
+  if (options?.before !== undefined && options.replaceEmpty) {
+    throw new Error('replaceEmpty applies only to an after landing');
+  }
+  return runBlockUpdate(target, (tx) =>
+    Boolean(
+      blocksInsert(
+        tx,
+        {
+          ...props,
+          children: [{ children: [{ text: '' }], type: 'paragraph' }],
+          type: 'callout',
+        },
+        options
+      )
+    )
+  );
+}
+
+/** Unwraps enclosing callout blocks around the targeted or selected blocks on `target`. */
+export function calloutUnwrap(
+  target: Editor | Transaction,
+  opts?: CalloutTarget
+): boolean {
+  return runBlockUpdate(target, (tx, editor) => {
+    const { paths, root } = resolveCalloutTargets(tx, editor, opts?.at);
+    const targets = new Map<string, { node: ElementNode; path: Path }>();
+    for (const path of paths) {
+      const hit = findCalloutAt(tx, path, root);
+      if (
+        !hit ||
+        isCalloutPathLocked(editor, hit.path, root) ||
+        !canReplaceCalloutAt(tx, hit.path, hit.node.children, root)
+      ) {
+        return false;
+      }
+      targets.set(hit.path.join(','), hit);
+    }
+    for (const { node, path } of [...targets.values()].sort((a, b) =>
+      pathCompare(b.path, a.path)
+    )) {
+      const parent = path.slice(0, -1);
+      const idx = path.at(-1) ?? 0;
+      for (let i = node.children.length - 1; i >= 0; i -= 1) {
+        nodesMove(tx, { at: [...path, i], to: [...parent, idx + 1], root });
+      }
+      nodesReplaceChildren(tx, [], { at: parent, count: 1, index: idx, root });
+      selectionSet(tx, pointsStart(tx, path, root));
+    }
+    return targets.size > 0;
+  });
+}
+
+/** Wraps the targeted or selected blocks in a callout block on `target`. */
+export function calloutWrap(
+  target: Editor | Transaction,
+  input: CalloutProps & CalloutTarget = {},
+  opts?: CalloutTarget
+): boolean {
+  return runBlockUpdate(target, (tx, editor) => {
+    const { at, ...props } = input;
+    const { paths, root } = resolveCalloutTargets(tx, editor, opts?.at ?? at);
+    const runs: Array<{ children: ElementNode[]; path: Path }> = [];
+    for (const path of [...paths].sort(pathCompare)) {
+      const node = nodesGet(tx, path, root)?.[0];
+      if (
+        !isElementNode(node) ||
+        isCalloutPathLocked(editor, path, root) ||
+        !tx.schema.canInsert('callout', node.type) ||
+        !canReplaceCalloutAt(
+          tx,
+          path,
+          [{ children: [node], type: 'callout' }],
+          root
+        )
+      ) {
+        return false;
+      }
+      const last = runs.at(-1);
+      if (
+        last &&
+        pathEquals(path.slice(0, -1), last.path.slice(0, -1)) &&
+        path.at(-1) === (last.path.at(-1) ?? 0) + last.children.length
+      ) {
+        last.children.push(node);
+      } else runs.push({ children: [node], path });
+    }
+    for (const { children, path } of runs.reverse()) {
+      const parent = path.slice(0, -1);
+      const idx = path.at(-1) ?? 0;
+      nodesReplaceChildren(tx, [], {
+        at: parent,
+        count: children.length,
+        index: idx,
+        root,
+      });
+      nodesInsert(tx, [{ ...props, children, type: 'callout' }], {
+        at: [...parent, idx],
+        root,
+      });
+      selectionSet(tx, pointsStart(tx, [...path, 0], root));
+    }
+    return runs.length > 0;
+  });
+}
+
+/** Toggles callout wrapping on the targeted or selected blocks of `target`. */
+export function calloutToggle(
+  target: Editor | Transaction,
+  input?: CalloutProps & CalloutTarget
+): boolean {
+  return runBlockUpdate(target, (tx, editor) => {
+    const { paths, root } = resolveCalloutTargets(tx, editor, input?.at);
+    return paths.every((path) => findCalloutAt(tx, path, root))
+      ? calloutUnwrap(tx, input)
+      : calloutWrap(tx, input);
+  });
+}
+
+/** Inserts a new callout block or updates an empty enclosing callout on `target`. */
+export function calloutUpsert(
+  target: Editor | Transaction,
+  props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
+  opts?: CalloutUpsertOptions
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const implicit = !opts?.after && !opts?.before && !opts?.at;
+    if (implicit && !tx.selection()) return false;
+    const currentBlock = implicit ? nodesBlock(tx) : undefined;
+    if (currentBlock) {
+      const [curNode, curPath] = currentBlock;
+      const isEmptyBlock =
+        isElementNode(curNode) &&
+        curNode.children.every((c) => isTextNode(c) && c.text === '');
+      const aboveCallout = nodesAbove(tx, { at: curPath, type: 'callout' });
+      if (
+        isEmptyBlock &&
+        aboveCallout &&
+        isElementNode(aboveCallout[0]) &&
+        aboveCallout[0].children.length === 1
+      ) {
+        if (props && Object.keys(props).length > 0) {
+          nodesSet(tx, props, { at: aboveCallout[1], root: opts?.root });
+        }
+        if (opts?.select) {
+          const pt = pointsStart(tx, curPath, opts?.root);
+          if (pt) selectionSet(tx, pt);
+        }
+        return true;
+      }
+    }
+    const node: CalloutElement = {
+      ...props,
+      children: [{ children: [{ text: '' }], type: 'paragraph' }],
+      type: 'callout',
+    };
+    const inserted = blocksInsert(tx, node, {
+      ...(currentBlock ? { after: currentBlock[1] } : {}),
+      replaceEmpty: true,
+      ...opts,
+    });
+    return inserted !== false && inserted !== undefined;
+  });
+}
+
 /** Headless plugin providing callout block nodes, commands, and codecs. */
 export const BaseCalloutPlugin = definePlugin({
   __nodeType: pluginNodeType<CalloutElement>(),
@@ -315,7 +575,7 @@ export const BaseCalloutPlugin = definePlugin({
       };
       return (
         editor.tx((tx) => {
-          tx.insertNodes([], index, [node]);
+          nodesInsert(tx, [node], { at: [index] });
         }) !== null
       );
     },
@@ -323,7 +583,7 @@ export const BaseCalloutPlugin = definePlugin({
       path: Path,
       props: Partial<Omit<CalloutElement, 'children' | 'type'>>
     ) => {
-      const existing = editor.read.node(path);
+      const existing = nodeGet(editor, path);
       if (
         !existing ||
         !isElementNode(existing) ||
@@ -333,7 +593,7 @@ export const BaseCalloutPlugin = definePlugin({
       }
       return (
         editor.tx((tx) => {
-          tx.setNodeProps(path, props);
+          nodesSet(tx, props, { at: path });
         }) !== null
       );
     },
@@ -454,211 +714,25 @@ export const BaseCalloutPlugin = definePlugin({
   },
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
-    const editor = ctx.editor as Editor;
-    const locked = (path: Path, root?: string) =>
-      editor
-        .getPort(LockPolicyPort)
-        ?.isPathLocked(path, root, { includeDescendants: true });
-    const resolve = (at?: CalloutTarget['at']) => {
-      const sel = tx.selection();
-      const root =
-        at && 'root' in at
-          ? (at.root ?? undefined)
-          : (editor.read.view.root() ?? sel?.root ?? undefined);
-      if (at && 'path' in at) return { paths: [at.path.slice(0, -1)], root };
-      if (at && 'paths' in at) return { paths: at.paths, root };
-      if (at) return { paths: [at], root };
-      if (sel?.kind === 'node') return { paths: sel.paths, root };
-      if (sel?.kind !== 'text') return { paths: [], root };
-      const a = sel.anchor.path.slice(0, -1);
-      const b = sel.focus.path.slice(0, -1);
-      let i = 0;
-      while (i < Math.min(a.length, b.length) - 1 && a[i] === b[i]) i += 1;
-      const start = Math.min(a[i], b[i]);
-      return {
-        paths: Array.from({ length: Math.abs(a[i] - b[i]) + 1 }, (_, idx) => [
-          ...a.slice(0, i),
-          start + idx,
-        ]),
-        root,
-      };
-    };
-    const calloutAt = (path: Path, root?: string) => {
-      for (let i = path.length; i > 0; i -= 1) {
-        const p = path.slice(0, i);
-        const node = tx.nodes.get(p, root)?.[0];
-        if (isElementNode(node) && node.type === 'callout') {
-          return { path: p, node };
-        }
-      }
-      return null;
-    };
-    const canReplace = (
-      path: Path,
-      children: readonly Descendant[],
-      root?: string
-    ) => {
-      if (path.length === 1) {
-        return children.every(
-          (child) =>
-            isElementNode(child) && tx.schema.canInsert('root', child.type)
-        );
-      }
-      const parent = tx.nodes.get(path.slice(0, -1), root)?.[0];
-      return (
-        isElementNode(parent) &&
-        (path.at(-1) ?? 0) >=
-          (tx.schema.nodes.get(parent.type)?.contentPrefix?.length ?? 0) &&
-        tx.schema.canPlace(children, { parent, replace: true })
-      );
-    };
-    const unwrap = (opts?: CalloutTarget) => {
-      const { paths, root } = resolve(opts?.at);
-      const targets = new Map<string, { path: Path; node: ElementNode }>();
-      for (const path of paths) {
-        const hit = calloutAt(path, root);
-        if (
-          !hit ||
-          locked(hit.path, root) ||
-          !canReplace(hit.path, hit.node.children, root)
-        ) {
-          return false;
-        }
-        targets.set(hit.path.join(','), hit);
-      }
-      for (const { node, path } of [...targets.values()].sort((a, b) =>
-        pathCompare(b.path, a.path)
-      )) {
-        const parent = path.slice(0, -1);
-        const idx = path.at(-1) ?? 0;
-        for (let i = node.children.length - 1; i >= 0; i -= 1) {
-          tx.moveNode([...path, i], [...parent, idx + 1], root, root);
-        }
-        tx.removeNodes(parent, idx, 1, root);
-        tx.selection.set(tx.points.start(path, root));
-      }
-      return targets.size > 0;
-    };
-    const wrap = (
-      input: CalloutProps & CalloutTarget = {},
-      opts?: CalloutTarget
-    ) => {
-      const { at, ...props } = input;
-      const { paths, root } = resolve(opts?.at ?? at);
-      const runs: Array<{ path: Path; children: ElementNode[] }> = [];
-      for (const path of [...paths].sort(pathCompare)) {
-        const node = tx.nodes.get(path, root)?.[0];
-        if (
-          !isElementNode(node) ||
-          locked(path, root) ||
-          !tx.schema.canInsert('callout', node.type) ||
-          !canReplace(path, [{ type: 'callout', children: [node] }], root)
-        ) {
-          return false;
-        }
-        const last = runs.at(-1);
-        if (
-          last &&
-          pathEquals(path.slice(0, -1), last.path.slice(0, -1)) &&
-          path.at(-1) === (last.path.at(-1) ?? 0) + last.children.length
-        ) {
-          last.children.push(node);
-        } else runs.push({ path, children: [node] });
-      }
-      for (const { path, children } of runs.reverse()) {
-        const parent = path.slice(0, -1);
-        const idx = path.at(-1) ?? 0;
-        tx.removeNodes(parent, idx, children.length, root);
-        tx.insertNodes(
-          parent,
-          idx,
-          [{ ...props, children, type: 'callout' }],
-          root
-        );
-        tx.selection.set(tx.points.start([...path, 0], root));
-      }
-      return runs.length > 0;
-    };
     return {
       insert: (
         props: CalloutProps = {},
         options?: Parameters<Transaction['blocks']['insert']>[1]
-      ) => {
-        if (options?.before !== undefined && options.replaceEmpty) {
-          throw new Error('replaceEmpty applies only to an after landing');
-        }
-        return Boolean(
-          tx.blocks.insert(
-            {
-              ...props,
-              children: [{ children: [{ text: '' }], type: 'paragraph' }],
-              type: 'callout',
-            },
-            options
-          )
-        );
-      },
-      unwrap,
-      toggle: (input?: CalloutProps & CalloutTarget) => {
-        const { paths, root } = resolve(input?.at);
-        return paths.every((path) => calloutAt(path, root))
-          ? unwrap(input)
-          : wrap(input);
-      },
+      ) => calloutInsert(tx, props, options),
+      toggle: (input?: CalloutProps & CalloutTarget) =>
+        calloutToggle(tx, input),
+      unwrap: (opts?: CalloutTarget) => calloutUnwrap(tx, opts),
       upsert: (
         props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
-        opts?: {
-          readonly after?: Path;
-          readonly at?: Path;
-          readonly before?: Path;
-          readonly replaceEmpty?: boolean;
-          readonly root?: string;
-          readonly select?: boolean;
-        }
-      ): boolean => {
-        const implicit = !opts?.after && !opts?.before && !opts?.at;
-        if (implicit && !tx.selection()) return false;
-        const currentBlock = implicit ? tx.nodes.block() : undefined;
-        if (currentBlock) {
-          const [curNode, curPath] = currentBlock;
-          const isEmptyBlock =
-            isElementNode(curNode) &&
-            curNode.children.every((c) => isTextNode(c) && c.text === '');
-          const aboveCallout = tx.nodes.above({ at: curPath, type: 'callout' });
-          if (
-            isEmptyBlock &&
-            aboveCallout &&
-            isElementNode(aboveCallout[0]) &&
-            aboveCallout[0].children.length === 1
-          ) {
-            if (props && Object.keys(props).length > 0) {
-              tx.setNodeProps(aboveCallout[1], props, opts?.root);
-            }
-            if (opts?.select) {
-              const pt = tx.points.start(curPath, opts?.root);
-              if (pt) tx.selection.set(pt);
-            }
-            return true;
-          }
-        }
-        const node: CalloutElement = {
-          ...props,
-          children: [{ children: [{ text: '' }], type: 'paragraph' }],
-          type: 'callout',
-        };
-        const inserted = tx.blocks.insert(node, {
-          ...(currentBlock ? { after: currentBlock[1] } : {}),
-          replaceEmpty: true,
-          ...opts,
-        });
-        return inserted !== false && inserted !== undefined;
-      },
-      wrap,
+        opts?: CalloutUpsertOptions
+      ): boolean => calloutUpsert(tx, props, opts),
+      wrap: (input: CalloutProps & CalloutTarget = {}, opts?: CalloutTarget) =>
+        calloutWrap(tx, input, opts),
     };
   },
 }).extend(() => {
   const unwrapCalloutOnBackwardDelete = (cmdEditor: Editor): boolean => {
-    const sel = cmdEditor.read.selection();
+    const sel = selectionGet(cmdEditor);
     if (
       !sel ||
       sel.kind !== 'text' ||
@@ -674,11 +748,11 @@ export const BaseCalloutPlugin = definePlugin({
     let blockPath: Path = sel.anchor.path.slice(0, -1);
     if (sel.anchor.path.at(-1) !== 0) return false;
     while (blockPath.length > 2) {
-      const candidate = cmdEditor.read.node(blockPath, root);
+      const candidate = nodeGet(cmdEditor, blockPath, root);
       if (
         !candidate ||
         !isElementNode(candidate) ||
-        !cmdEditor.read.schema.isInline(candidate.type)
+        !cmdEditor.state.schema.isInline(candidate.type)
       ) {
         break;
       }
@@ -689,7 +763,7 @@ export const BaseCalloutPlugin = definePlugin({
     const childIdx = blockPath.at(-1) ?? -1;
     if (childIdx !== 0) return false;
     const parentPath = blockPath.slice(0, -1);
-    const parentNode = cmdEditor.read.node(parentPath, root);
+    const parentNode = nodeGet(cmdEditor, parentPath, root);
     if (
       !parentNode ||
       !isElementNode(parentNode) ||
@@ -720,8 +794,16 @@ export const BaseCalloutPlugin = definePlugin({
     let applied = false;
     cmdEditor.tx(
       (tx) => {
-        tx.removeNodes(outerParentPath, calloutIdx, 1, root);
-        tx.insertNodes(outerParentPath, calloutIdx, liftedChildren, root);
+        nodesReplaceChildren(tx, [], {
+          at: outerParentPath,
+          count: 1,
+          index: calloutIdx,
+          root,
+        });
+        nodesInsert(tx, liftedChildren, {
+          at: [...outerParentPath, calloutIdx],
+          root,
+        });
         const pt = {
           offset: 0,
           path: caretPath,
@@ -743,6 +825,14 @@ export const BaseCalloutPlugin = definePlugin({
   return {
     commands: ({ around }) => [
       around('delete', ({ editor: cmdEditor, input, next }) => {
+        if (
+          input &&
+          typeof input === 'object' &&
+          'at' in input &&
+          (input as { readonly at?: unknown }).at !== undefined
+        ) {
+          return next();
+        }
         const direction =
           input && typeof input === 'object' && 'direction' in input
             ? (input as { readonly direction?: string }).direction
@@ -766,7 +856,7 @@ export const BaseCalloutPlugin = definePlugin({
         return next();
       }),
       around('insertBreak', ({ editor: cmdEditor, next }) => {
-        const sel = cmdEditor.read.selection();
+        const sel = selectionGet(cmdEditor);
         if (
           !sel ||
           sel.kind !== 'text' ||
@@ -780,7 +870,7 @@ export const BaseCalloutPlugin = definePlugin({
         const blockPath = sel.anchor.path.slice(0, -1);
         if (blockPath.length < 2) return next();
         const parentPath = blockPath.slice(0, -1);
-        const parentNode = cmdEditor.read.node(parentPath, root);
+        const parentNode = nodeGet(cmdEditor, parentPath, root);
         if (
           !parentNode ||
           !isElementNode(parentNode) ||
@@ -806,13 +896,16 @@ export const BaseCalloutPlugin = definePlugin({
         let applied = false;
         cmdEditor.tx(
           (tx) => {
-            tx.removeNodes(parentPath, childIdx, 1, root);
-            tx.insertNodes(
-              outerParentPath,
-              calloutIdx + 1,
-              [{ children: [{ text: '' }], type: 'paragraph' }],
-              root
-            );
+            nodesReplaceChildren(tx, [], {
+              at: parentPath,
+              count: 1,
+              index: childIdx,
+              root,
+            });
+            nodesInsert(tx, [{ children: [{ text: '' }], type: 'paragraph' }], {
+              at: [...outerParentPath, calloutIdx + 1],
+              root,
+            });
             const pt = {
               offset: 0,
               path: [...nextBlockPath, 0],

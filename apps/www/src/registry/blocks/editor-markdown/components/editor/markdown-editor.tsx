@@ -27,24 +27,34 @@ import {
   MarkComboRules,
   StrikethroughRules,
   TrailingBlockPlugin,
+  focusEditor,
 } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useMarkdownSpanSession } from 'platejs/markdown/react';
-import { ImageRules, ImagePlugin } from 'platejs/media';
+import { ImageRules, ImagePlugin, imageInsert } from 'platejs/media';
 import {
   toReactPlugin,
   BoldPlugin,
   CodePlugin,
   definePlugin,
   EditorRoot,
-  HorizontalRulePlugin,
   ItalicPlugin,
   StrikethroughPlugin,
   useDocumentStats,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  horizontalRuleInsert,
 } from 'platejs/react';
+import {
+  tableInsert,
+  tableInsertColumn,
+  tableInsertRow,
+  tableRemove,
+  tableRemoveColumn,
+  tableRemoveRow,
+  tableSelection,
+} from 'platejs/table';
 import {
   TableCellPlugin,
   TablePlugin,
@@ -336,7 +346,7 @@ function MarkdownTableToolbarButton({ disabled }: { disabled?: boolean }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const inTable = useEditorSelector(
-    (current) => current.plugin(TablePlugin).read.selection() !== null,
+    (current) => tableSelection(current) !== null,
     { dependsOn: ['document', 'selection'] }
   );
 
@@ -354,12 +364,11 @@ function MarkdownTableToolbarButton({ disabled }: { disabled?: boolean }) {
       <DropdownMenuContent align="start" className="min-w-44">
         <DropdownMenuItem
           onSelect={() => {
-            editor
-              .plugin(TablePlugin)
-              .update.insert(
-                { columns: 3, header: true, rows: 3 },
-                { select: true }
-              );
+            tableInsert(
+              editor,
+              { columns: 3, header: true, rows: 3 },
+              { select: true }
+            );
           }}
         >
           <PlusIcon />
@@ -368,34 +377,24 @@ function MarkdownTableToolbarButton({ disabled }: { disabled?: boolean }) {
         {inTable ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => editor.plugin(TablePlugin).update.insertRow()}
-            >
+            <DropdownMenuItem onSelect={() => tableInsertRow(editor)}>
               <Rows3Icon />
               Add row below
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => editor.plugin(TablePlugin).update.insertColumn()}
-            >
+            <DropdownMenuItem onSelect={() => tableInsertColumn(editor)}>
               <Columns3Icon />
               Add column right
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => editor.plugin(TablePlugin).update.removeRow()}
-            >
+            <DropdownMenuItem onSelect={() => tableRemoveRow(editor)}>
               <Trash2Icon />
               Delete row
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => editor.plugin(TablePlugin).update.removeColumn()}
-            >
+            <DropdownMenuItem onSelect={() => tableRemoveColumn(editor)}>
               <Trash2Icon />
               Delete column
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => editor.plugin(TablePlugin).update.remove()}
-            >
+            <DropdownMenuItem onSelect={() => tableRemove(editor)}>
               <Trash2Icon />
               Delete table
             </DropdownMenuItem>
@@ -418,16 +417,15 @@ function MarkdownImageToolbarButton({ disabled }: { disabled?: boolean }) {
     const trimmed = url.trim();
     if (!trimmed) return;
 
-    editor
-      .plugin(ImagePlugin)
-      .update.insert(
-        { alt: alt.trim() || undefined, url: trimmed },
-        { select: true }
-      );
+    imageInsert(
+      editor,
+      { alt: alt.trim() || undefined, url: trimmed },
+      { select: true }
+    );
     setUrl('');
     setAlt('');
     setOpen(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   return (
@@ -490,7 +488,7 @@ function MarkdownHorizontalRuleButton({ disabled }: { disabled?: boolean }) {
       disabled={disabled || readOnly}
       tooltip="Horizontal rule"
       onClick={() => {
-        editor.plugin(HorizontalRulePlugin).update.insert({}, { select: true });
+        horizontalRuleInsert(editor, {}, { select: true });
       }}
     >
       <MinusIcon />

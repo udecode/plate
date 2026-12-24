@@ -6,6 +6,7 @@ import {
   type UIElement,
 } from '@json-render/core';
 import katex from 'katex';
+import { childrenGet, recordGet } from 'platejs';
 import {
   buildExplainerWorkbookSnapshot,
   explainerChartPointsToProjection,
@@ -762,7 +763,7 @@ export function LiveBlockStatic(
   const blockId = typeof el.id === 'string' ? el.id : '';
   const docRecord =
     stateMode === 'document' && blockId
-      ? editor.read.records.get(liveBlockDocStateSet, blockId)
+      ? recordGet(editor, liveBlockDocStateSet, blockId)
       : undefined;
   const rawSpec = el.spec;
   const baseState =
@@ -771,7 +772,7 @@ export function LiveBlockStatic(
       : undefined;
   const bindings = sanitizeExplainerBindings(el.bindings);
   const workbook =
-    bindings.length > 0 ? readStaticWorkbook(editor.read.children()) : null;
+    bindings.length > 0 ? readStaticWorkbook(childrenGet(editor)) : null;
   const boundOverlay = workbook
     ? resolveExplainerRecordBindings(
         bindings,

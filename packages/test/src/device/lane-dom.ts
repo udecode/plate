@@ -1,3 +1,5 @@
+import type { BrowserHandle } from 'platejs/testing';
+
 import type { EditorRoot, SelectionPoint } from '../playwright/types';
 import {
   type DeviceEditableDomSnapshot,
@@ -21,7 +23,11 @@ export const resolveEditorTextPoint = (
     async (element, { ios: isIos, path: textPath, target: textTarget }) => {
       const renderedHere = (text: Element) =>
         text.closest('[data-editor="true"]') === element;
-      const handle = (element as Record<string, any>).__EDITOR_BROWSER_HANDLE__;
+      const handle = (
+        element as Element & {
+          readonly __EDITOR_BROWSER_HANDLE__?: BrowserHandle;
+        }
+      ).__EDITOR_BROWSER_HANDLE__;
       const nodeKey = handle?.getNodeKey?.(textPath);
       const host =
         (nodeKey
@@ -331,7 +337,11 @@ export const readEditorPointRect = (
 ): Promise<DeviceRectSnapshot | null> =>
   editorRoot.evaluate(
     (element, { offset, path }) => {
-      const handle = (element as Record<string, any>).__EDITOR_BROWSER_HANDLE__;
+      const handle = (
+        element as Element & {
+          readonly __EDITOR_BROWSER_HANDLE__?: BrowserHandle;
+        }
+      ).__EDITOR_BROWSER_HANDLE__;
       const nodeKey = handle?.getNodeKey?.(path);
       const host =
         (nodeKey

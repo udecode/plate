@@ -1,9 +1,12 @@
 import {
   type Descendant,
   type Editor,
+  EditorHtmlApiPort,
+  type EditorHtmlPortApi,
   escapeHtmlAttr,
   HtmlCodecPort,
   type HtmlCodecPortApi,
+  htmlSerialize,
   isElementNode,
 } from '../core';
 import type {
@@ -22,20 +25,14 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
   const htmlEntry = ed.kit.pluginsByKey.get('html');
   if (!htmlEntry) return undefined;
   type SessionPortHost = {
-    readonly getPort?: <T>(token: typeof HtmlCodecPort) => T | undefined;
-    readonly replacePort?: <T>(token: typeof HtmlCodecPort, impl: T) => void;
-    readonly unregisterPort?: <T>(
-      token: typeof HtmlCodecPort,
-      expectedImpl?: T
-    ) => void;
-  };
-  type HtmlPluginLookup = {
-    readonly plugin?: (handle: unknown) => {
-      readonly api?: BaseHtmlRuntimeApi;
-    };
+    readonly getPort?: <T>(token: any) => T | undefined;
+    readonly replacePort?: <T>(token: any, impl: T) => void;
+    readonly unregisterPort?: <T>(token: any, expectedImpl?: T) => void;
   };
   const getBaseHtmlApi = (): BaseHtmlRuntimeApi | undefined =>
-    (ed as unknown as HtmlPluginLookup).plugin?.(htmlEntry.handle)?.api;
+    ed._resolvePlugin(htmlEntry.key, htmlEntry.handle).api as
+      | BaseHtmlRuntimeApi
+      | undefined;
   const portHost = ed.getSession() as unknown as SessionPortHost;
   const preparedTypes = new Set<string>();
   for (const [key, codec] of ed.kit.codecs.get('html') ?? []) {
@@ -88,10 +85,11 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
     const listHtmlCodec: HtmlCodecPortApi = {
       parse: deserialize,
       serialize: (nodes) => {
-        const serialize = (items: readonly Descendant[]) =>
-          priorCodec
-            ? priorCodec.serialize(items)
-            : ed.api.html.serialize({ children: items }).data;
+        const serialize = (items: readonly Descendant[]): string => {
+          if (priorCodec) return priorCodec.serialize(items);
+          const res = htmlSerialize(ed, { children: items });
+          return res.ok ? res.data : '';
+        };
         portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
         try {
           const { offset, unit } = resolveIndentOptions(
@@ -163,7 +161,7 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
               return attrs.length
                 ? body.replace(
                     /^<([a-z0-9]+)/i,
-                    (_, tag: string) => `<${tag} ${attrs.join(' ')}`
+                    (_: string, tag: string) => `<${tag} ${attrs.join(' ')}`
                   )
                 : body;
             })
@@ -184,17 +182,12 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
       }
     };
   }
-  const htmlApi = { ...ed.api.html } as Record<string, unknown>;
-  Object.defineProperty(ed.api, 'html', {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: htmlApi,
-  });
+  const priorHtmlPort = ed.getPort(EditorHtmlApiPort);
+  const htmlApi = {
+    ...priorHtmlPort,
+  } as Record<string | symbol, unknown>;
 
-  (htmlApi as Record<symbol, unknown>)[
-    Symbol.for('platejs.vnext.listAwareHtml')
-  ] = true;
+  htmlApi[Symbol.for('platejs.vnext.listAwareHtml')] = true;
   const parse = (html = '', parseOptions?: Record<string, unknown>) => {
     const parsed = parsePrepared(html, parseOptions);
     if (parsed) {
@@ -229,5 +222,25 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
     };
     return { data: slice, diagnostics: parsed.diagnostics, ok: true, slice };
   };
-  return unregisterCodec;
+  const typedHtmlApi = htmlApi as unknown as EditorHtmlPortApi;
+  let unregisterHtmlPort: (() => void) | undefined;
+  if (
+    typeof portHost?.replacePort === 'function' &&
+    typeof portHost?.unregisterPort === 'function'
+  ) {
+    portHost.replacePort(EditorHtmlApiPort, typedHtmlApi);
+    unregisterHtmlPort = () => {
+      if (ed.getPort(EditorHtmlApiPort) === typedHtmlApi) {
+        if (priorHtmlPort) {
+          portHost.replacePort?.(EditorHtmlApiPort, priorHtmlPort);
+        } else {
+          portHost.unregisterPort?.(EditorHtmlApiPort, typedHtmlApi);
+        }
+      }
+    };
+  }
+  return () => {
+    unregisterHtmlPort?.();
+    unregisterCodec?.();
+  };
 }

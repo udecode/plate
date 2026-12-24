@@ -24,12 +24,44 @@ import {
   type RootKey,
   nodeFindTextRanges,
   selectionRoot,
+  childrenGet,
+  getEditableElement,
+  nodeKey,
+  resolveDOMNode,
+  resolveDOMRange,
+  revealEditorTarget,
+  textDeleteAt,
+  textInsert,
+  textInsertAt,
+  valueGet,
+  visibleRect,
+  schemaGet,
 } from '../../core';
+import { getTxScope } from '../../core/scope-coords';
+import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import {
   assertSafeSearchRegex,
   expandSearchReplacement,
   findTextMatches,
+  type SearchMatch,
 } from '../../search';
+
+const isFindEditor = (target: Editor | Transaction): target is Editor =>
+  'tx' in target && typeof target.tx === 'function';
+
+const resolveFindEditor = (target: Editor | Transaction): Editor => {
+  if (isFindEditor(target)) return target;
+  const editor =
+    getTxScope(target)?.txEditor ??
+    (target as unknown as Record<symbol, Editor | undefined>)[
+      TX_SURFACE_EDITOR
+    ] ??
+    (getTxDraft(target)?.params.editor as Editor | undefined);
+  if (!editor) {
+    throw new Error('Transaction is not bound to an editor.');
+  }
+  return editor;
+};
 
 /** Query matching options for literal, whole-word, or regular-expression search. */
 export type FindOptions = Readonly<{
@@ -110,49 +142,30 @@ type MatchVisibility =
   | Readonly<{ kind: 'unmeasured' }>
   | Readonly<{ kind: 'visible'; rect: DOMRect }>;
 
-function getLaidOutDom(editor: Editor) {
-  const dom = editor.api?.dom as
-    | {
-        readonly editable?: () => {
-          readonly getBoundingClientRect?: () => DOMRect;
-        } | null;
-        readonly resolveDOMNode?: (target: unknown) => {
-          readonly getBoundingClientRect?: () => DOMRect;
-        } | null;
-        readonly resolveDOMRange?: (range: Range) => {
-          readonly getBoundingClientRect?: () => DOMRect;
-          readonly startContainer?: {
-            readonly closest?: (selector: string) => unknown;
-            readonly nodeType?: number;
-            readonly parentElement?: {
-              readonly closest?: (selector: string) => unknown;
-            } | null;
-          } | null;
-        } | null;
-        readonly visibleRect?: (
-          el: unknown
-        ) => Readonly<{ top: number }> | null;
-      }
-    | undefined;
-  const editable = dom?.editable?.() ?? null;
-  if (
-    !dom ||
-    !editable ||
-    typeof editable.getBoundingClientRect !== 'function'
-  ) {
+function getLaidOutEditable(editor: Editor) {
+  const editable = getEditableElement(editor);
+  if (!editable || typeof editable.getBoundingClientRect !== 'function') {
     return null;
   }
   const editableRect = editable.getBoundingClientRect();
-  return editableRect.height > 0 ? { dom, editable, editableRect } : null;
+  return editableRect.height > 0 ? { editable, editableRect } : null;
 }
 
 function readMatchVisibility(
   editor: Editor,
-  dom: NonNullable<ReturnType<typeof getLaidOutDom>>['dom'],
   match: FindMatch,
   options?: Readonly<{ allowClosedDetails?: boolean }>
 ): MatchVisibility {
-  const domRange = dom.resolveDOMRange?.(match.range);
+  const domRange = resolveDOMRange(editor, match.range) as {
+    readonly getBoundingClientRect?: () => DOMRect;
+    readonly startContainer?: {
+      readonly closest?: (selector: string) => unknown;
+      readonly nodeType?: number;
+      readonly parentElement?: {
+        readonly closest?: (selector: string) => unknown;
+      } | null;
+    } | null;
+  } | null;
   if (domRange) {
     if (typeof domRange.getBoundingClientRect !== 'function') {
       return { kind: 'unmeasured' };
@@ -173,16 +186,20 @@ function readMatchVisibility(
   // diagram in preview mode) is hidden; an unmounted block host is virtualized.
   const topIndex = match.range.anchor.path[0];
   const matchRoot = normalizeRootKey(selectionRoot(match.range));
-  const viewRoot = normalizeRootKey(editor.read.view?.root?.());
+  const viewRoot = normalizeRootKey(editor?.state.root);
   const topNode =
     topIndex === undefined
       ? null
       : matchRoot === viewRoot
-        ? (editor.read.children(viewRoot)[topIndex] ?? null)
+        ? (childrenGet(editor, viewRoot)[topIndex] ?? null)
         : matchRoot === undefined
-          ? (editor.read.value().children[topIndex] ?? null)
-          : (editor.read.children(matchRoot)[topIndex] ?? null);
-  const host = topNode ? dom.resolveDOMNode?.(topNode) : null;
+          ? (valueGet(editor).children[topIndex] ?? null)
+          : (childrenGet(editor, matchRoot)[topIndex] ?? null);
+  const host = topNode
+    ? (resolveDOMNode(editor, topNode) as {
+        readonly getBoundingClientRect?: () => DOMRect;
+      } | null)
+    : null;
   if (
     host &&
     typeof host.getBoundingClientRect === 'function' &&
@@ -199,31 +216,31 @@ function pickFirstVisibleMatchBelowViewportTop(
 ): number {
   const count = matches.length;
   if (count === 0) return -1;
-  const laidOut = getLaidOutDom(editor);
+  const laidOut = getLaidOutEditable(editor);
   if (!laidOut) return 0;
 
-  const { dom, editable, editableRect } = laidOut;
+  const { editable, editableRect } = laidOut;
   const visibleTop =
-    dom.visibleRect?.(editable)?.top ?? Math.max(0, editableRect.top);
+    visibleRect(editor, editable)?.top ?? Math.max(0, editableRect.top);
   const firstShown = (
     start: number,
     end: number
   ): readonly [number, MatchVisibility] => {
     for (let index = start; index < end; index += 1) {
-      const vis = readMatchVisibility(editor, dom, matches[index]);
+      const vis = readMatchVisibility(editor, matches[index]);
       if (vis.kind !== 'hidden') return [index, vis];
     }
     return [end, { kind: 'hidden' }];
   };
 
-  const viewRoot = normalizeRootKey(editor.read.view?.root?.());
+  const viewRoot = normalizeRootKey(editor?.state.root);
   const hasCrossRoot = matches.some(
     (m) => normalizeRootKey(selectionRoot(m.range)) !== viewRoot
   );
   if (hasCrossRoot) {
     let fallback = -1;
     for (let index = 0; index < count; index += 1) {
-      const vis = readMatchVisibility(editor, dom, matches[index]);
+      const vis = readMatchVisibility(editor, matches[index]);
       if (vis.kind === 'hidden') continue;
       if (fallback < 0) fallback = index;
       if (vis.kind === 'unmeasured') return fallback;
@@ -263,10 +280,10 @@ function skipHiddenMatchIndex(
 ): number {
   const count = matches.length;
   if (count <= 1 || startIndex < 0 || startIndex >= count) return startIndex;
-  const laidOut = getLaidOutDom(editor);
+  const laidOut = getLaidOutEditable(editor);
   if (!laidOut) return startIndex;
   if (
-    readMatchVisibility(editor, laidOut.dom, matches[startIndex], {
+    readMatchVisibility(editor, matches[startIndex], {
       allowClosedDetails: true,
     }).kind !== 'hidden'
   ) {
@@ -275,7 +292,7 @@ function skipHiddenMatchIndex(
   for (let step = 1; step < count; step += 1) {
     const candidate = (startIndex + step * delta + count) % count;
     if (
-      readMatchVisibility(editor, laidOut.dom, matches[candidate], {
+      readMatchVisibility(editor, matches[candidate], {
         allowClosedDetails: true,
       }).kind !== 'hidden'
     ) {
@@ -288,7 +305,7 @@ function skipHiddenMatchIndex(
 function revealActiveMatch(editor: Editor, match: FindMatch | null): void {
   if (!match) return;
   try {
-    editor.api?.dom?.reveal?.(match.range);
+    revealEditorTarget(editor, match.range);
   } catch {
     // Non-mounted or headless editor without DOM reveal.
   }
@@ -351,7 +368,7 @@ function scanBlock(
       }
       return found;
     },
-    at ? { at, schema: editor.read.schema } : { schema: editor.read.schema }
+    at ? { at, schema: editor.state.schema } : { schema: editor.state.schema }
   );
   const depth = at?.length ?? 0;
   return ranges.map((range, i) => {
@@ -421,11 +438,23 @@ function createController(host: import('../../core').SessionHost) {
   let draftSteps: number | undefined;
   let pendingIndex: number | undefined;
   let replaceFrom: { at: Point; steps: number } | undefined;
+  let boundStore: StateStore<FindPluginState> | undefined;
   let held = false;
   const observers = new Set<{
     root: string;
     refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void;
   }>();
+  const bindStore = (store: StateStore<FindPluginState>) => {
+    boundStore = store;
+    return store;
+  };
+  const requireStore = (store?: StateStore<FindPluginState>) => {
+    const resolved = store ?? boundStore;
+    if (!resolved) {
+      throw new Error('Find requires an active BaseFindPlugin state store.');
+    }
+    return resolved;
+  };
 
   function scan(
     editor: Editor,
@@ -446,7 +475,7 @@ function createController(host: import('../../core').SessionHost) {
     const hits: Result[] = [];
     const roots = doc.roots ?? {};
     const seen = new Set<string>();
-    const { schema } = editor.read;
+    const schema = schemaGet(editor);
     const searchRoot = (root: string) => {
       if (seen.has(root)) return;
       seen.add(root);
@@ -485,7 +514,7 @@ function createController(host: import('../../core').SessionHost) {
                 if (!leaf) continue;
                 const key: NodeKey | null = transaction
                   ? transaction.key(leaf)
-                  : editor.read.key(leaf, root);
+                  : nodeKey(editor, leaf, root);
                 if (!key) continue;
                 const old = previous.get(address(anchor));
                 const range = Object.freeze({ anchor, focus });
@@ -667,7 +696,7 @@ function createController(host: import('../../core').SessionHost) {
     reset = false,
     retry = false
   ) {
-    const doc = transaction?.value() ?? editor.read.value();
+    const doc = transaction?.value() ?? valueGet(editor);
     let next: Scan;
     try {
       try {
@@ -778,17 +807,22 @@ function createController(host: import('../../core').SessionHost) {
           });
           if (text === hit.text || !writable(editor, tx, hit.range)) continue;
           if (pathEquals(anchor.path, focus.path)) {
-            tx.deleteText(
-              anchor.path,
-              anchor.offset,
+            textDeleteAt(
+              tx,
+              { offset: anchor.offset, path: anchor.path },
               focus.offset - anchor.offset,
               anchor.root
             );
             if (text) {
-              tx.insertText(anchor.path, anchor.offset, text, anchor.root);
+              textInsertAt(
+                tx,
+                { offset: anchor.offset, path: anchor.path },
+                text,
+                anchor.root
+              );
             }
           } else {
-            tx.text.insert(text, { at: hit.range, root: anchor.root });
+            textInsert(tx, text, { at: hit.range, root: anchor.root });
           }
           changed += 1;
           if (!all) {
@@ -807,14 +841,17 @@ function createController(host: import('../../core').SessionHost) {
     return changed;
   }
   return {
+    bindStore,
     dispose: () => {
       stop?.();
       stop = undefined;
+      boundStore = undefined;
     },
-    api(editor: Editor, store: StateStore<FindPluginState>) {
+    api(editor: Editor, store?: StateStore<FindPluginState>) {
+      const resolvedStore = store ? bindStore(store) : undefined;
       return {
         find: (query: string, opts?: FindOptions) => {
-          const doc = editor.read.value();
+          const doc = valueGet(editor);
           return Object.entries({ main: doc.children, ...doc.roots }).flatMap(
             ([root, nodes]) =>
               findTextMatches(nodes, query, opts).map((hit) => ({
@@ -845,28 +882,38 @@ function createController(host: import('../../core').SessionHost) {
         move: (delta: -1 | 1) => {
           if (!list.length) return;
           const index = (current.index + delta + list.length) % list.length;
-          choose(store, skipHiddenMatchIndex(editor, list, index, delta));
+          choose(
+            requireStore(resolvedStore),
+            skipHiddenMatchIndex(editor, list, index, delta)
+          );
           revealActiveMatch(editor, state.activeMatch);
         },
         search: (query: string, opts?: FindOptions) =>
-          search(editor, store, query, opts),
+          search(editor, requireStore(resolvedStore), query, opts),
         setActiveIndex: (index: number) => {
-          const ok = choose(store, index);
+          const ok = choose(requireStore(resolvedStore), index);
           if (ok) revealActiveMatch(editor, state.activeMatch);
           return ok;
         },
       };
     },
-    commands(editor: Editor, store: StateStore<FindPluginState>) {
+    commands(editor: Editor, store?: StateStore<FindPluginState>) {
+      const resolvedStore = store ? bindStore(store) : undefined;
       return {
         replace: (replacement: string, opts?: FindReplaceOptions) =>
-          replace(editor, store, replacement, opts, false) > 0,
+          replace(
+            editor,
+            requireStore(resolvedStore),
+            replacement,
+            opts,
+            false
+          ) > 0,
         replaceAll: (replacement: string, opts?: FindReplaceOptions) =>
-          replace(editor, store, replacement, opts, true),
+          replace(editor, requireStore(resolvedStore), replacement, opts, true),
         select: () => {
           let selected = false;
           editor.tx((tx) => {
-            const snap = draft(editor, store, tx);
+            const snap = draft(editor, requireStore(resolvedStore), tx);
             const hit = snap.hits[snap.index];
             if (!hit) return;
             tx.setSelection({
@@ -878,7 +925,8 @@ function createController(host: import('../../core').SessionHost) {
           });
           return selected;
         },
-        setQuery: (query: string) => search(editor, store, query),
+        setQuery: (query: string) =>
+          search(editor, requireStore(resolvedStore), query),
       };
     },
     interceptTx(this: void, tx: Transaction, next: () => void) {
@@ -909,7 +957,7 @@ function createController(host: import('../../core').SessionHost) {
       editor: Editor,
       refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void
     ) {
-      const observer = { root: editor.read.view.root() ?? 'main', refresh };
+      const observer = { root: editor.state.root ?? 'main', refresh };
       observers.add(observer);
       return () => {
         observers.delete(observer);
@@ -917,8 +965,8 @@ function createController(host: import('../../core').SessionHost) {
     },
     read(editor: Editor, [node, path]: readonly [Descendant, Path]) {
       if (!isTextNode(node)) return [];
-      const root = normalizeRootKey(editor.read.view.root());
-      const key = editor.read.key(node);
+      const root = normalizeRootKey(editor.state.root);
+      const key = nodeKey(editor, node);
       return current.hits.flatMap(({ key: owner, match, range }) =>
         owner === key &&
         range.anchor.root === root &&
@@ -988,7 +1036,9 @@ function writable(editor: Editor, tx: Transaction, { anchor, focus }: Range) {
   return visit(nodes[anchor.path[0]], [anchor.path[0]]);
 }
 
-const port = createPortToken<ReturnType<typeof createController>>('find');
+const port =
+  /*#__PURE__*/
+  createPortToken<ReturnType<typeof createController>>('find');
 function controller(editor: Editor) {
   const instance = editor.getPort(port);
   if (!instance) {
@@ -1016,6 +1066,11 @@ export const BaseFindPlugin = definePlugin({
   key: 'find',
   options: DEFAULT_FIND_OPTIONS,
   capabilities: [capability],
+  activate: (ctx: Record<string, unknown>) => {
+    const editor = ctx.editor as Editor;
+    const state = ctx.state as StateStore<FindPluginState>;
+    editor.getPort(port)?.bindStore(state);
+  },
   stateFields: (): FindPluginState => ({
     activeIndex: -1,
     activeMatch: null,
@@ -1027,8 +1082,31 @@ export const BaseFindPlugin = definePlugin({
     version: 0,
     wholeWord: false,
   }),
-  api: ({ editor, state }) => controller(editor).api(editor, state),
-  commands: ({ editor, state }) => controller(editor).commands(editor, state),
+  api: ({ editor, state }) => {
+    controller(editor).bindStore(state);
+    return {
+      find: (query: string, opts?: FindOptions) =>
+        findMatches(editor, query, opts),
+      getQuery: () => findGetQuery(editor),
+      matchAt: (point: Point) => findMatchAt(editor, point),
+      matches: (opts?: { root?: RootKey }) => findGetMatches(editor, opts),
+      move: (delta: -1 | 1) => findMove(editor, delta),
+      search: (query: string, opts?: FindOptions) =>
+        findSearch(editor, query, opts),
+      setActiveIndex: (index: number) => findSetActiveIndex(editor, index),
+    };
+  },
+  commands: ({ editor, state }) => {
+    controller(editor).bindStore(state);
+    return {
+      replace: (replacement: string, opts?: FindReplaceOptions) =>
+        findReplace(editor, replacement, opts),
+      replaceAll: (replacement: string, opts?: FindReplaceOptions) =>
+        findReplaceAll(editor, replacement, opts),
+      select: () => findSelect(editor),
+      setQuery: (query: string) => findSetQuery(editor, query),
+    };
+  },
   on: {
     commit: ({
       editor,
@@ -1038,7 +1116,12 @@ export const BaseFindPlugin = definePlugin({
       editor: Editor;
       state: StateStore<FindPluginState>;
       commit: Commit;
-    }) => editor.getPort(port)?.commit(editor, state, commit),
+    }) => {
+      const ctrl = editor.getPort(port);
+      if (!ctrl) return;
+      ctrl.bindStore(state);
+      ctrl.commit(editor, state, commit);
+    },
   },
   decorate: {
     static: false,
@@ -1058,5 +1141,87 @@ export const BaseFindPlugin = definePlugin({
     }) => controller(editor).observe(editor, refresh),
   },
 });
+
+/** Runs a stateless text match scan across every root in `editor` without mutating search state. */
+export const findMatches = (
+  editor: Editor,
+  query: string,
+  opts?: FindOptions
+): SearchMatch[] => controller(editor).api(editor).find(query, opts);
+
+/** Returns the active search query string on `editor`. */
+export const findGetQuery = (editor: Editor): string =>
+  controller(editor).api(editor).getQuery();
+
+/** Looks up the find match covering `point` on `editor`, or `null` when none covers it. */
+export const findMatchAt = (
+  editor: Editor,
+  point: Point
+): FindMatchLocation | null => controller(editor).api(editor).matchAt(point);
+
+/** Lists all current search matches on `editor`, optionally filtered to one root. */
+export const findGetMatches = (
+  editor: Editor,
+  opts?: Readonly<{ root?: RootKey }>
+): readonly FindMatch[] => controller(editor).api(editor).matches(opts);
+
+/** Steps the active find match forward (`1`) or backward (`-1`) on `editor`. */
+export const findMove = (editor: Editor, delta: -1 | 1): void => {
+  controller(editor).api(editor).move(delta);
+};
+
+/** Executes a document-wide search with `query` and optional matching flags on `editor`. */
+export const findSearch = (
+  editor: Editor,
+  query: string,
+  opts?: FindOptions
+): void => {
+  controller(editor).api(editor).search(query, opts);
+};
+
+/** Sets the active search match index on `editor` and reveals it when valid. */
+export const findSetActiveIndex = (editor: Editor, index: number): boolean =>
+  controller(editor).api(editor).setActiveIndex(index);
+
+/** Replaces the active search match on `target` (editor or active transaction). */
+export const findReplace = (
+  target: Editor | Transaction,
+  replacement: string,
+  opts?: FindReplaceOptions
+): boolean => {
+  const editor = resolveFindEditor(target);
+  if (!('steps' in target) && editor.state.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  return controller(editor).commands(editor).replace(replacement, opts);
+};
+
+/** Replaces every search match on `target` and returns the number of replacements applied. */
+export const findReplaceAll = (
+  target: Editor | Transaction,
+  replacement: string,
+  opts?: FindReplaceOptions
+): number => {
+  const editor = resolveFindEditor(target);
+  if (!('steps' in target) && editor.state.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  return controller(editor).commands(editor).replaceAll(replacement, opts);
+};
+
+/** Selects the active search match range in `target`. */
+export const findSelect = (target: Editor | Transaction): boolean => {
+  const editor = resolveFindEditor(target);
+  return controller(editor).commands(editor).select();
+};
+
+/** Updates the active search query on `target` using default search options. */
+export const findSetQuery = (
+  target: Editor | Transaction,
+  query: string
+): void => {
+  const editor = resolveFindEditor(target);
+  controller(editor).commands(editor).setQuery(query);
+};
 
 export * from '../../search';

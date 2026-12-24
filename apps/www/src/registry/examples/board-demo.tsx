@@ -1,9 +1,9 @@
 'use client';
 
 import { PencilLineIcon, RotateCcwIcon } from 'lucide-react';
+import { boardRemove, boardStrokeInsert } from 'platejs/board';
 import {
   BoardPlugin,
-  BoardStrokePlugin,
   useBoardActions,
   useBoardView,
 } from 'platejs/board/react';
@@ -108,7 +108,7 @@ function BoardDemoChrome({
   }, [editor, fit]);
 
   const clearSketch = () => {
-    if (sketch.length > 0) editor.plugin(BoardPlugin).update.remove(sketch);
+    if (sketch.length > 0) boardRemove(editor, sketch);
     setSketch([]);
   };
 
@@ -125,9 +125,7 @@ function BoardDemoChrome({
     );
     setSketch(
       marks
-        .map((mark) =>
-          editor.plugin(BoardStrokePlugin).update.insert(mark, { board })
-        )
+        .map((mark) => boardStrokeInsert(editor, mark, { board }))
         .filter((id): id is string => Boolean(id))
     );
   };

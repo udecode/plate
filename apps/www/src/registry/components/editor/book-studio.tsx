@@ -16,8 +16,22 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { type Point, isElementNode, nodeText, pointCompare } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type Point,
+  isElementNode,
+  nodeText,
+  pointCompare,
+  blurEditor,
+  focusEditor,
+  getEditableElement,
+  isEditorFocused,
+  resolveDOMNode,
+  selectionGet,
+  selectionSet,
+  valueGet,
+  nodeKey,
+} from 'platejs';
+import { authoredChange } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
   normalizePageMargins,
@@ -30,6 +44,7 @@ import {
   PaginationPlugin,
   useLayoutIntrospector,
   usePageLayout,
+  paginationGetPage,
 } from 'platejs/pagination/react';
 import {
   BlockquotePlugin,
@@ -327,7 +342,7 @@ function BookReader({
   const introspector = useLayoutIntrospector();
   const selectDocumentStructure = React.useCallback(
     (current: PlateEditor) => {
-      const liveNodes = valueChildren(current.read.value());
+      const liveNodes = valueChildren(valueGet(current));
       const liveCount = liveNodes.length;
       const headingIndices: number[] = [];
       const headingByTitle = new Map<string, number>();
@@ -366,7 +381,7 @@ function BookReader({
         const keys = new Array<string | null>(liveCount);
 
         for (let i = 0; i < liveCount; i += 1) {
-          keys[i] = state.key([i]);
+          keys[i] = nodeKey(state, [i]);
         }
 
         return keys;
@@ -382,8 +397,7 @@ function BookReader({
   );
   const blockCount = blockKeys.length;
   const pending = useEditorSelector(
-    (current) =>
-      Boolean(current.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID)),
+    (current) => Boolean(authoredChange(current, BOOK_CHANGE_ID)),
     { dependsOn: 'document' }
   );
   const { canUndo, undo } = useEditorHistory({ editor });
@@ -554,7 +568,7 @@ function BookReader({
       : 0.87;
 
   React.useLayoutEffect(() => {
-    const current = editor.plugin(PaginationPlugin).api.getPage();
+    const current = paginationGetPage(editor);
     const margins = normalizePageMargins(current.margins);
 
     if (
@@ -612,7 +626,7 @@ function BookReader({
       if (next instanceof Node && frame.contains(next)) return;
       setEditorFocused(false);
       if (next === null && !isMouseSelectingRef.current) {
-        editor.api.dom.blur();
+        blurEditor(editor);
       }
     };
 
@@ -658,7 +672,7 @@ function BookReader({
     prevPagedRef.current = paged;
     if (!frame || !page || printing) return;
     if (!paged) {
-      const metrics = readScrollMetrics(frame, editor.api.dom.editable());
+      const metrics = readScrollMetrics(frame, getEditableElement(editor));
 
       offsetRef.current = metrics.offset;
       fitZoomRef.current = metrics.fitZoom;
@@ -677,8 +691,8 @@ function BookReader({
     const frame = frameRef.current;
 
     if (!frame) return false;
-    const targetKey = editor.read((state) => state.key([blockIndex]));
-    const blockEl = targetKey ? editor.api.dom.resolveDOMNode(targetKey) : null;
+    const targetKey = editor.read((state) => nodeKey(state, [blockIndex]));
+    const blockEl = targetKey ? resolveDOMNode(editor, targetKey) : null;
 
     if (!(blockEl instanceof HTMLElement)) return false;
 
@@ -709,7 +723,7 @@ function BookReader({
     if (!pendingJump || !layout || !introspector) return;
 
     const targetKey = editor.read((state) =>
-      state.key([pendingJump.blockIndex])
+      nodeKey(state, [pendingJump.blockIndex])
     );
     const loc = targetKey ? introspector.getPageOfBlock(targetKey) : null;
 
@@ -725,7 +739,7 @@ function BookReader({
         const targetBound = layout.pages[loc.pageIndex];
 
         if (frame && targetBound) {
-          const metrics = readScrollMetrics(frame, editor.api.dom.editable());
+          const metrics = readScrollMetrics(frame, getEditableElement(editor));
 
           offsetRef.current = metrics.offset;
           fitZoomRef.current = metrics.fitZoom;
@@ -749,7 +763,7 @@ function BookReader({
       pendingJump.selectOffset !== undefined &&
       pendingJump.selectEndOffset !== undefined
     ) {
-      const block = valueChildren(editor.read.value())[pendingJump.blockIndex];
+      const block = valueChildren(valueGet(editor))[pendingJump.blockIndex];
 
       if (block && isElementNode(block)) {
         const anchor = blockPoint(
@@ -764,10 +778,12 @@ function BookReader({
         );
 
         if (anchor && focus) {
-          editor.update((tx) => {
-            tx.selection.set({ anchor, focus });
-          });
-          editor.api.dom.focus();
+          if (!editor.state.readOnly) {
+            editor.update((tx) => {
+              selectionSet(tx, { anchor, focus });
+            });
+          }
+          focusEditor(editor);
         }
       }
     }
@@ -803,12 +819,10 @@ function BookReader({
   React.useLayoutEffect(() => {
     const marked = new Set<HTMLElement>();
     const syncAuthoredParagraphAttrs = () => {
-      const hasChange = Boolean(
-        editor.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID)
-      );
+      const hasChange = Boolean(authoredChange(editor, BOOK_CHANGE_ID));
 
       if (!hasChange && marked.size === 0) return;
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
 
       if (!editable) return;
       const next = new Set<HTMLElement>();
@@ -862,7 +876,7 @@ function BookReader({
 
     if (!chip || !showInlineReview) return;
     const livePage = livePageRef.current;
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
 
     if (!livePage || !editable || scale <= 0) return;
     const marks = editable.querySelectorAll<HTMLElement>(
@@ -972,7 +986,7 @@ function BookReader({
 
   const blurEditorIfFocused = () => {
     if (
-      editor.api.dom.isFocused() &&
+      isEditorFocused(editor) &&
       document.activeElement instanceof HTMLElement
     ) {
       document.activeElement.blur();
@@ -1004,7 +1018,7 @@ function BookReader({
       const page = layout?.pages[target];
 
       if (frame && page) {
-        const metrics = readScrollMetrics(frame, editor.api.dom.editable());
+        const metrics = readScrollMetrics(frame, getEditableElement(editor));
 
         offsetRef.current = metrics.offset;
         fitZoomRef.current = metrics.fitZoom;
@@ -1042,7 +1056,7 @@ function BookReader({
       selectOffset?: number;
     }
   ) => {
-    const targetKey = editor.read((state) => state.key([blockIndex]));
+    const targetKey = editor.read((state) => nodeKey(state, [blockIndex]));
     const loc = targetKey ? introspector?.getPageOfBlock(targetKey) : null;
     const targetPage =
       loc?.pageIndex ?? findPageIndexForBlock(slices, blockIndex);
@@ -1065,17 +1079,19 @@ function BookReader({
         options?.selectOffset !== undefined &&
         options?.selectEndOffset !== undefined
       ) {
-        const block = valueChildren(editor.read.value())[blockIndex];
+        const block = valueChildren(valueGet(editor))[blockIndex];
 
         if (block && isElementNode(block)) {
           const anchor = blockPoint(block, blockIndex, options.selectOffset);
           const focus = blockPoint(block, blockIndex, options.selectEndOffset);
 
           if (anchor && focus) {
-            editor.update((tx) => {
-              tx.selection.set({ anchor, focus });
-            });
-            editor.api.dom.focus();
+            if (!editor.state.readOnly) {
+              editor.update((tx) => {
+                selectionSet(tx, { anchor, focus });
+              });
+            }
+            focusEditor(editor);
           }
         }
       }
@@ -1088,17 +1104,19 @@ function BookReader({
         options?.selectOffset !== undefined &&
         options?.selectEndOffset !== undefined
       ) {
-        const block = valueChildren(editor.read.value())[blockIndex];
+        const block = valueChildren(valueGet(editor))[blockIndex];
 
         if (block && isElementNode(block)) {
           const anchor = blockPoint(block, blockIndex, options.selectOffset);
           const focus = blockPoint(block, blockIndex, options.selectEndOffset);
 
           if (anchor && focus) {
-            editor.update((tx) => {
-              tx.selection.set({ anchor, focus });
-            });
-            editor.api.dom.focus();
+            if (!editor.state.readOnly) {
+              editor.update((tx) => {
+                selectionSet(tx, { anchor, focus });
+              });
+            }
+            focusEditor(editor);
           }
         }
       }
@@ -1164,7 +1182,7 @@ function BookReader({
   };
 
   const shouldStayOnCurrentPage = (targetPage: number) => {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
 
     if (!sel || pointCompare(sel.anchor, sel.focus) === 0) return false;
     const aBlock = sel.anchor.path[0] ?? 0;
@@ -1191,15 +1209,17 @@ function BookReader({
       stage.kind !== 'idle' ||
       isMouseSelectingRef.current ||
       pendingBlockJumpRef.current !== null ||
-      !editor.api.dom.isFocused()
+      !isEditorFocused(editor)
     ) {
       return;
     }
 
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const idx = sel?.focus.path[0];
     const blockKey =
-      typeof idx === 'number' ? editor.read((state) => state.key([idx])) : null;
+      typeof idx === 'number'
+        ? editor.read((state) => nodeKey(state, [idx]))
+        : null;
 
     if (!blockKey) return;
 
@@ -1207,7 +1227,7 @@ function BookReader({
     let realPage = loc?.pageIndex ?? -1;
 
     if (!loc || loc.endPageIndex > loc.pageIndex) {
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
       const domSel = window.getSelection();
 
       if (editable && domSel && domSel.rangeCount > 0 && domSel.isCollapsed) {
@@ -1231,7 +1251,7 @@ function BookReader({
         }
       }
       if (realPage < 0) {
-        const blockEl = editor.api.dom.resolveDOMNode(blockKey);
+        const blockEl = resolveDOMNode(editor, blockKey);
 
         if (blockEl) {
           realPage = findPageIndexForOffsetTop(layout.pages, blockEl.offsetTop);
@@ -1298,7 +1318,7 @@ function BookReader({
           el.closest('[contenteditable], input, textarea, select'))
       );
     const typing =
-      editor.api.dom.isFocused() || isEditable(target) || isEditable(activeEl);
+      isEditorFocused(editor) || isEditable(target) || isEditable(activeEl);
     const inBook =
       !target ||
       target === document.body ||
@@ -1400,7 +1420,7 @@ function BookReader({
     if (stage.kind === 'cover') {
       dispatchStage({ type: 'reset' });
     }
-    const children = valueChildren(editor.read.value());
+    const children = valueChildren(valueGet(editor));
     let blockIndex = pickRewriteTarget(children, slices[activePage], preset);
 
     if (blockIndex < 0 && partnerIndex !== null) {
@@ -1413,7 +1433,7 @@ function BookReader({
       basePages: pending && prev ? prev.basePages : pageCount,
       blockIndex,
     }));
-    const updatedChildren = valueChildren(editor.read.value());
+    const updatedChildren = valueChildren(valueGet(editor));
     const before = nodePlainText(updatedChildren[blockIndex]);
     const after =
       preset.id === 'expand-reflow'
@@ -1441,7 +1461,7 @@ function BookReader({
     let text = '';
 
     if (startBlock >= 0) {
-      const children = valueChildren(editor.read.value());
+      const children = valueChildren(valueGet(editor));
       const firstText = nodePlainText(children[startBlock]).slice(0, 160);
       const chapter = liveChapters[(slice?.chapterNumber ?? 1) - 1];
       const isChapterHeading =
@@ -1504,7 +1524,7 @@ function BookReader({
     clientY: number
   ): { page: number; point: Point } | null => {
     const frame = frameRef.current;
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     const partnerHost = partnerRef.current?.querySelector<HTMLElement>(
       '[data-book-mirror-host="true"]'
     );
@@ -1574,7 +1594,7 @@ function BookReader({
 
     if (!resolved) return;
 
-    const existingSelection = editor.read.selection();
+    const existingSelection = selectionGet(editor);
     const existingAnchorPage = existingSelection
       ? findPageIndexForBlock(slices, existingSelection.anchor.path[0] ?? 0)
       : -1;
@@ -1603,7 +1623,7 @@ function BookReader({
       kind: 'block' | 'word'
     ): { end: Point; start: Point } | null => {
       const idx = point.path[0] ?? 0;
-      const modelBlock = valueChildren(editor.read.value())[idx];
+      const modelBlock = valueChildren(valueGet(editor))[idx];
 
       if (!modelBlock || !isElementNode(modelBlock)) return null;
       const plain = nodeText(modelBlock);
@@ -1665,10 +1685,12 @@ function BookReader({
 
     if (takeOver) {
       event.preventDefault();
-      editor.update((tx) => {
-        tx.selection.set({ anchor, focus });
-      });
-      editor.api.dom.focus();
+      if (!editor.state.readOnly) {
+        editor.update((tx) => {
+          selectionSet(tx, { anchor, focus });
+        });
+      }
+      focusEditor(editor);
       lockPagedScrollTop();
     }
 
@@ -1719,9 +1741,11 @@ function BookReader({
       } else {
         focus = next.point;
       }
-      editor.update((tx) => {
-        tx.selection.set({ anchor, focus });
-      });
+      if (!editor.state.readOnly) {
+        editor.update((tx) => {
+          selectionSet(tx, { anchor, focus });
+        });
+      }
       lockPagedScrollTop();
     };
 
@@ -1737,7 +1761,7 @@ function BookReader({
       if (upEvent.pointerId !== pointerId) return;
       cleanup();
       if (originSide === 'partner' && partnerIndex !== null) {
-        const finalSel = editor.read.selection();
+        const finalSel = selectionGet(editor);
         const isCollapsed =
           !finalSel || pointCompare(finalSel.anchor, finalSel.focus) === 0;
         const entirelyOnPartner =
@@ -1750,13 +1774,15 @@ function BookReader({
           lastCaretPageRef.current = partnerIndex;
           setActivePage(partnerIndex);
         }
-        editor.api.dom.focus();
+        focusEditor(editor);
         lockPagedScrollTop();
       } else if (tookOver) {
-        editor.update((tx) => {
-          tx.selection.set({ anchor, focus });
-        });
-        editor.api.dom.focus();
+        if (!editor.state.readOnly) {
+          editor.update((tx) => {
+            selectionSet(tx, { anchor, focus });
+          });
+        }
+        focusEditor(editor);
         lockPagedScrollTop();
       }
     };
@@ -2085,7 +2111,7 @@ function BookReader({
                     if (event.key !== 'Enter') return;
                     const found = findBookMatches(
                       editor,
-                      editor.read.value(),
+                      valueGet(editor),
                       findQuery,
                       1
                     );

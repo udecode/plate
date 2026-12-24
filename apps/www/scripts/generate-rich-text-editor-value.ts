@@ -2,8 +2,18 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { createEditor } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  createEditor,
+  nodesInsert,
+  textDelete,
+  textInsert,
+  valueGet,
+} from 'platejs';
+import {
+  AuthoredPlugin,
+  projectAuthoredDocument,
+  authoredPropose,
+} from 'platejs/authored';
 import { encodeCommentAnchor, type SavedComments } from 'platejs/comments';
 
 import {
@@ -42,8 +52,8 @@ const bob = withFixedNow(1_789_665_010_637, () => {
     const offset = 'Ship webhooks to staging first, enable  and deprecate '
       .length;
 
-    tx.authored.propose();
-    tx.text.delete({
+    authoredPropose(tx);
+    textDelete(tx, {
       at: {
         anchor: { offset, path: [3, 0] },
         focus: {
@@ -59,12 +69,12 @@ let overlapChangeId = '';
 const charlie = withFixedNow(1_789_665_010_644, () => {
   const current = createEditor({
     plugins,
-    initialValue: bob.read.value(),
+    initialValue: valueGet(bob),
     userId: 'user',
   });
   current.update((tx) => {
-    overlapChangeId = tx.authored.propose();
-    tx.text.insert('HMAC-signed ', {
+    overlapChangeId = authoredPropose(tx);
+    textInsert(tx, 'HMAC-signed ', {
       at: {
         offset: ' and migration guides before GA. Keep '.length,
         // AI's deleted text stays in the document as its own node.
@@ -77,12 +87,13 @@ const charlie = withFixedNow(1_789_665_010_644, () => {
 const editor = withFixedNow(1_789_665_010_655, () => {
   const current = createEditor({
     plugins,
-    initialValue: charlie.read.value(),
+    initialValue: valueGet(charlie),
     userId: 'user',
   });
   current.update((tx) => {
-    tx.authored.propose();
-    tx.nodes.insert(
+    authoredPropose(tx);
+    nodesInsert(
+      tx,
       {
         type: 'link',
         url: '/docs/suggestion',
@@ -95,7 +106,7 @@ const editor = withFixedNow(1_789_665_010_655, () => {
         },
       }
     );
-    tx.text.insert(' with exponential backoff', {
+    textInsert(tx, ' with exponential backoff', {
       at: { offset: 0, path: [3, 2] },
     });
   });
@@ -136,7 +147,7 @@ const output = fileURLToPath(
 );
 writeFileSync(
   output,
-  `import type { EditorDocumentValue } from 'platejs';\nimport type { SavedComments } from 'platejs/comments';\n\n// Saved native document. Regenerate with apps/www/scripts/generate-rich-text-editor-value.ts.\nexport const richTextEditorValue: EditorDocumentValue = ${JSON.stringify(editor.read.value(), null, 2)};\n\nexport const richTextEditorComments: SavedComments = ${JSON.stringify(comments, null, 2)};\n`
+  `import type { EditorDocumentValue } from 'platejs';\nimport type { SavedComments } from 'platejs/comments';\n\n// Saved native document. Regenerate with apps/www/scripts/generate-rich-text-editor-value.ts.\nexport const richTextEditorValue: EditorDocumentValue = ${JSON.stringify(valueGet(editor), null, 2)};\n\nexport const richTextEditorComments: SavedComments = ${JSON.stringify(comments, null, 2)};\n`
 );
 for (const args of [
   ['exec', 'bun', 'lint', '--no-script', '--fix', output],

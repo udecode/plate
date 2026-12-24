@@ -620,7 +620,7 @@ export const createPluginAuditor = ({
       if (memberCallName === 'getApi' && memberCallOwnerPath === 'editor') {
         report(
           node,
-          'plugin APIs use editor.api.<name> or editor.plugin(Plugin).api'
+          'plugin APIs use standalone AX function exports from platejs or its feature subpaths'
         );
       }
 

@@ -208,6 +208,7 @@ This example shows a button that inserts custom text into the editor.
 import { useEditor } from 'platejs/react';
 import { CustomIcon } from 'lucide-react';
 import { ToolbarButton } from '@/components/editor/toolbar';
+import { textInsert } from 'platejs';
 
 export function CustomToolbarButton() {
   const editor = useEditor();
@@ -217,7 +218,7 @@ export function CustomToolbarButton() {
       onClick={() => {
         // Custom action
         editor.update((tx) => {
-          tx.text.insert('Custom text');
+          textInsert(tx, 'Custom text');
         });
       }}
       tooltip="Custom Action"
@@ -269,7 +270,7 @@ const quote = editor.plugin(BaseBlockquotePlugin);
 
 if (quote.installed) {
   editor.update((tx) => {
-    tx.plugin(BaseBlockquotePlugin).toggle();
+    blockquoteToggle(tx);
   });
 }
 ```
@@ -288,7 +289,7 @@ To add an insertable item, define its typed operation in `getGroups`. The local 
   label: 'Heading 2',
   value: 'heading-2',
   insert: (tx) =>
-    tx.plugin(BaseHeadingPlugin).insert({ level: 2 }, { select: true }),
+    headingInsert(tx, { level: 2 }, { select: true }),
 }
 ```
 

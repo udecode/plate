@@ -8,9 +8,15 @@ import {
   PlayIcon,
   XIcon,
 } from 'lucide-react';
-import { type EditorDocumentValue, PLUGINS, type Value } from 'platejs';
+import {
+  type EditorDocumentValue,
+  PLUGINS,
+  type Value,
+  nodesById,
+  listMarker,
+} from 'platejs';
 import type { CalloutAction } from 'platejs/callout';
-import { BaseDetailsPlugin } from 'platejs/details';
+import { detailsSetOpen } from 'platejs/details';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   fillsField,
@@ -800,8 +806,7 @@ const ProcedureBlockList: ListWrapper = (props) => {
     const isTask = listType === 'task';
     const isNumbered = listType === 'numbered';
     const InnerList = isNumbered ? 'ol' : 'ul';
-    const list = innerProps.editor.plugin(ListPlugin);
-    const marker = list.read.marker(innerProps.element);
+    const marker = listMarker(innerProps.editor, innerProps.element);
     const listStart = isNumbered ? marker?.ordinal : undefined;
     const markerStyle =
       isNumbered && listStart === undefined
@@ -1113,10 +1118,10 @@ function ProcedureBranchRevealer({
   React.useEffect(() => {
     for (const branch of rules?.branchRules ?? []) {
       if (fieldValues[branch.fieldId] === branch.equals) {
-        const match = editor.read.nodes.byId(branch.detailsId);
+        const match = nodesById(editor, branch.detailsId);
         const key = match ? editor.key(match.node) : undefined;
         if (key !== undefined) {
-          editor.plugin(BaseDetailsPlugin).api.setOpen(key, true);
+          detailsSetOpen(editor, key, true);
         }
       }
     }
@@ -1187,7 +1192,7 @@ export function ProcedureRunView({
                 nodeProps.element?.listType === 'bulleted',
               transformProps: ({ editor, element, props }) => {
                 const marker = element
-                  ? editor.plugin(ListPlugin).read.marker(element)
+                  ? listMarker(editor, element)
                   : undefined;
 
                 return {

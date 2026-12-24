@@ -1,7 +1,7 @@
 import type * as React from 'react';
 import { useCallback, useRef } from 'react';
 
-import { isElementNode } from '../../../../core';
+import { isElementNode, nodesSet } from '../../../../core';
 import { TableMap } from '../../../../features/table';
 import {
   resolveDisplayTableColumnWidths,
@@ -136,10 +136,14 @@ export function useSurfaceResize(
       if (!loc) return false;
       const rounded = nextWidths.map((w) => Math.max(1, Math.round(w)));
       editor.tx((tx) => {
-        tx.setNodeProps(loc.tablePath, {
-          colSizes: rounded,
-          columnWidths: rounded,
-        });
+        nodesSet(
+          tx,
+          {
+            colSizes: rounded,
+            columnWidths: rounded,
+          },
+          { at: loc.tablePath }
+        );
       });
       return true;
     },
@@ -158,7 +162,7 @@ export function useSurfaceResize(
         Math.round(nextHeight)
       );
       editor.tx((tx) => {
-        tx.setNodeProps([...loc.tablePath, rowIndex], { height: rounded });
+        nodesSet(tx, { height: rounded }, { at: [...loc.tablePath, rowIndex] });
       });
       return true;
     },

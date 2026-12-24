@@ -25,6 +25,15 @@ import {
   nodeElements,
   nodeNodes,
   nodeTexts,
+  blockAt as plateBlockAt,
+  blockCount,
+  childrenGet,
+  insertClipboardData,
+  nodeGet,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
+  nodesReplaceChildren,
 } from '../../../core';
 import {
   asObject,
@@ -194,7 +203,7 @@ function resolvePointDOM(
         : ((editable.children[idx] as HTMLElement | undefined) ?? null),
   } as unknown as MountedBlockSlotView;
   const dom = toDOMPoint(slotView, pt, null, (i) =>
-    editor.read.blockAt(i, normRoot)
+    plateBlockAt(editor, i, normRoot)
   );
   return dom?.[0]?.isConnected && editable.contains(dom[0]) ? dom : null;
 }
@@ -303,7 +312,7 @@ function readMergedRuntimeLeafDecorations(
     ancestors = [];
     for (let len = 1; len < path.length; len += 1) {
       const p = path.slice(0, len);
-      const n = editor.read.node(p, root);
+      const n = nodeGet(editor, p, root);
       if (n && isElementNode(n)) ancestors.push([n, p]);
     }
     return ancestors;
@@ -480,7 +489,7 @@ function compileStructuralDecorations(
   version: number
 ): CompiledStructuralDecorations {
   if (!sources.length) return EMPTY_STRUCTURAL_DECORATIONS;
-  const children = editor.read.children(root);
+  const children = childrenGet(editor, root);
   type Inline = {
     replaces: CompiledInlineReplace[];
     widgets: CompiledInlineWidget[];
@@ -1203,7 +1212,7 @@ function InactiveSelectionOverlay({
   useLayoutEffect(() => {
     const normRoot = normalizeRoot(root);
     const measure = () => {
-      const sel = editable.isConnected ? editor.read.selection() : null;
+      const sel = editable.isConnected ? selectionGet(editor) : null;
       const clipRect =
         sel?.kind === 'text' &&
         normalizeRoot(sel.root) === normRoot &&
@@ -1332,14 +1341,14 @@ function flushDecoratedEditable(
     syncNativeInjectNodeProps,
   } = ctx;
   const normRoot = normalizeRoot(root);
-  const docVersion = editor.read.docVersion();
+  const { docVersion } = editor.state;
   const readModel = () => {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     return sel?.kind === 'text' && normalizeRoot(sel.root) === normRoot
       ? sel
       : null;
   };
-  const getBlock = (i: number) => editor.read.blockAt(i, normRoot);
+  const getBlock = (i: number) => plateBlockAt(editor, i, normRoot);
   const readDOM = (sel: Selection) => {
     if (
       !el ||
@@ -1392,7 +1401,7 @@ function flushDecoratedEditable(
     const doc = el.ownerDocument;
     if (
       (doc.hasFocus() && !el.contains(doc.activeElement)) ||
-      editor.read.docVersion() !== docVersion
+      editor.state.docVersion !== docVersion
     ) {
       return;
     }
@@ -1507,7 +1516,7 @@ function attachDecoAndAuthoredHandlers(
     ) {
       return;
     }
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (sel?.kind !== 'text' || normalizeRoot(sel.root) !== normRoot) return;
     let edge: Point | null;
     if (docEdge) {
@@ -1524,13 +1533,13 @@ function attachDecoAndAuthoredHandlers(
       if (right) {
         if (edge.offset !== 0 || !idx) return;
       } else {
-        const leaf = editor.read.node(edge.path, normRoot);
+        const leaf = nodeGet(editor, edge.path, normRoot);
         if (!leaf || !isTextNode(leaf) || edge.offset !== leaf.text.length) {
           return;
         }
       }
       const neighbor = [...edge.path.slice(0, -1), idx + (right ? -1 : 1)];
-      if (!isStruckAuthoredNode(editor.read.node(neighbor, normRoot))) return;
+      if (!isStruckAuthoredNode(nodeGet(editor, neighbor, normRoot))) return;
     }
     consume(ev);
     editor.tx(
@@ -1551,7 +1560,7 @@ function attachDecoAndAuthoredHandlers(
   const onDecoCopy = (ev: ClipboardEvent) => {
     const decos = compiledDecorationsRef.current;
     const sel =
-      !ev.defaultPrevented && decos.hasAny ? editor.read.selection() : null;
+      !ev.defaultPrevented && decos.hasAny ? selectionGet(editor) : null;
     if (
       sel?.kind !== 'text' ||
       isCollapsedSelection(sel) ||
@@ -1563,7 +1572,7 @@ function attachDecoAndAuthoredHandlers(
     ev.clipboardData.setData(
       'text/plain',
       extractModelPlainTextForRange(
-        editor.read.children(root),
+        childrenGet(editor, root),
         from,
         to,
         decos.foldByBlockIndex
@@ -1586,7 +1595,7 @@ function attachDecoAndAuthoredHandlers(
     ) {
       return;
     }
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (sel?.kind !== 'text' || !isCollapsedSelection(sel)) return;
     const { key } = ev;
     const pt = sel.focus;
@@ -1606,7 +1615,7 @@ function attachDecoAndAuthoredHandlers(
         idx = (down ? fold.toIndex : fold.fromIndex) + step;
         fold = decos.foldByBlockIndex.get(idx);
       }
-      if (idx < 0 || idx >= editor.read.blockCount(root)) return;
+      if (idx < 0 || idx >= blockCount(editor, root)) return;
       const target = (down ? getBlockFirstPoint : getBlockLastPoint)(
         editor,
         idx,
@@ -1642,7 +1651,12 @@ function attachDecoAndAuthoredHandlers(
       consume(ev);
       editor.tx(
         (tx) => {
-          tx.deleteText(path, startOffset, endOffset - startOffset, root);
+          textDeleteAt(
+            tx,
+            { offset: startOffset, path },
+            endOffset - startOffset,
+            root
+          );
           tx.setSelection(caret({ offset: startOffset, path }));
         },
         {
@@ -1660,12 +1674,12 @@ function attachDecoAndAuthoredHandlers(
     consume(ev);
     editor.tx(
       (tx) => {
-        tx.removeNodes(
-          [],
-          fold.fromIndex,
-          fold.toIndex - fold.fromIndex + 1,
-          root
-        );
+        nodesReplaceChildren(tx, [], {
+          at: [],
+          count: fold.toIndex - fold.fromIndex + 1,
+          index: fold.fromIndex,
+          root,
+        });
         tx.setSelection(
           caret({ offset: 0, path: [fold.fromIndex, ...pt.path.slice(1)] })
         );
@@ -1721,7 +1735,7 @@ function attachDecoAndAuthoredHandlers(
     consume(ev, 'prop');
     if (isRedo) historyPort.redo();
     else historyPort.undo();
-    const selAfter = editor.read.selection();
+    const selAfter = selectionGet(editor);
     if (!selAfter) return;
     const targetRootKey = selAfter.root ?? 'main';
     const isBtn = Boolean(
@@ -1738,7 +1752,7 @@ function attachDecoAndAuthoredHandlers(
     if (!targetEl?.isConnected) return;
     const applyRestore = () => {
       if (getContractDisposed() || !targetEl.isConnected) return;
-      const latest = editor.read.selection();
+      const latest = selectionGet(editor);
       if (!latest || (latest.root ?? 'main') !== targetRootKey) return;
       recordFocusedRootEditable(editor, targetRootKey, targetEl);
       targetEl.focus({ preventScroll: true });
@@ -1987,7 +2001,7 @@ function createNativeInjectController(ctx: {
       const ro =
         el.getAttribute('aria-readonly') === 'true' ||
         el.getAttribute('contenteditable') === 'false' ||
-        editor.read.readOnly?.();
+        editor?.state.readOnly;
       const keyed: Injection[] = [];
       const disabled: Injection[] = [];
       const dynamic: Injection[] = [];
@@ -2010,7 +2024,7 @@ function createNativeInjectController(ctx: {
       if (syncKeyed) {
         const visit = (entries: Injection[], target: typeof desired | null) => {
           if (!entries.length) return;
-          for (const [n, p] of nodeElements(editor.read.children(root))) {
+          for (const [n, p] of nodeElements(childrenGet(editor, root))) {
             collect(target, n, p, entries);
           }
         };
@@ -2019,11 +2033,11 @@ function createNativeInjectController(ctx: {
         desired.clear();
         visit(disabled, null);
       }
-      const sel = dynamic.length ? editor.read.selection() : null;
+      const sel = dynamic.length ? selectionGet(editor) : null;
       if (sel?.kind === 'text' && (sel.root ?? 'main') === viewRootKey) {
         for (let len = sel.anchor.path.length - 1; len > 0; len -= 1) {
           const path = sel.anchor.path.slice(0, len);
-          const node = editor.read.node(path, root);
+          const node = nodeGet(editor, path, root);
           if (node && isElementNode(node)) {
             collect(desired, node, path, dynamic);
           }
@@ -2052,13 +2066,13 @@ function applyExternalDrop(
     if (hit && el.contains(hit.node) && isEventOwnedByEditable(el, hit.node)) {
       dropPt = fromDOMPoint(
         el,
-        (i) => editor.read.blockAt(i, root),
+        (i) => plateBlockAt(editor, i, root),
         hit.node,
         hit.offset
       );
     }
   }
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const target = dropPt ??
     (sel?.kind === 'text' && normalizeRoot(sel.root) === root
       ? sel.anchor
@@ -2079,20 +2093,18 @@ function applyExternalDrop(
     kind: 'text',
     ...(root !== undefined ? { root } : {}),
   });
-  const insertData = editor.api?.dom?.clipboard?.insertData;
   let inserted = false;
-  if (typeof insertData === 'function') {
-    prepare();
-    if (dropPt) {
-      editor.tx((tx) => tx.setSelection(caret(dropPt)), {
-        origin: 'dom:drop',
-        save: false,
-      });
-    }
-    const before = editor.read.docVersion();
-    inserted =
-      insertData(dataTransfer) === true || editor.read.docVersion() !== before;
+  prepare();
+  if (dropPt) {
+    editor.tx((tx) => tx.setSelection(caret(dropPt)), {
+      origin: 'dom:drop',
+      save: false,
+    });
   }
+  const before = editor.state.docVersion;
+  inserted =
+    insertClipboardData(editor, dataTransfer) ||
+    editor.state.docVersion !== before;
   if (!inserted) {
     if (
       !text ||
@@ -2104,7 +2116,12 @@ function applyExternalDrop(
     prepare();
     editor.tx(
       (tx) => {
-        tx.insertText(target.path, target.offset, text, root);
+        textInsertAt(
+          tx,
+          { offset: target.offset, path: target.path },
+          text,
+          root
+        );
         tx.setSelection(
           caret({ offset: target.offset + text.length, path: target.path })
         );
@@ -2235,7 +2252,7 @@ function createInactiveSelectionDecorationSource(
       }),
     read: ({ entry: [node, path] }) => {
       if (!isTextNode(node)) return [];
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (
         sel?.kind !== 'text' ||
         normalizeRoot(sel.root) !== normRoot ||
@@ -2516,7 +2533,7 @@ function subscribePagedRetainedIndexes(
     const addPath = ([i]: Path) => {
       if (typeof i === 'number') next.add(i);
     };
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const root = sel && 'root' in sel ? normalizeRoot(sel.root) : undefined;
     if (root) addOwner(root);
     else if (sel?.kind === 'text') {

@@ -33,6 +33,7 @@ import {
   pathIsAncestor,
   sameValue,
   type Selection,
+  selectionGet,
   type SessionHost,
   type Step,
   transformSpliceInterval,
@@ -1326,12 +1327,11 @@ function historyCapability(
           entry.steps
         );
         const targetSel = isUndo ? entry.selectionBefore : entry.selectionAfter;
+        const hostEd = host.getEditor?.() as Editor | undefined;
         const liveSel =
           (
             host as { readonly getSelection?: () => Selection | null }
-          ).getSelection?.() ??
-          (host.getEditor?.() as Editor | undefined)?.read?.selection?.() ??
-          null;
+          ).getSelection?.() ?? (hostEd ? selectionGet(hostEd) : null);
         const liveRoot = getSelectionRoot(liveSel);
         const targetRoot = getSelectionRoot(targetSel);
         const changesRoot = targetSel !== null && liveRoot !== targetRoot;

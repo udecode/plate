@@ -12,6 +12,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
+import { valueGet } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import type {
@@ -354,7 +355,7 @@ function KeptDiffPreview({
 }>) {
   const currentDocument = useEditorSelector(
     editor,
-    (current) => current.read.value(),
+    (current) => valueGet(current),
     { dependsOn: 'document' }
   );
   const pair = React.useMemo((): Readonly<{

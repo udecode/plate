@@ -35,6 +35,7 @@ const commitSel = (
   else setSelection(draft, next);
 };
 
+/** Collapses the current text selection to its start or end edge in a transaction. */
 export const selectionCollapse = (
   tx: Transaction,
   opts?: { readonly edge?: 'anchor' | 'end' | 'focus' | 'start' }
@@ -62,6 +63,7 @@ export const selectionCollapse = (
   });
 };
 
+/** Moves the current selection by character, word, line, or offset in a transaction. */
 export const selectionMove = (
   tx: Transaction,
   opts?: {
@@ -125,9 +127,22 @@ export const selectionMove = (
   });
 };
 
-export const selectionSet = (tx: Transaction, selection: Selection | null) =>
-  commitSel(getTxDraft(tx), resolveScopeSelection(tx, selection));
+/** Sets the active selection in a transaction. */
+export const selectionSet = (
+  tx: Transaction,
+  selection?:
+    | Selection
+    | Point
+    | Path
+    | { readonly anchor: Point; readonly focus: Point; readonly root?: string }
+    | null
+) =>
+  commitSel(
+    getTxDraft(tx),
+    resolveScopeSelection(tx, (selection ?? null) as Selection | null)
+  );
 
+/** Sets a node selection targeting one or more paths in a transaction. */
 export const selectionSetNodes = (
   tx: Transaction,
   targets: readonly any[],

@@ -3,13 +3,24 @@
 import { cn } from 'cn';
 import { createFilesClient } from 'files-sdk/client';
 import { AudioLines, FileUp, Film, ImageIcon, LinkIcon } from 'lucide-react';
-import { isElementNode } from 'platejs';
+import {
+  isElementNode,
+  focusEditor,
+  indicateEditorDrag,
+  nodesGet,
+  nodesSet,
+  nodesUnset,
+} from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import {
+  audioNormalizeUrl,
   BaseAudioPlugin,
   BaseFilePlugin,
   BaseImagePlugin,
   BaseVideoPlugin,
+  fileNormalizeUrl,
+  imageNormalizeUrl,
+  videoNormalizeUrl,
 } from 'platejs/media';
 import {
   toReactPlugin,
@@ -24,6 +35,10 @@ import {
   type UploadFailure,
   type UploadKind,
   UploadPlugin,
+  uploadCancel,
+  uploadFitsAfter,
+  uploadRetry,
+  uploadSubmit,
 } from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -72,6 +87,13 @@ const MEDIA_PLUGINS = {
   image: BaseImagePlugin,
   video: BaseVideoPlugin,
 };
+
+const MEDIA_NORMALIZE_URL = {
+  audio: audioNormalizeUrl,
+  file: fileNormalizeUrl,
+  image: imageNormalizeUrl,
+  video: videoNormalizeUrl,
+} as const;
 
 const toPickerAccept = (accept: readonly string[] | null) => {
   if (
@@ -181,7 +203,6 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   }
   const locked = useIsLocked(nodeKey);
   const disabled = readOnly || locked;
-  const { api, update } = editor.plugin(UploadPlugin);
   const media = editor.plugin(MEDIA_PLUGINS[element.kind]);
   const accept = usePluginStore(UploadPlugin, 'accept', element.kind);
   const task = usePluginStore(UploadPlugin, 'task', nodeKey);
@@ -222,12 +243,12 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     multiple: true,
     readFilesContent: false,
     initializeWithCustomParameters: (input) => {
-      input.multiple = api.fitsAfter(nodeKey);
+      input.multiple = uploadFitsAfter(editor, nodeKey);
     },
     onFilesSelected: ({ plainFiles }) => {
       if (disabled || !canPick || !plainFiles) return;
 
-      update.submit(plainFiles, { slot: nodeKey });
+      uploadSubmit(editor, plainFiles, { slot: nodeKey });
     },
   });
 
@@ -245,7 +266,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
 
   const cancelUpload = () => {
     captureSlotFocus();
-    api.cancel(nodeKey);
+    uploadCancel(editor, nodeKey);
   };
 
   const closeEmbed = (restoreFocus = true) => {
@@ -262,7 +283,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     if (pickButton && pickButton.isConnected && !pickButton.disabled) {
       pickButton.focus();
     } else if (!disabled) {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
   }, [canPick, disabled, editor, loading, showEmbedForm]);
 
@@ -270,7 +291,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     () => () => {
       if (restoreSlotFocusRef.current) {
         restoreSlotFocusRef.current = false;
-        editor.api.dom.focus();
+        focusEditor(editor);
       }
     },
     [editor]
@@ -278,7 +299,9 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
 
   const embedLink = () => {
     const trimmed = link.trim();
-    const normalized = trimmed ? media.api.normalizeUrl(trimmed) : undefined;
+    const normalized = trimmed
+      ? MEDIA_NORMALIZE_URL[element.kind](editor, trimmed)
+      : undefined;
 
     if (!normalized) {
       toast.error('Invalid URL');
@@ -289,7 +312,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       element.kind === 'file' ? deriveFileName(normalized.url) : undefined;
 
     editor.update((tx) => {
-      const entry = tx.nodes.get(nodeKey);
+      const entry = nodesGet(tx, nodeKey);
 
       if (
         disabled ||
@@ -300,7 +323,8 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         return;
       }
 
-      tx.nodes.set(
+      nodesSet(
+        tx,
         {
           ...normalized,
           ...(fileName === undefined ? {} : { name: fileName }),
@@ -308,10 +332,10 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         },
         { at: nodeKey }
       );
-      tx.nodes.unset('kind', { at: nodeKey });
+      nodesUnset(tx, 'kind', { at: nodeKey });
     });
     closeEmbed(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   // Native listeners run on the slot before Plite's editor-root drag/drop listeners,
@@ -324,7 +348,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     const claimFileDrag = (event: DragEvent) => {
       if (!carriesFiles(event.dataTransfer)) return false;
 
-      editor.api.dom.drag.indicate(null);
+      indicateEditorDrag(editor, null);
       // native-override: HTML5 file drags need preventDefault to accept the drop
       event.preventDefault();
       event.stopPropagation();
@@ -349,7 +373,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       setDragOver(false);
       if (!claimFileDrag(event) || !event.dataTransfer) return;
 
-      update.submit(event.dataTransfer.files, { slot: nodeKey });
+      uploadSubmit(editor, event.dataTransfer.files, { slot: nodeKey });
     };
 
     slot.addEventListener('dragover', handleDragOver);
@@ -361,7 +385,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       slot.removeEventListener('dragleave', handleDragLeave);
       slot.removeEventListener('drop', handleDrop);
     };
-  }, [canDrop, editor, nodeKey, update]);
+  }, [canDrop, editor, nodeKey]);
 
   const actionClassName =
     'flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
@@ -472,7 +496,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                   'bg-primary text-primary-foreground hover:bg-primary/90'
                 )}
                 disabled={disabled}
-                onClick={() => update.retry(nodeKey)}
+                onClick={() => uploadRetry(editor, nodeKey)}
                 type="button"
               >
                 Retry

@@ -1,4 +1,12 @@
-import { definePlugin, type Descendant, getPlainText } from '../core';
+import {
+  definePlugin,
+  type Descendant,
+  type Editor,
+  getPlainText,
+  fieldGet,
+  metaGet,
+  valueGet,
+} from '../core';
 import {
   DEFAULT_PAGE_SETTINGS,
   PAGE_SETTINGS_FIELD_KEY,
@@ -94,28 +102,36 @@ const readStoredPageSettings = (
   return null;
 };
 
+/** Reads the active document page settings from `editor`. */
+export function paginationGetPage(editor: Editor): PageSettings {
+  const fromField = fieldGet(editor, paginationPageField);
+  if (fromField) return fromField;
+  const fromRecord = readStoredPageSettings(valueGet(editor).records);
+  if (fromRecord) return fromRecord;
+  const fromMeta = tryDecodePageSettings(
+    metaGet(editor)[PAGE_SETTINGS_FIELD_KEY]
+  );
+  return fromMeta ?? DEFAULT_PAGE_SETTINGS;
+}
+
+/** Validates and stores document page settings on `editor`. */
+export function paginationSetPage(editor: Editor, page: PageSettings): void {
+  const validated = pageSettingsCodec.decode(page);
+  const encoded = pageSettingsCodec.encode(validated);
+  editor.update((tx) => {
+    tx.setField(paginationPageField, validated);
+    tx.setRecord('shared-state', PAGE_SETTINGS_FIELD_KEY, {
+      value: encoded,
+    });
+  });
+}
+
 /** Base editor plugin storing and updating document page layout settings. */
 export const BasePaginationPlugin = definePlugin({
   api: ({ editor }) => ({
-    getPage: (): PageSettings => {
-      const fromField = editor.read.getField(paginationPageField);
-      if (fromField) return fromField;
-      const fromRecord = readStoredPageSettings(editor.read.value().records);
-      if (fromRecord) return fromRecord;
-      const fromMeta = tryDecodePageSettings(
-        editor.read.meta()[PAGE_SETTINGS_FIELD_KEY]
-      );
-      return fromMeta ?? DEFAULT_PAGE_SETTINGS;
-    },
+    getPage: (): PageSettings => paginationGetPage(editor),
     setPage: (page: PageSettings) => {
-      const validated = pageSettingsCodec.decode(page);
-      const encoded = pageSettingsCodec.encode(validated);
-      editor.update((tx) => {
-        tx.setField(paginationPageField, validated);
-        tx.setRecord('shared-state', PAGE_SETTINGS_FIELD_KEY, {
-          value: encoded,
-        });
-      });
+      paginationSetPage(editor, page);
     },
   }),
   key: 'pagination',

@@ -8,9 +8,9 @@ import {
   ZapIcon,
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import type { InkBrush, InkBrushStyle, InkTool } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -256,11 +256,11 @@ function DrawToolbarButtonInner() {
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
   const disabled = useEditorSelector(
     (current) => {
-      if (current.read.view.isReadOnly()) return true;
+      if (current.state.readOnly) return true;
 
       const authored = current.plugin(AuthoredPlugin);
 
-      return authored.installed && 'preview' in authored.read.view();
+      return authored.installed && 'preview' in authoredView(current);
     },
     { dependsOn: ['readOnly', 'authored'] }
   );
@@ -271,18 +271,16 @@ function DrawToolbarButtonInner() {
       aria-label="Draw"
       disabled={disabled}
       onClick={() => {
-        const ink = editor.plugin(InkPlugin).api;
-
         if (on) {
-          ink.setTool(null);
+          inkSetTool(editor, null);
 
           return;
         }
 
         const latest = getInkBrushPrefs(editor);
 
-        if (hidden) ink.setHidden(false);
-        ink.setTool(toolForInkKind(latest, latest.lastKind));
+        if (hidden) inkSetHidden(editor, false);
+        inkSetTool(editor, toolForInkKind(latest, latest.lastKind));
       }}
       pressed={on}
       tooltip="Draw"

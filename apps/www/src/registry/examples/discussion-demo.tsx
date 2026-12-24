@@ -1,11 +1,20 @@
 'use client';
 
 import { MessageSquareTextIcon, MessagesSquareIcon } from 'lucide-react';
-import type { Descendant, EditorDocumentValue } from 'platejs';
+import {
+  type Descendant,
+  type EditorDocumentValue,
+  valueGet,
+  getEditableElement,
+} from 'platejs';
 import type { AuthoredMark } from 'platejs/authored';
 import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
 import {
   type CommentThread,
+  commentsAttachment,
+  commentsGetSnapshot,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
   encodeCommentAnchor,
   type SavedComments,
 } from 'platejs/comments';
@@ -77,7 +86,7 @@ function InitialDesktopReview() {
   const { setActiveId } = useActiveAuthored();
 
   React.useEffect(() => {
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     const view = editable?.ownerDocument.defaultView;
 
     if (
@@ -95,23 +104,23 @@ function InitialDesktopReview() {
 }
 
 function OpenReviewSummary() {
-  const comments = useEditor().plugin(CommentsPlugin).api;
+  const editor = useEditor();
   const suggestionCount = useAuthoredGroups({ anchored: true }).length;
   const subscribe = React.useCallback(
     (onChange: () => void) => {
-      const stopSnapshot = comments.subscribeSnapshot(onChange);
-      const stopAttachments = comments.subscribeAttachments(onChange);
+      const stopSnapshot = commentsSubscribeSnapshot(editor, onChange);
+      const stopAttachments = commentsSubscribeAttachments(editor, onChange);
 
       return () => {
         stopSnapshot();
         stopAttachments();
       };
     },
-    [comments]
+    [editor]
   );
   const countRangeComments = () =>
-    comments.getSnapshot().visibleThreadIds.filter((id) => {
-      const attachment = comments.attachment(id);
+    commentsGetSnapshot(editor).visibleThreadIds.filter((id) => {
+      const attachment = commentsAttachment(editor, id);
 
       return attachment?.type === 'range' && attachment.status === 'attached';
     }).length;
@@ -132,7 +141,7 @@ function OpenReviewSummary() {
 
 export default function DiscussionDemo() {
   const editor = useCreateEditor({
-    initialValue: fixture.read.value(),
+    initialValue: valueGet(fixture),
     plugins: [
       ...documentKits,
       CommentsPlugin.configure({ initialState: { initialComments } }),

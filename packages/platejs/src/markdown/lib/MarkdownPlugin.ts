@@ -6,10 +6,14 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  EditorMarkdownApiPort,
+  type EditorMarkdownPortApi,
   type ElementNode,
   isElementNode,
   isTextNode,
+  valueGet,
 } from '../../core';
+import { getRawSession } from '../../core/commit-pipeline';
 import { withParsedIds } from '../../core/element-ids';
 import {
   assertDetachedPlugins,
@@ -747,7 +751,7 @@ export function serializeMarkdown(
     const runtime = buildEditorRuntime(source);
     const { document: rawDocOpt, ...editorPolicy } =
       policy as MarkdownEditorSerializeOptions;
-    const rawDoc = rawDocOpt ?? source.read.value();
+    const rawDoc = rawDocOpt ?? valueGet(source);
     const projected = projectDocumentForMarkdown(rawDoc, projection);
     return serializeMarkdownWithRuntime(
       runtime,
@@ -963,6 +967,121 @@ const markdownDataTransferFormats = Object.freeze([
   },
 ]);
 
+const createMarkdownApi = (
+  editor: Editor,
+  state: { readonly get: () => MarkdownPluginState },
+  api?: unknown
+): MarkdownApi => {
+  const getRuntime = (): MarkdownRuntime =>
+    buildEditorRuntime(editor, () => state.get());
+
+  const deserialize = (source: string) => {
+    const res = parseMarkdownDocumentWithRuntime(
+      buildEditorRuntime(editor, () => state.get(), {
+        fallbackMath: true,
+      }),
+      source,
+      {
+        lossPolicy: 'allow',
+      }
+    );
+    return res.ok ? res.document.children : [];
+  };
+
+  if (api && typeof api === 'object') {
+    Object.setPrototypeOf(api, { deserialize });
+  }
+
+  const out = {
+    decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) => {
+      assertOptionsObject('Markdown AST decode', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      resolveMdastDecodeLimits(options?.limits);
+      assertMdastRootShape(ast);
+      return decodeMdastWithRuntime(getRuntime(), ast, options);
+    },
+    encodeMdast: (options?: MarkdownAstEditorEncodeOptions) => {
+      assertOptionsObject('Markdown AST encode', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      const projection = resolveFormatProjection(options?.projection);
+      const rawDoc = options?.document ?? valueGet(editor);
+      const projected = projectDocumentForMarkdown(rawDoc, projection);
+      const { document: _d, projection: _p, ...policy } = options ?? {};
+      return encodeMdastWithRuntime(
+        getRuntime(),
+        projected.document,
+        policy,
+        projected.diagnostics
+      );
+    },
+    parse: (source: string, options?: MarkdownParsePolicy) => {
+      assertOptionsObject('Markdown parse', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      resolveTextParseLimits('Markdown', options?.limits);
+      const parsed = parseMarkdownDocumentWithRuntime(
+        getRuntime(),
+        source,
+        options
+      );
+      return parsed.ok ? withParsedIds(editor, parsed) : parsed;
+    },
+    parseInline: (source: string, options?: MarkdownParsePolicy) => {
+      assertOptionsObject('Markdown inline parse', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      resolveTextParseLimits('Markdown', options?.limits);
+      return parseMarkdownInlineWithRuntime(getRuntime(), source, options);
+    },
+    parsePlaceholders: (
+      source: string,
+      options: MarkdownPlaceholderParseOptions
+    ) => parseMarkdownPlaceholdersWithRuntime(getRuntime(), source, options),
+    parseSlice: (source: string, options?: MarkdownParsePolicy) => {
+      assertOptionsObject('Markdown slice parse', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      resolveTextParseLimits('Markdown', options?.limits);
+      return parseMarkdownSliceWithRuntime(getRuntime(), source, options);
+    },
+    serialize: (options?: MarkdownEditorSerializeOptions) => {
+      assertOptionsObject('Markdown serialize', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      const projection = resolveFormatProjection(options?.projection);
+      const rawDoc = options?.document ?? valueGet(editor);
+      const projected = projectDocumentForMarkdown(rawDoc, projection);
+      const { document: _d, projection: _p, ...policy } = options ?? {};
+      return serializeMarkdownWithRuntime(
+        getRuntime(),
+        projected.document,
+        policy,
+        projected.diagnostics
+      );
+    },
+    stream: (options?: MarkdownStreamOptions) => {
+      const ownerKeys = new Set<string>(['markdown']);
+      const runtime = getRuntime();
+      for (const decoders of runtime.formats.decodeByNode.values()) {
+        for (const d of decoders) ownerKeys.add(d.owner);
+      }
+      for (const decoders of runtime.formats.decodeByTag.values()) {
+        for (const d of decoders) ownerKeys.add(d.owner);
+      }
+      const sortedOwnerKeys = [...ownerKeys].sort();
+      return createMarkdownStreamInternal(
+        editor,
+        () => state.get(),
+        () =>
+          sortedOwnerKeys.map((k) =>
+            readPluginRuntimeState(editor, editor.kit, k)
+          ),
+        options
+      );
+    },
+  } as MarkdownApi;
+  if (!api) {
+    Object.setPrototypeOf(out, { deserialize });
+  }
+  return out;
+};
+
 /** Editor plugin providing Markdown parse, serialize, clipboard, streaming, and mdast APIs. */
 export const MarkdownPlugin = definePlugin({
   ...({
@@ -1000,114 +1119,25 @@ export const MarkdownPlugin = definePlugin({
       );
     }
     buildEditorRuntime(editor, () => state.get());
+    const mdApi = createMarkdownApi(editor, state) as unknown as
+      | EditorMarkdownPortApi
+      | undefined;
+    const rawSession = getRawSession(editor) as
+      | import('../../core').InternalSession
+      | undefined;
+    if (mdApi && rawSession) {
+      rawSession.registerPort(EditorMarkdownApiPort, mdApi);
+      if (typeof ctx.onCleanup === 'function') {
+        ctx.onCleanup(() => {
+          rawSession.unregisterPort(EditorMarkdownApiPort, mdApi);
+        });
+      }
+    }
   },
   api: (ctx): MarkdownApi => {
     const { editor, state } = ctx;
     const { api } = ctx as { readonly api?: unknown };
-    const getRuntime = (): MarkdownRuntime =>
-      buildEditorRuntime(editor, () => state.get());
-
-    const deserialize = (source: string) => {
-      const res = parseMarkdownDocumentWithRuntime(
-        buildEditorRuntime(editor, () => state.get(), {
-          fallbackMath: true,
-        }),
-        source,
-        {
-          lossPolicy: 'allow',
-        }
-      );
-      return res.ok ? res.document.children : [];
-    };
-
-    if (api && typeof api === 'object') {
-      Object.setPrototypeOf(api, { deserialize });
-    }
-
-    return {
-      decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) => {
-        assertOptionsObject('Markdown AST decode', options, true);
-        resolveLossPolicy(options?.lossPolicy);
-        resolveMdastDecodeLimits(options?.limits);
-        assertMdastRootShape(ast);
-        return decodeMdastWithRuntime(getRuntime(), ast, options);
-      },
-      encodeMdast: (options?: MarkdownAstEditorEncodeOptions) => {
-        assertOptionsObject('Markdown AST encode', options, true);
-        resolveLossPolicy(options?.lossPolicy);
-        const projection = resolveFormatProjection(options?.projection);
-        const rawDoc = options?.document ?? editor.read.value();
-        const projected = projectDocumentForMarkdown(rawDoc, projection);
-        const { document: _d, projection: _p, ...policy } = options ?? {};
-        return encodeMdastWithRuntime(
-          getRuntime(),
-          projected.document,
-          policy,
-          projected.diagnostics
-        );
-      },
-      parse: (source: string, options?: MarkdownParsePolicy) => {
-        assertOptionsObject('Markdown parse', options, true);
-        resolveLossPolicy(options?.lossPolicy);
-        resolveTextParseLimits('Markdown', options?.limits);
-        const parsed = parseMarkdownDocumentWithRuntime(
-          getRuntime(),
-          source,
-          options
-        );
-        return parsed.ok ? withParsedIds(editor, parsed) : parsed;
-      },
-      parseInline: (source: string, options?: MarkdownParsePolicy) => {
-        assertOptionsObject('Markdown inline parse', options, true);
-        resolveLossPolicy(options?.lossPolicy);
-        resolveTextParseLimits('Markdown', options?.limits);
-        return parseMarkdownInlineWithRuntime(getRuntime(), source, options);
-      },
-      parsePlaceholders: (
-        source: string,
-        options: MarkdownPlaceholderParseOptions
-      ) => parseMarkdownPlaceholdersWithRuntime(getRuntime(), source, options),
-      parseSlice: (source: string, options?: MarkdownParsePolicy) => {
-        assertOptionsObject('Markdown slice parse', options, true);
-        resolveLossPolicy(options?.lossPolicy);
-        resolveTextParseLimits('Markdown', options?.limits);
-        return parseMarkdownSliceWithRuntime(getRuntime(), source, options);
-      },
-      serialize: (options?: MarkdownEditorSerializeOptions) => {
-        assertOptionsObject('Markdown serialize', options, true);
-        resolveLossPolicy(options?.lossPolicy);
-        const projection = resolveFormatProjection(options?.projection);
-        const rawDoc = options?.document ?? editor.read.value();
-        const projected = projectDocumentForMarkdown(rawDoc, projection);
-        const { document: _d, projection: _p, ...policy } = options ?? {};
-        return serializeMarkdownWithRuntime(
-          getRuntime(),
-          projected.document,
-          policy,
-          projected.diagnostics
-        );
-      },
-      stream: (options?: MarkdownStreamOptions) => {
-        const ownerKeys = new Set<string>(['markdown']);
-        const runtime = getRuntime();
-        for (const decoders of runtime.formats.decodeByNode.values()) {
-          for (const d of decoders) ownerKeys.add(d.owner);
-        }
-        for (const decoders of runtime.formats.decodeByTag.values()) {
-          for (const d of decoders) ownerKeys.add(d.owner);
-        }
-        const sortedOwnerKeys = [...ownerKeys].sort();
-        return createMarkdownStreamInternal(
-          editor,
-          () => state.get(),
-          () =>
-            sortedOwnerKeys.map((k) =>
-              readPluginRuntimeState(editor, editor.kit, k)
-            ),
-          options
-        );
-      },
-    } as MarkdownApi;
+    return createMarkdownApi(editor, state, api);
   },
   formats: {
     markdown: {

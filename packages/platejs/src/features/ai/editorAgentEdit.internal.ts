@@ -1,10 +1,17 @@
-import { type AuthoredChange, AuthoredPlugin } from '../../authored';
+import {
+  type AuthoredChange,
+  authoredChange,
+  authoredChanges,
+  authoredPropose,
+  authoredWithdraw,
+} from '../../authored';
 import {
   AuthoredPolicyPort,
   cloneValue,
   type Descendant,
   type DocumentValue as EditorDocumentValue,
   type Editor,
+  EditorMarkdownApiPort,
   type ElementNode,
   type NodeKey,
   type Path,
@@ -16,11 +23,28 @@ import {
   pathIsAncestor,
   pathNext,
   pathParent,
+  childrenGet,
+  nodesBlocks,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  nodesReplace,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesUnset,
+  pointsEnd,
+  pointsStart,
+  sliceReplace,
+  textDelete,
+  textInsert,
+  valueGet,
+  schemaCanPlace,
 } from '../../core';
 import { getBranchSourceMeta } from '../../core/commit-pipeline';
+import { getLegacyEditorRead } from '../../core/editor-read';
 import { ContentSlice } from '../../core/tree-api';
 import { EditorLensError } from '../../lens';
-import { MarkdownPlugin } from '../../markdown';
+import { markdownParseSlice } from '../../markdown';
 import {
   createCoreBranch,
   type EditorBranch,
@@ -311,7 +335,7 @@ const validateBlockTargetForEdit = (
   const shouldCheckPending =
     !isInsert &&
     !(policyDelivery === 'direct' && isEditorBranch(policyHost)) &&
-    policyHost.plugin(AuthoredPlugin).installed;
+    policyHost.kit.pluginsByKey.has('authored');
 
   if (shouldCheckPending) {
     const pendingAtPath = listAuthoredChangesAtPath(
@@ -390,8 +414,10 @@ const parseGuardedMarkdown = (
   | Readonly<{ elements: readonly ElementNode[]; ok: true }>
   | Readonly<{ error: EditorToolErrorResult; ok: false }> => {
   const { ctx, preRevision } = prep;
-  const markdownPlugin = ctx.editor.plugin(MarkdownPlugin);
-  if (!markdownPlugin.installed) {
+  if (
+    !ctx.editor.getPort(EditorMarkdownApiPort) &&
+    !ctx.editor.kit?.pluginsByKey?.has('markdown')
+  ) {
     return {
       error: ctx.makeError('denied', missingPluginMessage, preRevision),
       ok: false,
@@ -404,7 +430,7 @@ const parseGuardedMarkdown = (
   );
   if (rawErr) return { error: rawErr, ok: false };
 
-  const parsed = markdownPlugin.api.parseSlice(markdown, {
+  const parsed = markdownParseSlice(ctx.editor, markdown, {
     lossPolicy: 'allow',
   });
   if (!parsed.ok) {
@@ -473,7 +499,7 @@ const resolveStructuredBlockProps = (
       }
       return allowed;
     },
-    read: ctx.editor.read,
+    read: getLegacyEditorRead(ctx.editor),
   });
   const patchHandler =
     patchTarget && patchTarget.type === rawBlock.type
@@ -557,7 +583,7 @@ const prepareInsertEdit = (
     );
     if (urlErr) return { error: urlErr, ok: false };
     if (
-      !ctx.editor.read.schema.canPlace([builtElement], {
+      !schemaCanPlace(ctx.editor, [builtElement], {
         at: insertPath,
         ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
       })
@@ -591,13 +617,13 @@ const prepareInsertEdit = (
     'Inserted Markdown produced no block elements.'
   );
   if (!guarded.ok) return guarded;
-  const landed = landAIOutput(ctx.editor, targetView.read, guarded.elements, {
+  const landed = landAIOutput(ctx.editor, targetView, guarded.elements, {
     block: target.node,
     kind: 'kept',
   }).map(stripInsertedBlockMeta);
 
   if (
-    !ctx.editor.read.schema.canPlace(landed, {
+    !schemaCanPlace(ctx.editor, landed, {
       at: insertPath,
       ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
     })
@@ -667,7 +693,7 @@ const prepareCellEdit = (
   return {
     edit: {
       blockId: target.blockId,
-      children: landAIOutput(ctx.editor, targetView.read, guarded.elements, {
+      children: landAIOutput(ctx.editor, targetView, guarded.elements, {
         block: firstExisting,
         kind: 'replaced',
       }),
@@ -763,7 +789,7 @@ const prepareStructuredBlockEdit = (
   );
   if (urlErr) return { error: urlErr, ok: false };
   if (
-    !ctx.editor.read.schema.canPlace([builtElement], {
+    !schemaCanPlace(ctx.editor, [builtElement], {
       at: target.path,
       replace: true,
       ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
@@ -832,8 +858,14 @@ const prepareRangeReplaceEdit = (
     };
   }
 
-  const markdownPlugin = ctx.editor.plugin(MarkdownPlugin);
-  if (!codeBlock && newText.includes('\n') && markdownPlugin.installed) {
+  if (
+    !codeBlock &&
+    newText.includes('\n') &&
+    Boolean(
+      ctx.editor.getPort(EditorMarkdownApiPort) ||
+      ctx.editor.kit?.pluginsByKey?.has('markdown')
+    )
+  ) {
     const sourceSerialization = serializeBlockMarkdown(
       ctx.editor,
       target.proposed
@@ -847,7 +879,7 @@ const prepareRangeReplaceEdit = (
       const replacedMarkdown = mdMatch.ok
         ? `${sourceSerialization.markdown.slice(0, mdMatch.start)}${newText}${sourceSerialization.markdown.slice(mdMatch.end)}`
         : `${fullText.slice(0, matched.start)}${newText}${fullText.slice(matched.end)}`;
-      const parsed = markdownPlugin.api.parseSlice(replacedMarkdown, {
+      const parsed = markdownParseSlice(ctx.editor, replacedMarkdown, {
         lossPolicy: 'allow',
       });
       if (parsed.ok) {
@@ -873,13 +905,13 @@ const prepareRangeReplaceEdit = (
           ) {
             const trailing = landAIOutput(
               ctx.editor,
-              targetView.read,
+              targetView,
               answerElements.slice(1),
               { block: target.node, kind: 'kept' }
             ).map(stripInsertedBlockMeta);
             if (
               trailing.length > 0 &&
-              ctx.editor.read.schema.canPlace(trailing, {
+              schemaCanPlace(ctx.editor, trailing, {
                 at: pathNext(target.path),
                 ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
               })
@@ -896,7 +928,8 @@ const prepareRangeReplaceEdit = (
               };
             }
           }
-          const reparsed = markdownPlugin.api.parseSlice(
+          const reparsed = markdownParseSlice(
+            ctx.editor,
             sourceSerialization.markdown,
             { lossPolicy: 'allow' }
           );
@@ -970,9 +1003,13 @@ const prepareMarkdownReplaceEdit = (
   );
   if (!guarded.ok) return guarded;
 
-  const reparsed = ctx.editor
-    .plugin(MarkdownPlugin)
-    .api.parseSlice(sourceSerialization.markdown, { lossPolicy: 'allow' });
+  const reparsed = markdownParseSlice(
+    ctx.editor,
+    sourceSerialization.markdown,
+    {
+      lossPolicy: 'allow',
+    }
+  );
   return {
     edit: {
       answerElements: guarded.elements,
@@ -1019,7 +1056,7 @@ const prepareEdits = (
       preRevision
     );
   }
-  if (ctx.editor.read.view.isReadOnly()) {
+  if (ctx.editor.state.readOnly) {
     return ctx.makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -1154,7 +1191,7 @@ const applyPreparedEditItem = (
   effectiveDelivery: EditDelivery
 ): void => {
   const { editor } = ctx;
-  const liveEntry = tx.nodes.get(edit.key);
+  const liveEntry = nodesGet(tx, edit.key);
 
   if (!liveEntry || !isElementNode(liveEntry[0])) {
     throw new EditorRefusalError(
@@ -1166,7 +1203,7 @@ const applyPreparedEditItem = (
   const [currentNode, currentPath] = liveEntry;
 
   if (edit.kind === 'delete') {
-    tx.nodes.remove({ at: currentPath });
+    nodesRemove(tx, { at: currentPath });
     recordAffected(edit.blockId);
     return;
   }
@@ -1187,12 +1224,12 @@ const applyPreparedEditItem = (
       isElementNode(n) ? ensureElementId(n) : n
     );
 
-    tx.nodes.insert(nodesToInsert, { at: insertPath });
+    nodesInsert(tx, nodesToInsert, { at: insertPath });
     if (edit.kind === 'insert_after') {
       insertedAfterCount.set(edit.key, priorAfterCount + nodesToInsert.length);
     }
     for (let index = 0; index < nodesToInsert.length; index += 1) {
-      const insertedEntry = tx.nodes.get([...parentPath, startIndex + index]);
+      const insertedEntry = nodesGet(tx, [...parentPath, startIndex + index]);
       if (insertedEntry && isElementNode(insertedEntry[0])) {
         recordAffected(resolveBlockId(editor, insertedEntry[0]));
       }
@@ -1201,7 +1238,7 @@ const applyPreparedEditItem = (
   }
 
   if (edit.kind === 'cell') {
-    tx.nodes.replaceChildren(cloneValue(edit.children), { at: currentPath });
+    nodesReplaceChildren(tx, cloneValue(edit.children), { at: currentPath });
     recordAffected(edit.blockId);
     return;
   }
@@ -1209,7 +1246,7 @@ const applyPreparedEditItem = (
   if (edit.kind === 'range') {
     if (edit.codeBlock) {
       const nextCodeText = `${edit.fullText.slice(0, edit.matchedStart)}${edit.newText}${edit.fullText.slice(edit.matchedEnd)}`;
-      tx.nodes.replaceChildren([{ text: nextCodeText }], { at: currentPath });
+      nodesReplaceChildren(tx, [{ text: nextCodeText }], { at: currentPath });
     } else if (
       (ctx.ephemeral ||
         Boolean(
@@ -1227,13 +1264,13 @@ const applyPreparedEditItem = (
     ) {
       const leafPath = [...currentPath, 0];
       const suffix = edit.fullText.slice(edit.matchedEnd);
-      tx.text.delete({
+      textDelete(tx, {
         at: {
           anchor: { offset: edit.matchedStart, path: leafPath },
           focus: { offset: edit.fullText.length, path: leafPath },
         },
       });
-      tx.text.insert(`${edit.newText}${suffix}`, {
+      textInsert(tx, `${edit.newText}${suffix}`, {
         at: { offset: edit.matchedStart, path: leafPath },
       });
     } else {
@@ -1258,10 +1295,10 @@ const applyPreparedEditItem = (
         );
         if (!startPoint || !endPoint) continue;
         if (span.to > span.from) {
-          tx.text.delete({ at: { anchor: startPoint, focus: endPoint } });
+          textDelete(tx, { at: { anchor: startPoint, focus: endPoint } });
         }
         if (span.text) {
-          tx.text.insert(span.text, { at: startPoint });
+          textInsert(tx, span.text, { at: startPoint });
         }
       }
     }
@@ -1271,10 +1308,10 @@ const applyPreparedEditItem = (
 
   if (edit.kind === 'patch_block') {
     if (Object.keys(edit.setProps).length > 0) {
-      tx.nodes.set(cloneValue(edit.setProps), { at: currentPath });
+      nodesSet(tx, cloneValue(edit.setProps), { at: currentPath });
     }
     if (edit.unsetKeys.length > 0) {
-      tx.nodes.unset([...edit.unsetKeys], { at: currentPath });
+      nodesUnset(tx, [...edit.unsetKeys], { at: currentPath });
     }
     recordAffected(edit.blockId);
     return;
@@ -1282,8 +1319,8 @@ const applyPreparedEditItem = (
 
   if (edit.kind === 'replace_block') {
     const nextBlock = ensureElementId(cloneValue(edit.block));
-    tx.nodes.replace([nextBlock], { at: currentPath });
-    const replacedEntry = tx.nodes.get(currentPath);
+    nodesReplace(tx, [nextBlock], { at: currentPath });
+    const replacedEntry = nodesGet(tx, currentPath);
     const replacedId =
       replacedEntry && isElementNode(replacedEntry[0])
         ? resolveBlockId(editor, replacedEntry[0])
@@ -1296,10 +1333,13 @@ const applyPreparedEditItem = (
 
   const [parsedCode] = edit.answerElements;
   if (edit.codeBlock && edit.answerElements.length === 1 && parsedCode) {
-    const parsedProps = extractCopiedBlockProps(parsedCode, editor.read.schema);
+    const parsedProps = extractCopiedBlockProps(
+      parsedCode,
+      editor.state.schema
+    );
     const nextCodeText = nodeText(parsedCode);
     const nextBlock: ElementNode = {
-      ...extractCopiedBlockProps(currentNode, editor.read.schema, {
+      ...extractCopiedBlockProps(currentNode, editor.state.schema, {
         preserveIdentity: true,
       }),
       ...parsedProps,
@@ -1317,10 +1357,10 @@ const applyPreparedEditItem = (
         }
       }
       if (Object.keys(propUpdates).length > 0) {
-        tx.nodes.set(propUpdates, { at: currentPath });
+        nodesSet(tx, propUpdates, { at: currentPath });
       }
       if (nextCodeText !== nodeText(edit.proposed)) {
-        tx.nodes.replaceChildren([{ text: nextCodeText }], { at: currentPath });
+        nodesReplaceChildren(tx, [{ text: nextCodeText }], { at: currentPath });
       }
       recordAffected(edit.blockId);
     }
@@ -1358,7 +1398,7 @@ const applyPreparedEditItem = (
       }
       const leafPath = [...currentPath, 0];
       if (prefix < beforeText.length) {
-        tx.text.delete({
+        textDelete(tx, {
           at: {
             anchor: { offset: prefix, path: leafPath },
             focus: { offset: beforeText.length, path: leafPath },
@@ -1366,7 +1406,7 @@ const applyPreparedEditItem = (
         });
       }
       if (prefix < afterText.length) {
-        tx.text.insert(afterText.slice(prefix), {
+        textInsert(tx, afterText.slice(prefix), {
           at: { offset: prefix, path: leafPath },
         });
       }
@@ -1383,17 +1423,18 @@ const applyPreparedEditItem = (
     );
   }
   if (minimal === null) {
-    const anchor = tx.points.start(currentPath);
-    const focus = tx.points.end(currentPath);
+    const anchor = pointsStart(tx, currentPath);
+    const focus = pointsEnd(tx, currentPath);
     const sameInlineBlock =
       fitted.length === 1 &&
       fitted[0].type === currentNode.type &&
-      !editor.read.schema.isVoid(currentNode) &&
+      !editor.state.schema.isVoid(currentNode) &&
       fitted[0].children.every(
-        (child) => !isElementNode(child) || editor.read.schema.isInline(child)
+        (child) => !isElementNode(child) || editor.state.schema.isInline(child)
       );
-    if (anchor && focus && !editor.read.schema.isVoid(currentNode)) {
-      tx.slice.replace(
+    if (anchor && focus && !editor.state.schema.isVoid(currentNode)) {
+      sliceReplace(
+        tx,
         ContentSlice.fromJSON({
           content: cloneValue(fitted),
           openEnd: sameInlineBlock ? 1 : 0,
@@ -1404,7 +1445,7 @@ const applyPreparedEditItem = (
       if (sameInlineBlock) {
         const nextProps = extractCopiedBlockProps(
           fitted[0],
-          editor.read.schema
+          editor.state.schema
         );
         const propUpdates: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(nextProps)) {
@@ -1415,20 +1456,21 @@ const applyPreparedEditItem = (
           }
         }
         if (Object.keys(propUpdates).length > 0) {
-          tx.nodes.set(propUpdates, { at: currentPath });
+          nodesSet(tx, propUpdates, { at: currentPath });
         }
       }
     } else {
-      tx.nodes.replace(cloneValue(fitted), { at: currentPath });
+      nodesReplace(tx, cloneValue(fitted), { at: currentPath });
     }
-    const afterEntry = tx.nodes.get(currentPath);
+    const afterEntry = nodesGet(tx, currentPath);
     if (
       afterEntry &&
       isElementNode(afterEntry[0]) &&
       typeof (afterEntry[0] as Record<string, unknown>).id !== 'string' &&
       typeof (currentNode as Record<string, unknown>).id === 'string'
     ) {
-      tx.nodes.set(
+      nodesSet(
+        tx,
         { id: (currentNode as Record<string, unknown>).id },
         { at: currentPath }
       );
@@ -1467,7 +1509,7 @@ const commitPreparedEdits = (
         return prepared.targetView.update.result((tx) => {
           const changeId =
             effectiveDelivery === 'suggest'
-              ? tx.plugin(AuthoredPlugin).propose(prepared.proposeOptions)
+              ? authoredPropose(prepared.targetView, prepared.proposeOptions)
               : undefined;
           const affectedBlockIds: string[] = [];
           const seenAffected = new Set<string>();
@@ -1739,8 +1781,8 @@ export const commitEditorBranch = (
     );
   }
 
-  const preRevision = String(confinedEditor.read.revision());
-  if (editor.read.view.isReadOnly()) {
+  const preRevision = String(confinedEditor.state.version);
+  if (editor.state.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
   const delivery: EditDelivery =
@@ -1769,9 +1811,9 @@ export const commitEditorBranch = (
     }
   }
 
-  const targetRoot = confinedEditor.read.view.root();
+  const targetRoot = confinedEditor.state.root;
   const beforeChildren = readDocRootChildren(
-    confinedEditor.read.value(),
+    valueGet(confinedEditor),
     targetRoot
   );
   const sourceMeta = getBranchSourceMeta(branch);
@@ -1792,9 +1834,9 @@ export const commitEditorBranch = (
                 | { readonly baseValue?: EditorDocumentValue }
                 | undefined
             )?.baseValue ??
-            confinedEditor.read.value();
-          const head = branch.read.value();
-          const live = confinedEditor.read.value();
+            valueGet(confinedEditor);
+          const head = valueGet(branch);
+          const live = valueGet(confinedEditor);
           return {
             base,
             change: {},
@@ -1830,9 +1872,9 @@ export const commitEditorBranch = (
 
   if (budget !== undefined && !branchDiff.empty) {
     const budgetCheck = evaluateMutationBudget(branchDiff.change, budget, {
-      after: branch.read.value(),
-      before: confinedEditor.read.value(),
-      schema: confinedEditor.read.schema,
+      after: valueGet(branch),
+      before: valueGet(confinedEditor),
+      schema: confinedEditor.state.schema,
     });
     if (!budgetCheck.ok) {
       return makeError(
@@ -1874,7 +1916,7 @@ export const commitEditorBranch = (
       : (() => {
           if (branchDiff.empty) {
             return {
-              document: confinedEditor.read.value(),
+              document: valueGet(confinedEditor),
               status: 'unchanged' as const,
             };
           }
@@ -1909,7 +1951,7 @@ export const commitEditorBranch = (
           });
           if (ops.length === 0) {
             return {
-              document: confinedEditor.read.value(),
+              document: valueGet(confinedEditor),
               status: 'unchanged' as const,
             };
           }
@@ -1938,13 +1980,12 @@ export const commitEditorBranch = (
               )(mergeMeta, (tx) => {
                 const changeId =
                   delivery === 'suggest'
-                    ? tx
-                        .plugin(AuthoredPlugin)
-                        .propose(
-                          options.reason
-                            ? { data: { reason: options.reason } }
-                            : undefined
-                        )
+                    ? authoredPropose(
+                        mergeTarget,
+                        options.reason
+                          ? { data: { reason: options.reason } }
+                          : undefined
+                      )
                     : undefined;
                 const findLivePathByBlockId = (
                   blockId: string
@@ -1993,7 +2034,7 @@ export const commitEditorBranch = (
                     [nextEl]
                   );
                   if (minimal === null) {
-                    tx.nodes.replace([nextEl], { at: live[1] });
+                    nodesReplace(tx, [nextEl], { at: live[1] });
                   }
                 }
                 for (const op of deletes) {
@@ -2004,7 +2045,7 @@ export const commitEditorBranch = (
                       'Conflict'
                     );
                   }
-                  tx.nodes.remove({ at: live[1] });
+                  nodesRemove(tx, { at: live[1] });
                 }
                 for (const op of inserts) {
                   const liveCount = readDocRootChildren(
@@ -2021,7 +2062,7 @@ export const commitEditorBranch = (
                     );
                     if (anchor) insertAt = anchor[1];
                   }
-                  tx.nodes.insert(cloneValue([...op.nodes]), {
+                  nodesInsert(tx, cloneValue([...op.nodes]), {
                     at: insertAt,
                   });
                 }
@@ -2045,26 +2086,26 @@ export const commitEditorBranch = (
             const ref = updateRes.refusal as { reason?: string } | undefined;
             if (ref?.reason === 'conflict') {
               return {
-                document: confinedEditor.read.value(),
+                document: valueGet(confinedEditor),
                 status: 'conflict' as const,
               };
             }
             return {
-              document: confinedEditor.read.value(),
+              document: valueGet(confinedEditor),
               reason: ref?.reason ?? 'refused',
               status: 'blocked' as const,
             };
           }
           if (updateRes.status === 'unchanged') {
             return {
-              document: confinedEditor.read.value(),
+              document: valueGet(confinedEditor),
               status: 'unchanged' as const,
             };
           }
           const landedDoc =
             updateRes.commit?.after ??
             updateRes.value.landedDocument ??
-            confinedEditor.read.value();
+            valueGet(confinedEditor);
           const commitRev =
             updateRes.commit?.revision !== undefined
               ? String(updateRes.commit.revision)
@@ -2111,7 +2152,7 @@ export const commitEditorBranch = (
         const visibleIds = new Set(
           collectAddressableBlocks(
             confinedEditor,
-            confinedEditor.read.children()
+            childrenGet(confinedEditor)
           ).nodes.keys()
         );
         return rawLandedChildren.filter(
@@ -2167,7 +2208,7 @@ export const commitEditorBranch = (
     ok: true as const,
     postRevision:
       (mergeResult as { readonly postRevision?: string }).postRevision ??
-      String(confinedEditor.read.revision()),
+      String(confinedEditor.state.version),
     preRevision,
   });
 };
@@ -2198,7 +2239,7 @@ export const runEdit = (
         preRevision
       );
     }
-    if (editor.read.view.isReadOnly()) {
+    if (editor.state.readOnly) {
       return makeError('locked', 'Editor is read-only.', preRevision);
     }
 
@@ -2274,7 +2315,7 @@ export const runListSuggestions = (
   preRevision: string
 ): EditorSuggestionsListResult => {
   const { editor, isRootHidden, pinnedRoot, readCurrentRevision } = ctx;
-  if (isRootHidden || !editor.plugin(AuthoredPlugin).installed) {
+  if (isRootHidden || !editor.kit.pluginsByKey.has('authored')) {
     return Object.freeze({
       code: 'ok',
       kind: 'suggestions',
@@ -2290,12 +2331,11 @@ export const runListSuggestions = (
   const filterAuthorId = input.authorId as string | undefined;
   const startIndex = parseCursorIndex(input.cursor) ?? 0;
   const limit = (input.limit as number | undefined) ?? DEFAULT_LIST_LIMIT;
-  const authored = editor.plugin(AuthoredPlugin);
   const allVisible: AuthoredChange[] = [];
   let pageCursor: string | undefined;
 
   for (;;) {
-    const page = authored.read.changes({
+    const page = authoredChanges(editor, {
       ...(filterAuthorId !== undefined ? { authorId: filterAuthorId } : {}),
       ...(pageCursor !== undefined ? { cursor: pageCursor } : {}),
       limit: 200,
@@ -2356,7 +2396,7 @@ export const runWithdrawSuggestion = (
       preRevision
     );
   }
-  if (editor.read.view.isReadOnly()) {
+  if (editor.state.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -2370,8 +2410,7 @@ export const runWithdrawSuggestion = (
     );
   }
 
-  const authored = editor.plugin(AuthoredPlugin);
-  const change = authored.read.change(changeId);
+  const change = authoredChange(editor, changeId);
   if (!change || !isChangeVisible(change, pinnedRoot, editor)) {
     return makeError(
       'not_found',
@@ -2399,7 +2438,7 @@ export const runWithdrawSuggestion = (
 
   const affectedBlockIds: string[] = [];
   for (const range of change.ranges) {
-    for (const [node, path] of editor.read.nodes.blocks({ at: range })) {
+    for (const [node, path] of nodesBlocks(editor, { at: range })) {
       if (isAIPathNonWritable(editor, path)) {
         return makeError(
           'locked',
@@ -2424,9 +2463,7 @@ export const runWithdrawSuggestion = (
     | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
     | undefined;
   const runWithdraw = () =>
-    proposeView.update.result((tx) =>
-      tx.plugin(AuthoredPlugin).withdraw([change])
-    );
+    proposeView.update.result(() => authoredWithdraw(proposeView, [change]));
   const updateResult =
     typeof authoredPort?.withAuthor === 'function'
       ? authoredPort.withAuthor(ctx.authorId, runWithdraw)

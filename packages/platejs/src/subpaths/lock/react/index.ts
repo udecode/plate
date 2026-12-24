@@ -1,4 +1,9 @@
-import { BaseLockPlugin, type LockLocation } from '../../../features/lock';
+import {
+  BaseLockPlugin,
+  isLocked,
+  isOwnLocked,
+  type LockLocation,
+} from '../../../features/lock';
 import { toReactPlugin, useEditor, useEditorSelector } from '../../react';
 
 /** React plugin for read-only block and range locking. */
@@ -9,7 +14,7 @@ export function useIsLocked(at?: LockLocation | null): boolean {
   return useEditorSelector(useEditor(), (editor) => {
     if (at === null) return false;
     try {
-      return editor.use(BaseLockPlugin).api.isLocked(at);
+      return isLocked(editor, at);
     } catch {
       return false;
     }
@@ -21,7 +26,7 @@ export function useIsOwnLocked(at?: LockLocation | null): boolean {
   return useEditorSelector(useEditor(), (editor) => {
     if (at === null) return false;
     try {
-      return editor.use(BaseLockPlugin).api.isOwnLocked(at);
+      return isOwnLocked(editor, at);
     } catch {
       return false;
     }

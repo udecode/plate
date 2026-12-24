@@ -9,6 +9,14 @@ import {
   isTextNode,
   rangeEdges,
   rangeIsCollapsed,
+  nodesInsert,
+  resolveRangeRect,
+  selectionSet,
+  pointsAfter,
+  pointsBefore,
+  rangesGet,
+  selectionGet,
+  textString,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
@@ -169,9 +177,9 @@ const MentionExample = () => {
     (character: string, range?: Range | null) => {
       editor.update((tx) => {
         if (range) {
-          tx.selection.set(range);
+          selectionSet(tx, range);
         }
-        tx.nodes.insert([
+        nodesInsert(tx, [
           { type: 'mention', character, children: [{ text: '' }] },
           { text: '' },
         ]);
@@ -219,7 +227,7 @@ const MentionExample = () => {
   useEffect(() => {
     if (target && chars.length > 0 && ref.current) {
       const el = ref.current;
-      const rect = editor.api.dom.resolveRangeRect(target);
+      const rect = resolveRangeRect(editor, target);
 
       if (!rect) {
         return;
@@ -240,19 +248,19 @@ const MentionExample = () => {
       editor={editor}
       onCommit={() => {
         const match = editor.read((state) => {
-          const selection = state.selection();
+          const selection = selectionGet(state);
 
           if (selection && rangeIsCollapsed(selection)) {
             const [start] = rangeEdges(selection);
-            const wordBefore = state.points.before(start, { unit: 'word' });
-            const before = wordBefore && state.points.before(wordBefore);
+            const wordBefore = pointsBefore(state, start, { unit: 'word' });
+            const before = wordBefore && pointsBefore(state, wordBefore);
             const beforeRange =
-              before && state.ranges.get({ anchor: before, focus: start });
-            const beforeText = beforeRange && state.text.string(beforeRange);
+              before && rangesGet(state, { anchor: before, focus: start });
+            const beforeText = beforeRange && textString(state, beforeRange);
             const beforeMatch = beforeText?.match(MENTION_BEFORE_PATTERN);
-            const after = state.points.after(start);
-            const afterRange = state.ranges.get(start, after);
-            const afterText = afterRange && state.text.string(afterRange);
+            const after = pointsAfter(state, start);
+            const afterRange = rangesGet(state, start, after);
+            const afterText = afterRange && textString(state, afterRange);
             const afterMatch = afterText?.match(MENTION_AFTER_PATTERN);
 
             if (beforeMatch && afterMatch && beforeRange) {
@@ -261,7 +269,7 @@ const MentionExample = () => {
                 offset: start.offset - beforeMatch[1].length - 1,
               };
 
-              const range = state.ranges.get({
+              const range = rangesGet(state, {
                 anchor: mentionStart,
                 focus: start,
               });

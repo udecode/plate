@@ -12,9 +12,32 @@ import {
   rangeEdges,
   rangeStart,
   selectionRoot,
+  childrenGet,
+  nodeKey,
+  pointsEnd,
+  pointsStart,
+  recordGet,
+  recordsGet,
+  resolveEventRange,
+  rootsGet,
+  valueGet,
 } from '../../../core';
 import {
   BaseCommentsPlugin,
+  commentsActiveIds,
+  commentsAnchors,
+  commentsAttachment,
+  commentsBegin,
+  commentsGetSnapshot,
+  commentsGetThread,
+  commentsGetThreads,
+  commentsIdsAt,
+  commentsSetActive,
+  commentsSubscribeActive,
+  commentsSubscribeAnchors,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
+  commentsSubscribeThreads,
   type CommentThread,
   isValidCommentThread,
   type PendingComment,
@@ -196,11 +219,9 @@ const commentIdsAt = (
   const commentElement = commentElementAt(event);
   if (!commentElement) return [];
   const rawEvent = event.nativeEvent ?? event;
-  const range = (editor.api?.dom?.resolveEventRange?.(rawEvent) ??
-    editor.api?.dom?.resolveEventRange?.(event)) as Range | null | undefined;
-  const activeIds = range
-    ? editor.plugin(BaseCommentsPlugin).api.idsAt(rangeStart(range))
-    : [];
+  const range = (resolveEventRange(editor, rawEvent) ??
+    resolveEventRange(editor, event)) as Range | null | undefined;
+  const activeIds = range ? commentsIdsAt(editor, rangeStart(range)) : [];
   if (activeIds.length > 0) return activeIds;
   return collectCommentIdsFromElement(commentElement, event.currentTarget);
 };
@@ -273,9 +294,9 @@ const buildAreaPlaces = (
   editor: Editor,
   standaloneRootList: readonly string[]
 ): AreaPlaces => {
-  const areaRoot = normalizeAreaRoot(editor.read.view.root());
+  const areaRoot = normalizeAreaRoot(editor.state.root);
   const ownersByRoot = new Map<string, AreaOwner[]>();
-  const rawRoots = editor.read.roots();
+  const rawRoots = rootsGet(editor);
   for (const entry of rawRoots) {
     if (!entry?.root) continue;
     if (Array.isArray(entry.owners) && entry.owners.length > 0) {
@@ -299,7 +320,7 @@ const buildAreaPlaces = (
         entry?.root && (ownersByRoot.get(entry.root)?.length ?? 0) === 0
     );
     if (needsScan) {
-      const docVal = editor.read.value();
+      const docVal = valueGet(editor);
       collectOwnersInNodes(docVal.children, undefined, [], ownersByRoot);
       if (docVal.roots) {
         for (const [rKey, rNodes] of Object.entries(docVal.roots)) {
@@ -393,23 +414,22 @@ const sameAreaPlaces = (a: AreaPlaces, b: AreaPlaces): boolean => {
 };
 
 const clearActiveForViewRoot = (editor: Editor): void => {
-  const { api } = editor.plugin(BaseCommentsPlugin);
-  const viewRoot = normalizeAreaRoot(editor.read.view.root());
+  const viewRoot = normalizeAreaRoot(editor.state.root);
   if (viewRoot === undefined) {
-    api.setActive([]);
+    commentsSetActive(editor, []);
     return;
   }
-  const currentActive = api.activeIds();
+  const currentActive = commentsActiveIds(editor);
   if (currentActive.length === 0) return;
   const remaining = currentActive.filter((id) => {
-    const att = api.attachment(id);
+    const att = commentsAttachment(editor, id);
     if (!att) return true;
     if (att.type === 'range') {
       if (att.status === 'attached') {
         const attRoot = rangeRootOf(att.range);
         return attRoot !== viewRoot;
       }
-      const anchor = editor.read.record('commentAnchors', id) as
+      const anchor = recordGet(editor, 'commentAnchors', id) as
         | { readonly root?: string }
         | undefined;
       return normalizeAreaRoot(anchor?.root) !== viewRoot;
@@ -419,7 +439,7 @@ const clearActiveForViewRoot = (editor: Editor): void => {
       att.locations.some((loc) => rangeRootOf(loc.range) === viewRoot);
     return !belongsToViewRoot;
   });
-  api.setActive(remaining);
+  commentsSetActive(editor, remaining);
 };
 
 export { BaseCommentsPlugin };
@@ -438,13 +458,13 @@ export const CommentsPlugin = wrapReactHandle(BaseCommentsPlugin).extend({
         clearActiveForViewRoot(editor);
         return;
       }
-      editor.plugin(BaseCommentsPlugin).api.setActive(ids);
+      commentsSetActive(editor, ids);
     },
   }),
   shortcuts: {
     comment: {
       handler: ({ editor }: { readonly editor: Editor }) =>
-        editor.plugin(BaseCommentsPlugin).api.begin(),
+        commentsBegin(editor),
       keys: 'mod+shift+m',
       readOnly: true,
     },
@@ -590,11 +610,12 @@ interface OptionalAuthoredApi {
 
 function getOptionalAuthoredApi(editor: Editor): OptionalAuthoredApi | null {
   try {
-    const plugin = editor.plugin({ key: 'authored' }) as {
-      readonly api?: OptionalAuthoredApi;
-      readonly installed?: boolean;
-    };
-    return plugin?.installed && plugin.api ? plugin.api : null;
+    const entry = editor.kit.pluginsByKey.get('authored');
+    const portal = entry && editor.plugin(entry.handle);
+    return portal?.installed
+      ? ((Reflect.get(portal, 'api') as OptionalAuthoredApi | undefined) ??
+          null)
+      : null;
   } catch {
     return null;
   }
@@ -644,7 +665,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     const places = buildAreaPlaces(editor, standaloneRoots);
     const boundAreaBlockIndexOf = (point: Point): number | undefined =>
       areaIndicesOf(places, point)[0];
-    const children = editor.read.children();
+    const children = childrenGet(editor);
     const blockThreadsSet = new Map<NodeKey | string, Set<string>>();
     const anchoredInBlockThreads = new Set<string>();
     const threadBlocks = new Map<string, NodeKey[]>();
@@ -654,7 +675,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     const attachThreadToBlock = (blockIndex: number, threadId: string) => {
       const block = children[blockIndex];
       if (!block) return;
-      const rawKey = editor.read.key([blockIndex]);
+      const rawKey = nodeKey(editor, [blockIndex]);
       const blockKey = (
         rawKey !== null ? String(rawKey) : `block-${blockIndex}`
       ) as NodeKey;
@@ -701,12 +722,12 @@ export function useCommentThreadIndex(): CommentThreadIndex {
         }
         if (lo !== hi) {
           for (let b = lo; b <= hi; b += 1) {
-            const rawKey = editor.read.key([b]);
+            const rawKey = nodeKey(editor, [b]);
             if (rawKey !== null) multiBlockKeys.add(String(rawKey));
           }
         }
         if (lo < hi) {
-          const startEnd = editor.read.points.end([lo]);
+          const startEnd = pointsEnd(editor, [lo]);
           if (
             startEnd &&
             startEnd.offset === start.offset &&
@@ -722,7 +743,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
           }
         }
         if (hi > lo) {
-          const endStart = editor.read.points.start([hi]);
+          const endStart = pointsStart(editor, [hi]);
           if (
             endStart &&
             end.offset === 0 &&
@@ -762,14 +783,18 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     };
 
     let threads: readonly CommentThread[] = [];
-    let commentsApi:
-      | ReturnType<typeof editor.use<typeof BaseCommentsPlugin>>['api']
-      | null = null;
-    try {
-      commentsApi = editor.use(BaseCommentsPlugin).api;
-      threads = commentsApi.getThreads();
-    } catch {
-      const col = editor.read.records().comments ?? {};
+    const hasComments = Boolean(
+      editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)
+    );
+    if (hasComments) {
+      try {
+        threads = commentsGetThreads(editor);
+      } catch {
+        const col = recordsGet(editor).comments ?? {};
+        threads = Object.values(col) as CommentThread[];
+      }
+    } else {
+      const col = recordsGet(editor).comments ?? {};
       threads = Object.values(col) as CommentThread[];
     }
 
@@ -808,7 +833,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     }
 
     const authoredApi = getOptionalAuthoredApi(editor);
-    const anchors = commentsApi?.anchors();
+    const anchors = hasComments ? commentsAnchors(editor) : undefined;
     const streams = new Map<
       string,
       ReturnType<typeof buildCommentRootStream>
@@ -825,7 +850,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
         }
 
         let hasLiveGroup = false;
-        const att = commentsApi?.attachment(thread.id);
+        const att = hasComments ? commentsAttachment(editor, thread.id) : null;
         if (att && att.type === 'change') {
           if (att.status === 'accepted' || att.status === 'rejected') continue;
           if (att.status === 'pending') {
@@ -901,8 +926,8 @@ export function useCommentThreadIndex(): CommentThreadIndex {
         let stream = streams.get(root);
         if (!stream) {
           stream = buildCommentRootStream(
-            editor.read.children(root),
-            editor.read.schema
+            childrenGet(editor, root),
+            editor.state.schema
           );
           streams.set(root, stream);
         }
@@ -915,8 +940,8 @@ export function useCommentThreadIndex(): CommentThreadIndex {
           continue;
         }
       }
-      if (commentsApi) {
-        const att = commentsApi.attachment(thread.id);
+      if (hasComments) {
+        const att = commentsAttachment(editor, thread.id);
         if (att && att.status === 'attached' && att.type === 'range') {
           attachThreadToRange(att.range, thread.id);
         }
@@ -960,14 +985,15 @@ export function useCommentThreadIndex(): CommentThreadIndex {
       let unsubSnap: (() => void) | null = null;
       let unsubAnchors: (() => void) | null = null;
       let unsubAuthored: (() => void) | null = null;
-      try {
-        const { api } = editor.use(BaseCommentsPlugin);
-        unsubAttachments = api.subscribeAttachments(refresh);
-        unsubThreads = api.subscribeThreads(refresh);
-        unsubSnap = api.subscribeSnapshot(refresh);
-        unsubAnchors = api.subscribeAnchors(refresh);
-      } catch {
-        // Comments hooks degrade gracefully when BaseCommentsPlugin is not installed.
+      if (editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+        try {
+          unsubAttachments = commentsSubscribeAttachments(editor, refresh);
+          unsubThreads = commentsSubscribeThreads(editor, refresh);
+          unsubSnap = commentsSubscribeSnapshot(editor, refresh);
+          unsubAnchors = commentsSubscribeAnchors(editor, refresh);
+        } catch {
+          // Comments hooks degrade gracefully when BaseCommentsPlugin is not installed.
+        }
       }
       const unsubViewState = subscribeEditorViewState(editor, refresh);
       try {
@@ -1000,7 +1026,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
         if (!watched || watched.size === 0 || !commit.changed.hasAny('text')) {
           return;
         }
-        const viewRoot = normalizeAreaRoot(editor.read.view.root());
+        const viewRoot = normalizeAreaRoot(editor.state.root);
         for (const step of commit.steps) {
           if (
             'path' in step &&
@@ -1008,7 +1034,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
             step.path.length > 0 &&
             normalizeAreaRoot(step.root) === viewRoot
           ) {
-            const rawKey = editor.read.key([step.path[0]]);
+            const rawKey = nodeKey(editor, [step.path[0]]);
             if (rawKey !== null && watched.has(String(rawKey))) {
               refresh();
               return;
@@ -1107,12 +1133,13 @@ export function useCommentThread(
       if (!editor) return emptySubscribe(onChange);
       let unsubThreads: (() => void) | null = null;
       let unsubSnap: (() => void) | null = null;
-      try {
-        const { api } = editor.use(BaseCommentsPlugin);
-        unsubThreads = api.subscribeThreads(onChange);
-        unsubSnap = api.subscribeSnapshot(onChange);
-      } catch {
-        // BaseCommentsPlugin is optional for read-only comment hooks.
+      if (editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+        try {
+          unsubThreads = commentsSubscribeThreads(editor, onChange);
+          unsubSnap = commentsSubscribeSnapshot(editor, onChange);
+        } catch {
+          // BaseCommentsPlugin is optional for read-only comment hooks.
+        }
       }
       const unsubEd =
         unsubThreads !== null
@@ -1132,15 +1159,18 @@ export function useCommentThread(
   );
   const getSnapshot = useCallback(() => {
     if (!editor || !id || !isSafeObjectKey(id)) return undefined;
-    try {
-      const val = editor.use(BaseCommentsPlugin).api.getThread(id);
-      return isValidCommentThread(val) ? val : undefined;
-    } catch {
-      const col = editor.read.records().comments;
-      if (!col || !Object.hasOwn(col, id)) return undefined;
-      const val = col[id];
-      return isValidCommentThread(val) ? val : undefined;
+    if (editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+      try {
+        const val = commentsGetThread(editor, id);
+        return isValidCommentThread(val) ? val : undefined;
+      } catch {
+        // Fall back to direct record read below.
+      }
     }
+    const col = recordsGet(editor).comments;
+    if (!col || !Object.hasOwn(col, id)) return undefined;
+    const val = col[id];
+    return isValidCommentThread(val) ? val : undefined;
   }, [editor, id]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
@@ -1163,12 +1193,13 @@ export function useOpenCommentThreadIds(): readonly string[] {
       };
       let unsubThreads: (() => void) | null = null;
       let unsubSnap: (() => void) | null = null;
-      try {
-        const { api } = editor.use(BaseCommentsPlugin);
-        unsubThreads = api.subscribeThreads(refresh);
-        unsubSnap = api.subscribeSnapshot(refresh);
-      } catch {
-        // BaseCommentsPlugin is optional for read-only comment hooks.
+      if (editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+        try {
+          unsubThreads = commentsSubscribeThreads(editor, refresh);
+          unsubSnap = commentsSubscribeSnapshot(editor, refresh);
+        } catch {
+          // BaseCommentsPlugin is optional for read-only comment hooks.
+        }
       }
       const unsubEd =
         unsubThreads !== null
@@ -1194,10 +1225,15 @@ export function useOpenCommentThreadIds(): readonly string[] {
       return cached.ids;
     }
     let threads: readonly CommentThread[] = [];
-    try {
-      threads = editor.use(BaseCommentsPlugin).api.getThreads();
-    } catch {
-      const col = editor.read.records().comments ?? {};
+    if (editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+      try {
+        threads = commentsGetThreads(editor);
+      } catch {
+        const col = recordsGet(editor).comments ?? {};
+        threads = Object.values(col) as CommentThread[];
+      }
+    } else {
+      const col = recordsGet(editor).comments ?? {};
       threads = Object.values(col) as CommentThread[];
     }
     const next = threads
@@ -1222,9 +1258,11 @@ export function useActiveCommentIds(): readonly string[] {
 
   const subscribe = useCallback(
     (onChange: () => void) => {
-      if (!editor) return emptySubscribe(onChange);
+      if (!editor || !editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+        return emptySubscribe(onChange);
+      }
       try {
-        return editor.use(BaseCommentsPlugin).api.subscribeActive(onChange);
+        return commentsSubscribeActive(editor, onChange);
       } catch {
         return emptySubscribe(onChange);
       }
@@ -1233,9 +1271,11 @@ export function useActiveCommentIds(): readonly string[] {
   );
 
   const getSnapshot = useCallback(() => {
-    if (!editor) return EMPTY_STRING_IDS;
+    if (!editor || !editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+      return EMPTY_STRING_IDS;
+    }
     try {
-      const next = editor.use(BaseCommentsPlugin).api.activeIds();
+      const next = commentsActiveIds(editor);
       if (sameStringArray(cacheRef.current, next)) return cacheRef.current;
       const frozen = Object.freeze([...next]);
       cacheRef.current = frozen;
@@ -1258,12 +1298,12 @@ export function usePendingComment(): PendingComment | null {
       if (!editor) return emptySubscribe(onChange);
       const unsubEd = editor.subscribe(onChange);
       let unsubComments: (() => void) | null = null;
-      try {
-        unsubComments = editor
-          .use(BaseCommentsPlugin)
-          .api.subscribeSnapshot(onChange);
-      } catch {
-        // BaseCommentsPlugin is optional for read-only comment hooks.
+      if (editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+        try {
+          unsubComments = commentsSubscribeSnapshot(editor, onChange);
+        } catch {
+          // BaseCommentsPlugin is optional for read-only comment hooks.
+        }
       }
       return () => {
         unsubComments?.();
@@ -1274,9 +1314,11 @@ export function usePendingComment(): PendingComment | null {
   );
 
   const getSnapshot = useCallback((): PendingComment | null => {
-    if (!editor) return null;
+    if (!editor || !editor.kit?.pluginsByKey?.has(BaseCommentsPlugin.key)) {
+      return null;
+    }
     try {
-      const next = editor.use(BaseCommentsPlugin).api.getSnapshot().pending;
+      const next = commentsGetSnapshot(editor).pending;
       if (
         cacheRef.current?.id === next?.id &&
         cacheRef.current?.excerpt === next?.excerpt

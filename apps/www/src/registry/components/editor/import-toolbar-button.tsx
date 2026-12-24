@@ -15,12 +15,24 @@ import {
   type Editor,
   type EditorApplicationSchema,
   type EditorDocumentValue,
+  focusEditor,
+  ReplaceSlice,
 } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  projectAuthoredDocument,
+  authoredGroups,
+  authoredView,
+} from 'platejs/authored';
+import { commentsApplyRemote } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx';
-import { parseHtml } from 'platejs/html';
-import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
+import { parseHtml, htmlParseSlice } from 'platejs/html';
+import {
+  MarkdownPlugin,
+  parseMarkdown,
+  markdownParseSlice,
+} from 'platejs/markdown';
 import {
   createEditor,
   useEditor,
@@ -216,7 +228,7 @@ function useDocumentImportController({
       const authored = current.plugin(AuthoredPlugin);
 
       if (!authored.installed) return 'none';
-      const view = authored.read.view();
+      const view = authoredView(current);
 
       if ('preview' in view) return 'preview';
 
@@ -396,7 +408,11 @@ function useDocumentImportController({
     const latest = latestRef.current;
 
     if ('slice' in result) {
-      if (!latest.editor.update.slice.replace(result.slice)) {
+      if (
+        !latest.editor.update((tx) => {
+          tx.run(ReplaceSlice, { slice: result.slice });
+        })
+      ) {
         toast.error(`The ${label} could not be inserted at the cursor.`);
 
         return false;
@@ -423,7 +439,7 @@ function useDocumentImportController({
     }
     const result =
       importMode === 'insert'
-        ? markdown.api.parseSlice(text, { lossPolicy: 'allow' })
+        ? markdownParseSlice(latest.editor, text, { lossPolicy: 'allow' })
         : parseMarkdown(text, {
             lossPolicy: 'allow',
             plugins: latest.plugins,
@@ -466,7 +482,7 @@ function useDocumentImportController({
     }
     const result =
       importMode === 'insert'
-        ? latest.editor.api.html.parseSlice(text, { lossPolicy: 'allow' })
+        ? htmlParseSlice(latest.editor, text, { lossPolicy: 'allow' })
         : parseHtml(text, {
             lossPolicy: 'allow',
             plugins: latest.plugins,
@@ -623,7 +639,11 @@ function useDocumentImportController({
             : {}),
         });
 
-        if (!latest.editor.update.slice.replace(slice)) {
+        if (
+          !latest.editor.update((tx) => {
+            tx.run(ReplaceSlice, { slice });
+          })
+        ) {
           toast.error('The Word document could not be inserted at the cursor.');
 
           return false;
@@ -665,10 +685,7 @@ function useDocumentImportController({
 
         if (commentsInstalled) {
           adopted = fromDocxComments(importedEditor, result.comments);
-
-          const comments = importedEditor.plugin(CommentsPlugin);
-
-          comments.api.applyRemote({ upserts: adopted.upserts });
+          commentsApplyRemote(importedEditor, { upserts: adopted.upserts });
         }
       } catch {
         toast.error(
@@ -684,7 +701,7 @@ function useDocumentImportController({
       const authoredPortal = importedEditor.plugin(AuthoredPlugin);
 
       if (authoredPortal.installed) {
-        for (const group of authoredPortal.read.groups()) {
+        for (const group of authoredGroups(importedEditor)) {
           if (
             group.authorId &&
             !Object.hasOwn(adoptedUsers, group.authorId) &&
@@ -1142,7 +1159,7 @@ function ImportToolbarButtonView({
 
             return;
           }
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
         onInitialFocus={(event) => {
           if (!pointerOpenedRef.current) return;

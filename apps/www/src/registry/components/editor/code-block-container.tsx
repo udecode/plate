@@ -19,8 +19,18 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  nodesGet,
+  nodesIsContent,
+  nodesPath,
+  nodesSet,
+  textDelete,
+  textInsert,
+  textString,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredView as plateAuthoredView,
+} from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   CodeBlockPlugin,
@@ -29,6 +39,7 @@ import {
   type EditorElementProps,
   useEditorReadOnly,
   useEditorSelector,
+  codeBlockSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -204,7 +215,7 @@ function CodeBlockContainerBody({
   const commitTitle = () => {
     setEditingTitle(false);
 
-    const path = editor.read.nodes.path(element);
+    const path = nodesPath(editor, element);
 
     if (!path || !canEditCodeBlock(editor, element, path)) return;
 
@@ -221,7 +232,7 @@ function CodeBlockContainerBody({
       patch.language = 'plaintext';
     }
 
-    editor.plugin(CodeBlockPlugin).update.set(patch, { at: path });
+    codeBlockSet(editor, patch, { at: path });
   };
 
   const controls = (
@@ -397,29 +408,29 @@ const canEditCodeBlock = (
   element: ElementNode,
   path?: readonly number[] | null
 ) => {
-  if (editor.read.view.isReadOnly()) return false;
+  if (editor.state.readOnly) return false;
   const authored = editor.plugin(AuthoredPlugin);
   if (!authored.installed) return true;
-  const authoredView = authored.read.view();
+  const authoredView = plateAuthoredView(editor);
   if (authoredView && 'preview' in authoredView) return false;
 
-  const resolvedPath = path ?? editor.read.nodes.path(element);
+  const resolvedPath = path ?? nodesPath(editor, element);
   if (!resolvedPath) return false;
 
   const probeLanguage =
     element.language === 'plaintext' ? 'javascript' : 'plaintext';
 
   return editor.can((tx) => {
-    tx.nodes.set({ language: probeLanguage }, { at: resolvedPath });
+    nodesSet(tx, { language: probeLanguage }, { at: resolvedPath });
   });
 };
 
 export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
-  const blockPath = editor.read.nodes.path(element);
+  const blockPath = nodesPath(editor, element);
 
   if (!blockPath || !canEditCodeBlock(editor, element, blockPath)) return;
 
-  const block = editor.read.nodes.get(blockPath)?.[0];
+  const block = nodesGet(editor, blockPath)?.[0];
 
   if (
     block !== element ||
@@ -481,9 +492,9 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
       };
 
       if (edit.text) {
-        tx.text.insert(edit.text, { at });
+        textInsert(tx, edit.text, { at });
       } else {
-        tx.text.delete({ at });
+        textDelete(tx, { at });
       }
     }
   });
@@ -586,15 +597,15 @@ function CodeBlockCopyButton({
       variant="ghost"
       className="size-6 gap-1 text-xs text-muted-foreground pointer-coarse:size-9"
       value={() => {
-        const path = editor.read.nodes.path(element);
+        const path = nodesPath(editor, element);
         if (!path) return '';
-        const node = editor.read.nodes.get(path)?.[0];
+        const node = nodesGet(editor, path)?.[0];
         if (!node || !isElementNode(node)) {
-          return editor.read.text.string(path);
+          return textString(editor, path);
         }
         let text = '';
         for (const child of node.children) {
-          if (editor.read.nodes.isContent(child)) {
+          if (nodesIsContent(editor, child)) {
             text += nodeText(child);
           }
         }
@@ -744,13 +755,15 @@ function CodeBlockCombobox({
                   label={language.label}
                   value={language.value}
                   onSelect={() => {
-                    const path = editor.read.nodes.path(element);
+                    const path = nodesPath(editor, element);
 
                     if (!path) return;
 
-                    editor
-                      .plugin(CodeBlockPlugin)
-                      .update.set({ language: language.value }, { at: path });
+                    codeBlockSet(
+                      editor,
+                      { language: language.value },
+                      { at: path }
+                    );
                     restoreFocusRef.current = true;
                     setSearchValue('');
                     setOpen(false);

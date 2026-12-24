@@ -7,6 +7,7 @@ import {
   type ElementNode,
   isTextNode,
   type Path,
+  nodeKey as plateNodeKey,
 } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../../../dom/platform';
@@ -275,7 +276,7 @@ export function renderAdaptedWidgetBody(
     ? renderChildrenRange()
     : shouldSlice
       ? node.children.map((ch: Descendant, idx: number) => {
-          const chKey = editor.read.key(ch, root);
+          const chKey = plateNodeKey(editor, ch, root);
           return createElement(ContentDOMSliceHost, {
             childCount,
             ...(chKey !== null && { childKey: String(chKey) }),

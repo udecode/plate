@@ -462,10 +462,12 @@ const dirDelete = (reverse: boolean) => {
   return fn;
 };
 
+/** Deletes backward from the current selection or target in a transaction. */
 export const textDeleteBackward =
   /*#__PURE__*/
   dirDelete(true);
 
+/** Deletes forward from the current selection or target in a transaction. */
 export const textDeleteForward =
   /*#__PURE__*/
   dirDelete(false);

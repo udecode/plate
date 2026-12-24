@@ -20,6 +20,10 @@ import {
   pathEquals,
   pathStartsWith,
   subscribeEditorViewState,
+  isEditorFocused,
+  nodeGet,
+  nodeKey as plateNodeKey,
+  selectionGet,
 } from '../../../core';
 import type { WidgetHoleInfo } from '../../../dom';
 import {
@@ -126,7 +130,7 @@ function attachTableWidgetDetachEffect(
 ): (() => void) | undefined {
   if (!isTableWidget || !contentDOM) return undefined;
   const release = retainHiddenContentDOMDetach(contentDOM);
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (
     sel?.kind === 'text' &&
     !tableRef.current.readOnly &&
@@ -198,7 +202,7 @@ function adaptRegistryComponent(
           u2();
         };
       },
-      () => (voidOnly ? Boolean(editor.api?.dom?.isFocused?.()) : false),
+      () => (voidOnly ? Boolean(isEditorFocused(editor)) : false),
       () => false
     );
     const selected = useSyncExternalStore(
@@ -210,7 +214,7 @@ function adaptRegistryComponent(
             : editor.subscribe(onChange),
       () =>
         voidOnly
-          ? isPathCoveredBySelectionInRoot(path, root, editor.read.selection())
+          ? isPathCoveredBySelectionInRoot(path, root, selectionGet(editor))
           : false,
       () => false
     );
@@ -285,7 +289,7 @@ function adaptRegistryComponent(
       path,
       () => {
         access.observe();
-        if (editor.read.key(path, root) === nodeKey) return path;
+        if (plateNodeKey(editor, path, root) === nodeKey) return path;
         return resolveNodePath(editor, node, nodeKey, root) ?? path;
       },
       contentDOM ?? preservedContentDOM,
@@ -428,7 +432,7 @@ function hasModelTableAncestorPath(
 ): boolean {
   if (!path || path.length <= 1) return false;
   for (let len = path.length - 1; len >= 1; len -= 1) {
-    const ancestor = editor.read.node(path.slice(0, len), root);
+    const ancestor = nodeGet(editor, path.slice(0, len), root);
     if (ancestor && isElementNode(ancestor) && ancestor.type === 'table') {
       return true;
     }
@@ -507,7 +511,7 @@ function syncPortalMountSelection(
   ) {
     return;
   }
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (
     sel?.kind !== 'text' ||
     normalizeRoot(sel.root) !== normalizeRoot(root) ||

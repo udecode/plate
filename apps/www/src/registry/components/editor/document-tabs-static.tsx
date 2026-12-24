@@ -1,4 +1,4 @@
-import { createEditorView, type Editor } from 'platejs';
+import { createEditorView, type Editor, valueGet } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 import {
   extractDocumentTabs,
@@ -23,7 +23,7 @@ export function DocumentTabsStatic({
   className?: string;
   editor: Editor;
 }>) {
-  const extracted = extractDocumentTabs(editor.read.value());
+  const extracted = extractDocumentTabs(valueGet(editor));
   const selected =
     (activeTabId ? extracted.byId.get(activeTabId) : undefined) ??
     extracted.flat[0];

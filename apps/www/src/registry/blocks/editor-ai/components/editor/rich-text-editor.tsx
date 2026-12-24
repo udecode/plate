@@ -3,10 +3,16 @@
 import { cn } from 'cn';
 import { SettingsIcon } from 'lucide-react';
 import type { EditorDocumentValue, PluginReference } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseCommentsPlugin, type SavedComments } from 'platejs/comments';
+import { AuthoredPlugin, authoredSubscribeChanges } from 'platejs/authored';
+import {
+  BaseCommentsPlugin,
+  type SavedComments,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
+  commentsSubscribeThreads,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { BaseLintPlugin, type LintRule } from 'platejs/lint';
+import { BaseLintPlugin, type LintRule, lintRun } from 'platejs/lint';
 import { EditorRoot, useCreateEditor, type useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -97,15 +103,14 @@ const useHasMarginCards = (editor: RuntimeEditor, enabled: boolean) => {
         setCards(readHasMarginCards(editor));
       });
     };
-    const { api: comments } = editor.plugin(CommentsPlugin);
     const unsubscribes = [
-      comments.subscribeThreads(schedule),
-      comments.subscribeAttachments(schedule),
-      comments.subscribeSnapshot(schedule),
+      commentsSubscribeThreads(editor, schedule),
+      commentsSubscribeAttachments(editor, schedule),
+      commentsSubscribeSnapshot(editor, schedule),
       editor.subscribeCommit((commit) => {
         if (commit.changed.hasAny('document')) schedule();
       }),
-      editor.plugin(AuthoredPlugin).api.subscribeChanges(schedule),
+      authoredSubscribeChanges(editor, schedule),
     ];
 
     schedule();
@@ -221,7 +226,7 @@ export function RichTextEditor({
     if (!lintEnabled) return;
     const lint = editor.plugin(BaseLintPlugin);
     if (!lint.installed) return;
-    lint.api.run(lintRules);
+    lintRun(editor, lintRules);
   }, [editor, lintEnabled, lintRules]);
 
   return (

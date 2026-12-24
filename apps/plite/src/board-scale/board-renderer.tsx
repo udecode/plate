@@ -1,6 +1,6 @@
 'use client';
 
-import { createEditorView, type NodeKey } from 'platejs';
+import { createEditorView, type NodeKey, childrenGet } from 'platejs';
 import { aabbFromRect, createSpatialTree } from 'platejs/board';
 import {
   EditorElement,
@@ -746,7 +746,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     };
 
     const sync = () => {
-      const next = rootView.read.children() as readonly ShapeFields[];
+      const next = childrenGet(rootView) as readonly ShapeFields[];
 
       if (next === children) return false;
       stats.geometryScans += 1;
@@ -912,8 +912,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     const [rankOf] = React.useState(() => {
       const rootView = createEditorView(editor, { root: view.root });
 
-      return (shape: ShapeFields) =>
-        stackRankOf(rootView.read.children(), shape);
+      return (shape: ShapeFields) => stackRankOf(childrenGet(rootView), shape);
     });
     const layerRef = React.useRef<HTMLDivElement>(null);
     const zoomLayerRef = React.useRef<HTMLDivElement>(null);

@@ -147,7 +147,7 @@ export const createEditorAgentRuntime = (
     shortName: ShortToolName,
     input: Readonly<Record<string, unknown>>
   ): EditorToolErrorResult | null => {
-    if (ctx.editor.read.view.isReadOnly()) {
+    if (ctx.editor.state.readOnly) {
       return ctx.makeError(
         'locked',
         'Editor is read-only.',

@@ -1,7 +1,7 @@
 import {
   definePlugin,
   editorCommands,
-  type EditorTransactionSpecBuilder,
+  type Transaction,
   type ElementNode,
   type Descendant,
   isElementNode,
@@ -12,6 +12,20 @@ import {
   pointEquals,
   rangeIsCollapsed,
   rangeStart,
+  blocksSet,
+  nodesAbove,
+  nodesBlock,
+  nodesGet,
+  nodesMerge,
+  nodesSet,
+  nodesUnwrap,
+  nodesWrap,
+  pointsStart,
+  selectionSet,
+  textDelete,
+  nodesIsEmpty,
+  selectionGet,
+  textString,
 } from 'platejs';
 import { history } from 'platejs/history';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
@@ -103,7 +117,7 @@ const markdownShortcuts = () =>
   definePlugin('markdownShortcuts', {
     commands: ({ around, handle }) => [
       handle(editorCommands.delete, ({ input, state }) => {
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (
           input.direction === 'backward' &&
@@ -111,11 +125,11 @@ const markdownShortcuts = () =>
           selection &&
           rangeIsCollapsed(selection)
         ) {
-          const match = state.nodes.block();
+          const match = nodesBlock(state);
 
           if (match) {
             const [block, path] = match;
-            const start = state.points.start(path);
+            const start = pointsStart(state, path);
 
             if (
               start &&
@@ -124,12 +138,12 @@ const markdownShortcuts = () =>
               pointEquals(selection.anchor, start)
             ) {
               return state.transaction((tx) => {
-                tx.nodes.set({
+                nodesSet(tx, {
                   type: 'paragraph',
                 } satisfies Partial<ElementNode>);
 
                 if (block.type === 'list-item') {
-                  tx.nodes.unwrap({
+                  nodesUnwrap(tx, {
                     match: isListElement,
                     split: true,
                   });
@@ -144,12 +158,12 @@ const markdownShortcuts = () =>
         return false;
       }),
       around(editorCommands.insertBreak, ({ state, next }) => {
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (!selection) return next();
 
         const isCollapsed = rangeIsCollapsed(selection);
-        const startBlockEntry = state.nodes.block({
+        const startBlockEntry = nodesBlock(state, {
           at: rangeStart(selection),
         });
 
@@ -164,14 +178,14 @@ const markdownShortcuts = () =>
           return next();
         }
 
-        if (isCollapsed && state.nodes.isEmpty(block)) {
+        if (isCollapsed && nodesIsEmpty(state, block)) {
           return state.transaction((tx) => {
-            tx.blocks.set({ type: 'paragraph' }, { at: blockPath });
+            blocksSet(tx, { type: 'paragraph' }, { at: blockPath });
             selectCurrentBlockStart(tx);
           });
         }
 
-        const start = state.points.start(blockPath);
+        const start = pointsStart(state, blockPath);
         const atStart =
           isCollapsed && Boolean(start && pointEquals(selection.anchor, start));
         const result = next();
@@ -180,11 +194,11 @@ const markdownShortcuts = () =>
 
         return state.transaction.extend(result, (tx) => {
           if (atStart) {
-            tx.blocks.set({ type: 'paragraph' }, { at: blockPath });
+            blocksSet(tx, { type: 'paragraph' }, { at: blockPath });
             return;
           }
 
-          const afterBlock = tx.nodes.block();
+          const afterBlock = nodesBlock(tx);
 
           if (
             afterBlock &&
@@ -192,13 +206,13 @@ const markdownShortcuts = () =>
             isElementNode(afterBlock[0]) &&
             HEADING_TYPES.has(afterBlock[0].type as CustomElementType)
           ) {
-            tx.blocks.set({ type: 'paragraph' }, { at: afterBlock[1] });
+            blocksSet(tx, { type: 'paragraph' }, { at: afterBlock[1] });
           }
         });
       }),
       handle(editorCommands.insertText, ({ input, state }) => {
         const { text } = input;
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (
           SHORTCUT_TRAILING_WHITESPACE.test(text) &&
@@ -206,16 +220,16 @@ const markdownShortcuts = () =>
           rangeIsCollapsed(selection)
         ) {
           const { anchor } = selection;
-          const block = state.nodes.block();
+          const block = nodesBlock(state);
           const path = block ? block[1] : [];
           const currentBlock = block?.[0];
-          const start = state.points.start(path);
+          const start = pointsStart(state, path);
 
           if (!start) return false;
 
           const range = { anchor, focus: start };
           const beforeText =
-            state.text.string(range) +
+            textString(state, range) +
             text.replace(SHORTCUT_TRAILING_WHITESPACE, '');
           const orderedListMatch = ORDERED_LIST_SHORTCUT.exec(beforeText);
           const type = orderedListMatch ? 'list-item' : SHORTCUTS[beforeText];
@@ -228,21 +242,21 @@ const markdownShortcuts = () =>
             ) {
               if (type === 'list-item' && currentBlock.type === 'list-item') {
                 const list = createListElement(beforeText, orderedListMatch);
-                const currentList = state.nodes.above({
+                const currentList = nodesAbove(state, {
                   at: path,
                   match: isListElement,
                 })?.[0];
 
                 return state.transaction((tx) => {
-                  tx.selection.set(range);
+                  selectionSet(tx, range);
 
                   if (!rangeIsCollapsed(range)) {
-                    tx.text.delete();
+                    textDelete(tx);
                   }
 
                   if (!currentList || currentList.type !== list.type) {
                     if (currentList) {
-                      tx.nodes.unwrap({
+                      nodesUnwrap(tx, {
                         match: isListElement,
                         split: true,
                       });
@@ -259,13 +273,13 @@ const markdownShortcuts = () =>
             }
 
             return state.transaction((tx) => {
-              tx.selection.set(range);
+              selectionSet(tx, range);
 
               if (!rangeIsCollapsed(range)) {
-                tx.text.delete();
+                textDelete(tx);
               }
 
-              tx.blocks.set({ type });
+              blocksSet(tx, { type });
 
               if (type === 'list-item') {
                 wrapListItem(
@@ -289,10 +303,10 @@ const isListElement = (node: Descendant): node is ElementNode =>
   (node.type === 'bulleted-list' || node.type === 'numbered-list');
 
 const wrapListItem = (
-  tx: EditorTransactionSpecBuilder,
+  tx: Transaction,
   list: BulletedListElement | NumberedListItemElement
 ) => {
-  tx.nodes.wrap(list, {
+  nodesWrap(tx, list, {
     match: (n: Descendant) => isElementNode(n) && n.type === 'list-item',
   });
 
@@ -323,14 +337,14 @@ const createListElement = (
   };
 };
 
-const mergeAdjacentBulletedLists = (tx: EditorTransactionSpecBuilder) => {
+const mergeAdjacentBulletedLists = (tx: Transaction) => {
   const selection = tx.selection();
 
   if (!selection) {
     return;
   }
 
-  const listEntry = tx.nodes.above({
+  const listEntry = nodesAbove(tx, {
     at: selection,
     match: (n) => isElementNode(n) && n.type === 'bulleted-list',
   });
@@ -343,37 +357,37 @@ const mergeAdjacentBulletedLists = (tx: EditorTransactionSpecBuilder) => {
 
   if (pathHasPrevious(listPath)) {
     const previousPath = pathPrevious(listPath);
-    const previousNode = tx.nodes.get(previousPath)?.[0] ?? null;
+    const previousNode = nodesGet(tx, previousPath)?.[0] ?? null;
 
     if (
       previousNode &&
       isElementNode(previousNode) &&
       previousNode.type === 'bulleted-list'
     ) {
-      tx.nodes.merge({ at: listPath });
+      nodesMerge(tx, { at: listPath });
       listPath = previousPath;
     }
   }
 
   const nextPath = pathNext(listPath);
-  const nextNode = tx.nodes.get(nextPath)?.[0] ?? null;
+  const nextNode = nodesGet(tx, nextPath)?.[0] ?? null;
 
   if (
     nextNode &&
     isElementNode(nextNode) &&
     nextNode.type === 'bulleted-list'
   ) {
-    tx.nodes.merge({ at: nextPath });
+    nodesMerge(tx, { at: nextPath });
   }
 };
 
-const selectCurrentBlockStart = (tx: EditorTransactionSpecBuilder) => {
-  const block = tx.nodes.block();
+const selectCurrentBlockStart = (tx: Transaction) => {
+  const block = nodesBlock(tx);
 
   if (block) {
-    const start = tx.points.start(block[1]);
+    const start = pointsStart(tx, block[1]);
 
-    if (start) tx.selection.set(start);
+    if (start) selectionSet(tx, start);
   }
 };
 

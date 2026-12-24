@@ -38,10 +38,10 @@ The default duration is `1600` milliseconds. Pass `NavigationFeedbackPlugin.conf
 
 ### Flash a target
 
-Call the API through `editor.plugin(NavigationFeedbackPlugin).api` on the mounted editor returned by `useEditor()`. Resolve an element's `NodeKey` in that view and pass the presentation for this action:
+Call `navigationFeedbackFlashTarget(editor, options)` from `platejs/react` on the mounted editor returned by `useEditor()`. Resolve an element's `NodeKey` in that view and pass the presentation for this action:
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { NavigationFeedbackPlugin, useEditor } from 'platejs/react';
+import { NavigationFeedbackPlugin, useEditor, navigationFeedbackFlashTarget } from 'platejs/react';
 
 export function FlashFirstBlock() {
   const editor = useEditor();
@@ -56,11 +56,11 @@ export function FlashFirstBlock() {
         const key = editor.key([0]);
         if (!key) return;
 
-        navigation.api.flashTarget({
-          key,
-          attributes: { className: 'rounded-md bg-yellow-100' },
-          duration: 1200,
-        });
+        navigationFeedbackFlashTarget(editor, {
+                    key,
+                    attributes: { className: 'rounded-md bg-yellow-100' },
+                    duration: 1200,
+                  });
       }}
     >
       Highlight first block
@@ -74,10 +74,10 @@ Check `editor.plugin(NavigationFeedbackPlugin).installed` when the plugin may be
 To highlight a specific inline quote instead of a whole block, pass a non-collapsed `Range` on the calling view:
 
 ```tsx title="flash-inline-range.tsx" showLineNumbers
-const selection = editor.read.selection();
+const selection = selectionGet(editor);
 
 if (selection) {
-  editor.plugin(NavigationFeedbackPlugin).api.flashTarget({
+  navigationFeedbackFlashTarget(editor, {
     range: selection,
     duration: 1200,
   });
@@ -131,7 +131,7 @@ export function FootnoteReferenceElement(
 ### Clear feedback
 
 ```tsx
-editor.plugin(NavigationFeedbackPlugin).api.clear();
+navigationFeedbackClear(editor);
 ```
 
 Clearing cancels the timer and returns whether this view had an active target.
@@ -146,14 +146,17 @@ Clearing cancels the timer and returns whether this view had an active target.
 
 ## API Reference
 
-### `flashTarget`
+Import standalone navigation feedback helpers from `platejs/react`.
 
-Call `editor.plugin(NavigationFeedbackPlugin).api.flashTarget(options)` to flash one live element or non-collapsed inline range in the calling mounted view. Replaces that view's current target and restarts its timer.
+### `navigationFeedbackFlashTarget`
+
+Call `navigationFeedbackFlashTarget(editor, options)` to flash one live element or non-collapsed inline range in the calling mounted view. Replaces that view's current target and restarts its timer.
 
 **Parameters** (`NavigationFlashTargetOptions`)
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor` | Calling mounted editor view. |
 | `key` | `NodeKey` | Target element key in the calling mounted view (mutually exclusive with `range`). |
 | `range` | `Range` | Non-collapsed inline text range in the calling mounted view (mutually exclusive with `key`). |
 | `attributes` | `ViewElementAttributes \| DecorationAttributes` *(optional)* | Render-safe `className`, `style` (including `--*` custom properties), `data-*`, or `aria-*` attributes (`placeholder` applies to element targets only). |
@@ -165,9 +168,9 @@ Call `editor.plugin(NavigationFeedbackPlugin).api.flashTarget(options)` to flash
 | --- | --- | --- |
 | `return` | `boolean` | Whether the mounted view accepted the target. |
 
-### `clear`
+### `navigationFeedbackClear`
 
-Call `editor.plugin(NavigationFeedbackPlugin).api.clear()` to cancel the active timer and clear feedback for the calling mounted view.
+Call `navigationFeedbackClear(editor)` to cancel the active timer and clear feedback for the calling mounted view.
 
 **Returns**
 

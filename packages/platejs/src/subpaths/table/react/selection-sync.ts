@@ -7,6 +7,9 @@ import {
   type Selection,
   pathEquals,
   rangeIsCollapsed,
+  getEditableElement,
+  nodeKey,
+  selectionGet,
 } from '../../../core';
 import {
   type TableCellElement,
@@ -183,8 +186,8 @@ function computeTableSelectionAttrs(
     if (col + colSpan - 1 > maxGridCol) maxGridCol = col + colSpan - 1;
     if (selectedOrdinals && ord >= 0) selectedOrdinals.add(ord);
     const cellKey =
-      editor.read.key(cellNode, tableSel.root) ??
-      editor.read.key(cellPath, tableSel.root);
+      nodeKey(editor, cellNode, tableSel.root) ??
+      nodeKey(editor, cellPath, tableSel.root);
     selectedMeta.push({
       cellKey,
       cellNode,
@@ -355,7 +358,7 @@ function computeTableSelectionAttrs(
     maxGridCol >= map.width - 1
   ) {
     const rowNode = tableNode.children[minGridRow];
-    const rowKey = rowNode ? editor.read.key(rowNode, tableSel.root) : null;
+    const rowKey = rowNode ? nodeKey(editor, rowNode, tableSel.root) : null;
     let rowEl: HTMLElement | null = null;
     if (rowKey && tableRows) {
       const candidate = tableRows[minGridRow];
@@ -401,7 +404,7 @@ export function TableSelectionAttributesSync({
     (): HTMLElement | null =>
       editableRef?.current ??
       editableFromHook ??
-      editor?.api?.dom?.editable?.() ??
+      (editor ? getEditableElement(editor) : undefined) ??
       null,
     [editableFromHook, editableRef, editor]
   );
@@ -422,7 +425,7 @@ export function TableSelectionAttributesSync({
 
   const syncSelectionAttributes = useCallback((): boolean => {
     if (!editor) return false;
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
     if (
       !selection ||
       (selection.kind === 'text' && rangeIsCollapsed(selection))

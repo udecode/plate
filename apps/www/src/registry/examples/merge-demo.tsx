@@ -1,6 +1,7 @@
 'use client';
 
 import type { EditorDocumentValue, InitialValue } from 'platejs';
+import { nodesReplaceChildren, undo, valueGet } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -46,10 +47,10 @@ export default function MergeDemo() {
     plugins: MergeDemoKit,
   });
   const [current, setCurrent] = React.useState<EditorDocumentValue>(() =>
-    editor.read.value()
+    valueGet(editor)
   );
   const [draft, setDraft] = React.useState<Draft>(() => {
-    const base = editBlocks(editor.read.value(), firstBaseEdits);
+    const base = editBlocks(valueGet(editor), firstBaseEdits);
 
     return {
       base,
@@ -63,7 +64,7 @@ export default function MergeDemo() {
   React.useEffect(() => () => clearInterval(timerRef.current), []);
 
   const startDraft = () => {
-    const base = editor.read.value();
+    const base = valueGet(editor);
     const round = createFollowUpRound(base, roundRef.current);
     let tick = 0;
 
@@ -75,11 +76,11 @@ export default function MergeDemo() {
 
       // Someone edits the live document while the draft is still being written.
       if (tick === DRAFT_TICKS / 2) {
-        const edits = untouchedEdits(editor.read.value(), base, round.live);
+        const edits = untouchedEdits(valueGet(editor), base, round.live);
 
         editor.update((tx) => {
           for (const { index, text } of edits) {
-            tx.nodes.replaceChildren([{ text }], { at: [index] });
+            nodesReplaceChildren(tx, [{ text }], { at: [index] });
           }
         });
       }
@@ -119,7 +120,7 @@ export default function MergeDemo() {
           incoming={draft.incoming}
           incomingLabel="AI draft"
           onTryAnotherDraft={startDraft}
-          onUndo={() => editor.api.history.undo()}
+          onUndo={() => undo(editor)}
           plugins={MergeDemoKit}
           status={draft.status}
         >

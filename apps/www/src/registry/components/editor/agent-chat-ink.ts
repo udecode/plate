@@ -3,7 +3,7 @@
 import type { FileUIPart, UIMessage } from 'ai';
 import type { Editor } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
-import { BaseInkPlugin } from 'platejs/ink';
+import { BaseInkPlugin, inkMark } from 'platejs/ink';
 import * as React from 'react';
 
 /** One ink review request delivered from `InkDock` into `AgentChat`. */
@@ -179,7 +179,7 @@ async function runInkReviewRequest({
       const removed: string[] = [];
 
       for (const markId of sentIds) {
-        if (!inkPlugin.read.mark(markId)) {
+        if (!inkMark(editor, markId)) {
           removed.push(markId);
         }
       }

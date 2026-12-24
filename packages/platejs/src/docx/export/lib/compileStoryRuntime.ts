@@ -5,6 +5,8 @@ import {
   type Path,
   isElementNode,
   rangeEdges,
+  nodeKey,
+  nodesGet,
 } from '../../../core';
 import type {
   DocxBlockProps,
@@ -518,17 +520,17 @@ export const createDocxStoryRuntime = (
             keyView.read((state) => {
               let direct: string | undefined;
               try {
-                const raw = state.key(loc?.path ?? target);
+                const raw = nodeKey(state, loc?.path ?? target);
                 direct =
                   raw !== null && raw !== undefined ? String(raw) : undefined;
               } catch {
                 direct = undefined;
               }
               if (direct) return direct;
-              const viewNode = loc ? state.nodes.get(loc.path)?.[0] : undefined;
+              const viewNode = loc ? nodesGet(state, loc.path)?.[0] : undefined;
 
               if (isElementNode(viewNode)) {
-                const rawPath = state.key(viewNode);
+                const rawPath = nodeKey(state, viewNode);
                 const viaPath =
                   rawPath !== null && rawPath !== undefined
                     ? String(rawPath)
@@ -557,13 +559,14 @@ export const createDocxStoryRuntime = (
         const view = getRootView(root);
 
         if (listPlugin?.handle) {
-          const portal = view.plugin(listPlugin.handle) as unknown as {
-            installed?: boolean;
-            read?: { ordinal?: (p: Path) => number | undefined };
-          };
-          const ordinalFn = portal?.installed
-            ? portal.read?.ordinal
+          const portal = view.plugin(listPlugin.handle);
+          const pluginRead = portal.installed
+            ? (Reflect.get(portal, 'read') as
+                | { readonly ordinal?: (p: Path) => number | undefined }
+                | undefined)
             : undefined;
+          const ordinalFn = pluginRead?.ordinal;
+
           if (typeof ordinalFn === 'function') {
             return withDocumentViewRead(view, () => ordinalFn(path) ?? 1);
           }
@@ -603,7 +606,7 @@ export const createDocxStoryRuntime = (
         return withDocumentViewRead(view, () => {
           const handle = view.plugin(target);
 
-          return handle.installed ? handle.read : undefined;
+          return handle.installed ? Reflect.get(handle, 'read') : undefined;
         });
       },
       runInRoot: (root, fn) => withDocumentViewRead(getRootView(root), fn),

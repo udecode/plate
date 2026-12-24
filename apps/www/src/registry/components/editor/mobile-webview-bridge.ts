@@ -13,6 +13,27 @@ import {
   type Range,
   setEditorReadOnly,
   type Value,
+  blocksReset,
+  blurEditor,
+  canRedo,
+  canUndo,
+  childrenGet,
+  focusEditor,
+  nodesAbove,
+  nodesBlocks,
+  redo,
+  selectionGet,
+  selectionRanges,
+  undo,
+  valueReplace,
+  blockquoteToggle,
+  headingLevel,
+  headingToggle,
+  isBasicMarkActive,
+  listClear,
+  listIsActive,
+  listToggle,
+  toggleBasicMark,
 } from 'platejs';
 
 export type MobileHostToEditorMessage =
@@ -263,20 +284,20 @@ export const readMobileEditorState = (
   editor: Editor,
   readActive?: (editor: Editor) => Record<string, boolean>
 ): MobileEditorStateSnapshot => {
-  const readOnly = editor.read.view.isReadOnly();
-  const selection = editor.read.selection();
+  const { readOnly } = editor.state;
+  const selection = selectionGet(editor);
   const active: Record<string, boolean> = {};
 
   for (const [name, plugin] of Object.entries(MARK_PLUGINS)) {
     const portal = editor.plugin(plugin);
-    active[name] = portal.installed && portal.read.isActive();
+    active[name] = portal.installed && isBasicMarkActive(editor, name);
   }
 
   const heading = editor.plugin(BaseHeadingPlugin);
-  const lowest = selection ? editor.read.nodes.blocks({ mode: 'lowest' }) : [];
+  const lowest = selection ? nodesBlocks(editor, { mode: 'lowest' }) : [];
   const level =
     heading.installed && lowest.length > 0
-      ? heading.read.level(lowest[0][0])
+      ? headingLevel(editor, lowest[0][0])
       : undefined;
   active.h1 = level === 1;
   active.h2 = level === 2;
@@ -285,29 +306,27 @@ export const readMobileEditorState = (
   const quote = editor.plugin(BaseBlockquotePlugin);
   const highest =
     quote.installed && selection
-      ? editor.read.nodes.blocks({ mode: 'highest' })
+      ? nodesBlocks(editor, { mode: 'highest' })
       : [];
   active.blockquote =
     highest.length > 0 &&
     highest.every(
       ([node, path]) =>
         node.type === quote.schema.type ||
-        Boolean(
-          editor.read.nodes.above({ at: path, type: BaseBlockquotePlugin })
-        )
+        Boolean(nodesAbove(editor, { at: path, type: BaseBlockquotePlugin }))
     );
 
   const list = editor.plugin(BaseListPlugin);
   for (const [name, listType] of Object.entries(LIST_COMMANDS)) {
-    active[name] = list.installed && list.read.isActive({ type: listType });
+    active[name] = list.installed && listIsActive(editor, { type: listType });
   }
 
-  const [range = null] = editor.read.selection.ranges();
+  const [range = null] = selectionRanges(editor);
 
   return {
     active: readActive ? { ...active, ...readActive(editor) } : active,
-    canRedo: !readOnly && editor.read.history.hasRedo(),
-    canUndo: !readOnly && editor.read.history.hasUndo(),
+    canRedo: !readOnly && canRedo(editor),
+    canUndo: !readOnly && canUndo(editor),
     readOnly,
     selection: range ? { anchor: range.anchor, focus: range.focus } : null,
   };
@@ -319,22 +338,19 @@ const runBuiltinCommand = (
   args: unknown
 ): boolean => {
   if (name === 'focus' || name === 'blur') {
-    const { dom } = editor.api as {
-      dom?: { blur?: () => void; focus?: () => void };
-    };
-    if (name === 'focus') dom?.focus?.();
-    else dom?.blur?.();
+    if (name === 'focus') focusEditor(editor);
+    else blurEditor(editor);
     return true;
   }
-  if (name === 'undo') return (editor.api.history.undo(), true);
-  if (name === 'redo') return (editor.api.history.redo(), true);
+  if (name === 'undo') return (undo(editor), true);
+  if (name === 'redo') return (redo(editor), true);
   if (name === 'setValue') {
     const next = isRecord(args) ? args.value : args;
     if (!Array.isArray(next)) {
       throw new Error('setValue requires a Value array');
     }
     editor.update((tx) => {
-      tx.value.replace({ children: next as Value });
+      valueReplace(tx, { children: next as Value });
     });
     return true;
   }
@@ -343,14 +359,14 @@ const runBuiltinCommand = (
       MARK_PLUGINS[name as keyof typeof MARK_PLUGINS]
     );
     if (!portal.installed) throw new Error(`Plugin "${name}" is not installed`);
-    portal.update.toggle();
+    toggleBasicMark(editor, name);
     return true;
   }
   if (name === 'paragraph') {
     editor.update((tx) => {
-      tx.blocks.reset({ unset: ['level'] });
+      blocksReset(tx, { unset: ['level'] });
       if (editor.plugin(BaseListPlugin).installed) {
-        tx.plugin(BaseListPlugin).clear();
+        listClear(tx);
       }
     });
     return true;
@@ -366,7 +382,7 @@ const runBuiltinCommand = (
   if (HEADING_LEVELS.includes(headingRaw as (typeof HEADING_LEVELS)[number])) {
     const heading = editor.plugin(BaseHeadingPlugin);
     if (!heading.installed) throw new Error('Heading plugin is not installed');
-    heading.update.toggle({
+    headingToggle(editor, {
       level: headingRaw as (typeof HEADING_LEVELS)[number],
     });
     return true;
@@ -374,13 +390,13 @@ const runBuiltinCommand = (
   if (name === 'blockquote') {
     const quote = editor.plugin(BaseBlockquotePlugin);
     if (!quote.installed) throw new Error('Blockquote plugin is not installed');
-    quote.update.toggle();
+    blockquoteToggle(editor);
     return true;
   }
   if (name in LIST_COMMANDS) {
     const list = editor.plugin(BaseListPlugin);
     if (!list.installed) throw new Error('List plugin is not installed');
-    list.update.toggle({
+    listToggle(editor, {
       type: LIST_COMMANDS[name as keyof typeof LIST_COMMANDS],
     });
     return true;
@@ -428,7 +444,7 @@ export function attachEditorMobileBridge(
   };
 
   const handleCommand = async (id: string, name: string, args: unknown) => {
-    if (name !== 'focus' && name !== 'blur' && editor.read.view.isReadOnly()) {
+    if (name !== 'focus' && name !== 'blur' && editor.state.readOnly) {
       post({ error: 'Editor is read-only', id, ok: false, type: 'result' });
       return;
     }
@@ -459,7 +475,7 @@ export function attachEditorMobileBridge(
       try {
         editor.update((tx) => {
           tx.history.skip();
-          tx.value.replace({ children: message.value });
+          valueReplace(tx, { children: message.value });
         });
       } finally {
         suppressChange = false;
@@ -501,7 +517,7 @@ export function attachEditorMobileBridge(
         ...(serialized ? { change: serialized } : {}),
         ...(remote ? { remote: true } : {}),
         type: 'change',
-        value: editor.read.children(),
+        value: childrenGet(editor),
       });
     }
     scheduleState();

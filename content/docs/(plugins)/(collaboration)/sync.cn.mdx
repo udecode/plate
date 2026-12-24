@@ -164,23 +164,23 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 
 ### 控制连接状态与恢复
 
-通过 `editor.api.sync` 切换在线状态、等待同步完成、从终止状态恢复，或以编程方式处理保留的冲突条目：
+通过 `platejs/sync` 导出的独立同步辅助函数切换在线状态、等待同步完成、从终止状态恢复，或以编程方式处理保留的冲突条目：
 
 ```tsx
 // 暂停并恢复同步，随后等待追平且 unsent === 0
-editor.api.sync.setOnline(false);
-editor.api.sync.setOnline(true);
-await editor.api.sync.whenSynced();
+syncSetOnline(editor, false);
+syncSetOnline(editor, true);
+await syncWhenSynced(editor);
 
 // 在认证或打开失败后重试，或在 epoch/ahead 停止后恢复
-editor.api.sync.restart();
-await editor.api.sync.recover();
+syncRestart(editor);
+await syncRecover(editor);
 
 // 检查或处理保留的冲突条目
-for (const item of editor.api.sync.kept()) {
+for (const item of syncKept(editor)) {
   const fullText = item.text;
   const rawChange = item.exportChange();
-  await editor.api.sync.decide(item.id, "apply");
+  await syncDecide(editor, item.id, "apply");
 }
 ```
 
@@ -253,7 +253,7 @@ export const DocumentRoom = syncRoom({
 - **`SyncGrant.meta`：** 在授权对象上附加普通 JSON 元数据（递归校验并计入 1,024 字节总授权预算），用于准入策略、只读投影和审计追踪。
 - **`onAdmit(ctx)`：** 在批次落盘前执行异步写入准入（发生存储 CAS 重试时可能触发不止一次）。返回 `{ allow: true, entryMeta? }`（最多 4,096 字节，持久化在 `StoredEntry` 上）或 `{ allow: false, reason: 'policy' | 'grant', code? }`（1 至 64 个可见 ASCII 字符）。策略拒绝码会透传至客户端 `KeptReason.code` 与 `platejs/ai` 中 `createSyncServerAgent` 的 `policyCode`。
 - **`projectRead(document, grant)` 与 `projectionKey?(grant)`：** 为 `access: 'read'` 连接转换克隆后的 `JsonEditorValue`。投影连接始终接收经过 schema 校验的投影快照（绝不接收原始日志条目），与规范队列隔离，双向屏蔽光标选区，且当投影抛出异常或违反 schema 时按单个查看者 fail-closed（`1011`）隔离。需要隐藏部分内容的可写协作者（`edit` 或 `suggest`）应使用独立房间并通过 `onSettled` 与 `server.update` 同步。
-- **`server.broadcast(room, event, match?)`：** 向在线、未过期且非重连中的授权连接尽力推送单向 `SyncRoomEvent`（`{ name, payload? }`，UTF-8 编码上限 `SYNC_MAX_EVENT_BYTES = 16384` 字节），不写入 `SyncStorage`。当房间启用 `projectRead` 时默认 fail-closed，未传 `match` 或传入 `SyncPeerMatch` 对象时均排除投影查看者；仅当传入同步 `(grant, peer) => boolean` 谓词并返回字面量 `true` 时才会向投影连接投递。客户端通过 `editor.api.sync.subscribeEvent(listener)` 订阅（输入法组合期间排在文档帧之后按序缓冲，上限 64 条事件）。
+- **`server.broadcast(room, event, match?)`：** 向在线、未过期且非重连中的授权连接尽力推送单向 `SyncRoomEvent`（`{ name, payload? }`，UTF-8 编码上限 `SYNC_MAX_EVENT_BYTES = 16384` 字节），不写入 `SyncStorage`。当房间启用 `projectRead` 时默认 fail-closed，未传 `match` 或传入 `SyncPeerMatch` 对象时均排除投影查看者；仅当传入同步 `(grant, peer) => boolean` 谓词并返回字面量 `true` 时才会向投影连接投递。客户端通过 `syncSubscribeEvent(editor, listener)` 订阅（输入法组合期间排在文档帧之后按序缓冲，上限 64 条事件）。
 - **`server.setPresence(room, grant, presence, options?)`：** 为无连接的服务端 Agent 发布（`SyncServerPresenceInput`：`{ selection, meta?, ttlMs?, version? }`）或清除（`null`）带版本租约的实时状态（`actor` 取自 `grant`，服务端结合可选 `options.leaseId` 生成 `peer`）。活跃租约会通过 `p:` 帧与在线连接一并广播，在重连或新加入时重放，并自动过期（在 Cloudflare Durable Object 休眠下通过 `sync_presence_leases` 持久化）。
 - **`server.getDocument(room, options?)`：** 回合外只读接口，返回 `SyncDocumentSnapshot | null`（`{ digest, document, epoch, projected?, schema, version }`），可在 `onAdmit` 或 `onSettled` 中安全调用。配置 `projectRead` 后默认 fail-closed，必须传入 `{ grant }`（获取投影快照）或 `{ raw: true }`（显式受信任服务端读取）。
 - **`onSettled` 与 `onRefused`：** 在房间写回合之外按每房间严格 FIFO 顺序运行，回调内可调用 `server.getDocument`、`server.update` 或 `server.disconnect` 而不会死锁；异常统一路由至 `onError`。
@@ -282,7 +282,7 @@ export const DocumentRoom = syncRoom({
 - `useSyncRemoteCursorIds(editor?)` 订阅排序后的活跃远程 peer ID 列表。
 - `useSyncRemoteCursor(peer, editor?)` 订阅单个 peer 投影后的 `{ actor, meta?, peer, selection }`。
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` 测量 `editableRef` 内光标和选区的 DOM 几何位置。当光标滚出 `clipRect` 时，`visible` 为 `null`，与 [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks) 一致。
-- `editor.api.sync.remoteCursors()` 和 `editor.api.sync.subscribeRemoteCursors(listener)` 提供无头快照与失效订阅回调。
+- `syncRemoteCursors(editor)` 和 `syncSubscribeRemoteCursors(editor, listener)` 提供无头快照与失效订阅回调。
 
 ## API 参考
 
@@ -297,22 +297,22 @@ export const DocumentRoom = syncRoom({
 | `initial`         | `SyncDocumentSnapshot`      | 来自 `server.getDocument()` 的可选 SSR 快照，用于首屏水合与增量追平。               |
 | `delegatedActors` | `readonly string[]`         | 可选的受托参与者 ID 列表，按服务端 `SyncGrant.delegatedActors` 授予建议或直接编辑权限。 |
 
-### `editor.api.sync`
+### 同步函数（`platejs/sync`）
 
-| 方法                               | 说明                                                                                              |
+| 函数                               | 说明                                                                                              |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `status()`                         | 返回 `SyncStatus`：`{ access?, connection, stalled, stoppedReason?, unsent, version }`。          |
-| `subscribeStatus(listener)`        | 订阅状态快照变更，返回取消订阅函数。                                                              |
-| `setOnline(online)`                | 将同步客户端切换为离线（`false`）或在线（`true`）。                                               |
-| `whenSynced()`                     | 在已连接、追平且 `unsent === 0` 时兑现；在停止、离线或销毁时拒绝。                                |
-| `restart()`                        | 使用新令牌重连或重试打开失败。对 `'epoch'`、`'ahead'`、`'invalid'` 停止状态为空操作。             |
-| `recover()`                        | 将未发送批次转为保留冲突卡片、清空停止基准状态并重新连接。                                        |
-| `kept()`                           | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`，含 `preview`、完整 `text` 与 `exportChange()`）。 |
-| `subscribeKept(listener)`          | 订阅保留冲突列表变更。                                                                            |
-| `decide(id, action)`               | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                                                    |
-| `remoteCursor(peer)`               | 返回指定 `peer` 投影后的 `SyncRemoteCursor`（`{ actor, meta?, peer, selection }`），不存在时返回 `null`。 |
-| `remoteCursors()`                  | 返回投影到当前文档上的全部活跃远程光标。                                                          |
-| `setPresenceMeta(meta \| null)`    | 在活跃非预览视图上广播普通 JSON 元数据对象（UTF-8 上限 256 字节，受 `projectRead` 屏蔽），传 `null` 清除。 |
+| `syncStatus(editor)`               | 返回 `SyncStatus`：`{ access?, connection, stalled, stoppedReason?, unsent, version }`。          |
+| `syncSubscribeStatus(editor, fn)`  | 订阅状态快照变更，返回取消订阅函数。                                                              |
+| `syncSetOnline(editor, online)`    | 将同步客户端切换为离线（`false`）或在线（`true`）。                                               |
+| `syncWhenSynced(editor)`           | 在已连接、追平且 `unsent === 0` 时兑现；在停止、离线或销毁时拒绝。                                |
+| `syncRestart(editor)`              | 使用新令牌重连或重试打开失败。对 `'epoch'`、`'ahead'`、`'invalid'` 停止状态为空操作。             |
+| `syncRecover(editor)`              | 将未发送批次转为保留冲突卡片、清空停止基准状态并重新连接。                                        |
+| `syncKept(editor)`                 | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`，含 `preview`、完整 `text` 与 `exportChange()`）。 |
+| `syncSubscribeKept(editor, fn)`    | 订阅保留冲突列表变更。                                                                            |
+| `syncDecide(editor, id, action)`   | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                                                    |
+| `syncRemoteCursor(editor, peer)`   | 返回指定 `peer` 投影后的 `SyncRemoteCursor`（`{ actor, meta?, peer, selection }`），不存在时返回 `null`。 |
+| `syncRemoteCursors(editor)`        | 返回投影到当前文档上的全部活跃远程光标。                                                          |
+| `syncSetPresenceMeta(editor, meta \| null)` | 在活跃非预览视图上广播普通 JSON 元数据对象（UTF-8 上限 256 字节，受 `projectRead` 屏蔽），传 `null` 清除。 |
 | `subscribeEvent(listener)`         | 订阅来自 `server.broadcast()` 的单向 `SyncRoomEvent` 推送，返回取消订阅函数。                     |
 | `subscribeRemoteCursors(listener)` | 订阅远程光标更新，返回取消订阅函数。                                                              |
 

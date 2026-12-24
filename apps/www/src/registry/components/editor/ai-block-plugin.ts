@@ -8,11 +8,19 @@ import {
   PLUGINS,
   property,
   schema,
+  type Transaction,
   txLocate,
   isElementNode,
   isElementType,
   pathIsBefore,
   pathParent,
+  blocksInsert,
+  nodesAbove,
+  nodesBlock,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesSome,
+  nodesToArray,
 } from 'platejs';
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
@@ -97,6 +105,69 @@ export const sanitizeAiBlockProps = (
  * as tracked suggestions. The document stores only the block's config; prompt
  * approval and who refreshed it live outside the document.
  */
+/** Inserts an AI block with a fresh id. Refuses inside another AI block. */
+export function insertAiBlock(
+  tx: Transaction,
+  config: AiBlockConfig = {},
+  options: Readonly<{ select?: boolean }> = {}
+): boolean {
+  const block = nodesBlock(tx);
+
+  if (!block || nodesAbove(tx, { at: block[1], type: AI_BLOCK_TYPE })) {
+    return false;
+  }
+
+  const { blockId: _ignored, ...props } = sanitizeAiBlockProps(config);
+  const inserted = blocksInsert(
+    tx,
+    {
+      ...props,
+      blockId: mintAiBlockId(),
+      children: [{ children: [{ text: '' }], type: PLUGINS.paragraph }],
+      prompt: props.prompt ?? '',
+      type: AI_BLOCK_TYPE,
+    },
+    {
+      after: block[1],
+      replaceEmpty: true,
+      select: options.select ?? true,
+    }
+  );
+
+  return inserted !== undefined;
+}
+
+/** Updates the prompt, scope or schedule of the AI block with `blockId`. */
+export function setAiBlockConfig(
+  tx: Transaction,
+  blockId: string,
+  config: AiBlockConfig
+): boolean {
+  const entry = nodesToArray(tx, {
+    at: [],
+    match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
+  }).at(0);
+
+  if (!entry) return false;
+
+  const { blockId: _ignored, ...props } = sanitizeAiBlockProps({
+    ...entry[0],
+    ...config,
+  });
+
+  nodesSet(
+    tx,
+    {
+      contextTargetId: undefined,
+      schedule: undefined,
+      ...props,
+    },
+    { at: entry[1] }
+  );
+
+  return true;
+}
+
 export const BaseAiBlockPlugin = definePlugin('aiBlock', {
   dependencies: [BaseParagraphPlugin],
   schema: ({ plugins }) => ({
@@ -129,62 +200,13 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
       (
         config: AiBlockConfig = {},
         options: Readonly<{ select?: boolean }> = {}
-      ): boolean => {
-        const block = tx.nodes.block();
-
-        if (!block || tx.nodes.above({ at: block[1], type: AI_BLOCK_TYPE })) {
-          return false;
-        }
-
-        const { blockId: _ignored, ...props } = sanitizeAiBlockProps(config);
-        const inserted = tx.blocks.insert(
-          {
-            ...props,
-            blockId: mintAiBlockId(),
-            children: [{ children: [{ text: '' }], type: PLUGINS.paragraph }],
-            prompt: props.prompt ?? '',
-            type: AI_BLOCK_TYPE,
-          },
-          {
-            after: block[1],
-            replaceEmpty: true,
-            select: options.select ?? true,
-          }
-        );
-
-        return inserted !== undefined;
-      }
+      ): boolean => insertAiBlock(tx, config, options)
     ),
     /** Updates the prompt, scope or schedule of the AI block with `blockId`. */
     setConfig: txLocate(
       false,
-      (blockId: string, config: AiBlockConfig): boolean => {
-        const entry = tx.nodes
-          .toArray({
-            at: [],
-            match: (node: Descendant) =>
-              isAiBlock(node) && node.blockId === blockId,
-          })
-          .at(0);
-
-        if (!entry) return false;
-
-        const { blockId: _ignored, ...props } = sanitizeAiBlockProps({
-          ...entry[0],
-          ...config,
-        });
-
-        tx.nodes.set(
-          {
-            contextTargetId: undefined,
-            schedule: undefined,
-            ...props,
-          },
-          { at: entry[1] }
-        );
-
-        return true;
-      }
+      (blockId: string, config: AiBlockConfig): boolean =>
+        setAiBlockConfig(tx, blockId, config)
     ),
   }),
   corrections: [
@@ -193,8 +215,9 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
       correct({ entry: [node, path], tx }) {
         if (!isAiBlock(node)) return;
 
-        if (tx.nodes.above({ at: path, type: AI_BLOCK_TYPE })) {
-          tx.nodes.replaceChildren(
+        if (nodesAbove(tx, { at: path, type: AI_BLOCK_TYPE })) {
+          nodesReplaceChildren(
+            tx,
             flattenNestedAiBlocks(node.children as Descendant[]),
             {
               at: pathParent(path),
@@ -209,7 +232,7 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
         const blockId = node.blockId as string | undefined;
         const isDuplicate =
           !blockId ||
-          tx.nodes.some({
+          nodesSome(tx, {
             at: [],
             match: (candidate: Descendant, candidatePath: Path) =>
               isAiBlock(candidate) &&
@@ -220,7 +243,7 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
         // A pasted or duplicated AI block keeps its source's id; the later copy
         // gets a new one so refresh and approval never target two blocks.
         if (isDuplicate) {
-          tx.nodes.set({ blockId: mintAiBlockId() }, { at: path });
+          nodesSet(tx, { blockId: mintAiBlockId() }, { at: path });
         }
       },
     },

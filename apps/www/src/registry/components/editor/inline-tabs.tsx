@@ -8,7 +8,15 @@ import {
   PlusIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { type NodeKey, type Path, isElementNode } from 'platejs';
+import {
+  type NodeKey,
+  type Path,
+  isElementNode,
+  nodesGet,
+  nodesPath,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
 import {
   canAddInlineTab,
   INLINE_TABS_MAX_COUNT,
@@ -36,6 +44,11 @@ import {
 import {
   BaseInlineTabGroupPlugin,
   BaseInlineTabItemPlugin,
+  inlineTabGroupAddTab,
+  inlineTabGroupRemoveTab,
+  inlineTabGroupRenameTab,
+  inlineTabGroupReorderTab,
+  inlineTabGroupSetActiveTab,
 } from './inline-tabs-plugin';
 
 export const InlineTabItemPlugin = toReactPlugin(BaseInlineTabItemPlugin);
@@ -49,13 +62,13 @@ const firstTextPath = (
 ): Path | undefined => {
   const current = [...path];
 
-  for (let entry = editor.read.nodes.get(current); entry;) {
+  for (let entry = nodesGet(editor, current); entry;) {
     const [node] = entry;
 
     if (!isElementNode(node)) return current;
     if (node.children.length === 0) return undefined;
     current.push(0);
-    entry = editor.read.nodes.get([...current]);
+    entry = nodesGet(editor, [...current]);
   }
 
   return undefined;
@@ -67,11 +80,9 @@ export function InlineTabGroupElement(
   const { element, slots } = props;
   const editor = useEditor();
   const groupKey = editor.key(element);
-  const { api } = editor.plugin(BaseInlineTabGroupPlugin);
-  const readOnly = useEditorSelector(
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
-  );
+  const readOnly = useEditorSelector((current) => current.state.readOnly, {
+    dependsOn: 'readOnly',
+  });
   const storedKey = useViewStore(BaseInlineTabGroupPlugin, (state) =>
     groupKey === undefined ? undefined : state.activeTabs.get(groupKey)
   );
@@ -87,8 +98,8 @@ export function InlineTabGroupElement(
 
     if (groupKey === undefined || tabKey === undefined) return;
 
-    const groupPath = editor.read.nodes.path(groupKey);
-    const selection = editor.read.selection();
+    const groupPath = nodesPath(editor, groupKey);
+    const selection = selectionGet(editor);
     const hiddenPath = groupPath ? [...groupPath, activeIndex] : undefined;
     const caretInHiddenTab =
       !!hiddenPath &&
@@ -98,15 +109,15 @@ export function InlineTabGroupElement(
         hiddenPath.every((segment, depth) => path[depth] === segment)
       );
 
-    api.setActiveTab(groupKey, tabKey);
+    inlineTabGroupSetActiveTab(editor, groupKey, tabKey);
 
     // A caret left in a hidden tab would keep typing into content nobody sees.
     if (caretInHiddenTab && groupPath) {
       const textPath = firstTextPath(editor, [...groupPath, index]);
 
-      if (textPath) {
+      if (textPath && !editor.state.readOnly) {
         editor.update((tx) => {
-          tx.selection.set({ offset: 0, path: textPath });
+          selectionSet(tx, { offset: 0, path: textPath });
         });
       }
     }
@@ -119,9 +130,11 @@ export function InlineTabGroupElement(
     let added: NodeKey | undefined;
 
     editor.update((tx) => {
-      added = tx.plugin(BaseInlineTabGroupPlugin).addTab(groupKey);
+      added = inlineTabGroupAddTab(tx, groupKey);
     });
-    if (added !== undefined) api.setActiveTab(groupKey, added);
+    if (added !== undefined) {
+      inlineTabGroupSetActiveTab(editor, groupKey, added);
+    }
   };
 
   const removeTab = (index: number) => {
@@ -130,13 +143,15 @@ export function InlineTabGroupElement(
     if (groupKey === undefined || tabKey === undefined) return;
 
     editor.update((tx) => {
-      tx.plugin(BaseInlineTabGroupPlugin).removeTab(tabKey);
+      inlineTabGroupRemoveTab(tx, tabKey);
     });
 
     const survivor = resolveSurvivingTabIndex(index, tabKeys.length - 1);
     const survivorKey = tabKeys.filter((_, i) => i !== index)[survivor];
 
-    if (survivorKey !== undefined) api.setActiveTab(groupKey, survivorKey);
+    if (survivorKey !== undefined) {
+      inlineTabGroupSetActiveTab(editor, groupKey, survivorKey);
+    }
   };
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -249,10 +264,7 @@ export function InlineTabGroupElement(
 
                 if (tabKey === undefined) return;
                 editor.update((tx) => {
-                  tx.plugin(BaseInlineTabGroupPlugin).reorderTab(
-                    tabKey,
-                    toIndex
-                  );
+                  inlineTabGroupReorderTab(tx, tabKey, toIndex);
                 });
               }}
               onRemove={() => removeTab(activeIndex)}
@@ -261,7 +273,7 @@ export function InlineTabGroupElement(
 
                 if (tabKey === undefined) return;
                 editor.update((tx) => {
-                  tx.plugin(BaseInlineTabGroupPlugin).renameTab(tabKey, next);
+                  inlineTabGroupRenameTab(tx, tabKey, next);
                 });
               }}
             />
@@ -287,7 +299,7 @@ export function InlineTabGroupElement(
               mounted: isActive,
               onMaterialize: () => {
                 if (groupKey !== undefined && tabKey !== undefined) {
-                  api.setActiveTab(groupKey, tabKey);
+                  inlineTabGroupSetActiveTab(editor, groupKey, tabKey);
                 }
               },
               reason: 'app-collapse',

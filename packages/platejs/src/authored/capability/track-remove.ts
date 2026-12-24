@@ -7,6 +7,8 @@ import {
   type Descendant,
   cloneValue,
   type Point,
+  pointsEnd,
+  textDeleteBackward,
   type Transaction,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
@@ -480,7 +482,7 @@ export const backspaceAtReviewedBoundary = (
       (deletion.distance ?? 1) === 1 &&
       ctx.tx.schema.getElementBehavior(previous.type).selectable
     ) {
-      const end = ctx.tx.points.end(previousPath, root);
+      const end = pointsEnd(ctx.tx, previousPath, root);
       if (end) ctx.origSetSelection(makeCollapsedTextSel(end, root));
     }
     return true;
@@ -489,7 +491,7 @@ export const backspaceAtReviewedBoundary = (
     const end = findLastNonStruckTextPoint(ctx, doc, previousPath, root);
     if (!end || end.offset === 0) return true;
     ctx.origSetSelection(makeCollapsedTextSel(end, root));
-    ctx.tx.text.deleteBackward(opts);
+    textDeleteBackward(ctx.tx, opts as any);
     return true;
   }
   if (

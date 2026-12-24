@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 
-import { type Editor, isElementNode } from '../../../../core';
+import { type Editor, isElementNode, nodesGet } from '../../../../core';
 import { getColSpan, getRowSpan, TableMap } from '../../../../features/table';
 import {
   isRtlDomElement,
@@ -55,7 +55,7 @@ function readTableCellCoords(
   if (!table) return null;
   const key = cellEl.getAttribute('data-editor-node-key');
   if (key && editor && loc) {
-    const entry = editor.read.nodes.get(key);
+    const entry = nodesGet(editor, key);
     if (entry && entry[1].length === loc.tablePath.length + 2) {
       const physRow = entry[1][loc.tablePath.length] ?? 0;
       const physCol = entry[1][loc.tablePath.length + 1] ?? 0;

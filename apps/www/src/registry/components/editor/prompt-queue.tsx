@@ -60,7 +60,7 @@ type PromptDraft = Omit<QueuedPrompt, 'id'>;
  * the first queued message), `Alt+Up` (edit the last one) and `Escape`.
  */
 export function usePromptQueue({
-  draft,
+  draft: promptDraft,
   status,
   onLoad,
   onSend,
@@ -88,7 +88,7 @@ export function usePromptQueue({
   // Keeps drain from firing a second item before the chat flips out of ready.
   const awaitingTurnRef = React.useRef(false);
   const stashRef = React.useRef<PromptDraft | null>(null);
-  const hasDraft = draft.text.trim().length > 0;
+  const hasDraft = promptDraft.text.trim().length > 0;
 
   React.useLayoutEffect(() => {
     if (busy || status === 'error') {
@@ -123,7 +123,7 @@ export function usePromptQueue({
   };
 
   const edit = (item: QueuedPrompt) => {
-    if (editingId === null) stashRef.current = draft;
+    if (editingId === null) stashRef.current = promptDraft;
     setEditingId(item.id);
     onLoad(item);
   };
@@ -140,7 +140,7 @@ export function usePromptQueue({
   const steerDraft = () => {
     if (!hasDraft) return;
 
-    const item = { ...draft, id: editingId ?? crypto.randomUUID() };
+    const item = { ...promptDraft, id: editingId ?? crypto.randomUUID() };
 
     if (!send(item, busy)) return;
     if (editingId === null) onLoad(null);
@@ -153,7 +153,9 @@ export function usePromptQueue({
 
       setItems((current) =>
         hasDraft
-          ? current.map((item) => (item.id === id ? { ...draft, id } : item))
+          ? current.map((item) =>
+              item.id === id ? { ...promptDraft, id } : item
+            )
           : current.filter((item) => item.id !== id)
       );
       cancelEdit();
@@ -162,7 +164,7 @@ export function usePromptQueue({
     }
     if (!hasDraft) return;
 
-    const item = { ...draft, id: crypto.randomUUID() };
+    const item = { ...promptDraft, id: crypto.randomUUID() };
 
     if (busy) {
       setItems((current) => [...current, item]);
@@ -196,7 +198,8 @@ export function usePromptQueue({
       !mod &&
       !event.shiftKey &&
       items.length > 0 &&
-      (draft.text.length === 0 || isCaretAtStartOfField(event.currentTarget))
+      (promptDraft.text.length === 0 ||
+        isCaretAtStartOfField(event.currentTarget))
     ) {
       const last = items.at(-1);
 

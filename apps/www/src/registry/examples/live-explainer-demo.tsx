@@ -1,6 +1,7 @@
 'use client';
 
 import { EyeIcon, PencilIcon, Undo2Icon } from 'lucide-react';
+import { undo } from 'platejs';
 import {
   type LiveBlockExplainerBinding,
   syncMermaidToBoardGraph,
@@ -329,7 +330,7 @@ export function ExplainerToolbar({
             size="xs"
             type="button"
             variant="ghost"
-            onClick={() => editor.api.history.undo()}
+            onClick={() => undo(editor)}
           >
             <Undo2Icon className="size-3.5" />
             <span className="hidden sm:inline">Undo</span>

@@ -6,6 +6,8 @@ import {
   type Editor,
   type ElementNode,
   isElementNode,
+  nodesAbove,
+  nodesPath,
 } from 'platejs';
 import { CodeHighlightPlugin } from 'platejs/react';
 import * as React from 'react';
@@ -36,12 +38,12 @@ const cloneLowlightReference = (
 };
 
 const isInsideTableCell = (editor: Editor, element: ElementNode): boolean => {
-  const path = editor.read.nodes.path(element);
+  const path = nodesPath(editor, element);
 
   if (!path) return false;
 
   return Boolean(
-    editor.read.nodes.above({
+    nodesAbove(editor, {
       at: path,
       match: (node) =>
         isElementNode(node) &&

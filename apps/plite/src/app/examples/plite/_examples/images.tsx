@@ -1,7 +1,13 @@
 import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
-import { HtmlPlugin, definePlugin } from 'platejs';
+import {
+  HtmlPlugin,
+  definePlugin,
+  nodesInsert,
+  nodesPath,
+  RemoveNodes,
+} from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands } from 'platejs/dom';
 import { history } from 'platejs/history';
@@ -196,8 +202,8 @@ const image = () => {
 
         return state.transaction((tx) => {
           for (const url of urls) {
-            tx.nodes.insert({ type: 'image', url, children: [{ text: '' }] });
-            tx.nodes.insert({ type: 'paragraph', children: [{ text: '' }] });
+            nodesInsert(tx, { type: 'image', url, children: [{ text: '' }] });
+            nodesInsert(tx, { type: 'paragraph', children: [{ text: '' }] });
           }
         });
       }),
@@ -208,8 +214,8 @@ const image = () => {
 
 const insertImage = (editor: Editor, url: string) => {
   editor.update((tx) => {
-    tx.nodes.insert({ type: 'image', url, children: [{ text: '' }] });
-    tx.nodes.insert({ type: 'paragraph', children: [{ text: '' }] });
+    nodesInsert(tx, { type: 'image', url, children: [{ text: '' }] });
+    nodesInsert(tx, { type: 'paragraph', children: [{ text: '' }] });
   });
 };
 
@@ -239,13 +245,15 @@ const Image = ({ attributes, element }: RenderVoidProps<ImageElement>) => {
             selected && focused && 'is-visible'
           )}
           onClick={() => {
-            const path = editor.read.nodes.path(element);
+            const path = nodesPath(editor, element);
 
             if (!path) {
               return;
             }
 
-            editor.update.nodes.remove({ at: path, voids: true });
+            editor.update((tx) => {
+              tx.run(RemoveNodes, { options: { at: path, voids: true } });
+            });
           }}
           onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
             event.preventDefault();

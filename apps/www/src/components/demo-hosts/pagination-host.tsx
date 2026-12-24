@@ -7,13 +7,15 @@ import {
   PrinterIcon,
   ScrollTextIcon,
 } from 'lucide-react';
-import { createEditor } from 'platejs';
+import { createEditor, valueGet } from 'platejs';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
+import { paginationSetPage } from 'platejs/pagination';
 import {
   PaginationContent,
   PaginationPlugin,
   usePageLayout,
+  paginationToggle,
 } from 'platejs/pagination/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -80,14 +82,13 @@ const proposal = createEditor({
   plugins: [...ProposalKit, CommentsPlugin],
   userId: 'jordan',
 });
-const initialValue = proposal.read.value();
+const initialValue = valueGet(proposal);
 const initialComments = createProposalComments(proposal);
 
 function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
   const editor = useEditor();
   const layout = usePageLayout();
   const paged = layout !== null;
-  const pagination = editor.plugin(PaginationPlugin).api;
   const [zoomSetting, setZoomSetting] =
     React.useState<PaginationZoomSetting>('fit');
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -130,7 +131,7 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
 
   const setPreset = (preset: PagePreset) => {
     if (!layout) return;
-    pagination.setPage({
+    paginationSetPage(editor, {
       margins: layout.settings.margins,
       preset,
     });
@@ -220,7 +221,7 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
             data-editor-keep-selection-visible=""
             data-testid="pagination-toggle"
             size="sm"
-            onClick={() => pagination.toggle()}
+            onClick={() => paginationToggle(editor)}
             onMouseDown={(e) => e.preventDefault()}
           >
             {paged ? <ScrollTextIcon /> : <FileTextIcon />}

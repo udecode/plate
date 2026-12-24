@@ -1,8 +1,14 @@
 'use client';
 
 import { ListCollapseIcon } from 'lucide-react';
-import { isElementNode } from 'platejs';
-import { BaseDetailsPlugin } from 'platejs/details';
+import {
+  isElementNode,
+  focusEditor,
+  nodesAbove,
+  nodesBlocks,
+  selectionNodeEntries,
+} from 'platejs';
+import { BaseDetailsPlugin, detailsToggle } from 'platejs/details';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,21 +27,21 @@ export function DetailsToolbarButton(
         return { disabled: true, pressed: false };
       }
 
-      const selectedNodes = innerEditor.read.selection.nodes();
+      const selectedNodes = selectionNodeEntries(innerEditor);
       const targetBlocks =
         selectedNodes.length > 0
           ? selectedNodes.filter(
               ([node]) =>
-                isElementNode(node) && innerEditor.read.schema.isBlock(node)
+                isElementNode(node) && innerEditor.state.schema.isBlock(node)
             )
-          : innerEditor.read.nodes.blocks();
+          : nodesBlocks(innerEditor);
       const detailsType = details.schema.type;
       const isActive =
         targetBlocks.length > 0 &&
         targetBlocks.every(
           ([node]) =>
             node.type === detailsType ||
-            !!innerEditor.read.nodes.above({
+            !!nodesAbove(innerEditor, {
               at: innerEditor.key(node),
               type: BaseDetailsPlugin,
             })
@@ -45,9 +51,9 @@ export function DetailsToolbarButton(
         selectedNodes.length > 0 &&
         !isActive &&
         (selectedNodes.some(
-          ([node]) => !innerEditor.read.schema.isBlockContent(node)
+          ([node]) => !innerEditor.state.schema.isBlockContent(node)
         ) ||
-          !innerEditor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle()));
+          !innerEditor.can((tx) => detailsToggle(tx)));
 
       return {
         disabled: hasInvalidNodeSelection,
@@ -68,10 +74,10 @@ export function DetailsToolbarButton(
       pressed={pressed}
       tooltip="Details"
       onClick={() => {
-        if (editor.read.view.isReadOnly()) return;
+        if (editor.state.readOnly) return;
 
-        editor.plugin(BaseDetailsPlugin).update.toggle();
-        editor.api.dom.focus();
+        detailsToggle(editor);
+        focusEditor(editor);
       }}
     >
       <ListCollapseIcon data-icon />

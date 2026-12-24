@@ -6,6 +6,7 @@ import {
   type Editor,
   type ElementNode,
   type TextNode,
+  valueGet,
 } from '../core';
 import { getRawDocumentValue } from '../core/commit-pipeline';
 import { inputStages } from '../core/input-stages';
@@ -77,248 +78,255 @@ import {
   resolveAuthoredOutcomeEditor,
 } from './view-state';
 
+const AUTHORED_RUNTIMES = new WeakMap<
+  Editor,
+  ReturnType<typeof createAuthoredEditorRuntime>
+>();
+
+const createAuthoredEditorRuntime = (editor: Editor) => {
+  const getPort = () =>
+    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
+  const cache = createAuthoredEditorCache(editor);
+  const { getGroupsCache, listAllChanges } = cache;
+  const review = createReviewApi(editor, cache);
+  return {
+    ...review,
+    details: (id: string): AuthoredChangeDetails | null => {
+      const change = review.change(id);
+      return change
+        ? { change, parts: inspectAuthoredParts(editor, 'change', [change]) }
+        : null;
+    },
+    groupDetails: (
+      groupId: string,
+      options?: { readonly limit?: number }
+    ): AuthoredGroupDetails | null => {
+      const matches = listAllChanges().filter(
+        (c) => c.id === groupId || c.groupId === groupId
+      );
+      if (matches.length === 0) return null;
+      const changes =
+        options?.limit !== undefined
+          ? matches.slice(0, Math.max(0, options.limit))
+          : matches;
+      const parts = inspectAuthoredParts(editor, 'group', changes).map(
+        (part) =>
+          part.kind === 'properties'
+            ? { after: part.after, before: part.before, kind: part.kind }
+            : part
+      );
+      return { changes, parts };
+    },
+    groupMembers: (groupId: string): readonly AuthoredChangeMember[] | null => {
+      const matches = listAllChanges().filter(
+        (c) => c.id === groupId || c.groupId === groupId
+      );
+      return matches.length > 0
+        ? matches.map((c) => ({ id: c.id, incarnations: c.incarnations }))
+        : null;
+    },
+    groupOf: (changeId: string): AuthoredChangeGroup | null =>
+      getGroupsCache().groupByChangeId.get(changeId) ?? null,
+    groups: (query?: AuthoredGroupQuery): readonly AuthoredChangeGroup[] =>
+      queryAuthoredGroups(editor, cache, query),
+    outcome: (id: string, incarnation?: string): AuthoredOutcome | null => {
+      const found = listAllChanges().some(
+        (s) =>
+          (s.id === id || s.groupId === id) &&
+          (incarnation === undefined || s.incarnations.includes(incarnation))
+      );
+      if (found) return 'pending';
+      const rootEditor = resolveAuthoredOutcomeEditor(editor);
+      const inMemory = AUTHORED_OUTCOMES.get(rootEditor)?.get(id);
+      if (inMemory) return inMemory;
+      const rawVerdicts = getRawDocumentValue(rootEditor as Editor).records?.[
+        'authored-verdicts'
+      ];
+      if (rawVerdicts && typeof rawVerdicts === 'object') {
+        const persisted = readVerdictOutcomeFromMap(rawVerdicts, id);
+        if (persisted) return persisted;
+      }
+      return null;
+    },
+    project: (mode: 'accepted' | 'proposed'): DocumentValue => {
+      const { preView, rawDoc: raw, rawSession } = readPreAuthoredView(editor);
+      const prep = prepareAuthoredProjection(raw.children, raw.roots, preView);
+      const allowedRecords = filterRecordsSuggestions(
+        preView.records,
+        prep.suggestions
+      );
+      const port = getPort();
+      const docWithAllowedRecords: DocumentValue = {
+        children: prep.children,
+        ...(raw.meta && Object.keys(raw.meta).length > 0
+          ? { meta: raw.meta }
+          : {}),
+        ...(Object.keys(allowedRecords).length > 0
+          ? { records: allowedRecords }
+          : {}),
+        ...(prep.roots && Object.keys(prep.roots).length > 0
+          ? { roots: prep.roots }
+          : {}),
+      };
+      const projected = port
+        ? port.project(docWithAllowedRecords, mode)
+        : docWithAllowedRecords;
+      const postView = runNonAuthoredCapsAndViewLenses(editor, rawSession, {
+        children: restoreStubbedBlocks(projected.children, prep.stubToRestore),
+        meta: projected.meta ?? {},
+        records: projected.records ?? {},
+        roots: mapSafeRoots(projected.roots, (_k, nodes) =>
+          restoreStubbedBlocks(nodes, prep.stubToRestore)
+        ),
+        selection: preView.selection,
+        storedMarks: preView.storedMarks,
+      });
+      const isNotDenied = (n: Descendant) =>
+        walkOriginChain(n, (cur) =>
+          prep.deniedRawSet.has(cur) ? true : undefined
+        ) !== true;
+      const finalRoots = mapSafeRoots(postView.roots, (rKey, nodes) =>
+        prep.permittedRoots.has(rKey) ? nodes.filter(isNotDenied) : undefined
+      );
+      return {
+        children: postView.children.filter(isNotDenied),
+        ...(Object.keys(postView.meta).length > 0
+          ? { meta: postView.meta }
+          : {}),
+        ...(Object.keys(postView.records).length > 0
+          ? { records: postView.records }
+          : {}),
+        ...(Object.keys(finalRoots).length > 0 ? { roots: finalRoots } : {}),
+      };
+    },
+    rejectAll: () => {
+      const port = getPort();
+      if (!port) return;
+      const visible = readVisibleEditorSuggestions(editor);
+      if (visible.length === 0) return;
+      if (
+        visible.length ===
+        readSuggestionsFromValue(getRawDocumentValue(editor)).length
+      ) {
+        port.rejectAll();
+        for (const s of visible) {
+          recordAuthoredOutcome(editor, s.id, 'rejected');
+          recordAuthoredOutcome(editor, s.groupId, 'rejected');
+        }
+        return;
+      }
+      for (const item of visible) {
+        if (port.rejectSuggestion(item.id)) {
+          recordAuthoredOutcome(editor, item.id, 'rejected');
+          recordAuthoredOutcome(editor, item.groupId, 'rejected');
+        }
+      }
+    },
+    rejectSuggestion: (id: string) => {
+      const visible = readVisibleEditorSuggestions(editor);
+      const match = visible.find((s) => s.id === id);
+      if (!match) return false;
+      const ok = getPort()?.rejectSuggestion(id) ?? false;
+      if (ok) {
+        recordAuthoredOutcome(editor, id, 'rejected');
+        recordAuthoredOutcome(editor, match.groupId, 'rejected');
+      }
+      return ok;
+    },
+    subscribeChanges: (
+      listener: (delta: AuthoredChangesDelta) => void
+    ): (() => void) => subscribeAuthoredChanges(editor, cache, listener),
+    proposeComparison: (
+      input: Readonly<{
+        comparison?: unknown;
+        data?: Readonly<Record<string, unknown>>;
+        granularity?: 'block' | 'document';
+        groupIds?: readonly string[];
+      }>
+    ): AuthoredComparisonImportResult =>
+      proposeAuthoredComparison(editor, input),
+    reviewOf: (node: unknown): AuthoredReview => {
+      const readDoc = valueGet(editor);
+      const { preView, rawDoc } = readPreAuthoredView(editor);
+      const viewMode = getPort()?.getViewMode() ?? 'raw';
+      const docIndex = getOrBuildAuthoredDocIndex(
+        rawDoc,
+        readDoc,
+        preView,
+        viewMode
+      );
+      return computeAuthoredReview(
+        rawDoc,
+        readDoc,
+        docIndex.suggestions,
+        viewMode,
+        node,
+        docIndex.maskedBlocks,
+        docIndex
+      );
+    },
+    setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
+    setView: (next: AuthoredView): void => {
+      if (isEditorViewComposing(editor)) {
+        PENDING_AUTHORED_VIEW.set(editor, next);
+        if (!PENDING_COMP_UNSUB.has(editor)) {
+          const unsub = onEditorViewCompositionEnd(editor, () => {
+            const deferred = PENDING_AUTHORED_VIEW.get(editor);
+            if (deferred === undefined) return;
+            PENDING_AUTHORED_VIEW.delete(editor);
+            queueMicrotask(() => {
+              if (!isEditorViewComposing(editor)) {
+                applyAuthoredViewImmediate(editor, deferred);
+              }
+            });
+          });
+          PENDING_COMP_UNSUB.set(editor, unsub);
+        }
+        return;
+      }
+      PENDING_AUTHORED_VIEW.delete(editor);
+      applyAuthoredViewImmediate(editor, next);
+    },
+    setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') =>
+      getPort()?.setViewMode(viewMode),
+    subscribeRefusals: (
+      listener: (refusal: AuthoredRefusal) => void
+    ): (() => void) => getPort()?.subscribeRefusals?.(listener) ?? (() => {}),
+    view: (): AuthoredView => {
+      const viewAuthored = getEditorViewAuthored(editor);
+      if (viewAuthored) return viewAuthored;
+      const vm = getPort()?.getViewMode() ?? 'raw';
+      if (vm === 'accepted' || vm === 'proposed') {
+        return { preview: vm };
+      }
+      const mode = getPort()?.getMode() ?? 'editing';
+      return mode === 'suggesting' ? { intent: 'propose' } : { intent: 'edit' };
+    },
+    viewBlocks: (
+      target: AuthoredViewBlockTarget
+    ): readonly AuthoredViewBlock[] =>
+      queryAuthoredViewBlocks(editor, cache, target),
+  };
+};
+
+export type AuthoredEditorRuntime = ReturnType<
+  typeof createAuthoredEditorRuntime
+>;
+
+export const getAuthoredEditorRuntime = (
+  editor: Editor
+): AuthoredEditorRuntime => {
+  let rt = AUTHORED_RUNTIMES.get(editor);
+  if (!rt) {
+    rt = createAuthoredEditorRuntime(editor);
+    AUTHORED_RUNTIMES.set(editor, rt);
+  }
+  return rt;
+};
+
 /** Editor plugin enabling tracked authored changes and inline suggestion review. */
 export const AuthoredPlugin = definePlugin({
-  api: ({ editor }) => {
-    const getPort = () =>
-      editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-    const cache = createAuthoredEditorCache(editor);
-    const { getGroupsCache, listAllChanges } = cache;
-    const review = createReviewApi(editor, cache);
-    return {
-      ...review,
-      details: (id: string): AuthoredChangeDetails | null => {
-        const change = review.change(id);
-        return change
-          ? { change, parts: inspectAuthoredParts(editor, 'change', [change]) }
-          : null;
-      },
-      groupDetails: (
-        groupId: string,
-        options?: { readonly limit?: number }
-      ): AuthoredGroupDetails | null => {
-        const matches = listAllChanges().filter(
-          (c) => c.id === groupId || c.groupId === groupId
-        );
-        if (matches.length === 0) return null;
-        const changes =
-          options?.limit !== undefined
-            ? matches.slice(0, Math.max(0, options.limit))
-            : matches;
-        const parts = inspectAuthoredParts(editor, 'group', changes).map(
-          (part) =>
-            part.kind === 'properties'
-              ? { after: part.after, before: part.before, kind: part.kind }
-              : part
-        );
-        return { changes, parts };
-      },
-      groupMembers: (
-        groupId: string
-      ): readonly AuthoredChangeMember[] | null => {
-        const matches = listAllChanges().filter(
-          (c) => c.id === groupId || c.groupId === groupId
-        );
-        return matches.length > 0
-          ? matches.map((c) => ({ id: c.id, incarnations: c.incarnations }))
-          : null;
-      },
-      groupOf: (changeId: string): AuthoredChangeGroup | null =>
-        getGroupsCache().groupByChangeId.get(changeId) ?? null,
-      groups: (query?: AuthoredGroupQuery): readonly AuthoredChangeGroup[] =>
-        queryAuthoredGroups(editor, cache, query),
-      outcome: (id: string, incarnation?: string): AuthoredOutcome | null => {
-        const found = listAllChanges().some(
-          (s) =>
-            (s.id === id || s.groupId === id) &&
-            (incarnation === undefined || s.incarnations.includes(incarnation))
-        );
-        if (found) return 'pending';
-        const rootEditor = resolveAuthoredOutcomeEditor(editor);
-        const inMemory = AUTHORED_OUTCOMES.get(rootEditor)?.get(id);
-        if (inMemory) return inMemory;
-        const rawVerdicts = getRawDocumentValue(rootEditor as Editor).records?.[
-          'authored-verdicts'
-        ];
-        if (rawVerdicts && typeof rawVerdicts === 'object') {
-          const persisted = readVerdictOutcomeFromMap(rawVerdicts, id);
-          if (persisted) return persisted;
-        }
-        return null;
-      },
-      project: (mode: 'accepted' | 'proposed'): DocumentValue => {
-        const {
-          preView,
-          rawDoc: raw,
-          rawSession,
-        } = readPreAuthoredView(editor);
-        const prep = prepareAuthoredProjection(
-          raw.children,
-          raw.roots,
-          preView
-        );
-        const allowedRecords = filterRecordsSuggestions(
-          preView.records,
-          prep.suggestions
-        );
-        const port = getPort();
-        const docWithAllowedRecords: DocumentValue = {
-          children: prep.children,
-          ...(raw.meta && Object.keys(raw.meta).length > 0
-            ? { meta: raw.meta }
-            : {}),
-          ...(Object.keys(allowedRecords).length > 0
-            ? { records: allowedRecords }
-            : {}),
-          ...(prep.roots && Object.keys(prep.roots).length > 0
-            ? { roots: prep.roots }
-            : {}),
-        };
-        const projected = port
-          ? port.project(docWithAllowedRecords, mode)
-          : docWithAllowedRecords;
-        const postView = runNonAuthoredCapsAndViewLenses(editor, rawSession, {
-          children: restoreStubbedBlocks(
-            projected.children,
-            prep.stubToRestore
-          ),
-          meta: projected.meta ?? {},
-          records: projected.records ?? {},
-          roots: mapSafeRoots(projected.roots, (_k, nodes) =>
-            restoreStubbedBlocks(nodes, prep.stubToRestore)
-          ),
-          selection: preView.selection,
-          storedMarks: preView.storedMarks,
-        });
-        const isNotDenied = (n: Descendant) =>
-          walkOriginChain(n, (cur) =>
-            prep.deniedRawSet.has(cur) ? true : undefined
-          ) !== true;
-        const finalRoots = mapSafeRoots(postView.roots, (rKey, nodes) =>
-          prep.permittedRoots.has(rKey) ? nodes.filter(isNotDenied) : undefined
-        );
-        return {
-          children: postView.children.filter(isNotDenied),
-          ...(Object.keys(postView.meta).length > 0
-            ? { meta: postView.meta }
-            : {}),
-          ...(Object.keys(postView.records).length > 0
-            ? { records: postView.records }
-            : {}),
-          ...(Object.keys(finalRoots).length > 0 ? { roots: finalRoots } : {}),
-        };
-      },
-      rejectAll: () => {
-        const port = getPort();
-        if (!port) return;
-        const visible = readVisibleEditorSuggestions(editor);
-        if (visible.length === 0) return;
-        if (
-          visible.length ===
-          readSuggestionsFromValue(getRawDocumentValue(editor)).length
-        ) {
-          port.rejectAll();
-          for (const s of visible) {
-            recordAuthoredOutcome(editor, s.id, 'rejected');
-            recordAuthoredOutcome(editor, s.groupId, 'rejected');
-          }
-          return;
-        }
-        for (const item of visible) {
-          if (port.rejectSuggestion(item.id)) {
-            recordAuthoredOutcome(editor, item.id, 'rejected');
-            recordAuthoredOutcome(editor, item.groupId, 'rejected');
-          }
-        }
-      },
-      rejectSuggestion: (id: string) => {
-        const visible = readVisibleEditorSuggestions(editor);
-        const match = visible.find((s) => s.id === id);
-        if (!match) return false;
-        const ok = getPort()?.rejectSuggestion(id) ?? false;
-        if (ok) {
-          recordAuthoredOutcome(editor, id, 'rejected');
-          recordAuthoredOutcome(editor, match.groupId, 'rejected');
-        }
-        return ok;
-      },
-      subscribeChanges: (
-        listener: (delta: AuthoredChangesDelta) => void
-      ): (() => void) => subscribeAuthoredChanges(editor, cache, listener),
-      proposeComparison: (
-        input: Readonly<{
-          comparison?: unknown;
-          data?: Readonly<Record<string, unknown>>;
-          granularity?: 'block' | 'document';
-          groupIds?: readonly string[];
-        }>
-      ): AuthoredComparisonImportResult =>
-        proposeAuthoredComparison(editor, input),
-      reviewOf: (node: unknown): AuthoredReview => {
-        const readDoc = editor.read.value();
-        const { preView, rawDoc } = readPreAuthoredView(editor);
-        const viewMode = getPort()?.getViewMode() ?? 'raw';
-        const docIndex = getOrBuildAuthoredDocIndex(
-          rawDoc,
-          readDoc,
-          preView,
-          viewMode
-        );
-        return computeAuthoredReview(
-          rawDoc,
-          readDoc,
-          docIndex.suggestions,
-          viewMode,
-          node,
-          docIndex.maskedBlocks,
-          docIndex
-        );
-      },
-      setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
-      setView: (next: AuthoredView): void => {
-        if (isEditorViewComposing(editor)) {
-          PENDING_AUTHORED_VIEW.set(editor, next);
-          if (!PENDING_COMP_UNSUB.has(editor)) {
-            const unsub = onEditorViewCompositionEnd(editor, () => {
-              const deferred = PENDING_AUTHORED_VIEW.get(editor);
-              if (deferred === undefined) return;
-              PENDING_AUTHORED_VIEW.delete(editor);
-              queueMicrotask(() => {
-                if (!isEditorViewComposing(editor)) {
-                  applyAuthoredViewImmediate(editor, deferred);
-                }
-              });
-            });
-            PENDING_COMP_UNSUB.set(editor, unsub);
-          }
-          return;
-        }
-        PENDING_AUTHORED_VIEW.delete(editor);
-        applyAuthoredViewImmediate(editor, next);
-      },
-      setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') =>
-        getPort()?.setViewMode(viewMode),
-      subscribeRefusals: (
-        listener: (refusal: AuthoredRefusal) => void
-      ): (() => void) => getPort()?.subscribeRefusals?.(listener) ?? (() => {}),
-      view: (): AuthoredView => {
-        const viewAuthored = getEditorViewAuthored(editor);
-        if (viewAuthored) return viewAuthored;
-        const vm = getPort()?.getViewMode() ?? 'raw';
-        if (vm === 'accepted' || vm === 'proposed') {
-          return { preview: vm };
-        }
-        const mode = getPort()?.getMode() ?? 'editing';
-        return mode === 'suggesting'
-          ? { intent: 'propose' }
-          : { intent: 'edit' };
-      },
-      viewBlocks: (
-        target: AuthoredViewBlockTarget
-      ): readonly AuthoredViewBlock[] =>
-        queryAuthoredViewBlocks(editor, cache, target),
-    };
-  },
+  api: ({ editor }) => getAuthoredEditorRuntime(editor),
   capabilities: (options) => [createAuthoredCapability(options)],
   commands: ({ around, editor }) => {
     const getPort = () =>
@@ -366,7 +374,8 @@ export const AuthoredPlugin = definePlugin({
         if (!inst.installed) return {};
         const target = element ?? text;
         if (!target) return {};
-        const review = inst.api.reviewOf(target);
+        const runtime = getAuthoredEditorRuntime(editor);
+        const review = runtime.reviewOf(target);
         const { marks } = review;
         if (marks.length === 0) return {};
 
@@ -395,7 +404,7 @@ export const AuthoredPlugin = definePlugin({
           if (cid) {
             if (seenChangeIds.has(cid)) continue;
             seenChangeIds.add(cid);
-            const groupId = inst.api.groupOf(cid)?.id ?? mark.groupId ?? cid;
+            const groupId = runtime.groupOf(cid)?.id ?? mark.groupId ?? cid;
             if (groupId) cards.push(groupId);
           } else if (mark.groupId) {
             cards.push(mark.groupId);

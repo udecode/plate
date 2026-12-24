@@ -4,6 +4,14 @@ import {
   type Path,
   pathCompare,
   pathEquals,
+  getEditableElement,
+  InsertText,
+  nodeGet,
+  nodeKey,
+  pointsEnd,
+  pointsStart,
+  resolveDOMNode,
+  selectionGet,
 } from '../../../core';
 import { usesAppleDOMHotkeys, writeDOMSelectionRange } from '../../../dom';
 import {
@@ -11,6 +19,7 @@ import {
   BaseTablePlugin,
   BaseTableRowPlugin,
   type TableElement,
+  tablePasteCells,
 } from '../../../features/table';
 import { toReactPlugin } from '../../react';
 import {
@@ -73,13 +82,11 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
       if (
         event.defaultPrevented ||
         !event.clipboardData ||
-        editor.read.view.isReadOnly()
+        editor.state.readOnly
       ) {
         return undefined;
       }
-      const result = editor
-        .plugin(BaseTablePlugin)
-        .api.pasteCells(event.clipboardData);
+      const result = tablePasteCells(editor, event.clipboardData);
       if (!result) return undefined;
       onPasteResult?.(result);
       return true;
@@ -94,7 +101,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
       event: KeyboardEvent;
     }) => {
       if (
-        !editor.read.view.isReadOnly() &&
+        !editor.state.readOnly &&
         !event.isComposing &&
         isImeProcessKey(event)
       ) {
@@ -111,7 +118,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
     }: Readonly<{ editor: Editor; event: KeyboardEvent }>) => {
       if (
         event.defaultPrevented ||
-        editor.read.view.isReadOnly() ||
+        editor.state.readOnly ||
         event.isComposing ||
         ('nativeEvent' in event &&
           (event.nativeEvent as KeyboardEvent).isComposing)
@@ -142,8 +149,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
       const table = horizontal
         ? readActiveTableSelection(editor)?.table[0]
         : null;
-      const rtl =
-        table && isRtlDomElement(editor.api.dom.resolveDOMNode(table));
+      const rtl = table && isRtlDomElement(resolveDOMNode(editor, table));
       const key = rtl
         ? event.key === 'ArrowLeft'
           ? 'ArrowRight'
@@ -181,7 +187,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
           key === 'ArrowLeft' ||
           key === 'ArrowRight')
       ) {
-        const sel = editor.read.selection();
+        const sel = selectionGet(editor);
         let gridContext: {
           readonly anchorCell: readonly [number, number];
           readonly focusCell: readonly [number, number];
@@ -190,7 +196,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
           readonly tablePath: Path;
         } | null = null;
         if (sel?.kind === 'grid') {
-          const tableNode = editor.read.node(sel.tablePath, sel.root);
+          const tableNode = nodeGet(editor, sel.tablePath, sel.root);
           if (
             tableNode &&
             isElementNode(tableNode) &&
@@ -223,8 +229,8 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
             let focusCellPath: Path | null = null;
             for (const [cellNode, cellPath] of tableSel.cells) {
               const cellKey =
-                editor.read.key(cellNode, tableSel.root) ??
-                editor.read.key(cellPath, tableSel.root);
+                nodeKey(editor, cellNode, tableSel.root) ??
+                nodeKey(editor, cellPath, tableSel.root);
               if (cellKey === tableSel.anchor) anchorCellPath = cellPath;
               if (cellKey === tableSel.focus) focusCellPath = cellPath;
             }
@@ -274,8 +280,8 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
             if (onlyCellPath && rowIdx !== undefined && colIdx !== undefined) {
               const movingForward = key === 'ArrowRight' || key === 'ArrowDown';
               const boundaryPt = movingForward
-                ? editor.read.points.end(onlyCellPath, tableSel.root)
-                : editor.read.points.start(onlyCellPath, tableSel.root);
+                ? pointsEnd(editor, onlyCellPath, tableSel.root)
+                : pointsStart(editor, onlyCellPath, tableSel.root);
               const atBoundary = Boolean(
                 boundaryPt &&
                 boundaryPt.offset === sel.focus.offset &&
@@ -356,7 +362,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
                   { origin: 'table:selection', save: false }
                 );
                 const editable =
-                  (editor.api?.dom?.editable?.() as
+                  (getEditableElement(editor) as
                     | HTMLElement
                     | null
                     | undefined) ?? null;
@@ -382,7 +388,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
             .map(([, path]) => path)
             .sort(pathCompare);
           const editable =
-            (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ??
+            (getEditableElement(editor) as HTMLElement | null | undefined) ??
             null;
           const doc = editable?.ownerDocument ?? null;
           const win = doc?.defaultView ?? null;
@@ -398,14 +404,16 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
             const lastPath = gridPaths.at(-1);
             let firstCellEl =
               firstPath !== undefined
-                ? (editor.api?.dom?.resolveDOMNode?.(
-                    editor.read.node(firstPath, selected.root)
+                ? (resolveDOMNode(
+                    editor,
+                    nodeGet(editor, firstPath, selected.root)
                   ) as HTMLElement | null | undefined)
                 : null;
             let lastCellEl =
               lastPath !== undefined
-                ? (editor.api?.dom?.resolveDOMNode?.(
-                    editor.read.node(lastPath, selected.root)
+                ? (resolveDOMNode(
+                    editor,
+                    nodeGet(editor, lastPath, selected.root)
                   ) as HTMLElement | null | undefined)
                 : null;
             if (!firstCellEl || !lastCellEl) {
@@ -475,7 +483,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
         event.key.length === 1 &&
         !readAuthoredViewState(editor).authoredPreview
       ) {
-        const sel = editor.read.selection();
+        const sel = selectionGet(editor);
         if (sel?.kind === 'grid' || sel?.kind === 'node') {
           const view = readActiveTableSelection(editor);
           const isWholeTableBlockSel =
@@ -483,7 +491,9 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
             view !== null &&
             sel.paths.some((p) => pathEquals(p, view.table[1]));
           if (view?.rectangular && !isWholeTableBlockSel) {
-            editor.update.text.insert(event.key);
+            editor.update((tx) => {
+              tx.run(InsertText, { text: event.key });
+            });
             // native-override: grid selections clear the native DOM range, so printable keys must route through insertText
             event.preventDefault();
             event.stopPropagation();

@@ -1,7 +1,16 @@
 'use client';
 
 import { ArrowLeftIcon, CheckIcon } from 'lucide-react';
-import { type Anchor, IS_APPLE, type Range } from 'platejs';
+import {
+  type Anchor,
+  IS_APPLE,
+  type Range,
+  focusEditor,
+  getEditableElement,
+  resolveWindow,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type EditableSiblingProps,
@@ -369,7 +378,7 @@ type CommandBarRequest = {
 };
 
 const captureSelectionAnchor = (editor: Editor) => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   return selection
     ? editor.anchor(selection, { association: 'inward', deletion: 'nearest' })
@@ -401,7 +410,7 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
         current.installed &&
         current.viewStore.get('request')?.host === mounted
       ) {
-        current.api.close();
+        closeCommandBar(editor);
       }
     };
   }, [editableRef, editor]);
@@ -419,11 +428,11 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
     skipFocusRestoreRef.current = false;
     setPendingSlash(null);
     setPendingCustom(null);
-    editor.plugin(CommandBarPlugin).api.close();
+    closeCommandBar(editor);
 
     if (shouldFocus) {
       requestAnimationFrame(() => {
-        editor.api.dom.focus();
+        focusEditor(editor);
       });
     }
   }, [editor]);
@@ -463,9 +472,9 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
   const restoreAnchorSelection = () => {
     const range = request?.anchor?.resolve(editor);
 
-    if (range) {
+    if (range && !editor.state.readOnly) {
       editor.update({ history: 'skip' }, (tx) => {
-        tx.selection.set(range);
+        selectionSet(tx, range);
       });
     }
   };
@@ -476,8 +485,7 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
     if (!open || !hasPending) return undefined;
 
     const ownerWindow =
-      editor.api.dom.resolveWindow() ??
-      (typeof window === 'undefined' ? null : window);
+      resolveWindow(editor) ?? (typeof window === 'undefined' ? null : window);
 
     if (!ownerWindow) return undefined;
 
@@ -551,7 +559,7 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                   }
                   restoreAnchorSelection();
                   closeDialog();
-                  if (!editor.read.view.isReadOnly()) {
+                  if (!editor.state.readOnly) {
                     editor.update({ history: 'new-batch' }, (tx) =>
                       chosen.onRun?.(editor, tx, values)
                     );
@@ -611,7 +619,7 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
                           }
                           restoreAnchorSelection();
                           closeDialog();
-                          if (item.onSelect && !editor.read.view.isReadOnly()) {
+                          if (item.onSelect && !editor.state.readOnly) {
                             editor.update({ history: 'new-batch' }, (tx) =>
                               item.onSelect?.(editor, tx)
                             );
@@ -729,42 +737,54 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
   );
 };
 
+/** Closes the command bar in `editor`'s active view. */
+export function closeCommandBar(editor: Editor): void {
+  const portal = editor.plugin(CommandBarPlugin);
+  if (!portal.installed) return;
+  const current = portal.viewStore.get('request');
+
+  current?.anchor?.release();
+  portal.viewStore.set({ request: null });
+}
+
+/** Opens the command bar in `editor`'s active view. */
+export function openCommandBar(editor: Editor): void {
+  if (editor.state.readOnly) return;
+  const portal = editor.plugin(CommandBarPlugin);
+  if (!portal.installed) return;
+  const current = portal.viewStore.get('request');
+
+  current?.anchor?.release();
+  portal.viewStore.set({
+    request: {
+      anchor: captureSelectionAnchor(editor),
+      host: getEditableElement(editor),
+    },
+  });
+}
+
+/** Toggles the command bar in `editor`'s active view. */
+export function toggleCommandBar(editor: Editor): void {
+  const portal = editor.plugin(CommandBarPlugin);
+  if (!portal.installed) return;
+  if (portal.viewStore.get('request')) {
+    closeCommandBar(editor);
+  } else {
+    openCommandBar(editor);
+  }
+}
+
 /**
  * Document-level command palette plugin defaulting to `mod+shift+k` so
  * `LinkPlugin`'s `mod+k` stays collision-free. Stores its open request and
  * selection anchor in `initialViewState` so each mounted view stays isolated.
  */
 export const CommandBarPlugin = definePlugin('commandBar', {
-  api: ({ editor, viewStore }) => {
-    const close = () => {
-      const current = viewStore.get('request');
-
-      current?.anchor?.release();
-      viewStore.set({ request: null });
-    };
-    const open = () => {
-      if (editor.read.view.isReadOnly()) return;
-
-      const current = viewStore.get('request');
-
-      current?.anchor?.release();
-      viewStore.set({
-        request: {
-          anchor: captureSelectionAnchor(editor),
-          host: editor.api.dom.editable(),
-        },
-      });
-    };
-    const toggle = () => {
-      if (viewStore.get('request')) {
-        close();
-      } else {
-        open();
-      }
-    };
-
-    return { close, open, toggle };
-  },
+  api: ({ editor }) => ({
+    close: () => closeCommandBar(editor),
+    open: () => openCommandBar(editor),
+    toggle: () => toggleCommandBar(editor),
+  }),
   editOnly: true,
   initialState: {
     commands: [] as readonly EditorCommandBarAction[],

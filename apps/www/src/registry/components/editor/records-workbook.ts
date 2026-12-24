@@ -1,5 +1,18 @@
-import { type Editor, type Path, defineIndex, nodeText } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type Editor,
+  type Path,
+  defineIndex,
+  nodeText,
+  indexGet,
+  nodesById,
+  nodesEntries,
+  nodesGet,
+  nodesRemove,
+  nodesReplace,
+  textDelete,
+  textInsert,
+} from 'platejs';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   type CalcGraph,
   type CalcSumArithmetic,
@@ -29,7 +42,7 @@ import {
   scalarToScaled,
   type WorkbookEvaluation,
 } from 'platejs/database/records';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import { HistoryPlugin } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
 
@@ -832,12 +845,12 @@ export const writeLedgerTableCell = (
   if (nextRawText.trim().startsWith('=')) {
     return { ok: false, reason: 'Formula writes are disallowed.' };
   }
-  if (editor.read.view.isReadOnly()) {
+  if (editor.state.readOnly) {
     return { ok: false, reason: 'Editor is read-only.' };
   }
   const authored = editor.plugin(AuthoredPlugin);
   if (authored.installed) {
-    const view = authored.read.view();
+    const view = authoredView(editor);
     if ('intent' in view && view.intent === 'propose') {
       return {
         ok: false,
@@ -852,7 +865,7 @@ export const writeLedgerTableCell = (
     }
   }
 
-  const workbook = editor.read.index(documentWorkbookIndex, 'accepted');
+  const workbook = indexGet(editor, documentWorkbookIndex, 'accepted');
   if (!workbook) {
     return { ok: false, reason: 'No workbook tables found in document.' };
   }
@@ -885,11 +898,11 @@ export const writeLedgerTableCell = (
 
   const tableEntry =
     typeof sheetInput.table.id === 'string' && sheetInput.table.id.length > 0
-      ? editor.read.nodes.byId(sheetInput.table.id)
+      ? nodesById(editor, sheetInput.table.id)
       : undefined;
   let tablePath: Path | null = tableEntry ? tableEntry.path : null;
   if (!tablePath) {
-    for (const [node, path] of editor.read.nodes.entries({
+    for (const [node, path] of nodesEntries(editor, {
       at: [],
       type: TablePlugin,
     })) {
@@ -999,11 +1012,11 @@ export const writeLedgerTableCell = (
 
   const cellPath: Path = [...tablePath, targetRawRowIdx, targetCellChildIdx];
   const lock = editor.plugin(BaseLockPlugin);
-  if (lock.installed && lock.read.isLocked(cellPath)) {
+  if (lock.installed && isLocked(editor, cellPath)) {
     return { ok: false, reason: 'Target cell is locked.' };
   }
 
-  const cellNode = editor.read.nodes.get(cellPath)?.[0] as
+  const cellNode = nodesGet(editor, cellPath)?.[0] as
     | LedgerTableNodeLike
     | undefined;
   if (!cellNode) {
@@ -1017,7 +1030,7 @@ export const writeLedgerTableCell = (
 
   const hasHistory = editor.plugin(HistoryPlugin).installed;
   const firstBlockPath: Path = [...cellPath, 0];
-  const firstBlock = editor.read.nodes.get(firstBlockPath)?.[0] as
+  const firstBlock = nodesGet(editor, firstBlockPath)?.[0] as
     | LedgerTableNodeLike
     | undefined;
   const cellChildCount = Array.isArray(cellNode.children)
@@ -1029,7 +1042,7 @@ export const writeLedgerTableCell = (
   const textPath: Path = [...firstBlockPath, 0];
   const existingLeaf =
     firstBlockChildCount > 0
-      ? (editor.read.nodes.get(textPath)?.[0] as { text?: string } | undefined)
+      ? (nodesGet(editor, textPath)?.[0] as { text?: string } | undefined)
       : undefined;
   const existingLen =
     typeof existingLeaf?.text === 'string' ? existingLeaf.text.length : 0;
@@ -1041,17 +1054,17 @@ export const writeLedgerTableCell = (
 
     if (firstBlock && firstBlockChildCount > 0) {
       for (let extra = cellChildCount - 1; extra >= 1; extra -= 1) {
-        tx.nodes.remove({ at: [...cellPath, extra] });
+        nodesRemove(tx, { at: [...cellPath, extra] });
       }
       for (
         let extraLeaf = firstBlockChildCount - 1;
         extraLeaf >= 1;
         extraLeaf -= 1
       ) {
-        tx.nodes.remove({ at: [...firstBlockPath, extraLeaf] });
+        nodesRemove(tx, { at: [...firstBlockPath, extraLeaf] });
       }
       if (existingLen > 0) {
-        tx.text.delete({
+        textDelete(tx, {
           at: {
             anchor: { offset: 0, path: textPath },
             focus: { offset: existingLen, path: textPath },
@@ -1059,12 +1072,12 @@ export const writeLedgerTableCell = (
         });
       }
       if (nextRawText.length > 0) {
-        tx.text.insert(nextRawText, {
+        textInsert(tx, nextRawText, {
           at: { offset: 0, path: textPath },
         });
       }
     } else {
-      tx.nodes.replace([{ children: [{ text: nextRawText }], type: 'p' }], {
+      nodesReplace(tx, [{ children: [{ text: nextRawText }], type: 'p' }], {
         at: firstBlockPath,
       });
     }

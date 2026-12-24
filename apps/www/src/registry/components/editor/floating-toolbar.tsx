@@ -2,7 +2,14 @@
 
 import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cn } from 'cn';
-import { BaseDndPlugin } from 'platejs/dnd';
+import {
+  focusEditor,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionIsCollapsed,
+  selectionNodeEntries,
+} from 'platejs';
+import { BaseDndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
 import {
   type Editor,
   type RangeGeometry,
@@ -16,7 +23,7 @@ import {
   useIsomorphicLayoutEffect,
   useSelectionGeometry,
 } from 'platejs/react';
-import { BaseTablePlugin } from 'platejs/table';
+import { BaseTablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -38,18 +45,18 @@ import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 export function hasTableCellSelection(editor: Editor): boolean {
   const dnd = editor.plugin(BaseDndPlugin);
 
-  if (dnd.installed) return dnd.read.hasTableCellSelection();
+  if (dnd.installed) return dndHasTableCellSelection(editor);
 
   const table = editor.plugin(BaseTablePlugin);
-  const cells = table.installed ? (table.read.selection()?.cells ?? []) : [];
+  const cells = table.installed ? (tableSelection(editor)?.cells ?? []) : [];
 
   if (cells.length < 2) return false;
 
   const cellKeys = new Set(cells.map(([cell]) => editor.key(cell)));
 
-  return editor.read.selection
-    .nodes()
-    .every(([node]) => cellKeys.has(editor.key(node)));
+  return selectionNodeEntries(editor).every(([node]) =>
+    cellKeys.has(editor.key(node))
+  );
 }
 
 const FLOATING_TOOLBAR_MIDDLEWARE = [
@@ -74,7 +81,7 @@ export function FloatingToolbar({
     React.useState<HTMLElement | null>(null);
   const selectionState = useEditorSelector(
     (editor) => {
-      const hasNodes = editor.read.selection.nodes().length > 0;
+      const hasNodes = selectionNodeEntries(editor).length > 0;
 
       return {
         hasBlockNodeSelection: hasNodes && !hasTableCellSelection(editor),
@@ -553,7 +560,7 @@ function KeyboardToolbar({
     let shrinkHeight = viewport.height;
     const reveal = () => {
       cancelReveal?.();
-      const focus = editor.read.selection()?.focus;
+      const focus = selectionGet(editor)?.focus;
       const barRect = bar.getBoundingClientRect();
       const targetEditable = editableElement ?? editableRef.current;
       const selection = doc.getSelection();
@@ -562,7 +569,7 @@ function KeyboardToolbar({
 
       cancelReveal =
         focus &&
-        editor.api.dom.scrollIntoView(focus, {
+        scrollEditorIntoView(editor, focus, {
           block: 'nearest',
           scrollMargin: {
             bottom:
@@ -1070,7 +1077,7 @@ function TextFloatingToolbar({
             // Focus restoration re-exports the editor selection synchronously or on the next selectionchange tick.
             suppressDismissResetRef.current = true;
             globalThis.clearTimeout(suppressTimerRef.current);
-            editor.api.dom.focus();
+            focusEditor(editor);
             suppressTimerRef.current = globalThis.setTimeout(() => {
               suppressDismissResetRef.current = false;
               suppressTimerRef.current = undefined;
@@ -1111,7 +1118,7 @@ function PositionedFloatingToolbar({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const modelCollapsed = useEditorSelector(
-    (current) => current.read.selection.isCollapsed(),
+    (current) => selectionIsCollapsed(current),
     { dependsOn: 'selection' }
   );
   const editableRef = useEditableRef();
@@ -1185,7 +1192,7 @@ function PositionedFloatingToolbar({
         doc.activeElement instanceof NodeCtor &&
         el.contains(doc.activeElement)
       ) {
-        editor.api.dom.focus();
+        focusEditor(editor);
       }
     };
   }, [editor, floatingEl]);

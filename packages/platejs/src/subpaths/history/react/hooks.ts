@@ -11,6 +11,8 @@ import {
   type Editor as CoreEditor,
   HistoryReplayPort,
   type Selection,
+  isEditorViewing,
+  selectionGet,
 } from '../../../core';
 import { isHotkey, isComposingKeyEvent } from '../../../dom';
 import {
@@ -337,8 +339,8 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
       (editor &&
         (getEditorReadOnlyState(editor) ||
           getEditorViewingState(editor) ||
-          editor.read.view.isReadOnly() ||
-          editor.read.view.isViewing()))
+          editor.state.readOnly ||
+          isEditorViewing(editor)))
     )
   );
   const coordinator = (
@@ -483,7 +485,7 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
             if (viewDomEl && viewDomEl.isConnected) {
               restoreTarget = {
                 editable: viewDomEl,
-                rootKey: editor.read.view.root() ?? 'main',
+                rootKey: editor.state.root ?? 'main',
               };
             } else {
               const mainEl = getMountedRootEditable(editor, 'main');
@@ -492,7 +494,7 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
           }
         }
         if (restoreTarget) {
-          const curSel = editor.read.selection();
+          const curSel = selectionGet(editor);
           prevSelForTarget =
             curSel && (curSel.root ?? 'main') === restoreTarget.rootKey
               ? curSel
@@ -521,7 +523,7 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
       );
       if (ok) {
         if (focusPolicy !== 'preserve' && editor) {
-          const selAfter = editor.read.selection();
+          const selAfter = selectionGet(editor);
           const selAfterRoot = selAfter?.root ?? 'main';
           const effectiveTarget =
             !fixedRoot &&
@@ -587,7 +589,7 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
                 effectiveTarget.rootKey,
                 effectiveTarget.editable
               );
-              const selToWrite = editor.read.selection();
+              const selToWrite = selectionGet(editor);
               if (
                 selToWrite &&
                 (selToWrite.root ?? 'main') === effectiveTarget.rootKey

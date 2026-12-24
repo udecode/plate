@@ -6,6 +6,10 @@ import {
   type Range,
   isTextNode,
   nodeNodes,
+  childrenGet,
+  focusEditor,
+  textDelete,
+  textInsert,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -173,7 +177,7 @@ const LintingPanel = ({
   const diagnostics = useEditorSelector((current) =>
     lintMode === 'off'
       ? NO_LINT_ISSUES
-      : collectLintIssues(current.read.children(), {
+      : collectLintIssues(childrenGet(current), {
           includeServerDiagnostics: lintMode === 'server',
         })
   );
@@ -181,7 +185,7 @@ const LintingPanel = ({
   const collectFromEditor = (mode: LintMode) =>
     mode === 'off'
       ? NO_LINT_ISSUES
-      : collectLintIssues(editor.read.children(), {
+      : collectLintIssues(childrenGet(editor), {
           includeServerDiagnostics: mode === 'server',
         });
 
@@ -203,12 +207,12 @@ const LintingPanel = ({
     }
 
     editor.update((tx) => {
-      tx.text.delete({ at: fix.range });
-      tx.text.insert(fixText, { at: fix.range.anchor });
+      textDelete(tx, { at: fix.range });
+      textInsert(tx, fixText, { at: fix.range.anchor });
     });
     setLintMode(mode);
     setSourceLabel('fixed');
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const receiveServerDiagnostics = () => {

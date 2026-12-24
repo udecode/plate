@@ -8,9 +8,14 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react';
-import { nodeText } from 'platejs';
-import { BaseInkPlugin, type InkTool } from 'platejs/ink';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import { nodeText, nodesById } from 'platejs';
+import { type InkTool, inkMarks, inkShownMarks } from 'platejs/ink';
+import {
+  InkContent,
+  InkPlugin,
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+} from 'platejs/ink/react';
 import {
   EditorElement,
   type EditorElementProps,
@@ -84,21 +89,16 @@ const loopSamples = (w: number, h: number): Sample[] =>
     ];
   });
 
-export const markIdsOf = (editor: PlateEditor, all = false) => {
-  const r = editor.plugin(BaseInkPlugin).read;
-
-  return (all ? r.marks() : r.shownMarks()).map((m) => m.id);
-};
+export const markIdsOf = (editor: PlateEditor, all = false) =>
+  (all ? inkMarks(editor) : inkShownMarks(editor)).map((m) => m.id);
 
 export const seedSteerMarkup = (
   editor: PlateEditor,
   options?: Readonly<{ force?: boolean; history?: 'push' | 'skip' }>
 ) => {
-  const ink = editor.plugin(InkPlugin);
-
-  if (!options?.force && ink.read.marks().length > 0) return true;
-  const cut = ink.api.measureAnchor({ blockId: CUT_ID, kind: 'block' });
-  const card = ink.api.measureAnchor({
+  if (!options?.force && inkMarks(editor).length > 0) return true;
+  const cut = inkMeasureAnchor(editor, { blockId: CUT_ID, kind: 'block' });
+  const card = inkMeasureAnchor(editor, {
     blockId: INK_STEER_CARD_ID,
     kind: 'block',
   });
@@ -107,7 +107,7 @@ export const seedSteerMarkup = (
     return false;
   }
   const [history, now] = [options?.history ?? 'skip', Date.now()];
-  const text = nodeText(editor.read.nodes.byId(CUT_ID)?.node ?? { text: '' });
+  const text = nodeText(nodesById(editor, CUT_ID)?.node ?? { text: '' });
   const lines = (cut.lineBoxes ?? []).flatMap((line) => {
     const raw = text.slice(line.startOffset ?? 0, line.endOffset ?? 0);
     const start =
@@ -117,7 +117,7 @@ export const seedSteerMarkup = (
       end > start
         ? ({ blockId: CUT_ID, end, kind: 'range', start } as const)
         : null;
-    const box = target ? ink.api.measureAnchor(target)?.box : null;
+    const box = target ? inkMeasureAnchor(editor, target)?.box : null;
 
     return target && box && box.width >= 8 && box.height >= 4
       ? [{ box, target }]
@@ -127,7 +127,7 @@ export const seedSteerMarkup = (
     history === 'push' && idx > 0 ? 'merge' : history;
 
   for (const [idx, { box, target }] of lines.entries()) {
-    ink.api.addAnchoredMark({
+    inkAddAnchoredMark(editor, {
       at: now + idx * 25,
       brush: STEER_BRUSH,
       history: nextHist(idx),
@@ -135,7 +135,7 @@ export const seedSteerMarkup = (
       target,
     });
   }
-  ink.api.addAnchoredMark({
+  inkAddAnchoredMark(editor, {
     at: now + (lines.length + 1) * 40,
     brush: STEER_BRUSH,
     history: nextHist(lines.length),
@@ -143,7 +143,7 @@ export const seedSteerMarkup = (
     target: { blockId: INK_STEER_CARD_ID, kind: 'block' },
   });
 
-  return ink.read.marks().length > 0;
+  return inkMarks(editor).length > 0;
 };
 
 const Redline = ({ after, before }: { after: string; before: string }) =>

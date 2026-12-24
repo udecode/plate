@@ -99,10 +99,10 @@ it('should apply bold formatting', () => {
   });
 
   editor.update((tx) => {
-    tx.marks.toggle('bold');
+    toggleMark(tx, 'bold');
   });
 
-  expect(editor.read.children()).toEqual(output.children);
+  expect(childrenGet(editor)).toEqual(output.children);
 });
 ```
 
@@ -133,10 +133,10 @@ it('should collapse selection on backspace', () => {
     initialSelection: input.selection,
   });
 
-  editor.update.slice.delete({ direction: 'backward' });
+  editor.update((tx) => { tx.run(DeleteSlice, { direction: 'backward' }); });
 
-  expect(editor.read.children()).toEqual(output.children);
-  expect(editor.read.selection()).toEqual(
+  expect(childrenGet(editor)).toEqual(output.children);
+  expect(selectionGet(editor)).toEqual(
     projectTestSelectionRange(output.selection)
   );
 });
@@ -230,11 +230,11 @@ describe('Table plugin', () => {
     });
 
     editor.update((tx) => {
-      tx.table.insert({ columns: 2, rows: 2 }, { select: true });
+      tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
     });
 
-    expect(editor.read.children()).toEqual(output.children);
-    expect(editor.read.selection()).toEqual(
+    expect(childrenGet(editor)).toEqual(output.children);
+    expect(selectionGet(editor)).toEqual(
       projectTestSelectionRange(output.selection)
     );
   });
@@ -280,11 +280,11 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       initialSelection: input.selection,
     });
 
-    editor.api.dom.clipboard.insertData({
+    insertClipboardData(editor, {
       getData: (type: string) => (type === 'text/plain' ? 'https://google.com' : ''),
     } as any);
 
-    expect(editor.read.children()).toEqual(output.children);
+    expect(childrenGet(editor)).toEqual(output.children);
   });
 });
 ```

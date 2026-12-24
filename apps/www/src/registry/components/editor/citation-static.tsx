@@ -1,3 +1,4 @@
+import { valueGet } from 'platejs';
 import {
   type BibliographyEntry,
   type CitationDocumentLike,
@@ -87,7 +88,7 @@ export function CitationElementStatic(
   } = React.useContext(CitationStaticContext);
   const { element } = props;
   const keys = isValidCitationKeys(element.keys) ? element.keys : [];
-  const doc = props.editor.read.value() as CitationDocumentLike;
+  const doc = valueGet(props.editor) as CitationDocumentLike;
   const index =
     providedIndex ?? getCachedStaticCitationIndex(doc, bibliography);
   const form = element.form === 'narrative' ? 'narrative' : 'parenthetical';

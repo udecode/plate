@@ -10,6 +10,16 @@ import {
   nodeText,
   pathNext,
   rangeIsCollapsed,
+  childrenGet,
+  nodesGet,
+  nodesInsert,
+  pointsStart,
+  selectionSet,
+  textInsert,
+  writeClipboardSelection,
+  nodesAbove,
+  nodesParent,
+  selectionGet,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -80,14 +90,14 @@ const exitHiddenSectionOnEnter = (hidden: HiddenBoundaryState) =>
   definePlugin('domCoverageHiddenEnter', {
     commands: ({ handle }) => [
       handle(editorCommands.insertBreak, ({ state }) => {
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (!selection || !rangeIsCollapsed(selection)) return false;
 
-        const summary = state.nodes.above({
+        const summary = nodesAbove(state, {
           match: (node) => isElementNode(node) && node.type === 'summary',
         });
-        const section = summary && state.nodes.parent(summary[1]);
+        const section = summary && nodesParent(state, summary[1]);
         const hiddenKey =
           section && isElementNode(section[0])
             ? sectionBodyHidden[section[0].type]
@@ -97,17 +107,18 @@ const exitHiddenSectionOnEnter = (hidden: HiddenBoundaryState) =>
 
         return state.transaction((tx) => {
           const nextPath = pathNext(section[1]);
-          const point = tx.nodes.get(nextPath)
-            ? tx.points.start(nextPath)
+          const point = nodesGet(tx, nextPath)
+            ? pointsStart(tx, nextPath)
             : undefined;
 
           if (point) {
-            tx.selection.set(point);
+            selectionSet(tx, point);
 
             return;
           }
 
-          tx.nodes.insert(
+          nodesInsert(
+            tx,
             { children: [{ text: '' }], type: 'paragraph' },
             { at: nextPath, select: true }
           );
@@ -235,7 +246,7 @@ const DomCoverageBoundariesExample = () => {
 
   const updateHiddenBody = useCallback(() => {
     editor.update((tx) => {
-      const node = tx.nodes.get(hiddenBodyPath)?.[0];
+      const node = nodesGet(tx, hiddenBodyPath)?.[0];
 
       if (!node) return;
 
@@ -244,7 +255,7 @@ const DomCoverageBoundariesExample = () => {
           ? (node as { text: string }).text
           : '';
 
-      tx.text.insert(` update-${Date.now().toString().slice(-4)}`, {
+      textInsert(tx, ` update-${Date.now().toString().slice(-4)}`, {
         at: { offset: text.length, path: [...hiddenBodyPath] },
       });
     });
@@ -253,7 +264,7 @@ const DomCoverageBoundariesExample = () => {
 
   const selectHiddenBody = useCallback(() => {
     editor.update((tx) => {
-      const node = tx.nodes.get(hiddenBodyPath)?.[0];
+      const node = nodesGet(tx, hiddenBodyPath)?.[0];
 
       if (!node) return;
 
@@ -262,7 +273,7 @@ const DomCoverageBoundariesExample = () => {
           ? (node as { text: string }).text
           : '';
 
-      tx.selection.set({
+      selectionSet(tx, {
         anchor: { offset: 0, path: [...hiddenBodyPath] },
         focus: { offset: text.length, path: [...hiddenBodyPath] },
       });
@@ -271,12 +282,14 @@ const DomCoverageBoundariesExample = () => {
   }, [editor, refreshTrace]);
 
   const selectAll = useCallback(() => {
-    editor.update.selection.set({
-      anchor: { offset: 0, path: [0, 0] },
-      focus: {
-        offset: nodeText(editor.read.children()[4]).length,
-        path: [4, 0],
-      },
+    editor.update((tx) => {
+      selectionSet(tx, {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: {
+          offset: nodeText(childrenGet(editor)[4]).length,
+          path: [4, 0],
+        },
+      });
     });
     refreshTrace();
   }, [editor, refreshTrace]);
@@ -284,7 +297,7 @@ const DomCoverageBoundariesExample = () => {
   const copySelection = useCallback(() => {
     const data = new DataTransfer();
 
-    editor.api.dom.clipboard.writeSelection(data);
+    writeClipboardSelection(editor, data);
     setCopyPreview(
       [
         `text/plain: ${data.getData('text/plain')}`,

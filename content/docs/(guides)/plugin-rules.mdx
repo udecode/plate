@@ -638,14 +638,15 @@ The `reset` rule action converts the current block to Plate's default block type
 
 ```tsx
 import { CodeBlockPlugin, createEditor } from 'platejs/react';
+import { nodesBlock, codeBlockToggle } from 'platejs';
 
 const editor = createEditor({
   plugins: [CodeBlockPlugin],
 });
 
 editor.update((tx) => {
-  if (tx.nodes.block({ type: CodeBlockPlugin })) {
-    tx.codeBlock.toggle();
+  if (nodesBlock(tx, { type: CodeBlockPlugin })) {
+    codeBlockToggle(tx);
   }
 });
 ```

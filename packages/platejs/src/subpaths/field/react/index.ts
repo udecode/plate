@@ -1,6 +1,7 @@
 import {
   BaseFieldPlugin,
   type FieldAccess,
+  fieldRead,
   type FieldRead,
 } from '../../../features/field';
 import {
@@ -66,7 +67,7 @@ export function useFieldRead(
     (current) => {
       const fromReader = readFieldWithAccess(current, fieldId);
       if (fromReader !== null) return fromReader;
-      const fallback = current.plugin(BaseFieldPlugin).read.field(fieldId);
+      const fallback = fieldRead(current, fieldId);
       return fallback
         ? { ...fallback, locked: false, waitsForReview: false }
         : null;

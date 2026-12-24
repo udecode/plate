@@ -7,6 +7,7 @@ import {
   PlusIcon,
   SearchIcon,
 } from 'lucide-react';
+import { recordGet } from 'platejs';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
   createPlateDocProjection,
@@ -97,7 +98,7 @@ const readDeliverables = (runtime: Runtime, docId: DocId) => {
   const editor = runtime.workspace.doc(docId).editor();
   const seed = WORKSPACE_QUERY_DOCS.find((doc) => doc.id === docId);
   return (seed?.deliverableIds ?? []).flatMap((id) => {
-    const data = editor?.read.records.get(deliverableRecords, id);
+    const data = editor ? recordGet(editor, deliverableRecords, id) : undefined;
     return data ? [{ ...data, id }] : [];
   });
 };

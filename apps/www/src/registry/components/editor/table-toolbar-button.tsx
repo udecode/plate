@@ -23,8 +23,23 @@ import {
   Ungroup,
   XIcon,
 } from 'lucide-react';
+import { focusEditor } from 'platejs';
 import { useEditor } from 'platejs/react';
-import { TablePlugin, useTableToolbarState } from 'platejs/table/react';
+import {
+  tableDistributeColumns,
+  tableInsert,
+  tableInsertColumn,
+  tableInsertRow,
+  tableMerge,
+  tableRemove,
+  tableRemoveColumn,
+  tableRemoveRow,
+  tableSetCellVerticalAlign,
+  tableSetStyle,
+  tableSortColumn,
+  tableSplit,
+} from 'platejs/table';
+import { useTableToolbarState } from 'platejs/table/react';
 import * as React from 'react';
 
 import {
@@ -110,7 +125,7 @@ export function TableToolbarButton() {
         align="start"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <DropdownMenuGroup>
@@ -141,9 +156,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMerge}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.merge();
+                  tableMerge(editor);
                 }}
               >
                 <Combine />
@@ -153,9 +168,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canUnmerge}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.split();
+                  tableSplit(editor);
                 }}
               >
                 <Ungroup />
@@ -184,9 +199,9 @@ export function TableToolbarButton() {
                   className="min-w-[180px]"
                   disabled={!canAlignCell}
                   onSelect={() => {
-                    if (editor.read.view.isReadOnly()) return;
+                    if (editor.state.readOnly) return;
 
-                    editor.plugin(TablePlugin).update.setCellVerticalAlign({
+                    tableSetCellVerticalAlign(editor, {
                       verticalAlign: item.value,
                     });
                   }}
@@ -211,9 +226,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertRowBefore}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.insertRow({
+                  tableInsertRow(editor, {
                     before: true,
                   });
                 }}
@@ -225,9 +240,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertRowAfter}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.insertRow();
+                  tableInsertRow(editor);
                 }}
               >
                 <ArrowDown />
@@ -237,9 +252,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canDeleteRow}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.removeRow();
+                  tableRemoveRow(editor);
                 }}
               >
                 <XIcon />
@@ -261,9 +276,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertColBefore}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.insertColumn({
+                  tableInsertColumn(editor, {
                     before: true,
                   });
                 }}
@@ -275,9 +290,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertColAfter}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.insertColumn();
+                  tableInsertColumn(editor);
                 }}
               >
                 {tableRtl ? <ArrowLeft /> : <ArrowRight />}
@@ -287,9 +302,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canDeleteCol}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor.plugin(TablePlugin).update.removeColumn();
+                  tableRemoveColumn(editor);
                 }}
               >
                 <XIcon />
@@ -300,11 +315,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canSort}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor
-                    .plugin(TablePlugin)
-                    .update.sortColumn({ direction: 'asc' });
+                  tableSortColumn(editor, { direction: 'asc' });
                 }}
               >
                 <ArrowDownAZIcon />
@@ -314,11 +327,9 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canSort}
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor
-                    .plugin(TablePlugin)
-                    .update.sortColumn({ direction: 'desc' });
+                  tableSortColumn(editor, { direction: 'desc' });
                 }}
               >
                 <ArrowDownZAIcon />
@@ -346,9 +357,7 @@ export function TableToolbarButton() {
                     );
 
                     if (match) {
-                      editor
-                        .plugin(TablePlugin)
-                        .update.setStyle({ borderStyle: match.value });
+                      tableSetStyle(editor, { borderStyle: match.value });
                     }
                   }}
                 >
@@ -365,9 +374,7 @@ export function TableToolbarButton() {
                 <DropdownMenuCheckboxItem
                   checked={selectedTable?.striped === true}
                   onCheckedChange={() => {
-                    editor
-                      .plugin(TablePlugin)
-                      .update.setStyle({ striped: !selectedTable?.striped });
+                    tableSetStyle(editor, { striped: !selectedTable?.striped });
                   }}
                 >
                   Alternating rows
@@ -375,7 +382,7 @@ export function TableToolbarButton() {
                 <DropdownMenuCheckboxItem
                   checked={selectedTable?.density === 'compact'}
                   onCheckedChange={() => {
-                    editor.plugin(TablePlugin).update.setStyle({
+                    tableSetStyle(editor, {
                       density:
                         selectedTable?.density === 'compact'
                           ? 'comfortable'
@@ -388,7 +395,7 @@ export function TableToolbarButton() {
                 <DropdownMenuCheckboxItem
                   checked={selectedTable?.stickyHeader === true}
                   onCheckedChange={() => {
-                    editor.plugin(TablePlugin).update.setStyle({
+                    tableSetStyle(editor, {
                       stickyHeader: !selectedTable?.stickyHeader,
                     });
                   }}
@@ -398,7 +405,7 @@ export function TableToolbarButton() {
                 <DropdownMenuCheckboxItem
                   checked={selectedTable?.stickyColumn === true}
                   onCheckedChange={() => {
-                    editor.plugin(TablePlugin).update.setStyle({
+                    tableSetStyle(editor, {
                       stickyColumn: !selectedTable?.stickyColumn,
                     });
                   }}
@@ -417,9 +424,7 @@ export function TableToolbarButton() {
                     );
 
                     if (match) {
-                      editor
-                        .plugin(TablePlugin)
-                        .update.setStyle({ layout: match.value });
+                      tableSetStyle(editor, { layout: match.value });
                     }
                   }}
                 >
@@ -433,11 +438,9 @@ export function TableToolbarButton() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={() => {
-                  if (editor.read.view.isReadOnly()) return;
+                  if (editor.state.readOnly) return;
 
-                  editor
-                    .plugin(TablePlugin)
-                    .update.distributeColumns({ width: null });
+                  tableDistributeColumns(editor, { width: null });
                 }}
               >
                 <Columns3Icon />
@@ -467,9 +470,9 @@ export function TableToolbarButton() {
             className="min-w-[180px]"
             disabled={!canDeleteTable}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(TablePlugin).update.remove();
+              tableRemove(editor);
             }}
           >
             <Trash2Icon />
@@ -519,9 +522,10 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
   };
 
   const insertTable = (rowIndex: number, colIndex: number) => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    editor.plugin(TablePlugin).update.insert(
+    tableInsert(
+      editor,
       {
         columns: colIndex + 1,
         header: true,

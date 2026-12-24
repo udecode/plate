@@ -7,6 +7,15 @@ import {
   pathEquals,
   pathIsDescendant,
   rangeEdges,
+  getEditableElement,
+  indexGet,
+  nodesById,
+  nodesGet,
+  nodesPath,
+  selectionGet,
+  selectionSet,
+  nodeKey,
+  schemaGet,
 } from '../../../core';
 import {
   type InkStrokeTextBinding,
@@ -221,7 +230,7 @@ const isBlockTargetedBySelection = (
 ): boolean => {
   if (isViewBlurred(editor)) return false;
 
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection) return false;
 
@@ -245,14 +254,14 @@ const isBlockTargetedBySelection = (
 const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] =>
   editor.read((state) => {
     const keys: NodeKey[] = [];
-    const block = state.nodes.get(blockPath)?.[0];
+    const block = nodesGet(state, blockPath)?.[0];
 
     if (!block || !isElementNode(block)) return keys;
 
-    const { schema } = editor.read;
+    const schema = schemaGet(editor);
     const walk = (node: Descendant) => {
       if (isTextNode(node)) {
-        const key = state.key(node);
+        const key = nodeKey(state, node);
 
         if (key) keys.push(key);
 
@@ -383,18 +392,18 @@ function InkStrokeTextWidget({
   }, [paintAt, payload, runtime, runtimeVersion]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLSpanElement>) => {
-    if (event.button !== 0 || editor.read.view.isReadOnly()) return;
+    if (event.button !== 0 || editor.state.readOnly) return;
 
-    const entry = editor.read.nodes.byId(binding.blockId);
+    const entry = nodesById(editor, binding.blockId);
 
     if (!entry) return;
 
-    const blockPath = editor.read.nodes.path(entry.key);
+    const blockPath = nodesPath(editor, entry.key);
 
     if (!blockPath) return;
 
     const leaves = collectNonVoidTextLeaves(
-      editor.read.schema,
+      editor.state.schema,
       entry.node,
       blockPath
     );
@@ -412,12 +421,14 @@ function InkStrokeTextWidget({
     // native-override: prevent contentEditable=false replace widget from stealing focus from editable text
     event.preventDefault();
     setViewBlurred(editor, false);
-    editor.update((tx) => {
-      tx.selection.set({
-        anchor: point,
-        focus: point,
+    if (!editor.state.readOnly) {
+      editor.update((tx) => {
+        selectionSet(tx, {
+          anchor: point,
+          focus: point,
+        });
       });
-    });
+    }
     editableRef.current?.focus({ preventScroll: true });
   };
 
@@ -481,16 +492,16 @@ export const createInkStrokeTextDecoration = () => ({
     ) => void;
   }>) => {
     const readSelectedBoundBlocks = (): Set<string> => {
-      const bindings = editor.read.index(inkStrokeTextBindingsIndex);
+      const bindings = indexGet(editor, inkStrokeTextBindingsIndex);
 
-      if (bindings.length === 0 || editor.read.view.isReadOnly()) {
+      if (bindings.length === 0 || editor.state.readOnly) {
         return new Set();
       }
 
       const selected = new Set<string>();
 
       for (const binding of bindings) {
-        const blockPath = editor.read.nodes.path(binding.key);
+        const blockPath = nodesPath(editor, binding.key);
 
         if (blockPath && isBlockTargetedBySelection(editor, blockPath)) {
           selected.add(binding.blockId);
@@ -502,18 +513,18 @@ export const createInkStrokeTextDecoration = () => ({
 
     const snapshotBindings = (): Map<string, InkStrokeTextBinding> =>
       new Map(
-        editor.read
-          .index(inkStrokeTextBindingsIndex)
-          .map((binding) => [binding.blockId, binding] as const)
+        indexGet(editor, inkStrokeTextBindingsIndex).map(
+          (binding) => [binding.blockId, binding] as const
+        )
       );
 
     let lastBindings = snapshotBindings();
     let lastSelected = readSelectedBoundBlocks();
-    let lastReadOnly = editor.read.view.isReadOnly();
+    let lastReadOnly = editor.state.readOnly;
 
     const syncDiff = () => {
       const nextBindings = snapshotBindings();
-      const nextReadOnly = editor.read.view.isReadOnly();
+      const nextReadOnly = editor.state.readOnly;
 
       if (lastBindings.size === 0 && nextBindings.size === 0) {
         lastReadOnly = nextReadOnly;
@@ -549,11 +560,11 @@ export const createInkStrokeTextDecoration = () => ({
       const nodeKeys: NodeKey[] = [];
 
       for (const blockId of dirtyBlockIds) {
-        const entry = editor.read.nodes.byId(blockId);
+        const entry = nodesById(editor, blockId);
 
         if (!entry) continue;
 
-        const blockPath = editor.read.nodes.path(entry.key);
+        const blockPath = nodesPath(editor, entry.key);
 
         if (!blockPath) continue;
 
@@ -602,7 +613,7 @@ export const createInkStrokeTextDecoration = () => ({
     };
     const syncEditableFocusListeners = () => {
       const nextEditable =
-        runtime.views.get(editor)?.editable ?? editor.api.dom.editable();
+        runtime.views.get(editor)?.editable ?? getEditableElement(editor);
 
       if (nextEditable === attachedEditable) return;
       attachedEditable?.removeEventListener('focusin', onFocusIn);
@@ -637,18 +648,18 @@ export const createInkStrokeTextDecoration = () => ({
       return EMPTY_DECORATIONS;
     }
 
-    if (editor.read.index(inkStrokeTextBindingsIndex).length === 0) {
+    if (indexGet(editor, inkStrokeTextBindingsIndex).length === 0) {
       return EMPTY_DECORATIONS;
     }
 
-    const { schema } = editor.read;
+    const schema = schemaGet(editor);
     let boundBlock: Descendant | null = null;
     let boundBlockPath: Path | null = null;
     let binding: InkStrokeTextBinding | null = null;
 
     for (let depth = path.length - 1; depth >= 1; depth -= 1) {
       const ancestorPath = path.slice(0, depth);
-      const ancestor = editor.read.nodes.get(ancestorPath)?.[0];
+      const ancestor = nodesGet(editor, ancestorPath)?.[0];
 
       if (!ancestor || !isElementNode(ancestor)) {
         return EMPTY_DECORATIONS;
@@ -660,7 +671,7 @@ export const createInkStrokeTextDecoration = () => ({
       const blockId = typeof ancestor.id === 'string' ? ancestor.id : null;
 
       if (blockId) {
-        const candidate = editor.read.index(inkStrokeTextBindingIndex, blockId);
+        const candidate = indexGet(editor, inkStrokeTextBindingIndex, blockId);
 
         if (candidate) {
           boundBlock = ancestor;
@@ -684,7 +695,7 @@ export const createInkStrokeTextDecoration = () => ({
     }
 
     if (
-      !editor.read.view.isReadOnly() &&
+      !editor.state.readOnly &&
       isBlockTargetedBySelection(editor, boundBlockPath)
     ) {
       return EMPTY_DECORATIONS;

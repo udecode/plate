@@ -22,6 +22,12 @@ import {
   definePlugin,
   type Editor as PlateEditor,
   isTextNode,
+  blockCount,
+  childrenGet,
+  nodesById,
+  nodesInsert,
+  textInsert,
+  valueReplace,
 } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -172,10 +178,10 @@ export const WritingReplayKit = [
 ] as const;
 
 const syncFrame = (editor: PlateEditor, frame: ReplayEvent) => {
-  if (engine.hashDocumentValue(editor.read.children()) !== frame.documentHash) {
-    editor
-      .update({ history: 'skip', origin: APPLY_ORIGIN })
-      .value.replace({ children: cloneValue(frame.value) });
+  if (engine.hashDocumentValue(childrenGet(editor)) !== frame.documentHash) {
+    editor.update({ history: 'skip', origin: APPLY_ORIGIN }, (tx) => {
+      valueReplace(tx, { children: cloneValue(frame.value) });
+    });
   }
 };
 
@@ -523,16 +529,17 @@ export function WritingReplayPlayer({
     atOffset?: number
   ) =>
     editor.update({ origin, summary }, (tx) => {
-      const hit = atOffset === undefined ? null : editor.read.nodes.byId(id);
+      const hit = atOffset === undefined ? null : nodesById(editor, id);
 
       if (hit && atOffset !== undefined) {
-        tx.text.insert(text, {
+        textInsert(tx, text, {
           at: { offset: atOffset, path: [...hit.path, 0] },
         });
       } else {
-        tx.nodes.insert(
+        nodesInsert(
+          tx,
           { children: [{ text }], id, type: 'paragraph' },
-          { at: [editor.read.blockCount()] }
+          { at: [blockCount(editor)] }
         );
       }
     });

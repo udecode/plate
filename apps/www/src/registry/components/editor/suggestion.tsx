@@ -14,12 +14,16 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { rangeIsExpanded } from 'platejs';
+import { rangeIsExpanded, selectionGet } from 'platejs';
 import {
   AUTHORED_COLOR_COUNT,
   type AuthoredChangeGroup,
   AuthoredPlugin,
   suggestionColorOf,
+  authoredChanges,
+  authoredGroupOf,
+  authoredSubscribeRefusals,
+  authoredView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -64,9 +68,10 @@ const readHoverReason = (
   editor: ReturnType<typeof useEditor>,
   groupId: string
 ): string | null => {
-  const changes = editor
-    .plugin(AuthoredPlugin)
-    .read.changes({ group: groupId, limit: HOVER_REASON_LIMIT }).items;
+  const changes = authoredChanges(editor, {
+    group: groupId,
+    limit: HOVER_REASON_LIMIT,
+  }).items;
 
   for (const { data } of changes) {
     if (typeof data?.reason === 'string') {
@@ -96,9 +101,7 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
   // The active change's card, read again after each review commit, so the
   // active rule follows the card through a merge or a new oldest change.
   const activeCard = useEditorSelector((editor) => {
-    const card = activeId
-      ? editor.plugin(AuthoredPlugin).read.groupOf(activeId)
-      : null;
+    const card = activeId ? authoredGroupOf(editor, activeId) : null;
 
     return card
       ? {
@@ -164,27 +167,27 @@ function vetoMessage(reasons: readonly string[]) {
 function SuggestionRefusals() {
   const editor = useEditor();
 
-  React.useEffect(() => {
-    const authored = editor.plugin(AuthoredPlugin);
+  React.useEffect(
+    () =>
+      authoredSubscribeRefusals(editor, (refusal) => {
+        const view = authoredView(editor);
+        const unrecorded =
+          'intent' in view && view.intent === 'edit'
+            ? 'Editing cannot record this change next to a pending suggestion yet. Accept or reject that suggestion first.'
+            : refusal.message ||
+              'Suggesting cannot record this change yet. Switch to Editing to make it.';
 
-    return authored.api.subscribeRefusals((refusal) => {
-      const view = authored.read.view();
-      const unrecorded =
-        'intent' in view && view.intent === 'edit'
-          ? 'Editing cannot record this change next to a pending suggestion yet. Accept or reject that suggestion first.'
-          : refusal.message ||
-            'Suggesting cannot record this change yet. Switch to Editing to make it.';
-
-      toast.error(
-        refusal.code === 'veto'
-          ? vetoMessage(refusal.reasons)
-          : refusal.code === 'generated-values'
-            ? 'Suggesting is off in this editor.'
-            : unrecorded,
-        { id: 'suggestion-refusal' }
-      );
-    });
-  }, [editor]);
+        toast.error(
+          refusal.code === 'veto'
+            ? vetoMessage(refusal.reasons)
+            : refusal.code === 'generated-values'
+              ? 'Suggesting is off in this editor.'
+              : unrecorded,
+          { id: 'suggestion-refusal' }
+        );
+      }),
+    [editor]
+  );
 
   return null;
 }
@@ -971,7 +974,6 @@ function SuggestionHoverPill({
     action: SuggestionDecisionAction,
     related: readonly string[] = []
   ) => {
-    const authored = editor.plugin(AuthoredPlugin);
     const conflictAuthorById =
       action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
     const result = decideSuggestionGroup({
@@ -983,7 +985,7 @@ function SuggestionHoverPill({
     });
 
     if (result.status === 'applied' || result.status === 'unchanged') {
-      if (activeId && !authored.read.groupOf(activeId)) setActiveId(null);
+      if (activeId && !authoredGroupOf(editor, activeId)) setActiveId(null);
       if (result.status === 'applied') {
         const rewindChangeId = result.ids[0];
         const canUndoDecision = canRewindSuggestionDecision(
@@ -1197,10 +1199,10 @@ export function SuggestionHoverActions({
   const quiet = useEditorSelector(
     (editor) => {
       const authored = editor.plugin(AuthoredPlugin);
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
 
       return (
-        (authored.installed && 'preview' in authored.read.view()) ||
+        (authored.installed && 'preview' in authoredView(editor)) ||
         (!!selection && rangeIsExpanded(selection))
       );
     },
@@ -1209,10 +1211,7 @@ export function SuggestionHoverActions({
   const active = enabled && !readOnly && !quiet;
   const [target, setTarget] = React.useState<HoverTarget | null>(null);
   const group = useEditorSelector(
-    (editor) =>
-      target
-        ? editor.plugin(AuthoredPlugin).read.groupOf(target.groupId)
-        : null,
+    (editor) => (target ? authoredGroupOf(editor, target.groupId) : null),
     { dependsOn: ['document', 'authored'] }
   );
   const targetRef = React.useRef(target);

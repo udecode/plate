@@ -22,7 +22,7 @@ type EditorDocumentValue = {
 
 `children` 是主要的可编辑正文。额外的 `roots` 用于存储页眉、页脚、内容根、同步块、题注以及由同一编辑器持有的其他可编辑区域。
 
-`meta` 存储那些描述符定义了带版本的 `persist` codec 的本地字段。Plate 会在 `editor.read.value()` 中编码这些字段，并在加载 `initialValue` 时校验其 codec 版本。未声明的 `meta` 键会作为普通 JSON 保留，因此不带状态字段的应用数据也应存放在这里。
+`meta` 存储那些描述符定义了带版本的 `persist` codec 的本地字段。Plate 会在 `valueGet(editor)` 中编码这些字段，并在加载 `initialValue` 时校验其 codec 版本。未声明的 `meta` 键会作为普通 JSON 保留，因此不带状态字段的应用数据也应存放在这里。
 
 `records` 按记录集和记录 ID 存储插件持有的记录，并将 `collab: "shared"` 的状态字段存储在 `records["shared-state"]` 下。
 
@@ -30,10 +30,10 @@ type EditorDocumentValue = {
 
 ## 保存文档
 
-通过 `editor.read.value()` 读取完整的文档值。
+通过 `valueGet(editor)` 读取完整的文档值。
 
 ```tsx
-const documentValue = editor.read.value();
+const documentValue = valueGet(editor);
 
 await saveDocument(JSON.stringify(documentValue));
 ```
@@ -50,7 +50,7 @@ await saveDocument(JSON.stringify(documentValue));
 
     localStorage.setItem(
       "editor.document",
-      JSON.stringify(editor.read.value())
+      JSON.stringify(valueGet(editor))
     );
   }}
 >
@@ -86,8 +86,8 @@ const editor = useCreateEditor({
 
 ```ts
 const persisted = {
-  document: editor.read.value(),
-  schema: editor.read.schema.identity(),
+  document: valueGet(editor),
+  schema: editor.state.schema.identity(),
 };
 ```
 
@@ -121,7 +121,7 @@ const documentTitle = defineStateField({
 通过编辑器读写状态字段。
 
 ```tsx
-const title = editor.read((state) => state.getField(documentTitle));
+const title = editor.read((state) => fieldGet(state, documentTitle));
 
 editor.update((tx) => {
   tx.setField(documentTitle, "Q3 Launch Brief");
@@ -154,7 +154,7 @@ setTitle("Imported title", {
 
 ## 持久化字段与本地字段
 
-省略 `persist` 即可定义本地运行时字段。Plate 会使该值可通过 `state.getField(field)` 读取，并在 `editor.read.value()` 中省略它。
+省略 `persist` 即可定义本地运行时字段。Plate 会使该值可通过 `state.getField(field)` 读取，并在 `valueGet(editor)` 中省略它。
 
 ```tsx
 const sidePanel = defineStateField({
@@ -175,7 +175,7 @@ editor.update((tx) => {
   tx.setField(documentTitle, "Remote Q2 Brief");
 });
 
-const commit = editor.read.lastCommit();
+const commit = lastCommitGet(editor);
 ```
 
 每次共享字段变更都会将其键名列入 `commit.dirtyStateKeys`，包括来自 `tx.setField`、`tx.value.replace`、历史撤销/重做以及远程同步更新的写入。从 `getField` 读取到的值与实时编辑器状态隔离，因此修改返回的 `Date`、`Map`、`Set` 或类型化数组绝不会破坏编辑器。

@@ -1,3 +1,4 @@
+import { nodesGet, nodesById } from '../../../core';
 import {
   clipsCssAxes,
   getOwnerWindow,
@@ -730,7 +731,7 @@ export const containerOwnsMarkedBlock = (
   );
 
   if (enclosingKey) {
-    const id = idOf(view.read.nodes.get(enclosingKey)?.[0]);
+    const id = idOf(nodesGet(view, enclosingKey)?.[0]);
 
     if (id !== undefined && byBlock.has(id)) {
       markedKeys.add(enclosingKey);
@@ -740,7 +741,7 @@ export const containerOwnsMarkedBlock = (
   }
 
   for (const blockId of byBlock.keys()) {
-    const hit = view.read((state) => state.nodes.byId(blockId));
+    const hit = view.read((state) => nodesById(state, blockId));
 
     if (!hit) continue;
 
@@ -802,7 +803,7 @@ export const touchedMarksOnMount = (
     if (markedKeys.has(key)) {
       affects = true;
     } else {
-      const id = idOf(view.read.nodes.get(key)?.[0]);
+      const id = idOf(nodesGet(view, key)?.[0]);
 
       if (id !== undefined && byBlock.has(id)) {
         markedKeys.add(key);

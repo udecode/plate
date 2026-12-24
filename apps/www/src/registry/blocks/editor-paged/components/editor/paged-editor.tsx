@@ -20,12 +20,14 @@ import {
   TrailingBlockPlugin,
 } from 'platejs';
 import type { PagePreset } from 'platejs/pagination';
+import { paginationGetPage, paginationSetPage } from 'platejs/pagination';
 import {
   normalizePageMargins,
   PaginationPlugin,
   usePageLayout,
   usePaginationZoom,
   useVisiblePageNumber,
+  paginationSetEnabled,
 } from 'platejs/pagination/react';
 import {
   BoldPlugin,
@@ -43,8 +45,8 @@ import {
   useEditorHistory,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
-import { BaseTablePlugin } from 'platejs/table';
-import { BaseTocPlugin } from 'platejs/toc';
+import { tableInsert } from 'platejs/table';
+import { tocInsert } from 'platejs/toc';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -318,10 +320,7 @@ function PagedMenubar({
             <DropdownMenuItem
               onSelect={() => {
                 editor.update((tx) => {
-                  tx.plugin(BaseTablePlugin).insert(
-                    { header: true },
-                    { select: true }
-                  );
+                  tableInsert(tx, { header: true }, { select: true });
                 });
               }}
             >
@@ -330,7 +329,7 @@ function PagedMenubar({
             <DropdownMenuItem
               onSelect={() => {
                 editor.update((tx) => {
-                  tx.plugin(BaseTocPlugin).insert({}, { select: true });
+                  tocInsert(tx, {}, { select: true });
                 });
               }}
             >
@@ -460,7 +459,6 @@ function PagedEditorSurface({
   const editor = useEditor();
   const layout = usePageLayout();
   const paged = layout !== null;
-  const pagination = editor.plugin(PaginationPlugin).api;
   const { chrome, setActive, setChrome, setPageNumbersOpen } = usePageChrome();
   const [setupOpen, setSetupOpen] = React.useState(false);
   const [menusHidden, setMenusHidden] = React.useState(false);
@@ -482,34 +480,34 @@ function PagedEditorSurface({
     if (mobileCheckedRef.current) return;
     mobileCheckedRef.current = true;
     if (window.matchMedia('(max-width: 767px)').matches) {
-      pagination.setEnabled(false);
+      paginationSetEnabled(editor, false);
     }
-  }, [pagination]);
+  }, [editor]);
 
   React.useEffect(() => {
     const handleBeforePrint = () => {
-      refreshPageChrome(editor, pagination.getPage());
+      refreshPageChrome(editor, paginationGetPage(editor));
     };
 
     window.addEventListener('beforeprint', handleBeforePrint);
 
     return () => window.removeEventListener('beforeprint', handleBeforePrint);
-  }, [editor, pagination]);
+  }, [editor]);
 
-  const currentPage = pagination.getPage();
+  const currentPage = paginationGetPage(editor);
 
   const handlePrintLayoutChange = (enabled: boolean) => {
     if (!enabled) setActive(null);
-    pagination.setEnabled(enabled);
+    paginationSetEnabled(editor, enabled);
   };
 
   const handlePresetChange = (preset: PagePreset) => {
-    pagination.setEnabled(true);
-    pagination.setPage({ ...pagination.getPage(), preset });
+    paginationSetEnabled(editor, true);
+    paginationSetPage(editor, { ...paginationGetPage(editor), preset });
   };
 
   const handlePrint = () => {
-    refreshPageChrome(editor, pagination.getPage());
+    refreshPageChrome(editor, paginationGetPage(editor));
     window.print();
   };
 
@@ -517,8 +515,8 @@ function PagedEditorSurface({
     if (payload.mode === 'pageless') {
       setActive(null);
     }
-    pagination.setEnabled(payload.mode === 'paged');
-    pagination.setPage({
+    paginationSetEnabled(editor, payload.mode === 'paged');
+    paginationSetPage(editor, {
       ...currentPage,
       differentFirstPage: payload.differentFirstPage,
       differentOddEven: payload.differentOddEven,
@@ -544,7 +542,7 @@ function PagedEditorSurface({
   const handleExportDocx = async () => {
     const { exportPagedDocx } = await import('platejs/docx');
     const result = await exportPagedDocx(editor, {
-      fallbackPage: pagination.getPage(),
+      fallbackPage: paginationGetPage(editor),
       styles: DOCX_EXPORT_STYLES,
     });
     if (!result.ok) return;

@@ -11,9 +11,21 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot,
+  childrenGet,
+  nodesEntries,
+  selectionGet,
 } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
-import { BaseCommentsPlugin } from 'platejs/comments';
+import {
+  BaseCommentsPlugin,
+  commentsActiveIds,
+  commentsAttachment,
+  commentsGetThread,
+  commentsIdsAt,
+  commentsSubscribeActive,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
+} from 'platejs/comments';
 import { useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -261,10 +273,9 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
         if (!commentsPlugin.installed) return () => {};
 
-        const stopActive = commentsPlugin.api.subscribeActive(onChange);
-        const stopSnapshot = commentsPlugin.api.subscribeSnapshot(onChange);
-        const stopAttachments =
-          commentsPlugin.api.subscribeAttachments(onChange);
+        const stopActive = commentsSubscribeActive(editor, onChange);
+        const stopSnapshot = commentsSubscribeSnapshot(editor, onChange);
+        const stopAttachments = commentsSubscribeAttachments(editor, onChange);
         const stopCommit = editor.subscribeCommit(onChange);
 
         return () => {
@@ -283,14 +294,14 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (!commentsPlugin.installed) return null;
 
-      const activeIds = commentsPlugin.api.activeIds();
-      const selection = editor.read.selection();
-      const selectionIds = selection ? commentsPlugin.api.idsAt(selection) : [];
+      const activeIds = commentsActiveIds(editor);
+      const selection = selectionGet(editor);
+      const selectionIds = selection ? commentsIdsAt(editor, selection) : [];
       const candidates =
         activeIds.length > 0
           ? activeIds
           : selectionIds.filter(
-              (id) => !commentsPlugin.api.getThread(id)?.resolution
+              (id) => !commentsGetThread(editor, id)?.resolution
             );
 
       if (candidates.length === 0) return null;
@@ -298,18 +309,16 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       const view = resolveAIVisibleView(editor);
 
       if (!view) return null;
-
-      const viewComments = view.plugin(BaseCommentsPlugin);
-      const viewRoot = view.read.view.root() ?? 'main';
+      const viewRoot = view.state.root ?? 'main';
       const isVisibleCommentRange = (range: Range): boolean =>
         (selectionRoot(range) ?? 'main') === viewRoot;
 
       for (const candidateId of candidates) {
-        const thread = viewComments.api.getThread(candidateId);
+        const thread = commentsGetThread(view, candidateId);
 
         if (!thread) continue;
 
-        const attachment = viewComments.api.attachment(candidateId);
+        const attachment = commentsAttachment(view, candidateId);
 
         if (!attachment) continue;
 
@@ -342,7 +351,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (!view) return [];
 
-      return view.read.children().flatMap((node, index) => {
+      return childrenGet(view).flatMap((node, index) => {
         if (!isElementNode(node)) {
           return [];
         }
@@ -379,7 +388,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (!view) return null;
 
-      const selection = view.read.selection();
+      const selection = selectionGet(view);
 
       if (!selection || rangeIsCollapsed(selection)) return null;
 
@@ -389,7 +398,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (startIndex === undefined || endIndex === undefined) return null;
 
-      const children = view.read.children();
+      const children = childrenGet(view);
       const blockIds: string[] = [];
       const textParts: string[] = [];
 
@@ -416,7 +425,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       const selectedParts: string[] = [];
       let lastBlockIndex: number | undefined;
 
-      for (const [node, path] of view.read.nodes.entries({
+      for (const [node, path] of nodesEntries(view, {
         at: selection,
         match: isTextNode,
       })) {

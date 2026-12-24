@@ -7,9 +7,25 @@ import {
   SquareIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseInkPlugin, type InkDigitizedMode } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import { focusEditor } from 'platejs';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import {
+  BaseInkPlugin,
+  type InkDigitizedMode,
+  inkDropDigitized,
+  inkMarks,
+  inkCanRemoveMark,
+  inkShownMarks,
+} from 'platejs/ink';
+import {
+  InkPlugin,
+  inkSetDigitizedMode,
+  inkSetHidden,
+  inkSetPrintInk,
+  inkToggleAuthor,
+  inkReplayMarks,
+  inkStopReplay,
+} from 'platejs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -68,9 +84,8 @@ function InkSwitchToolbarButtonInner() {
   const replaying = useViewStore(InkPlugin, (state) => state.replaying);
   const hasVisibleMarks = useEditorSelector(
     (current) => {
-      const ink = current.plugin(BaseInkPlugin);
       const raw =
-        digitizedMode === 'hide' ? ink.read.shownMarks() : ink.read.marks();
+        digitizedMode === 'hide' ? inkShownMarks(current) : inkMarks(current);
 
       return raw.some((mark) => !hiddenAuthors.includes(mark.author));
     },
@@ -80,7 +95,7 @@ function InkSwitchToolbarButtonInner() {
     (current) => {
       const names = new Set<string>();
 
-      for (const mark of current.plugin(BaseInkPlugin).read.marks()) {
+      for (const mark of inkMarks(current)) {
         if (mark.author) names.add(mark.author);
       }
 
@@ -90,22 +105,21 @@ function InkSwitchToolbarButtonInner() {
   );
   const readOnly = useEditorSelector(
     (current) => {
-      if (current.read.view.isReadOnly()) return true;
+      if (current.state.readOnly) return true;
 
       const authored = current.plugin(AuthoredPlugin);
 
-      return authored.installed && 'preview' in authored.read.view();
+      return authored.installed && 'preview' in authoredView(current);
     },
     { dependsOn: ['readOnly', 'authored'] }
   );
   const hasRemovableDigitized = useEditorSelector(
     (current) => {
-      const ink = current.plugin(BaseInkPlugin);
-      const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
+      const shown = new Set(inkShownMarks(current).map((mark) => mark.id));
 
-      return ink.read
-        .marks()
-        .some((mark) => !shown.has(mark.id) && ink.read.canRemoveMark(mark.id));
+      return inkMarks(current).some(
+        (mark) => !shown.has(mark.id) && inkCanRemoveMark(current, mark.id)
+      );
     },
     { dependsOn: ['records', 'authored'] }
   );
@@ -129,22 +143,22 @@ function InkSwitchToolbarButtonInner() {
         <DropdownMenuContent
           align="start"
           onFinalFocus={(event) => {
-            if (!editor.read.view.isReadOnly()) {
+            if (!editor.state.readOnly) {
               event.preventDefault();
-              editor.api.dom.focus();
+              focusEditor(editor);
             }
           }}
         >
           <DropdownMenuCheckboxItem
             checked={hidden}
-            onSelect={() => editor.plugin(InkPlugin).api.setHidden(!hidden)}
+            onSelect={() => inkSetHidden(editor, !hidden)}
           >
             Hide ink
           </DropdownMenuCheckboxItem>
 
           <DropdownMenuCheckboxItem
             checked={printInk}
-            onSelect={() => editor.plugin(InkPlugin).api.setPrintInk(!printInk)}
+            onSelect={() => inkSetPrintInk(editor, !printInk)}
           >
             Include ink when printing
           </DropdownMenuCheckboxItem>
@@ -160,7 +174,7 @@ function InkSwitchToolbarButtonInner() {
                   (item) => item.value === value
                 )?.value;
 
-                if (mode) editor.plugin(InkPlugin).api.setDigitizedMode(mode);
+                if (mode) inkSetDigitizedMode(editor, mode);
               }}
             >
               {DIGITIZED_MODES.map((item) => (
@@ -184,9 +198,7 @@ function InkSwitchToolbarButtonInner() {
                     <DropdownMenuCheckboxItem
                       checked={visible}
                       key={author}
-                      onSelect={() =>
-                        editor.plugin(InkPlugin).api.toggleAuthor(author)
-                      }
+                      onSelect={() => inkToggleAuthor(editor, author)}
                     >
                       {author}
                     </DropdownMenuCheckboxItem>
@@ -201,10 +213,8 @@ function InkSwitchToolbarButtonInner() {
           <DropdownMenuItem
             disabled={!replaying && (hidden || !hasVisibleMarks)}
             onSelect={() => {
-              const ink = editor.plugin(InkPlugin).api;
-
-              if (replaying) ink.stopReplay();
-              else ink.replayMarks();
+              if (replaying) inkStopReplay(editor);
+              else inkReplayMarks(editor);
             }}
           >
             {replaying ? <SquareIcon /> : <PlayIcon />}
@@ -237,7 +247,7 @@ function InkSwitchToolbarButtonInner() {
             <AlertDialogAction
               onClick={() => {
                 editor.update((tx) => {
-                  tx.plugin(BaseInkPlugin).dropDigitized();
+                  inkDropDigitized(tx);
                 });
                 setConfirmDropOpen(false);
               }}

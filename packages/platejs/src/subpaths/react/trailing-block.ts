@@ -3,6 +3,14 @@ import {
   type Editor as CoreEditor,
   isElementNode,
   isTextNode,
+  blockAt,
+  blockCount,
+  focusEditor,
+  isEditorViewing,
+  pointsEnd,
+  resolveDOMNode,
+  selectionSet,
+  nodesInsert,
 } from '../../core';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 
@@ -92,8 +100,8 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   if (
     !entry ||
     editor.kit.pluginsByKey.has('singleBlock') ||
-    editor.read.view.isReadOnly() ||
-    editor.read.view.isViewing()
+    editor.state.readOnly ||
+    isEditorViewing(editor)
   ) {
     return false;
   }
@@ -108,13 +116,13 @@ export const tryFocusOrAppendTrailingBlockBelow = (
     return false;
   }
 
-  const vr = editor.read.view.root();
+  const vr = editor.state.root;
   const root = vr === 'main' ? undefined : vr;
-  const total = editor.read.blockCount(root);
+  const total = blockCount(editor, root);
   const lastIdx = total - 1;
-  const last = total > 0 ? editor.read.blockAt(lastIdx, root) : null;
+  const last = total > 0 ? blockAt(editor, lastIdx, root) : null;
   if (total > 0) {
-    const dom = last && editor.api?.dom?.resolveDOMNode?.(last);
+    const dom = last && resolveDOMNode(editor, last);
     if (!dom) return false;
     const rect = dom.getBoundingClientRect();
     if ((!rect.width && !rect.height) || clientY <= rect.bottom) return false;
@@ -138,17 +146,22 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   );
 
   if (av?.intent === 'propose' || ap?.getMode?.() === 'suggesting') {
-    const end = editor.read.points.end([], root);
+    const end = pointsEnd(editor, [], root);
     if (!end) return false;
-    editor.update.selection.set(end);
-    editor.api.dom.focus({ preventScroll: true });
+    editor.update((tx) => {
+      selectionSet(tx, end);
+    });
+    focusEditor(editor, { preventScroll: true });
     return true;
   }
   const index = emptyPlain ? lastIdx : total;
   editor.tx(
     (tx) => {
       if (!emptyPlain) {
-        tx.insertNodes([], index, [{ children: [{ text: '' }], type }], root);
+        nodesInsert(tx, [{ children: [{ text: '' }], type }], {
+          at: [index],
+          root,
+        });
       }
       const pt = { offset: 0, path: [index, 0] };
       tx.setSelection({
@@ -162,6 +175,6 @@ export const tryFocusOrAppendTrailingBlockBelow = (
       ? { origin: 'dom:selection', save: false }
       : { merge: false, origin: 'dom:padding-click' }
   );
-  editor.api?.dom?.focus?.({ preventScroll: true });
+  focusEditor(editor, { preventScroll: true });
   return true;
 };

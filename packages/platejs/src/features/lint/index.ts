@@ -1,5 +1,6 @@
 import {
   type Commit,
+  createPortToken,
   definePlugin,
   type Descendant,
   type Editor,
@@ -14,7 +15,21 @@ import {
   type Range,
   sameValue,
   nodeFindTextRanges,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
 } from '../../core';
+import { getRawSession } from '../../core/commit-pipeline';
+import {
+  getTxDraft,
+  TX_DRAFT,
+  TX_SURFACE_EDITOR,
+} from '../../core/tx-internal';
+import type { Transaction } from '../../core/tx-types';
 
 /** A replacement option on a finding, with an optional UI button label. */
 export type LintFix = Readonly<{
@@ -98,7 +113,103 @@ const SEVERITY_RANK: Readonly<Record<LintFinding['severity'], number>> = {
   warning: 2,
 };
 
-const CODE_BLOCK_TYPES = new Set(['code-block', 'codeBlock', 'code_block']);
+const CODE_BLOCK_TYPES =
+  /*#__PURE__*/
+  new Set(['code-block', 'codeBlock', 'code_block']);
+
+type LintRuntime = LintApi & LintCommands;
+
+const LINT_RUNTIME_PORT =
+  /*#__PURE__*/
+  createPortToken<LintRuntime>('LintRuntimePort');
+
+const LINT_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<object, LintRuntime>();
+
+const resolveLintEditor = (target: Editor | Transaction): Editor =>
+  (target as unknown as Record<symbol, Editor | undefined>)[
+    TX_SURFACE_EDITOR
+  ] ??
+  (TX_DRAFT in target
+    ? (getTxDraft(target as Transaction)?.params.editor as Editor)
+    : (target as Editor));
+
+const getLintRuntime = (
+  target: Editor | Transaction
+): LintRuntime | undefined => {
+  const editor = resolveLintEditor(target);
+  return (
+    editor.getPort?.(LINT_RUNTIME_PORT) ??
+    (typeof editor.getSession === 'function'
+      ? LINT_RUNTIMES.get(getRawSession(editor))
+      : undefined)
+  );
+};
+
+/** Returns active lint findings intersecting the current caret on `editor`. */
+export function lintAt(editor: Editor): readonly LintFinding[] {
+  const viewRoot = editor.state.root;
+  if (viewRoot && viewRoot !== 'main') return NO_FINDINGS;
+  return getLintRuntime(editor)?.at() ?? NO_FINDINGS;
+}
+
+/** Clears all lint findings, dismissals, and active state on `editor`. */
+export function lintClear(editor: Editor): void {
+  getLintRuntime(editor)?.clear();
+}
+
+/** Dismisses a single lint finding by `id` on `editor`. */
+export function lintDismiss(editor: Editor, id: string): boolean {
+  return getLintRuntime(editor)?.dismiss(id) ?? false;
+}
+
+/** Returns all active lint findings on `editor`. */
+export function lintFindings(editor: Editor): readonly LintFinding[] {
+  return getLintRuntime(editor)?.findings() ?? NO_FINDINGS;
+}
+
+/** Returns the live document range for lint finding `id` on `editor`, or `null`. */
+export function lintRange(editor: Editor, id: string): Range | null {
+  return getLintRuntime(editor)?.range(id) ?? null;
+}
+
+/** Runs lint rules (optionally replacing the configured rule list) on `editor`. */
+export function lintRun(
+  editor: Editor,
+  rules?: readonly LintRule[]
+): readonly LintFinding[] {
+  return getLintRuntime(editor)?.run(rules) ?? NO_FINDINGS;
+}
+
+/** Applies the fix at `index` for lint finding `id` on `target` (editor or active transaction). */
+export function lintFix(
+  target: Editor | Transaction,
+  id: string,
+  index?: number
+): boolean {
+  const editor = resolveLintEditor(target);
+  const viewRoot = editor.state.root;
+  if (viewRoot && viewRoot !== 'main') return false;
+  if (!('steps' in target) && editor.state.readOnly) {
+    throw new Error('Cannot fix lint findings in a read-only view');
+  }
+  return getLintRuntime(target)?.fix(id, index) ?? false;
+}
+
+/** Moves selection to the next (`1`) or previous (`-1`) lint finding on `target`. */
+export function lintMove(target: Editor | Transaction, delta: -1 | 1): boolean {
+  const viewRoot = resolveLintEditor(target).state.root;
+  if (viewRoot && viewRoot !== 'main') return false;
+  return getLintRuntime(target)?.move(delta) ?? false;
+}
+
+/** Selects the document range of lint finding `id` on `target`. */
+export function lintSelect(target: Editor | Transaction, id: string): boolean {
+  const viewRoot = resolveLintEditor(target).state.root;
+  if (viewRoot && viewRoot !== 'main') return false;
+  return getLintRuntime(target)?.select(id) ?? false;
+}
 
 function normalizeFix(fix: LintFix | string): LintFix {
   if (typeof fix === 'string') return { text: fix };
@@ -177,7 +288,7 @@ interface LintBlockEntry {
 
 function collectLintBlocks(
   editor: Editor,
-  children: readonly Descendant[] = editor.read.children(),
+  children: readonly Descendant[] = childrenGet(editor),
   at?: Path
 ): LintBlockEntry[] {
   const out: LintBlockEntry[] = [];
@@ -194,7 +305,7 @@ function collectLintBlocks(
       }
       const path = [...prefix, i];
       if (CODE_BLOCK_TYPES.has(node.type)) {
-        const key = editor.read.key(node) || path.join(',');
+        const key = nodeKey(editor, node) || path.join(',');
         out.push({
           block: node,
           blockKey: key,
@@ -210,7 +321,7 @@ function collectLintBlocks(
       if (hasBlockChildren) {
         walk(node.children, path);
       } else {
-        const key = editor.read.key(node) || path.join(',');
+        const key = nodeKey(editor, node) || path.join(',');
         out.push({
           block: node,
           blockKey: key,
@@ -860,286 +971,312 @@ export const BaseLintPlugin: PluginHandle<
     return flattened;
   };
 
+  const lintApi: LintApi = {
+    at: (): readonly LintFinding[] => {
+      if (!state.get('active')) {
+        lastAtResult = NO_FINDINGS;
+        return NO_FINDINGS;
+      }
+      const selection = selectionGet(editor);
+      if (
+        !selection ||
+        (selection.root && selection.root !== 'main') ||
+        selection.kind !== 'text'
+      ) {
+        lastAtResult = NO_FINDINGS;
+        return NO_FINDINGS;
+      }
+      const { focus } = selection;
+      if (!initialized) {
+        const rules = getConfiguredRules();
+        if (rules !== currentRules) {
+          blockRecords.clear();
+          currentRules = rules;
+        }
+        const blocks = collectLintBlocks(
+          editor,
+          childrenGet(editor),
+          focus.path
+        );
+        for (const block of blocks) {
+          if (blockRecords.get(block.blockKey)?.block !== block.block) {
+            evaluateBlock(block, rules, new Map(), false, true);
+          }
+        }
+        rebuildSnapshot(blocks);
+      } else ensureSynced();
+      const matchedEntries = entries
+        .filter(
+          (e) =>
+            comparePoints(focus, e.range.anchor) >= 0 &&
+            comparePoints(focus, e.range.focus) <= 0
+        )
+        .sort(
+          (a, b) =>
+            SEVERITY_RANK[b.finding.severity] -
+              SEVERITY_RANK[a.finding.severity] ||
+            comparePoints(a.range.anchor, b.range.anchor) ||
+            a.ruleIndex - b.ruleIndex
+        );
+
+      if (matchedEntries.length === 0) {
+        lastAtResult = NO_FINDINGS;
+        return NO_FINDINGS;
+      }
+
+      const matched = matchedEntries.map((e) => e.finding);
+      if (
+        matched.length === lastAtResult.length &&
+        matched.every((item, idx) => item === lastAtResult[idx])
+      ) {
+        return lastAtResult;
+      }
+
+      lastAtResult = Object.freeze(matched);
+      return lastAtResult;
+    },
+    clear: (): void => {
+      abortAllBlocks();
+      blockRecords.clear();
+      dismissalsByBlock.clear();
+      entries = [];
+      findingsSnapshot = NO_FINDINGS;
+      lastAtResult = NO_FINDINGS;
+      state.set('active', false);
+      state.set('error', null);
+      bumpVersion();
+    },
+    dismiss: (id: string): boolean => {
+      ensureSynced();
+      if (!state.get('active')) return false;
+      const target = entries.find((e) => e.finding.id === id);
+      if (!target) return false;
+
+      let list = dismissalsByBlock.get(target.blockKey);
+      if (!list) {
+        list = [];
+        dismissalsByBlock.set(target.blockKey, list);
+      }
+      list.push({
+        end: target.end,
+        message: target.finding.message,
+        ruleId: target.finding.ruleId,
+        start: target.start,
+        text: target.finding.text,
+      });
+
+      const rec = blockRecords.get(target.blockKey);
+      if (rec) {
+        const ruleMatches = rec.byRule.get(target.ruleIndex);
+        if (ruleMatches) {
+          rec.byRule.set(
+            target.ruleIndex,
+            ruleMatches.filter((m) => m.finding.id !== id)
+          );
+        }
+      }
+
+      rebuildSnapshot();
+      bumpVersion();
+      return true;
+    },
+    findings: (): readonly LintFinding[] => {
+      ensureSynced();
+      if (!state.get('active')) return NO_FINDINGS;
+      return findingsSnapshot;
+    },
+    range: (id: string): Range | null => {
+      ensureSynced();
+      if (!state.get('active')) return null;
+      return entries.find((e) => e.finding.id === id)?.range ?? null;
+    },
+    run: (rules?: readonly LintRule[]): readonly LintFinding[] => {
+      const activeRules = rules ?? getConfiguredRules();
+      if (rules !== undefined) {
+        state.set('rules', rules);
+      }
+      state.set('active', true);
+      return runFullEvaluation(activeRules, {
+        bump: true,
+        clearDismissals: true,
+      });
+    },
+  };
+
+  const lintCommands: LintCommands = {
+    fix: (id: string, index = 0): boolean => {
+      ensureSynced();
+      if (!state.get('active')) return false;
+      if (editor.state.readOnly) {
+        throw new Error('Cannot fix lint findings in a read-only view');
+      }
+      const entry = entries.find((e) => e.finding.id === id);
+      const fix = entry?.finding.fixes[index];
+      const record = entry && blockRecords.get(entry.blockKey);
+      if (!entry || !fix || !record) return false;
+      let applied = false;
+      const commit = editor.tx(
+        (tx) => {
+          const draft =
+            nodesGet(tx, entry.path)?.[0] !== record.block ||
+            tx.steps.some((step) => step.kind !== 'setSelection');
+          const current = draft
+            ? collectLintBlocks(editor, tx.children()).find(
+                (b) => b.block === record.block
+              )
+            : projectBlock(editor, record.block, entry.path);
+          if (
+            !current ||
+            current.spans.some(
+              (span) =>
+                span.readOnly &&
+                span.start < entry.end &&
+                span.end > entry.start
+            )
+          ) {
+            return;
+          }
+          const spans = current.spans.filter(
+            (span) => span.start < entry.end && span.end > entry.start
+          );
+          const first = spans[0];
+          if (!first) return;
+          const start = entry.start - first.start;
+          for (const span of spans.reverse()) {
+            const offset = Math.max(entry.start - span.start, 0);
+            const end = Math.min(span.end, entry.end) - span.start;
+            if (end > offset) {
+              textDeleteAt(tx, { offset, path: span.path }, end - offset);
+            }
+          }
+          if (fix.text) {
+            textInsertAt(tx, { offset: start, path: first.path }, fix.text);
+          }
+          const point = { path: first.path, offset: start + fix.text.length };
+          tx.setSelection({ kind: 'text', anchor: point, focus: point });
+          applied = draft;
+        },
+        { merge: false, origin: 'lint:fix' }
+      );
+      return applied || commit !== null;
+    },
+    move: (delta: -1 | 1): boolean => {
+      ensureSynced();
+      if (!state.get('active')) return false;
+      let moved = false;
+      editor.tx((tx) => {
+        let ranges = entries.map((e) => e.range);
+        if (tx.steps.some((step) => step.kind !== 'setSelection')) {
+          const controller = new AbortController();
+          try {
+            ranges = nodeFindTextRanges(
+              tx.children(),
+              (text, [block]) => {
+                if (!isElementNode(block)) return [];
+                return getConfiguredRules().flatMap((rule) => {
+                  try {
+                    const matches = rule.check(text, {
+                      block,
+                      editor,
+                      signal: controller.signal,
+                    });
+                    if (!isPromiseLike(matches)) return [...matches];
+                    Promise.resolve(matches).catch(() => {});
+                  } catch {
+                    // Draft errors cannot be published before commit.
+                  }
+                  return [];
+                });
+              },
+              { content: true, schema: editor.kit.schema }
+            );
+            ranges.sort(
+              (a, b) =>
+                comparePoints(a.anchor, b.anchor) ||
+                comparePoints(a.focus, b.focus)
+            );
+          } finally {
+            controller.abort();
+          }
+        }
+        const unique = ranges.filter(
+          (r, i) => !i || !sameValue(ranges[i - 1], r)
+        );
+        if (!unique.length) return;
+        const sel = tx.selection();
+        let index = delta > 0 ? 0 : unique.length - 1;
+        if (sel?.kind === 'text' && (!sel.root || sel.root === 'main')) {
+          const [start, end] = orderPoints(sel.anchor, sel.focus);
+          const exact = unique.findIndex(
+            (r) =>
+              !comparePoints(r.anchor, start) && !comparePoints(r.focus, end)
+          );
+          if (exact !== -1) {
+            index = (exact + delta + unique.length) % unique.length;
+          } else {
+            const next =
+              delta > 0
+                ? unique.findIndex((r) => comparePoints(r.anchor, start) >= 0)
+                : unique.findLastIndex(
+                    (r) => comparePoints(r.anchor, start) < 0
+                  );
+            if (next !== -1) index = next;
+          }
+        }
+        tx.setSelection({ ...unique[index], kind: 'text' });
+        moved = true;
+      });
+      return moved;
+    },
+    select: (id: string): boolean => {
+      ensureSynced();
+      if (!state.get('active')) return false;
+      const entry = entries.find((e) => e.finding.id === id);
+      if (!entry) return false;
+      const { anchor, focus } = entry.range;
+      const rangeRoot = anchor.root;
+      editor.tx((tx) => {
+        tx.setSelection({
+          anchor: { offset: anchor.offset, path: anchor.path },
+          focus: { offset: focus.offset, path: focus.path },
+          kind: 'text',
+          ...(rangeRoot ? { root: rangeRoot } : {}),
+        });
+      });
+      return true;
+    },
+  };
+
+  const lintRuntime: LintRuntime = { ...lintApi, ...lintCommands };
+  if (editor && typeof editor.getSession === 'function') {
+    const rawSession = getRawSession(editor) as {
+      readonly registerPort?: <T>(token: unknown, impl: T) => void;
+      readonly unregisterPort?: <T>(token: unknown, expectedImpl?: T) => void;
+    };
+    LINT_RUNTIMES.set(rawSession, lintRuntime);
+  }
+
   return {
     activate: ({ onCleanup }) => {
+      const session = getRawSession(editor) as {
+        readonly registerPort?: <T>(token: unknown, impl: T) => void;
+        readonly unregisterPort?: <T>(token: unknown, expectedImpl?: T) => void;
+      };
+      LINT_RUNTIMES.set(session, lintRuntime);
+      if (!editor.getPort(LINT_RUNTIME_PORT)) {
+        session.registerPort?.(LINT_RUNTIME_PORT, lintRuntime);
+      }
       onCleanup(() => {
         disposed = true;
+        session.unregisterPort?.(LINT_RUNTIME_PORT, lintRuntime);
         abortAllBlocks();
         blockRecords.clear();
         dismissalsByBlock.clear();
         refreshListeners.clear();
       });
     },
-    api: (): LintApi => ({
-      at: (): readonly LintFinding[] => {
-        if (!state.get('active')) {
-          lastAtResult = NO_FINDINGS;
-          return NO_FINDINGS;
-        }
-        const selection = editor.read.selection();
-        if (
-          !selection ||
-          (selection.root && selection.root !== 'main') ||
-          selection.kind !== 'text'
-        ) {
-          lastAtResult = NO_FINDINGS;
-          return NO_FINDINGS;
-        }
-        const { focus } = selection;
-        if (!initialized) {
-          const rules = getConfiguredRules();
-          if (rules !== currentRules) {
-            blockRecords.clear();
-            currentRules = rules;
-          }
-          const blocks = collectLintBlocks(
-            editor,
-            editor.read.children(),
-            focus.path
-          );
-          for (const block of blocks) {
-            if (blockRecords.get(block.blockKey)?.block !== block.block) {
-              evaluateBlock(block, rules, new Map(), false, true);
-            }
-          }
-          rebuildSnapshot(blocks);
-        } else ensureSynced();
-        const matchedEntries = entries
-          .filter(
-            (e) =>
-              comparePoints(focus, e.range.anchor) >= 0 &&
-              comparePoints(focus, e.range.focus) <= 0
-          )
-          .sort(
-            (a, b) =>
-              SEVERITY_RANK[b.finding.severity] -
-                SEVERITY_RANK[a.finding.severity] ||
-              comparePoints(a.range.anchor, b.range.anchor) ||
-              a.ruleIndex - b.ruleIndex
-          );
-
-        if (matchedEntries.length === 0) {
-          lastAtResult = NO_FINDINGS;
-          return NO_FINDINGS;
-        }
-
-        const matched = matchedEntries.map((e) => e.finding);
-        if (
-          matched.length === lastAtResult.length &&
-          matched.every((item, idx) => item === lastAtResult[idx])
-        ) {
-          return lastAtResult;
-        }
-
-        lastAtResult = Object.freeze(matched);
-        return lastAtResult;
-      },
-      clear: (): void => {
-        abortAllBlocks();
-        blockRecords.clear();
-        dismissalsByBlock.clear();
-        entries = [];
-        findingsSnapshot = NO_FINDINGS;
-        lastAtResult = NO_FINDINGS;
-        state.set('active', false);
-        state.set('error', null);
-        bumpVersion();
-      },
-      dismiss: (id: string): boolean => {
-        ensureSynced();
-        if (!state.get('active')) return false;
-        const target = entries.find((e) => e.finding.id === id);
-        if (!target) return false;
-
-        let list = dismissalsByBlock.get(target.blockKey);
-        if (!list) {
-          list = [];
-          dismissalsByBlock.set(target.blockKey, list);
-        }
-        list.push({
-          end: target.end,
-          message: target.finding.message,
-          ruleId: target.finding.ruleId,
-          start: target.start,
-          text: target.finding.text,
-        });
-
-        const rec = blockRecords.get(target.blockKey);
-        if (rec) {
-          const ruleMatches = rec.byRule.get(target.ruleIndex);
-          if (ruleMatches) {
-            rec.byRule.set(
-              target.ruleIndex,
-              ruleMatches.filter((m) => m.finding.id !== id)
-            );
-          }
-        }
-
-        rebuildSnapshot();
-        bumpVersion();
-        return true;
-      },
-      findings: (): readonly LintFinding[] => {
-        ensureSynced();
-        if (!state.get('active')) return NO_FINDINGS;
-        return findingsSnapshot;
-      },
-      range: (id: string): Range | null => {
-        ensureSynced();
-        if (!state.get('active')) return null;
-        return entries.find((e) => e.finding.id === id)?.range ?? null;
-      },
-      run: (rules?: readonly LintRule[]): readonly LintFinding[] => {
-        const activeRules = rules ?? getConfiguredRules();
-        if (rules !== undefined) {
-          state.set('rules', rules);
-        }
-        state.set('active', true);
-        return runFullEvaluation(activeRules, {
-          bump: true,
-          clearDismissals: true,
-        });
-      },
-    }),
-    commands: () => ({
-      fix: (id: string, index = 0): boolean => {
-        ensureSynced();
-        if (!state.get('active')) return false;
-        if (editor.read.view.isReadOnly()) {
-          throw new Error('Cannot fix lint findings in a read-only view');
-        }
-        const entry = entries.find((e) => e.finding.id === id);
-        const fix = entry?.finding.fixes[index];
-        const record = entry && blockRecords.get(entry.blockKey);
-        if (!entry || !fix || !record) return false;
-        let applied = false;
-        const commit = editor.tx(
-          (tx) => {
-            const draft =
-              tx.nodes.get(entry.path)?.[0] !== record.block ||
-              tx.steps.some((step) => step.kind !== 'setSelection');
-            const current = draft
-              ? collectLintBlocks(editor, tx.children()).find(
-                  (b) => b.block === record.block
-                )
-              : projectBlock(editor, record.block, entry.path);
-            if (
-              !current ||
-              current.spans.some(
-                (span) =>
-                  span.readOnly &&
-                  span.start < entry.end &&
-                  span.end > entry.start
-              )
-            ) {
-              return;
-            }
-            const spans = current.spans.filter(
-              (span) => span.start < entry.end && span.end > entry.start
-            );
-            const first = spans[0];
-            if (!first) return;
-            const start = entry.start - first.start;
-            for (const span of spans.reverse()) {
-              const offset = Math.max(entry.start - span.start, 0);
-              const end = Math.min(span.end, entry.end) - span.start;
-              if (end > offset) tx.deleteText(span.path, offset, end - offset);
-            }
-            if (fix.text) tx.insertText(first.path, start, fix.text);
-            const point = { path: first.path, offset: start + fix.text.length };
-            tx.setSelection({ kind: 'text', anchor: point, focus: point });
-            applied = draft;
-          },
-          { merge: false, origin: 'lint:fix' }
-        );
-        return applied || commit !== null;
-      },
-      move: (delta: -1 | 1): boolean => {
-        ensureSynced();
-        if (!state.get('active')) return false;
-        let moved = false;
-        editor.tx((tx) => {
-          let ranges = entries.map((e) => e.range);
-          if (tx.steps.some((step) => step.kind !== 'setSelection')) {
-            const controller = new AbortController();
-            try {
-              ranges = nodeFindTextRanges(
-                tx.children(),
-                (text, [block]) => {
-                  if (!isElementNode(block)) return [];
-                  return getConfiguredRules().flatMap((rule) => {
-                    try {
-                      const matches = rule.check(text, {
-                        block,
-                        editor,
-                        signal: controller.signal,
-                      });
-                      if (!isPromiseLike(matches)) return [...matches];
-                      Promise.resolve(matches).catch(() => {});
-                    } catch {
-                      // Draft errors cannot be published before commit.
-                    }
-                    return [];
-                  });
-                },
-                { content: true, schema: editor.kit.schema }
-              );
-              ranges.sort(
-                (a, b) =>
-                  comparePoints(a.anchor, b.anchor) ||
-                  comparePoints(a.focus, b.focus)
-              );
-            } finally {
-              controller.abort();
-            }
-          }
-          const unique = ranges.filter(
-            (r, i) => !i || !sameValue(ranges[i - 1], r)
-          );
-          if (!unique.length) return;
-          const sel = tx.selection();
-          let index = delta > 0 ? 0 : unique.length - 1;
-          if (sel?.kind === 'text' && (!sel.root || sel.root === 'main')) {
-            const [start, end] = orderPoints(sel.anchor, sel.focus);
-            const exact = unique.findIndex(
-              (r) =>
-                !comparePoints(r.anchor, start) && !comparePoints(r.focus, end)
-            );
-            if (exact !== -1) {
-              index = (exact + delta + unique.length) % unique.length;
-            } else {
-              const next =
-                delta > 0
-                  ? unique.findIndex((r) => comparePoints(r.anchor, start) >= 0)
-                  : unique.findLastIndex(
-                      (r) => comparePoints(r.anchor, start) < 0
-                    );
-              if (next !== -1) index = next;
-            }
-          }
-          tx.setSelection({ ...unique[index], kind: 'text' });
-          moved = true;
-        });
-        return moved;
-      },
-      select: (id: string): boolean => {
-        ensureSynced();
-        if (!state.get('active')) return false;
-        const entry = entries.find((e) => e.finding.id === id);
-        if (!entry) return false;
-        const { anchor, focus } = entry.range;
-        const rangeRoot = anchor.root;
-        editor.tx((tx) => {
-          tx.setSelection({
-            anchor: { offset: anchor.offset, path: anchor.path },
-            focus: { offset: focus.offset, path: focus.path },
-            kind: 'text',
-            ...(rangeRoot ? { root: rangeRoot } : {}),
-          });
-        });
-        return true;
-      },
-    }),
+    api: (): LintApi => lintApi,
+    commands: (): LintCommands => lintCommands,
     decorate: {
       observe: ({ refresh }) => {
         refreshListeners.add(refresh);
@@ -1151,8 +1288,8 @@ export const BaseLintPlugin: PluginHandle<
         ensureSynced();
         if (
           !state.get('active') ||
-          editor.read.node(path) !== node ||
-          view.read.view.root() !== editor.read.view.root()
+          nodeGet(editor, path) !== node ||
+          view.state.root !== editor.state.root
         ) {
           return NO_DECORATIONS;
         }

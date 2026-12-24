@@ -31,10 +31,26 @@ import {
   pathEquals,
   pathIsAncestor,
   pathParent,
+  focusEditor,
+  nodesAbove,
+  nodesBlocks,
+  nodesIsContent,
+  pointsStart,
+  selectionGet,
+  selectionNodeEntries,
+  selectionSet,
+  blockquoteToggle,
+  codeBlockToggle,
+  listSet,
+  nodesSet,
 } from 'platejs';
-import { BaseCalloutPlugin } from 'platejs/callout';
-import { BaseColumnGroupPlugin } from 'platejs/column';
-import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
+import { BaseCalloutPlugin, calloutToggle } from 'platejs/callout';
+import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
+import {
+  BaseDetailsPlugin,
+  BaseDetailsSummaryPlugin,
+  detailsToggle,
+} from 'platejs/details';
 import {
   type Editor,
   useEditor,
@@ -150,7 +166,7 @@ const hasWrapper = (
   return (
     portal.installed &&
     (entry[0].type === portal.schema.type ||
-      !!editor.read.nodes.above({
+      !!nodesAbove(editor, {
         at: entry[1],
         type: plugin,
       }))
@@ -160,7 +176,7 @@ const hasWrapper = (
 const getStructuralState = (editor: Editor): StructuralState => {
   const entries = readBlocks(editor, 'highest');
   const leafEntries = readBlocks(editor, 'lowest');
-  const selectedEntries = editor.read.selection.nodes();
+  const selectedEntries = selectionNodeEntries(editor);
   const hasSelection = entries.length > 0;
   const hasContainerNodeSelection = selectedEntries.some(([, selectedPath]) =>
     leafEntries.some(([, path]) => pathIsAncestor(selectedPath, path))
@@ -199,7 +215,7 @@ const getStructuralState = (editor: Editor): StructuralState => {
     columns.installed && entries.length === 1
       ? entries[0][0].type === columns.schema.type
         ? entries[0][0]
-        : editor.read.nodes.above({
+        : nodesAbove(editor, {
             at: entries[0][1],
             type: BaseColumnGroupPlugin,
           })?.[0]
@@ -225,9 +241,8 @@ const getStructuralState = (editor: Editor): StructuralState => {
     columns: {
       active: columnActive,
       count: columnGroup
-        ? columnGroup.children.filter((child) =>
-            editor.read.nodes.isContent(child)
-          ).length
+        ? columnGroup.children.filter((child) => nodesIsContent(editor, child))
+            .length
         : 0,
       eligible:
         columns.installed &&
@@ -305,7 +320,7 @@ const isListLeafFormat = (format: LeafFormat): format is ListType =>
   LIST_LEAF_FORMAT_SET.has(format);
 
 const applyGridListFormat = (
-  tx: Omit<PluginTransaction, 'command' | 'dom' | 'history' | 'plugins'>,
+  tx: PluginTransaction,
   format: ListType
 ): boolean => {
   const selection = tx.selection();
@@ -316,7 +331,7 @@ const applyGridListFormat = (
     'root' in selection && typeof selection.root === 'string'
       ? selection.root
       : undefined;
-  const blocks = tx.nodes.blocks({ mode: 'lowest' });
+  const blocks = nodesBlocks(tx, { mode: 'lowest' });
 
   if (blocks.length === 0) return false;
 
@@ -330,17 +345,17 @@ const applyGridListFormat = (
       patch.level = undefined;
     }
     if (Object.keys(patch).length > 0) {
-      tx.setNodeProps(path, patch, root);
+      nodesSet(tx, patch, { at: path, root });
     }
   }
 
-  return tx.plugin(BaseListPlugin).set({ type: format });
+  return listSet(tx, { type: format });
 };
 
 // Each check is a dry run of the item's own update, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const isGridSelection = editor.read.selection()?.kind === 'grid';
+  const isGridSelection = selectionGet(editor)?.kind === 'grid';
   const refused: RefusedItem[] = isGridSelection
     ? [
         ...getRefusedLeafFormats(
@@ -358,26 +373,26 @@ const getRefusedItems = (editor: Editor) => {
 
   if (
     editor.plugin(BaseBlockquotePlugin).installed &&
-    !editor.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle())
+    !editor.can((tx) => blockquoteToggle(tx))
   ) {
     refused.push('quote');
   }
   if (
     editor.plugin(BaseCalloutPlugin).installed &&
-    !editor.can((tx) => tx.plugin(BaseCalloutPlugin).toggle())
+    !editor.can((tx) => calloutToggle(tx))
   ) {
     refused.push('callout');
   }
   if (
     editor.plugin(BaseDetailsPlugin).installed &&
-    !editor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle())
+    !editor.can((tx) => detailsToggle(tx))
   ) {
     refused.push('details');
   }
   if (
     editor.plugin(BaseCodeBlockPlugin).installed &&
     !editor.can((tx) => {
-      tx.plugin(BaseCodeBlockPlugin).toggle();
+      codeBlockToggle(tx);
     })
   ) {
     refused.push('code');
@@ -388,7 +403,7 @@ const getRefusedItems = (editor: Editor) => {
 
       if (
         !editor.can((tx) => {
-          tx.plugin(BaseColumnGroupPlugin).toggle({ columns: count });
+          columnGroupToggle(tx, { columns: count });
         })
       ) {
         refused.push(count === 2 ? 'columns-2' : 'columns-3');
@@ -545,8 +560,8 @@ export function TurnIntoToolbarButton({
         label: itemLabel,
         value: type,
         onSelect: () => {
-          if (editor.read.selection()?.kind === 'grid') {
-            if (editor.read.view.isReadOnly()) return;
+          if (selectionGet(editor)?.kind === 'grid') {
+            if (editor.state.readOnly) return;
             editor.tx((tx) => {
               applyGridListFormat(tx, type);
             });
@@ -571,7 +586,7 @@ export function TurnIntoToolbarButton({
             onSelect: () => {
               const current = getStructuralState(editor).quote;
 
-              if (!current.eligible || editor.read.view.isReadOnly()) return;
+              if (!current.eligible || editor.state.readOnly) return;
 
               toggleBlockquote(editor);
             },
@@ -593,12 +608,12 @@ export function TurnIntoToolbarButton({
               if (
                 !portal.installed ||
                 !current.eligible ||
-                editor.read.view.isReadOnly()
+                editor.state.readOnly
               ) {
                 return;
               }
 
-              portal.update.toggle();
+              calloutToggle(editor);
             },
           },
         ]
@@ -614,13 +629,13 @@ export function TurnIntoToolbarButton({
             onSelect: () => {
               const current = getStructuralState(editor).details;
 
-              if (!current.eligible || editor.read.view.isReadOnly()) return;
+              if (!current.eligible || editor.state.readOnly) return;
 
               const portal = editor.plugin(BaseDetailsPlugin);
 
               if (!portal.installed) return;
 
-              portal.update.toggle();
+              detailsToggle(editor);
             },
           },
         ]
@@ -640,12 +655,12 @@ export function TurnIntoToolbarButton({
               if (
                 !portal.installed ||
                 !current.eligible ||
-                editor.read.view.isReadOnly()
+                editor.state.readOnly
               ) {
                 return;
               }
 
-              portal.update.toggle();
+              codeBlockToggle(editor);
             },
           },
         ]
@@ -667,12 +682,12 @@ export function TurnIntoToolbarButton({
             if (
               !portal.installed ||
               !current.eligible ||
-              editor.read.view.isReadOnly()
+              editor.state.readOnly
             ) {
               return;
             }
 
-            portal.update.toggle({ columns: count });
+            columnGroupToggle(editor, { columns: count });
           },
         }))
       : []),
@@ -682,14 +697,16 @@ export function TurnIntoToolbarButton({
     <DropdownMenu
       open={open}
       onOpenChange={(next) => {
-        if (next && !readOnly && !editor.read.selection()) {
-          const start = editor.read.points.start([]);
+        if (next && !readOnly && !selectionGet(editor)) {
+          const start = pointsStart(editor, []);
 
           if (start) {
-            editor.update({ history: 'skip' }).selection.set(start);
+            editor.update({ history: 'skip' }, (tx) => {
+              selectionSet(tx, start);
+            });
           }
 
-          editor.api.dom.focus({ preventScroll: true });
+          focusEditor(editor, { preventScroll: true });
         }
         setOpen(next);
       }}
@@ -749,7 +766,7 @@ export function TurnIntoToolbarButton({
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
         align="start"
       >

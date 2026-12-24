@@ -52,12 +52,12 @@ export const editor = createEditor({
 The registry insert toolbar maps `PLUGINS.date` to the plugin-owned update.
 
 ```tsx title="components/editor/transforms.ts"
-import { BaseDatePlugin } from 'platejs/date';
+import { BaseDatePlugin, dateInsert } from 'platejs/date';
 import { PLUGINS } from 'platejs';
 
 export const insertInlineMap = {
   [PLUGINS.date]: (editor) =>
-    editor.plugin(BaseDatePlugin).update.insert({}, { select: true }),
+    dateInsert(editor, {}, { select: true }),
 };
 ```
 
@@ -113,7 +113,7 @@ Use the base kit when rendering read-only output with `platejs/static`.
 
 ```tsx
 editor.update((tx) =>
-  tx.date.insert({ value: '2026-03-23' }, { select: true })
+  dateInsert(tx, { value: '2026-03-23' }, { select: true })
 );
 ```
 

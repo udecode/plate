@@ -6,6 +6,8 @@ import {
   type Path,
   isElementNode,
   isTextNode,
+  nodeGet,
+  valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { createCoreEditorView } from '../../core/scope';
@@ -35,9 +37,9 @@ const hasLockedFlagInNode = (node: Descendant | null | undefined): boolean => {
 };
 
 export const isAIPathNonWritable = (editor: Editor, path: Path): boolean => {
-  const root = editor.read.view.root();
+  const { root } = editor.state;
   const normalizedRoot = root && root !== 'main' ? root : undefined;
-  const node = editor.read.node(path, normalizedRoot);
+  const node = nodeGet(editor, path, normalizedRoot);
   if (hasLockedFlagInNode(node)) return true;
   if (isEditorLensView(editor)) return false;
   const lockPort = editor.getPort(LockPolicyPort);
@@ -90,7 +92,7 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
             return {
               ...inst,
               projectRead: (view: unknown, ...rest: unknown[]) => {
-                const rev = editor.read.revision();
+                const rev = editor.state.version;
                 if (hasReadCache && cachedReadRev === rev) {
                   return cachedReadResult;
                 }
@@ -113,7 +115,7 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
     ...(typeof origProjectValue === 'function'
       ? {
           projectValue: (value: unknown, ...rest: unknown[]) => {
-            const rev = editor.read.revision();
+            const rev = editor.state.version;
             if (rest.length === 0 && hasPVCache && cachedPVRev === rev) {
               return cachedPVResult;
             }
@@ -184,7 +186,7 @@ export const resolveAILensView = (
   }
   if (lens === 'allow-all') return editor;
 
-  const currentRoot = editor.read.view.root();
+  const currentRoot = editor.state.root;
 
   return createEditorView(editor, {
     lens,
@@ -242,7 +244,7 @@ export const tryResolveAILensView = (
   try {
     const view = resolveAILensView(editor, lens, apiName);
     if (lens && lens !== 'allow-all') {
-      const activeRoot = editor.read.view.root() ?? 'main';
+      const activeRoot = editor.state.root ?? 'main';
       if (!isLensRootAllowedForEditor(lens, activeRoot)) {
         return null;
       }
@@ -344,8 +346,8 @@ export const buildSerializeDocument = (
     return { children: [...nodes] };
   }
 
-  const value = editor.read.value();
-  const root = editor.read.view.root();
+  const value = valueGet(editor);
+  const { root } = editor.state;
   let roots: Record<string, ElementNode[]> | undefined;
 
   if (needsRoots && value.roots) {

@@ -5,6 +5,7 @@ import {
   isElementNode,
   isSafeObjectKey,
   pathEquals,
+  recordsGet,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import type { AuthoredApi, AuthoredRewindResult } from '../contracts';
@@ -56,7 +57,7 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
       return ok;
     },
     canRewind: (target?: AuthoredRewindTarget): boolean => {
-      if (editor.read.readOnly() || editor.read.view.isReadOnly()) {
+      if (editor.state.readOnly) {
         return false;
       }
       const historyEntry = editor.kit.pluginsByKey.get('history');
@@ -66,7 +67,7 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
       return getPort()?.canRewind?.(target) ?? false;
     },
     rewind: (target?: AuthoredRewindTarget): AuthoredRewindResult => {
-      if (editor.read.readOnly() || editor.read.view.isReadOnly()) {
+      if (editor.state.readOnly) {
         return Object.freeze({
           reason: 'read-only',
           status: 'blocked' as const,
@@ -117,7 +118,7 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
     conflicts: (
       query?: Readonly<{ changeId?: string; groupId?: string }>
     ): readonly AuthoredConflict[] => {
-      const list = readSuggestionsFromRecords(editor.read.records());
+      const list = readSuggestionsFromRecords(recordsGet(editor));
       const out: AuthoredConflict[] = [];
       const seenPairs = new Set<string>();
       const pushConflict = (

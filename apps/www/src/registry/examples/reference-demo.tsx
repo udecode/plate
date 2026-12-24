@@ -9,6 +9,14 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
+import {
+  focusEditor,
+  nodesById,
+  pointsStart,
+  scrollEditorIntoView,
+  selectionSet,
+  valueGet,
+} from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -63,20 +71,20 @@ function DocumentEditor({
   // Backlink clicks land the caret on the citing block.
   React.useEffect(() => {
     if (!focusBlockId || focusSeq === 0) return undefined;
-    const entry = editor.read.nodes.byId(focusBlockId);
-    const start = entry && editor.read.points.start(entry.path);
+    const entry = nodesById(editor, focusBlockId);
+    const start = entry && pointsStart(editor, entry.path);
     if (!start) return undefined;
     editor.update((tx) => {
-      tx.selection.set({ anchor: start, focus: start, kind: 'text' });
+      selectionSet(tx, { anchor: start, focus: start, kind: 'text' });
     });
-    editor.api.dom.focus();
-    return editor.api.dom.scrollIntoView(start, { scrollMode: 'if-needed' });
+    focusEditor(editor);
+    return scrollEditorIntoView(editor, start, { scrollMode: 'if-needed' });
   }, [editor, focusBlockId, focusSeq]);
 
   return (
     <EditorRoot
       editor={editor}
-      onValueChange={() => onChange(editor.read.value())}
+      onValueChange={() => onChange(valueGet(editor))}
     >
       <EditorFrame className="h-auto max-h-none flex-none @2xl:h-full @2xl:max-h-full @2xl:min-h-0 @2xl:flex-1 [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
         <EditorContainer className="flex-none overflow-visible @2xl:min-h-0 @2xl:flex-1 @2xl:overflow-y-auto">

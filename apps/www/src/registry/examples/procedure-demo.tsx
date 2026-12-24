@@ -8,6 +8,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { Value } from 'platejs';
+import { childrenGet } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -76,7 +77,7 @@ export default function ProcedureDemo() {
   }, []);
 
   const startNewRun = async () => {
-    const snapshot = structuredClone(templateEditor.read.children()) as Value;
+    const snapshot = structuredClone(childrenGet(templateEditor)) as Value;
     const revisionHash = await computeProcedureRevisionHash(
       snapshot,
       procedureRules

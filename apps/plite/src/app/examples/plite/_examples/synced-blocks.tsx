@@ -1,4 +1,15 @@
-import { HtmlPlugin, definePlugin, property, schema, target } from 'platejs';
+import {
+  HtmlPlugin,
+  definePlugin,
+  property,
+  schema,
+  target,
+  nodesInsert,
+  nodesSet,
+  rootsCreate,
+  rootsFork,
+  InsertNodes,
+} from 'platejs';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
@@ -151,8 +162,13 @@ const SyncedBlock = ({
       return;
     }
 
-    editor.update.nodes.insert(createSyncedBlock(bodyRoot, nextCopyId()), {
-      at: getNextSiblingPath(path),
+    editor.update((tx) => {
+      tx.run(InsertNodes, {
+        nodes: createSyncedBlock(bodyRoot, nextCopyId()),
+        options: {
+          at: getNextSiblingPath(path),
+        },
+      });
     });
   };
 
@@ -162,8 +178,8 @@ const SyncedBlock = ({
     }
 
     editor.update((tx) => {
-      tx.roots.fork(nextSyncedBlockRoot(), { at: path, slot: 'body' });
-      tx.nodes.set({ copyId: nextCopyId() }, { at: path });
+      rootsFork(tx, nextSyncedBlockRoot(), { at: path, slot: 'body' });
+      nodesSet(tx, { copyId: nextCopyId() }, { at: path });
     });
   };
 
@@ -223,8 +239,8 @@ const InsertSyncedBlockButton = () => {
         const bodyRoot = nextSyncedBlockRoot();
 
         editor.update((tx) => {
-          tx.roots.create(bodyRoot, createSyncedBlockBody());
-          tx.nodes.insert(createSyncedBlock(bodyRoot, nextCopyId()));
+          rootsCreate(tx, bodyRoot, createSyncedBlockBody());
+          nodesInsert(tx, createSyncedBlock(bodyRoot, nextCopyId()));
         });
       }}
       onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {

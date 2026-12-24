@@ -16,12 +16,18 @@ import type {
   EditorDocumentValue,
   PluginReference,
 } from 'platejs';
+import { historySnapshot, valueGet } from 'platejs';
 import {
   type AgentArtifactDescriptor,
   type ArtifactCheckpoint,
   diffArtifactDesignRecords,
 } from 'platejs/ai/artifacts';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  projectAuthoredDocument,
+  authoredDecide,
+  authoredChanges,
+} from 'platejs/authored';
 import {
   type Editor,
   EditorRoot,
@@ -152,7 +158,7 @@ function TurnDiff({
   const pendingCount = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
-      return authored.installed ? authored.read.changes().items.length : 0;
+      return authored.installed ? authoredChanges(current).items.length : 0;
     },
     { dependsOn: 'document' }
   );
@@ -164,11 +170,11 @@ function TurnDiff({
   const decidePending = (action: 'accept' | 'reject') => {
     const authored = editor.plugin(AuthoredPlugin);
     if (!authored.installed) return;
-    const changes = authored.read.changes().items;
+    const changes = authoredChanges(editor).items;
     if (changes.length === 0) return;
     editor.update((tx) => {
       tx.history.newBatch();
-      tx.plugin(AuthoredPlugin).decide([{ action, changes }]);
+      authoredDecide(tx, [{ action, changes }]);
     });
   };
 
@@ -532,7 +538,7 @@ function ArtifactEditorHost({
       cacheScope,
       cacheArtifactId,
       schema,
-      editor.read.value()
+      valueGet(editor)
     );
     window.addEventListener('pagehide', flushPendingWrite);
     return () => {
@@ -598,11 +604,10 @@ function AuthoredTurnReconciler({
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
       if (!authored.installed) return '';
-      const pendingIds = authored.read
-        .changes()
+      const pendingIds = authoredChanges(current)
         .items.map((item) => item.id)
         .join(',');
-      const verdicts = current.read.value().records?.['authored-verdicts'];
+      const verdicts = valueGet(current).records?.['authored-verdicts'];
       const verdictKeys =
         verdicts && typeof verdicts === 'object'
           ? Object.keys(verdicts).sort().join(',')
@@ -675,14 +680,14 @@ function DocCanvasBody({
   title: string;
 }>) {
   const hasDocContent = useEditorSelector(
-    (current) => !isBlankArtifactDocument(current.read.value()),
+    (current) => !isBlankArtifactDocument(valueGet(current)),
     { dependsOn: 'document' }
   );
   const firstPendingChangeId = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
       if (!authored.installed) return null;
-      return authored.read.changes().items[0]?.id ?? null;
+      return authoredChanges(current).items[0]?.id ?? null;
     },
     { dependsOn: 'document' }
   );
@@ -984,7 +989,7 @@ export function ArtifactDocPane({
                 <ArtifactDesignInspector
                   canUndo={
                     state.designSteps.length > 0 &&
-                    editor.read.history().undos.at(-1) ===
+                    historySnapshot(editor).undos.at(-1) ===
                       state.designSteps.at(-1)
                   }
                   diffs={designDiffs}

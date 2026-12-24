@@ -2,6 +2,18 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import {
+  textInsertAt,
+  childrenGet,
+  metaGet,
+  nodeKey,
+  recordGet,
+  rootGet,
+  nodesInsert,
+  nodesMove,
+  nodesRemove,
+  nodesSet,
+} from 'platejs';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot as createReactRoot } from 'react-dom/client';
@@ -175,8 +187,8 @@ export async function runVnextP0Regressions(): Promise<{
   test('Prototype pollution: record toString leak and __proto__ root blocked', () => {
     const ed = createEditor(createKit([]), [p('safe')]);
     ed.tx((tx) => tx.setRecord('comments', 'c1', { text: 'ok' }));
-    assert.equal(ed.read.record('comments', 'toString'), undefined);
-    assert.equal(ed.read.record('__proto__', 'polluted'), undefined);
+    assert.equal(recordGet(ed, 'comments', 'toString'), undefined);
+    assert.equal(recordGet(ed, '__proto__', 'polluted'), undefined);
     assert.throws(() => {
       ed.tx((tx) => tx.createRoot('__proto__', [p('evil')]));
     });
@@ -192,13 +204,13 @@ export async function runVnextP0Regressions(): Promise<{
     const ed = createEditor(createKit([]), [
       { children: [p('hi')], type: 'callout' },
     ]);
-    const k0 = ed.read.key([0]);
-    const k00 = ed.read.key([0, 0]);
-    const k000 = ed.read.key([0, 0, 0]);
-    ed.tx((tx) => tx.insertText([0, 0, 0], 2, '!'));
-    assert.equal(ed.read.key([0]), k0);
-    assert.equal(ed.read.key([0, 0]), k00);
-    assert.equal(ed.read.key([0, 0, 0]), k000);
+    const k0 = nodeKey(ed, [0]);
+    const k00 = nodeKey(ed, [0, 0]);
+    const k000 = nodeKey(ed, [0, 0, 0]);
+    ed.tx((tx) => textInsertAt(tx, { offset: 2, path: [0, 0, 0] }, '!'));
+    assert.equal(nodeKey(ed, [0]), k0);
+    assert.equal(nodeKey(ed, [0, 0]), k00);
+    assert.equal(nodeKey(ed, [0, 0, 0]), k000);
     ed.destroy();
   });
 
@@ -210,12 +222,12 @@ export async function runVnextP0Regressions(): Promise<{
     const anchorA1 = ed.createAnchor({ offset: 1, path: [0, 1, 0] });
     const anchorB0 = ed.createAnchor({ offset: 1, path: [1, 0, 0] });
     const anchorMoved = ed.createAnchor({ offset: 1, path: [0, 0, 0] });
-    ed.tx((tx) => tx.moveNode([0, 0], [1, 0]));
+    ed.tx((tx) => nodesMove(tx, { at: [0, 0], to: [1, 0] }));
     assert.deepEqual(anchorA1.read(), { offset: 1, path: [0, 0, 0] });
     assert.deepEqual(anchorB0.read(), { offset: 1, path: [1, 1, 0] });
     assert.deepEqual(anchorMoved.read(), { offset: 1, path: [1, 0, 0] });
     assert.throws(() => {
-      ed.tx((tx) => tx.moveNode([0], []));
+      ed.tx((tx) => nodesMove(tx, { at: [0], to: [] }));
     });
     ed.destroy();
   });
@@ -226,9 +238,9 @@ export async function runVnextP0Regressions(): Promise<{
       { children: [{ bold: true, text: 'Body' }], type: 'paragraph' },
     ]);
     ed.tx((tx) => tx.joinNodes([1]));
-    assert.equal(ed.read.children().length, 1);
+    assert.equal(childrenGet(ed).length, 1);
     assert.equal(ed.getPort(HistoryReplayPort)?.undo(), true);
-    const kids = ed.read.children() as any[];
+    const kids = childrenGet(ed) as any[];
     assert.equal(kids.length, 2);
     assert.equal(kids[0].type, 'heading');
     assert.equal(kids[0].level, 1);
@@ -245,10 +257,10 @@ export async function runVnextP0Regressions(): Promise<{
       roots: { header: [p('old-header')] },
     });
     ed.tx((tx) => tx.createRoot('header', [p('new-header')]));
-    const hdr1 = ed.read.root('header')?.[0];
+    const hdr1 = rootGet(ed, 'header')?.[0];
     assert.equal(hdr1?.children[0].text, 'new-header');
     assert.equal(ed.getPort(HistoryReplayPort)?.undo(), true);
-    const hdr2 = ed.read.root('header')?.[0];
+    const hdr2 = rootGet(ed, 'header')?.[0];
     assert.equal(hdr2?.children[0].text, 'old-header');
 
     const rootAnchor = ed.createAnchor({ offset: 2, path: [0, 0] }, 'header');
@@ -331,7 +343,7 @@ export async function runVnextP0Regressions(): Promise<{
     const editorA = createEditor(kit, s1);
     const editorB = createEditor(kit, [p('initB')]);
 
-    editorA.tx((tx) => tx.insertText([0, 0], 4, '!'));
+    editorA.tx((tx) => textInsertAt(tx, { offset: 4, path: [0, 0] }, '!'));
     let swapNotified = 0;
     editorB.subscribe((c) => {
       if (c.sessionSwapped) swapNotified += 1;
@@ -343,19 +355,19 @@ export async function runVnextP0Regressions(): Promise<{
 
     // Undo on editorB MUST apply to editorB (s1), NOT editorA (s2)!
     assert.equal(editorB.getPort(HistoryReplayPort)?.undo(), true);
-    assert.equal(editorB.read.children()[0].children[0].text, 'doc1');
-    assert.equal(editorA.read.children()[0].children[0].text, 'doc2');
+    assert.equal(childrenGet(editorB)[0].children[0].text, 'doc1');
+    assert.equal(childrenGet(editorA)[0].children[0].text, 'doc2');
 
     // Destroyed session rejected without detaching current session
     const dead = createDocumentSession([p('dead')]);
     dead.destroy();
     assert.throws(() => editorA.swapSession(dead));
-    assert.equal(editorA.read.children()[0].children[0].text, 'doc2');
+    assert.equal(childrenGet(editorA)[0].children[0].text, 'doc2');
 
     // Detached session blocks tx
     s1.detach();
     assert.equal(
-      editorB.tx((tx) => tx.insertText([0, 0], 0, 'X')),
+      editorB.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'X')),
       null
     );
     editorA.destroy();
@@ -367,7 +379,9 @@ export async function runVnextP0Regressions(): Promise<{
     const ReentrantCap = {
       createSessionState: () => ({
         beforeCommit: () => {
-          edRef.tx((tx: any) => tx.insertText([0, 0], 1, 'INNER'));
+          edRef.tx((tx: any) =>
+            textInsertAt(tx, { offset: 1, path: [0, 0] }, 'INNER')
+          );
           return { allow: true };
         },
         state: {},
@@ -382,9 +396,9 @@ export async function runVnextP0Regressions(): Promise<{
     );
     edRef = ed;
     assert.throws(() => {
-      ed.tx((tx) => tx.insertText([0, 0], 1, 'OUTER'));
+      ed.tx((tx) => textInsertAt(tx, { offset: 1, path: [0, 0] }, 'OUTER'));
     }, /Nested editor\.tx/);
-    assert.equal(ed.read.children()[0].children[0].text, 'A');
+    assert.equal(childrenGet(ed)[0].children[0].text, 'A');
     ed.destroy();
   });
 
@@ -429,14 +443,16 @@ export async function runVnextP0Regressions(): Promise<{
       ]),
       [p('one'), p('locked'), p('three')]
     );
-    ed.tx((tx) => tx.removeNodes([], 2, 1));
-    ed.tx((tx) => tx.insertText([0, 0], 3, '!'), { merge: true });
+    ed.tx((tx) => nodesRemove(tx, { at: [2] }));
+    ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '!'), {
+      merge: true,
+    });
     // Must undo in 2 distinct steps, NOT merged into 1!
     assert.equal(ed.use(HistoryPlugin).do.undo(), true);
-    assert.equal(ed.read.children()[0].children[0].text, 'one');
-    assert.equal(ed.read.children().length, 2);
+    assert.equal(childrenGet(ed)[0].children[0].text, 'one');
+    assert.equal(childrenGet(ed).length, 2);
     assert.equal(ed.use(HistoryPlugin).do.undo(), true);
-    assert.equal(ed.read.children().length, 3);
+    assert.equal(childrenGet(ed).length, 3);
 
     // pendingEffects cleared on veto
     let effUndoCount = 0;
@@ -448,17 +464,23 @@ export async function runVnextP0Regressions(): Promise<{
       () => {}
     );
     assert.equal(
-      ed.tx((tx) => tx.insertText([1, 0], 0, 'X')),
+      ed.tx((tx) => textInsertAt(tx, { offset: 0, path: [1, 0] }, 'X')),
       null
     );
-    ed.tx((tx) => tx.insertText([0, 0], 3, '?'));
+    ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '?'));
     ed.use(HistoryPlugin).do.undo();
     assert.equal(effUndoCount, 0);
 
     // maxDepth=2 enforced
-    ed.tx((tx) => tx.insertText([0, 0], 3, '1'), { merge: false });
-    ed.tx((tx) => tx.insertText([0, 0], 4, '2'), { merge: false });
-    ed.tx((tx) => tx.insertText([0, 0], 5, '3'), { merge: false });
+    ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '1'), {
+      merge: false,
+    });
+    ed.tx((tx) => textInsertAt(tx, { offset: 4, path: [0, 0] }, '2'), {
+      merge: false,
+    });
+    ed.tx((tx) => textInsertAt(tx, { offset: 5, path: [0, 0] }, '3'), {
+      merge: false,
+    });
     assert.equal(ed.use(HistoryPlugin).do.undo(), true);
     assert.equal(ed.use(HistoryPlugin).do.undo(), true);
     assert.equal(ed.use(HistoryPlugin).do.undo(), false);
@@ -516,7 +538,7 @@ export async function runVnextP0Regressions(): Promise<{
       { children: [p('First'), p('Second')], type: 'blockquote' },
     ]);
     const m = mountEditor(host, ed);
-    ed.tx((tx) => tx.insertText([0, 1, 0], 6, '!'));
+    ed.tx((tx) => textInsertAt(tx, { offset: 6, path: [0, 1, 0] }, '!'));
     const ps = m.dom.querySelectorAll('[data-node-type="paragraph"], p');
     assert.equal(ps[0]?.textContent, 'First');
     assert.equal(ps[1]?.textContent, 'Second!');
@@ -560,12 +582,12 @@ export async function runVnextP0Regressions(): Promise<{
       },
     });
     assert.equal(lastHoles.size, 2);
-    const cardKey = ed.read.key([0]);
+    const cardKey = nodeKey(ed, [0]);
     const initialContainer = lastHoles.get(cardKey)?.container;
     assert.ok(lastHoles.get(cardKey)?.contentDOM !== null);
 
     // Insert paragraph above card -> card shifts to [1] while keeping exact NodeKey & portal container
-    ed.tx((tx) => tx.insertNodes([], 0, [p('above')]));
+    ed.tx((tx) => nodesInsert(tx, [p('above')], { at: [0] }));
     const shiftedCard = lastHoles.get(cardKey);
     assert.equal(shiftedCard?.key, cardKey);
     assert.equal(shiftedCard?.container, initialContainer);
@@ -584,11 +606,11 @@ export async function runVnextP0Regressions(): Promise<{
     const compEnd = new Event('compositionend') as Event & { data?: string };
     compEnd.data = '日本語';
     m.dom.dispatchEvent(compEnd);
-    assert.equal(ed.read.children()[0].children[0].text, '日本語');
+    assert.equal(childrenGet(ed)[0].children[0].text, '日本語');
 
     // Surrogate-pair emoji backspace deletes full pair
     ed.tx((tx) => {
-      tx.insertText([0, 0], 3, '🚀');
+      textInsertAt(tx, { offset: 3, path: [0, 0] }, '🚀');
       tx.setSelection({
         anchor: { offset: 5, path: [0, 0] },
         focus: { offset: 5, path: [0, 0] },
@@ -600,7 +622,7 @@ export async function runVnextP0Regressions(): Promise<{
     };
     delEvt.inputType = 'deleteContentBackward';
     m.dom.dispatchEvent(delEvt);
-    assert.equal(ed.read.children()[0].children[0].text, '日本語');
+    assert.equal(childrenGet(ed)[0].children[0].text, '日本語');
 
     // Range replacement on insertText
     ed.tx((tx) =>
@@ -617,11 +639,11 @@ export async function runVnextP0Regressions(): Promise<{
     insEvt.inputType = 'insertText';
     insEvt.data = 'Hi';
     m.dom.dispatchEvent(insEvt);
-    assert.equal(ed.read.children()[0].children[0].text, 'Hi');
+    assert.equal(childrenGet(ed)[0].children[0].text, 'Hi');
 
     // Offset-0 backspace joins blocks
     ed.tx((tx) => {
-      tx.insertNodes([], 1, [p('There')]);
+      nodesInsert(tx, [p('There')], { at: [1] });
       tx.setSelection({
         anchor: { offset: 0, path: [1, 0] },
         focus: { offset: 0, path: [1, 0] },
@@ -633,8 +655,8 @@ export async function runVnextP0Regressions(): Promise<{
     };
     joinEvt.inputType = 'deleteContentBackward';
     m.dom.dispatchEvent(joinEvt);
-    assert.equal(ed.read.children().length, 1);
-    assert.equal(ed.read.children()[0].children[0].text, 'HiThere');
+    assert.equal(childrenGet(ed).length, 1);
+    assert.equal(childrenGet(ed)[0].children[0].text, 'HiThere');
 
     m.destroy();
     ed.destroy();
@@ -720,9 +742,13 @@ export async function runVnextP0Regressions(): Promise<{
       m.getBlockElement(1)?.style.transform ||
       m.getBlockElement(1)?.parentElement?.style.transform;
     // Grow block 0 to a tall code block
-    ed.tx((tx) => tx.setNodeProps([0], { type: 'code_block' }));
+    ed.tx((tx) => nodesSet(tx, { type: 'code_block' }, { at: [0] }));
     ed.tx((tx) =>
-      tx.insertText([0, 0], 2, '\nline2\nline3\nline4\nline5\nline6\nline7')
+      textInsertAt(
+        tx,
+        { offset: 2, path: [0, 0] },
+        '\nline2\nline3\nline4\nline5\nline6\nline7'
+      )
     );
     const b1After =
       m.getBlockElement(1)?.style.transform ||
@@ -821,11 +847,8 @@ export async function runVnextP0Regressions(): Promise<{
 
   test('Stable read singletons, usePluginState derived selector, reactive PlateView props, scoped bindWidget + renderStatic', () => {
     const ed = createEditor(createKit([]), [p('stable')]);
-    assert.strictEqual(
-      ed.read.children('missing'),
-      ed.read.children('missing')
-    );
-    assert.strictEqual(ed.read.meta(), ed.read.meta());
+    assert.strictEqual(childrenGet(ed, 'missing'), childrenGet(ed, 'missing'));
+    assert.strictEqual(metaGet(ed), metaGet(ed));
 
     const StatePlug = definePlugin({
       key: 'state-plug',

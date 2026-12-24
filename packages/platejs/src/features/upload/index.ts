@@ -13,8 +13,27 @@ import {
   type NodeKey,
   type Path,
   type PluginContext,
+  type PortToken,
   type StateStore,
   type Transaction,
+  blocksInsert,
+  childrenGet,
+  indicateEditorDrag,
+  nodeGet,
+  nodeKey,
+  nodesBlock,
+  nodesGet,
+  nodesReplace,
+  pointsStart,
+  resolveEditorDragTarget,
+  rootsGet,
+  schemaCanPlace,
+  selectionGet,
+  textInsert,
+  valueGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -22,13 +41,16 @@ import {
   getRawSession,
   getRawDocumentValue,
   runWithInternalReadOnlyBypass,
+  unwrapParentEditor,
 } from '../../core/commit-pipeline';
 import { inputStages } from '../../core/input-stages';
 import {
   getEditorViewAuthored,
   type ViewAuthoredState,
 } from '../../core/scope';
+import { getTxScope } from '../../core/scope-coords';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
+import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import type { FeatureStage } from '../../dom/input/features';
 import {
   decideInterchangeUrl,
@@ -256,12 +278,66 @@ interface InternalUploadEntry {
   readonly task: UploadTask;
 }
 
-const UPLOAD_ENTRIES_BY_SESSION = new WeakMap<
-  object,
-  Map<string, InternalUploadEntry>
->();
-const UPLOAD_WATCHERS_BY_SESSION = new WeakMap<object, () => void>();
-const INITIALIZED_UPLOAD_STATES = new WeakSet<StateStore<UploadPluginState>>();
+interface UploadSessionBinding {
+  readonly options: BaseUploadOptions;
+  readonly state: StateStore<UploadPluginState>;
+}
+
+const UPLOAD_BINDINGS_BY_SESSION =
+  /*#__PURE__*/
+  new WeakMap<object, UploadSessionBinding>();
+const UPLOAD_DRAG_SESSIONS =
+  /*#__PURE__*/
+  new WeakSet<object>();
+const UPLOAD_ENTRIES_BY_SESSION =
+  /*#__PURE__*/
+  new WeakMap<object, Map<string, InternalUploadEntry>>();
+const UPLOAD_WATCHERS_BY_SESSION =
+  /*#__PURE__*/
+  new WeakMap<object, () => void>();
+const INITIALIZED_UPLOAD_STATES =
+  /*#__PURE__*/
+  new WeakSet<StateStore<UploadPluginState>>();
+
+const isUploadEditor = (target: Editor | Transaction): target is Editor =>
+  'tx' in target && typeof target.tx === 'function';
+
+const resolveUploadTarget = (
+  target: Editor | Transaction
+): { readonly editor: Editor; readonly tx?: Transaction } => {
+  if (isUploadEditor(target)) return { editor: target };
+  const editor =
+    getTxScope(target)?.txEditor ??
+    (target as unknown as Record<symbol, Editor | undefined>)[
+      TX_SURFACE_EDITOR
+    ] ??
+    (getTxDraft(target)?.params.editor as Editor | undefined);
+  if (!editor) {
+    throw new Error('Transaction is not bound to an editor.');
+  }
+  return { editor, tx: target };
+};
+
+function requireUploadBinding(editor: Editor): UploadSessionBinding {
+  const session = getRawSession(editor);
+  let binding = UPLOAD_BINDINGS_BY_SESSION.get(session);
+  const entry = editor.kit.pluginsByKey.get('upload');
+  if (!binding && entry) {
+    const { options, state } = editor._resolvePlugin('upload', entry.handle);
+    binding = {
+      options: (options ?? DEFAULT_UPLOAD_OPTIONS) as BaseUploadOptions,
+      state: state as unknown as StateStore<UploadPluginState>,
+    };
+    initUploadState(binding.state, binding.options);
+    UPLOAD_BINDINGS_BY_SESSION.set(session, binding);
+  }
+  if (!binding) {
+    throw new Error(
+      'BaseUploadPlugin is not installed on this editor. Add BaseUploadPlugin or UploadPlugin first.'
+    );
+  }
+  return binding;
+}
 
 function getUploadEntryMap(editor: Editor): Map<string, InternalUploadEntry> {
   const session = getRawSession(editor);
@@ -290,13 +366,30 @@ interface FoundUploadNode {
   readonly root?: string;
 }
 
+const MEDIA_NORMALIZE_PORT: PortToken<
+  (type: string, rawUrl: string) => { readonly url: string } | undefined
+> = Object.freeze({
+  description: 'media.normalizeUrl',
+  id:
+    /*#__PURE__*/
+    Symbol.for('platejs.port.media.normalizeUrl'),
+});
+
 function authoredView(editor: Editor): ViewAuthoredState | undefined {
-  return (
-    getEditorViewAuthored(editor) ??
-    (editor.kit.pluginsByKey.has('authored')
-      ? editor.plugin({ key: 'authored' }).api.view()
-      : undefined)
-  );
+  const fromView = getEditorViewAuthored(editor);
+  if (fromView) return fromView;
+  const port = editor.getPort(AuthoredPolicyPort) as
+    | {
+        readonly getMode?: () => string;
+        readonly getViewMode?: () => string;
+      }
+    | undefined;
+  if (!port) return undefined;
+  const vm = port.getViewMode?.();
+  if (vm === 'accepted' || vm === 'proposed') return { preview: vm };
+  return port.getMode?.() === 'suggesting'
+    ? { intent: 'propose' }
+    : { intent: 'edit' };
 }
 function withAdmissionView<T>(
   editor: Editor,
@@ -343,7 +436,7 @@ function findNodeInTx(
   preferredRoot?: string
 ): FoundUploadNode | null {
   if (Array.isArray(target)) {
-    const found = tx.nodes.get(target, preferredRoot);
+    const found = nodesGet(tx, target, preferredRoot);
     if (found) {
       return {
         node: found[0],
@@ -356,8 +449,8 @@ function findNodeInTx(
     return null;
   }
   const firstRoot = preferredRoot ?? 'main';
-  const primary = tx.nodes.get(target, firstRoot);
-  if (primary && tx.nodes.get(primary[1], firstRoot)?.[0] === primary[0]) {
+  const primary = nodesGet(tx, target, firstRoot);
+  if (primary && nodesGet(tx, primary[1], firstRoot)?.[0] === primary[0]) {
     return {
       node: primary[0],
       path: primary[1],
@@ -365,8 +458,8 @@ function findNodeInTx(
     };
   }
   if (firstRoot !== 'main') {
-    const mainFound = tx.nodes.get(target, 'main');
-    if (mainFound && tx.nodes.get(mainFound[1], 'main')?.[0] === mainFound[0]) {
+    const mainFound = nodesGet(tx, target, 'main');
+    if (mainFound && nodesGet(tx, mainFound[1], 'main')?.[0] === mainFound[0]) {
       return { node: mainFound[0], path: mainFound[1] };
     }
   }
@@ -374,8 +467,8 @@ function findNodeInTx(
   if (roots) {
     for (const rootName of Object.keys(roots)) {
       if (!Object.hasOwn(roots, rootName) || rootName === firstRoot) continue;
-      const found = tx.nodes.get(target, rootName);
-      if (found && tx.nodes.get(found[1], rootName)?.[0] === found[0]) {
+      const found = nodesGet(tx, target, rootName);
+      if (found && nodesGet(tx, found[1], rootName)?.[0] === found[0]) {
         return { node: found[0], path: found[1], root: rootName };
       }
     }
@@ -389,7 +482,7 @@ function findNodeByKey(
   preferredRoot?: string
 ): FoundUploadNode | null {
   if (Array.isArray(key)) {
-    const found = editor.read.nodes.get(key, preferredRoot);
+    const found = nodesGet(editor, key, preferredRoot);
     if (found) {
       return {
         node: found[0],
@@ -426,16 +519,16 @@ function findNodeByKey(
       if (result) return result;
     }
   }
-  const mainFound = editor.read.nodes.get(key, 'main');
-  if (mainFound && editor.read.node(mainFound[1], 'main') === mainFound[0]) {
+  const mainFound = nodesGet(editor, key, 'main');
+  if (mainFound && nodeGet(editor, mainFound[1], 'main') === mainFound[0]) {
     return { node: mainFound[0], path: mainFound[1] };
   }
-  const { roots } = editor.read.value();
+  const { roots } = valueGet(editor);
   if (roots) {
     for (const rootName of Object.keys(roots)) {
       if (!Object.hasOwn(roots, rootName)) continue;
-      const found = editor.read.nodes.get(key, rootName);
-      if (found && editor.read.node(found[1], rootName) === found[0]) {
+      const found = nodesGet(editor, key, rootName);
+      if (found && nodeGet(editor, found[1], rootName) === found[0]) {
         return { node: found[0], path: found[1], root: rootName };
       }
     }
@@ -445,7 +538,7 @@ function findNodeByKey(
 
 function hasReadOnlyAncestor(tx: Transaction, path: Path, root?: string) {
   for (let i = 1; i < path.length; i++) {
-    const ancestor = tx.nodes.get(path.slice(0, i), root)?.[0];
+    const ancestor = nodesGet(tx, path.slice(0, i), root)?.[0];
     if (
       ancestor &&
       isElementNode(ancestor) &&
@@ -562,13 +655,20 @@ function uploadOwnerDisposed(editor: Editor): boolean {
 function isEditorReadOnly(editor: Editor): boolean {
   return Boolean(
     uploadOwnerDisposed(editor) ||
-    editor.read.readOnly?.() ||
-    editor.read.view?.isReadOnly?.()
+    editor?.state.readOnly ||
+    editor?.state.readOnly
   );
 }
 
 function uploadType(editor: Editor): string {
-  return editor.plugin({ key: 'upload' }).schema.type;
+  const entry = editor.kit?.pluginsByKey?.get('upload');
+  if (entry?.elementType) return entry.elementType;
+  const specNode = (
+    entry?.handle?.spec as
+      | { readonly node?: { readonly type?: string } }
+      | undefined
+  )?.node;
+  return specNode?.type ?? 'upload';
 }
 function isUploadElement(editor: Editor, node: unknown): node is UploadElement {
   return isElementNode(node) && node.type === uploadType(editor);
@@ -599,22 +699,6 @@ function resolveUploadIsUrlPolicy(
   for (const key of keys) {
     const entry = editor.kit?.pluginsByKey?.get(key);
     if (!entry) continue;
-    try {
-      const inst = editor.plugin(entry.handle) as
-        | {
-            readonly options?: unknown;
-            readonly store?: { readonly get?: (field: string) => unknown };
-          }
-        | undefined;
-      const fromStore = inst?.store?.get?.('isUrl');
-      if (typeof fromStore === 'function') {
-        return fromStore as UrlPolicyPredicate;
-      }
-      const fromInstOpts = readIsUrlFromPluginConfig(inst?.options);
-      if (fromInstOpts) return fromInstOpts;
-    } catch {
-      // Ignore unmounted/inaccessible plugin entries
-    }
     const fromEntryOpts = readIsUrlFromPluginConfig(
       (entry as { readonly options?: unknown }).options
     );
@@ -678,10 +762,16 @@ function initUploadState(
 }
 
 function resolveImageDestinationType(editor: Editor): string {
-  const installed = editor.plugin({ key: 'image' }).schema?.type;
+  const entry = editor.kit?.pluginsByKey?.get('image');
+  if (entry?.elementType) return entry.elementType;
+  const installed = (
+    entry?.handle?.spec as
+      | { readonly node?: { readonly type?: string } }
+      | undefined
+  )?.node?.type;
   if (installed) return installed;
-  if (editor.read.schema.element('image')) return 'image';
-  if (editor.read.schema.element('img')) return 'img';
+  if (editor.state.schema.element('image')) return 'image';
+  if (editor.state.schema.element('img')) return 'img';
   return 'image';
 }
 
@@ -818,9 +908,9 @@ function applyUploadCompletion(
   caption?: readonly Descendant[]
 ) {
   if (root) {
-    const info = editor.read.roots().find((entry) => entry.root === root);
+    const info = rootsGet(editor).find((entry) => entry.root === root);
     for (const owner of info?.owners ?? []) {
-      const parent = tx.nodes.get(owner.path, owner.root)?.[0];
+      const parent = nodesGet(tx, owner.path, owner.root)?.[0];
       if (
         parent &&
         isElementNode(parent) &&
@@ -838,10 +928,15 @@ function applyUploadCompletion(
     }
   }
   const { children: _, ...props } = replacement;
-  tx.setNodeProps(path, { ...props, kind: undefined }, root);
+  nodesSet(tx, { ...props, kind: undefined }, { at: path, root });
   if (caption?.length && isElementNode(node)) {
-    tx.removeNodes(path, 0, node.children.length, root);
-    tx.insertNodes(path, 0, caption, root);
+    nodesReplaceChildren(tx, [], {
+      at: path,
+      count: node.children.length,
+      index: 0,
+      root,
+    });
+    nodesInsert(tx, caption, { at: [...path, 0], root });
   }
 }
 
@@ -977,7 +1072,10 @@ function startUploadForSlot(
     }
     let destinationUrl = safeUrl;
     try {
-      const normalized = editor.plugin({ key: kind }).api.normalizeUrl(safeUrl);
+      const normalizePort = editor.getPort(MEDIA_NORMALIZE_PORT);
+      const normalized = normalizePort
+        ? normalizePort(kind, safeUrl)
+        : { url: safeUrl };
       if (!normalized) throw new Error('Invalid upload destination');
       destinationUrl = normalized.url;
     } catch (error) {
@@ -1232,16 +1330,21 @@ function superseded(editor: Editor, key: NodeKey, kind: UploadKind) {
           !Object.values(c.after.roots ?? {}).some(contains))
     );
 }
-const pictureMetadata = new WeakMap<
-  File,
-  { key: NodeKey; meta: UploadCompletionMeta; session: object }
->();
-const starts = new WeakMap<object, PendingUpload[]>();
-const cancelled = new WeakSet<PendingUpload>();
-const pendingByState = new WeakMap<
-  StateStore<UploadPluginState>,
-  Map<NodeKey, PendingUpload>
->();
+const pictureMetadata =
+  /*#__PURE__*/
+  new WeakMap<
+    File,
+    { key: NodeKey; meta: UploadCompletionMeta; session: object }
+  >();
+const starts =
+  /*#__PURE__*/
+  new WeakMap<object, PendingUpload[]>();
+const cancelled =
+  /*#__PURE__*/
+  new WeakSet<PendingUpload>();
+const pendingByState =
+  /*#__PURE__*/
+  new WeakMap<StateStore<UploadPluginState>, Map<NodeKey, PendingUpload>>();
 function cancelPending(
   state: StateStore<UploadPluginState>,
   editor: Editor,
@@ -1260,11 +1363,12 @@ function cancelPending(
     }
   }
 }
-const activeStarts = new WeakMap<
-  Transaction['effects'],
-  Map<NodeKey, PendingUpload>
->();
-const refusedCommands = new WeakMap<Transaction['effects'], WeakSet<object>>();
+const activeStarts =
+  /*#__PURE__*/
+  new WeakMap<Transaction['effects'], Map<NodeKey, PendingUpload>>();
+const refusedCommands =
+  /*#__PURE__*/
+  new WeakMap<Transaction['effects'], WeakSet<object>>();
 const UPLOAD_REFUSAL_EFFECT = Object.freeze({
   history: 'skip',
   key: 'uploadRefused',
@@ -1425,7 +1529,7 @@ function uploadActions(ctx: Record<string, unknown>) {
     const txRoot =
       tx.view?.root?.() ??
       (tx as unknown as { readonly root?: string }).root ??
-      editor.read.view?.root?.();
+      editor?.state.root;
     return typeof txRoot === 'string' && txRoot !== 'main' ? txRoot : undefined;
   };
 
@@ -1435,7 +1539,8 @@ function uploadActions(ctx: Record<string, unknown>) {
       insertOpts?: { readonly at?: Path }
     ) {
       if (isEditorReadOnly(editor)) return null;
-      const path = tx.blocks.insert(
+      const path = blocksInsert(
+        tx,
         { type: uploadType(editor), kind, children: [{ text: '' }] },
         { at: insertOpts?.at ?? [tx.children().length] }
       );
@@ -1602,7 +1707,7 @@ function uploadActions(ctx: Record<string, unknown>) {
         ? [{ key: slot, kind: verdict.kinds[0], file: files[0] }]
         : [];
       if (drafts.length) {
-        const path = tx.blocks.insert(drafts, {
+        const path = blocksInsert(tx, drafts, {
           ...(place.before
             ? { before: found?.path }
             : place.at
@@ -1626,7 +1731,8 @@ function uploadActions(ctx: Record<string, unknown>) {
         if (!path) return noSpace();
         for (let i = 0; i < drafts.length; i++) {
           const key = tx.key(
-            tx.nodes.get(
+            nodesGet(
+              tx,
               [...path.slice(0, -1), (path.at(-1) ?? 0) + i],
               root
             )?.[0]
@@ -1669,16 +1775,14 @@ function uploadActions(ctx: Record<string, unknown>) {
         type: uploadType(editor),
       };
       const currentBlock =
-        !opts?.after && !opts?.before && !opts?.at
-          ? tx.nodes.block()
-          : undefined;
-      const inserted = tx.blocks.insert(draft, {
+        !opts?.after && !opts?.before && !opts?.at ? nodesBlock(tx) : undefined;
+      const inserted = blocksInsert(tx, draft, {
         ...(currentBlock ? { after: currentBlock[1] } : {}),
         replaceEmpty: true,
         ...opts,
         after:
           typeof opts?.after === 'string'
-            ? tx.nodes.get(opts.after)?.[1]
+            ? nodesGet(tx, opts.after)?.[1]
             : (opts?.after ?? currentBlock?.[1]),
       });
       return inserted !== false && inserted !== undefined;
@@ -1731,9 +1835,9 @@ function uploadApi({
       const parentPath = found.path.slice(0, -1);
       if (parentPath.length > 0) {
         if (lockPort?.isPathLocked(parentPath, found.root)) return false;
-        const parent = editor.read.node(parentPath, found.root);
+        const parent = nodeGet(editor, parentPath, found.root);
         if (!parent || !isElementNode(parent)) return false;
-        if (!editor.read.schema.canPlace([found.node], { parent })) {
+        if (!schemaCanPlace(editor, [found.node], { parent })) {
           return false;
         }
       }
@@ -1758,8 +1862,13 @@ export const BaseUploadPlugin = definePlugin<
       DEFAULT_UPLOAD_OPTIONS) as BaseUploadOptions;
     initUploadState(state, options);
     const boundSession = getRawSession(editor);
+    const binding: UploadSessionBinding = { options, state };
+    UPLOAD_BINDINGS_BY_SESSION.set(boundSession, binding);
     return () => {
       abortEditorUploads(editor, state, boundSession);
+      if (UPLOAD_BINDINGS_BY_SESSION.get(boundSession) === binding) {
+        UPLOAD_BINDINGS_BY_SESSION.delete(boundSession);
+      }
     };
   },
   api: uploadApi,
@@ -1772,8 +1881,7 @@ export const BaseUploadPlugin = definePlugin<
           files: FileList | readonly File[],
           options?: Record<string, unknown>
         ): boolean =>
-          editor.plugin(BaseUploadPlugin).update.submit(files, options) ===
-          true,
+          uploadSubmit(editor, files, options) === true,
     },
     { feature: 'handleDroppedFilesUpload', intent: handleDroppedFilesUpload }
   ),
@@ -1924,31 +2032,31 @@ export const BaseUploadPlugin = definePlugin<
         ) {
           return cmdState.transaction((tx) => {
             tx.tags.add('paste');
-            tx.plugin(BaseUploadPlugin).submit(input.files);
+            uploadSubmit(tx, input.files);
           });
         }
         const internal = EDITOR_INTERNALS.get(ed);
         if (internal?.isDestroyed()) return next();
         const active = internal?.getActiveTransaction?.();
-        const sel = active?.selection() ?? ed.read.selection();
-        const activeRoot = sel?.root ?? ed.read.view.root();
+        const sel = active?.selection() ?? selectionGet(ed);
+        const activeRoot = sel?.root ?? ed.state.root;
         if (
           sel?.kind === 'text' &&
-          ed.read.node([sel.anchor.path[0]], activeRoot)?.type === 'codeBlock'
+          nodeGet(ed, [sel.anchor.path[0]], activeRoot)?.type === 'codeBlock'
         ) {
           const text = input?.getData?.('text/plain');
           return text
-            ? cmdState.transaction((tx) => tx.text.insert(text))
+            ? cmdState.transaction((tx) => textInsert(tx, text))
             : false;
         }
         const roots = Object.keys(
-          (active?.getValue() ?? ed.read.value()).roots ?? {}
+          (active?.getValue() ?? valueGet(ed)).roots ?? {}
         );
         const existingKeys = new Set(
           collectLocalImages(
-            active?.children(activeRoot) ?? ed.read.children(activeRoot),
+            active?.children(activeRoot) ?? childrenGet(ed, activeRoot),
             (el) =>
-              active ? active.key(el, activeRoot) : ed.read.key(el, activeRoot)
+              active ? active.key(el, activeRoot) : nodeKey(ed, el, activeRoot)
           ).map((m) => m.key)
         );
         const pasted = next();
@@ -1989,24 +2097,50 @@ export const BaseUploadPlugin = definePlugin<
               throw new Error('Cannot paste into an authored preview.');
             }
             if (stale()) return;
+            const listEntry = ed.kit?.pluginsByKey?.get('list');
+            const rawListTargets =
+              (
+                listEntry?.options as
+                  | { readonly targetPlugins?: readonly unknown[] }
+                  | undefined
+              )?.targetPlugins ??
+              (
+                listEntry?.handle?.spec as
+                  | { readonly targetPlugins?: readonly unknown[] }
+                  | undefined
+              )?.targetPlugins ??
+              [];
             if (
               item.extraProps.listType &&
-              !ed
-                .plugin({ key: 'list' })
-                .targetPlugins.some((target) => target.name === 'upload')
+              !rawListTargets.some((target) =>
+                typeof target === 'string'
+                  ? target === 'upload'
+                  : (
+                      target as {
+                        readonly key?: string;
+                        readonly name?: string;
+                      }
+                    )?.key === 'upload' ||
+                    (
+                      target as {
+                        readonly key?: string;
+                        readonly name?: string;
+                      }
+                    )?.name === 'upload'
+              )
             ) {
               continue;
             }
-            const target = tx.nodes.get(item.key, activeRoot);
+            const target = nodesGet(tx, item.key, activeRoot);
             if (!target) continue;
             const parent =
               target[1].length > 1
-                ? tx.nodes.get(target[1].slice(0, -1), activeRoot)?.[0]
+                ? nodesGet(tx, target[1].slice(0, -1), activeRoot)?.[0]
                 : null;
             if (
               parent &&
               isElementNode(parent) &&
-              !ed.read.schema.canInsert(parent.type, uploadType(ed))
+              !ed.state.schema.canInsert(parent.type, uploadType(ed))
             ) {
               continue;
             }
@@ -2046,7 +2180,7 @@ export const BaseUploadPlugin = definePlugin<
           for (let i = pictures.length - 1; i >= 0; i -= 1) {
             const item = pictures[i];
             const { file } = item;
-            const targetEntry = tx.nodes.get(item.key, activeRoot);
+            const targetEntry = nodesGet(tx, item.key, activeRoot);
             if (!targetEntry) continue;
             const layoutProps: Record<string, unknown> = {};
             for (const propKey of PRESERVED_BLOCK_LAYOUT_PROPS) {
@@ -2054,7 +2188,8 @@ export const BaseUploadPlugin = definePlugin<
                 layoutProps[propKey] = item.extraProps[propKey];
               }
             }
-            tx.nodes.replace(
+            nodesReplace(
+              tx,
               {
                 ...layoutProps,
                 children: [{ text: '' }],
@@ -2068,7 +2203,7 @@ export const BaseUploadPlugin = definePlugin<
               }
             );
             lastReplacedPath = targetEntry[1];
-            const replaced = tx.nodes.get(targetEntry[1], activeRoot)?.[0];
+            const replaced = nodesGet(tx, targetEntry[1], activeRoot)?.[0];
             const draftKey =
               replaced && isElementNode(replaced)
                 ? (tx.key(replaced, activeRoot) as NodeKey)
@@ -2093,7 +2228,7 @@ export const BaseUploadPlugin = definePlugin<
             );
             if (tx.selection() === null && prevSel !== null) {
               const fallbackPt = lastReplacedPath
-                ? tx.points.start(lastReplacedPath, activeRoot)
+                ? pointsStart(tx, lastReplacedPath, activeRoot)
                 : null;
               if (fallbackPt) {
                 tx.setSelection({
@@ -2275,15 +2410,15 @@ function findNodeByKeyAcrossRoots(
   readonly path: Path;
   readonly root?: string;
 } | null {
-  const mainFound = editor.read.nodes.get(key, 'main');
+  const mainFound = nodesGet(editor, key, 'main');
   if (mainFound) {
     return { node: mainFound[0], path: mainFound[1] };
   }
-  const { roots } = editor.read.value();
+  const { roots } = valueGet(editor);
   if (roots) {
     for (const rootName of Object.keys(roots)) {
       if (!Object.hasOwn(roots, rootName)) continue;
-      const found = editor.read.nodes.get(key, rootName);
+      const found = nodesGet(editor, key, rootName);
       if (found) {
         return { node: found[0], path: found[1], root: rootName };
       }
@@ -2294,7 +2429,57 @@ function findNodeByKeyAcrossRoots(
 
 const MULTI_CHILD_CONTENT_RE = /[+*]|\{\s*\d+\s*,\s*(?:[2-9]|\d{2,}|)\s*\}/;
 
+function fitsAfterWithDrag(editor: Editor, key: NodeKey): boolean {
+  if (editor.state.readOnly) return false;
+  const found = findNodeByKeyAcrossRoots(editor, key);
+  if (!found || !isElementNode(found.node) || found.node.type !== 'upload') {
+    return false;
+  }
+  const rawSlotKind = (found.node as Record<string, unknown>).kind;
+  if (
+    typeof rawSlotKind !== 'string' ||
+    !(UPLOAD_KINDS as readonly string[]).includes(rawSlotKind)
+  ) {
+    return false;
+  }
+  const lockPort = editor.getPort(LockPolicyPort);
+  if (lockPort?.isPathLocked(found.path, found.root)) return false;
+  const parentPath = found.path.slice(0, -1);
+  if (parentPath.length > 0) {
+    if (lockPort?.isPathLocked(parentPath, found.root)) return false;
+    const parent = nodeGet(editor, parentPath, found.root);
+    if (!parent || !isElementNode(parent)) return false;
+    if (!editor.state.schema.canInsert(parent.type, 'upload')) {
+      return false;
+    }
+    const parentDef = editor.state.schema.element(parent.type) as
+      | { readonly content?: unknown; readonly object?: boolean }
+      | undefined;
+    if (parentDef?.object === true) return false;
+    if (
+      typeof parentDef?.content === 'string' &&
+      !MULTI_CHILD_CONTENT_RE.test(parentDef.content)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const uploadDrag = {
+  activate: ({
+    editor,
+    onCleanup,
+  }: {
+    editor: Editor;
+    onCleanup: (fn: () => void) => void;
+  }) => {
+    const session = getRawSession(editor);
+    UPLOAD_DRAG_SESSIONS.add(session);
+    onCleanup(() => {
+      UPLOAD_DRAG_SESSIONS.delete(session);
+    });
+  },
   slots: {
     ...dndInputSlots,
     inputStages: [
@@ -2305,46 +2490,7 @@ const uploadDrag = {
     ],
   },
   api: ({ editor }: { editor: Editor }) => ({
-    fitsAfter: (key: NodeKey): boolean => {
-      if (editor.read.view.isReadOnly()) return false;
-      const found = findNodeByKeyAcrossRoots(editor, key);
-      if (
-        !found ||
-        !isElementNode(found.node) ||
-        found.node.type !== 'upload'
-      ) {
-        return false;
-      }
-      const rawSlotKind = (found.node as Record<string, unknown>).kind;
-      if (
-        typeof rawSlotKind !== 'string' ||
-        !(UPLOAD_KINDS as readonly string[]).includes(rawSlotKind)
-      ) {
-        return false;
-      }
-      const lockPort = editor.getPort(LockPolicyPort);
-      if (lockPort?.isPathLocked(found.path, found.root)) return false;
-      const parentPath = found.path.slice(0, -1);
-      if (parentPath.length > 0) {
-        if (lockPort?.isPathLocked(parentPath, found.root)) return false;
-        const parent = editor.read.node(parentPath, found.root);
-        if (!parent || !isElementNode(parent)) return false;
-        if (!editor.read.schema.canInsert(parent.type, 'upload')) {
-          return false;
-        }
-        const parentDef = editor.read.schema.element(parent.type) as
-          | { readonly content?: unknown; readonly object?: boolean }
-          | undefined;
-        if (parentDef?.object === true) return false;
-        if (
-          typeof parentDef?.content === 'string' &&
-          !MULTI_CHILD_CONTENT_RE.test(parentDef.content)
-        ) {
-          return false;
-        }
-      }
-      return true;
-    },
+    fitsAfter: (key: NodeKey): boolean => fitsAfterWithDrag(editor, key),
   }),
   on: {
     dragOver: ({
@@ -2357,16 +2503,13 @@ const uploadDrag = {
       if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
         return undefined;
       }
-      const inst = editor.plugin(BaseUploadPlugin);
-      const type =
-        (inst.schema as Readonly<{ type?: string }> | undefined)?.type ??
-        'upload';
+      const type = uploadType(editor);
       const fileDropBlock = { children: [{ text: '' }], kind: 'file', type };
-      const target = editor.api?.dom?.drag?.resolveTarget?.(event, {
+      const target = resolveEditorDragTarget(editor, event, {
         files: fileDropBlock,
       });
 
-      editor.api?.dom?.drag?.indicate?.(target ?? null);
+      indicateEditorDrag(editor, target ?? null);
       // native-override: HTML5 file dragover requires preventDefault to control dropEffect and suppress the native text drop caret
       event.preventDefault();
       if (event.dataTransfer) {
@@ -2388,13 +2531,12 @@ const uploadDrag = {
       const { dataTransfer } = event;
       if (!dataTransfer) return undefined;
 
-      const inst = editor.plugin(BaseUploadPlugin);
-      const type =
-        (inst.schema as Readonly<{ type?: string }> | undefined)?.type ??
-        'upload';
+      const type = uploadType(editor);
       const fileDropBlock = { children: [{ text: '' }], kind: 'file', type };
       const droppedFiles = Array.from(dataTransfer.files);
-      const rules = inst.store.get('rules') as UploadRules | undefined;
+      const rules = UPLOAD_BINDINGS_BY_SESSION.get(
+        getRawSession(editor)
+      )?.state.get('rules');
       const fallbackKind =
         UPLOAD_KINDS.find((kind) => rules?.[kind] !== undefined) ?? 'file';
       const drafts = droppedFiles.map((file) => ({
@@ -2402,45 +2544,21 @@ const uploadDrag = {
         kind: classifyUploadFile(file, rules) ?? fallbackKind,
         type,
       }));
-      const target = editor.api?.dom?.drag?.resolveTarget?.(event, {
+      const target = resolveEditorDragTarget(editor, event, {
         files: drafts.length > 0 ? drafts : fileDropBlock,
       }) as
         | Readonly<{ edge?: 'after' | 'before'; key?: NodeKey }>
         | null
         | undefined;
 
-      editor.api?.dom?.drag?.indicate?.(null);
+      indicateEditorDrag(editor, null);
       // native-override: HTML5 file drop requires preventDefault so the browser does not navigate to the dropped file
       event.preventDefault();
       event.stopPropagation();
       if (!target || !('edge' in target) || !target.key) return true;
 
-      const submitFn =
-        (
-          inst.commands as Readonly<{
-            submit?: (
-              files: FileList,
-              opts: Readonly<{
-                after?: NodeKey;
-                before?: NodeKey;
-                replaceEmpty?: boolean;
-              }>
-            ) => boolean;
-          }>
-        )?.submit ??
-        (
-          inst.update as Readonly<{
-            submit?: (
-              files: FileList,
-              opts: Readonly<{
-                after?: NodeKey;
-                before?: NodeKey;
-                replaceEmpty?: boolean;
-              }>
-            ) => boolean;
-          }>
-        )?.submit;
-      submitFn?.(
+      uploadSubmit(
+        editor,
         dataTransfer.files,
         target.edge === 'before'
           ? { before: target.key }
@@ -2458,3 +2576,233 @@ export const UploadPlugin =
 
 /** Plugin handle type for the upload plugin. */
 export type UploadDefinition = typeof UploadPlugin;
+
+/** Returns the HTML `accept` filter string for one upload kind or all configured kinds on `editor`. */
+export const uploadAccept = (
+  editor: Editor,
+  kind?: UploadKind
+): string | undefined => {
+  const { options, state } = requireUploadBinding(editor);
+  const cfg = resolveUploadConfig(state, options);
+  if (kind) {
+    const list = cfg.rules[kind]?.accept;
+    return list && list.length > 0 ? list.join(',') : undefined;
+  }
+  const all = UPLOAD_KINDS.flatMap((k) => cfg.rules[k]?.accept ?? []);
+  return all.length > 0 ? all.join(',') : undefined;
+};
+
+/** Cancels and removes an active or queued upload task identified by `key` on `target`. */
+export const uploadCancel = (
+  target: Editor | Transaction,
+  key: NodeKey
+): boolean => {
+  const { editor, tx } = resolveUploadTarget(target);
+  const { state } = requireUploadBinding(editor);
+  cancelPending(state, editor, key);
+  if (tx) {
+    const active = activeStarts.get(tx.effects)?.get(key);
+    if (active) cancelled.add(active);
+  }
+  const slotKey = String(key);
+  const entries = getUploadEntryMap(editor);
+  const existing = entries.get(slotKey);
+  if (existing) {
+    existing.controller.abort();
+    entries.delete(slotKey);
+  }
+  const tasks = state.get('tasks');
+  const hadTask = Object.hasOwn(tasks, slotKey);
+  if (hadTask) {
+    const nextTasks = { ...tasks };
+    delete nextTasks[slotKey];
+    state.set('tasks', nextTasks);
+  }
+  maybeDetachUploadCleanupWatcher(editor);
+  return Boolean(existing || hadTask);
+};
+
+/** Returns whether additional upload drafts can be placed beside the upload draft at `key` on `editor`. */
+export const uploadFitsAfter = (editor: Editor, key: NodeKey): boolean => {
+  if (UPLOAD_DRAG_SESSIONS.has(getRawSession(editor))) {
+    return fitsAfterWithDrag(editor, key);
+  }
+  const found = findNodeByKey(editor, key);
+  if (!found || !isUploadElement(editor, found.node)) return false;
+  const rawSlotKind = (found.node as Record<string, unknown>).kind;
+  if (!isUploadKind(rawSlotKind)) return false;
+  const lockPort = editor.getPort(LockPolicyPort);
+  if (lockPort?.isPathLocked(found.path, found.root)) return false;
+  const parentPath = found.path.slice(0, -1);
+  if (parentPath.length > 0) {
+    if (lockPort?.isPathLocked(parentPath, found.root)) return false;
+    const parent = nodeGet(editor, parentPath, found.root);
+    if (!parent || !isElementNode(parent)) return false;
+    if (!schemaCanPlace(editor, [found.node], { parent })) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/** Returns the live `UploadTask` handle for an upload draft `key` on `editor`, if active. */
+export const uploadTask = (
+  editor: Editor,
+  key: NodeKey
+): UploadTask | undefined => {
+  const { state } = requireUploadBinding(editor);
+  const tasks = state.get('tasks');
+  return Object.hasOwn(tasks, key)
+    ? (getUploadEntryMap(editor).get(key)?.task ?? tasks[key])
+    : undefined;
+};
+
+/** Validates a batch of files for upload and returns draft nodes plus a `fill` binder, or a refusal. */
+export const uploadAdmit = (
+  target: Editor | Transaction,
+  rawFiles: FileList | readonly File[],
+  admitOptions?: UploadAdmitOptions
+): UploadAdmission | UploadRefusal | undefined => {
+  const { editor, tx } = resolveUploadTarget(target);
+  if (isEditorReadOnly(editor)) return undefined;
+  const { options, state } = requireUploadBinding(editor);
+  if (tx) {
+    return uploadActions({ editor, options, state, store: state, tx }).admit(
+      rawFiles,
+      admitOptions
+    );
+  }
+  let result: UploadAdmission | UploadRefusal | undefined;
+  editor.tx((innerTx) => {
+    result = uploadActions({
+      editor,
+      options,
+      state,
+      store: state,
+      tx: innerTx,
+    }).admit(rawFiles, admitOptions);
+  });
+  return result;
+};
+
+/** Inserts an empty upload draft block of `kind` into `target` and returns its node key. */
+export const uploadInsertDraft = (
+  target: Editor | Transaction,
+  kind: UploadKind = 'image',
+  insertOpts?: Readonly<{ at?: Path }>
+): NodeKey | null => {
+  const { editor, tx } = resolveUploadTarget(target);
+  if (isEditorReadOnly(editor)) return null;
+  const { options, state } = requireUploadBinding(editor);
+  if (tx) {
+    return uploadActions({
+      editor,
+      options,
+      state,
+      store: state,
+      tx,
+    }).insertDraft(kind, insertOpts);
+  }
+  let key: NodeKey | null = null;
+  editor.tx((innerTx) => {
+    key = uploadActions({
+      editor,
+      options,
+      state,
+      store: state,
+      tx: innerTx,
+    }).insertDraft(kind, insertOpts);
+  });
+  return key;
+};
+
+/** Retries a failed or deferred upload for the draft slot at `key` on `target`. */
+export const uploadRetry = (
+  target: Editor | Transaction,
+  key: NodeKey
+): boolean | undefined => {
+  const { editor, tx } = resolveUploadTarget(target);
+  if (!tx && unwrapParentEditor(editor) !== editor && editor.state.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  if (isEditorReadOnly(editor)) return false;
+  const { options, state } = requireUploadBinding(editor);
+  if (tx) return retryUploadForSlot(editor, state, options, key, tx);
+  let result: boolean | undefined;
+  editor.tx((innerTx) => {
+    result = retryUploadForSlot(editor, state, options, key, innerTx);
+  });
+  return result;
+};
+
+/** Admits, inserts drafts for, and starts uploading `rawFiles` on `target`. */
+export const uploadSubmit = (
+  target: Editor | Transaction,
+  rawFiles: FileList | readonly File[],
+  place: UploadSubmitOptions = {}
+): boolean | undefined => {
+  const { editor, tx } = resolveUploadTarget(target);
+  if (!tx && unwrapParentEditor(editor) !== editor && editor.state.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  if (isEditorReadOnly(editor)) return false;
+  const { options, state } = requireUploadBinding(editor);
+  if (tx) {
+    return uploadActions({ editor, options, state, store: state, tx }).submit(
+      rawFiles,
+      place
+    );
+  }
+  let result: boolean | undefined;
+  editor.tx((innerTx) => {
+    result = uploadActions({
+      editor,
+      options,
+      state,
+      store: state,
+      tx: innerTx,
+    }).submit(rawFiles, place);
+  });
+  return result;
+};
+
+/** Inserts an upload placeholder block into `target`, replacing an empty block by default. */
+export const uploadUpsert = (
+  target: Editor | Transaction,
+  input?: Readonly<{
+    readonly kind?: UploadKind;
+    readonly [key: string]: unknown;
+  }>,
+  opts?: Readonly<{
+    readonly after?: Path | NodeKey;
+    readonly at?: Path;
+    readonly before?: Path;
+    readonly replaceEmpty?: boolean;
+    readonly root?: string;
+    readonly select?: boolean;
+  }>
+): boolean => {
+  const { editor, tx } = resolveUploadTarget(target);
+  if (!tx && unwrapParentEditor(editor) !== editor && editor.state.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  if (isEditorReadOnly(editor)) return false;
+  const { options, state } = requireUploadBinding(editor);
+  if (tx) {
+    return uploadActions({ editor, options, state, store: state, tx }).upsert(
+      input,
+      opts
+    );
+  }
+  let ok = false;
+  editor.tx((innerTx) => {
+    ok = uploadActions({
+      editor,
+      options,
+      state,
+      store: state,
+      tx: innerTx,
+    }).upsert(input, opts);
+  });
+  return ok;
+};

@@ -1,3 +1,4 @@
+import { childrenGet, nodeKey, rootGet } from '../core';
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
 import type { CompiledKit } from '../core/plugins';
@@ -75,12 +76,12 @@ function resolveSerializeSource(
   } else if ('read' in source && 'kit' in source) {
     const ed = source;
     editorRef = ed;
-    nodes = ed.read.children(options.root);
+    nodes = childrenGet(ed, options.root);
     kit ??= ed.kit;
-    readOnly ??= ed.read.readOnly();
+    readOnly ??= ed.state.readOnly;
     if (options.includeEditorAttrs && !resolveKey) {
       resolveKey = (n) =>
-        ed.read.key(n, options.root) ?? (0 as unknown as NodeKey);
+        nodeKey(ed, n, options.root) ?? (0 as unknown as NodeKey);
     }
   } else {
     const doc = source as DocumentValue;
@@ -148,13 +149,9 @@ function getChildRootNodes(
   rootKey: string
 ): readonly Descendant[] {
   return (
-    editorRef?.read?.children?.(rootKey) ??
-    (
-      editorRef?.read as
-        | { readonly root?: (r: string) => readonly Descendant[] }
-        | undefined
-    )?.root?.(rootKey) ??
-    []
+    (editorRef
+      ? (childrenGet(editorRef, rootKey) ?? rootGet(editorRef, rootKey))
+      : undefined) ?? []
   );
 }
 

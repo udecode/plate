@@ -17,10 +17,19 @@ import {
   isNodeSelection,
   rangeEnd,
   rangeStart,
+  focusEditor,
+  getEditorRootElement,
+  isEditorFocused,
+  nodesGet,
+  nodesPath,
+  selectionGet,
+  selectionIntersects,
+  selectionSet,
+  textDelete,
 } from 'platejs';
-import { formatDateValue, DatePlugin } from 'platejs/date';
+import { formatDateValue, DatePlugin, dateInsert } from 'platejs/date';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin, mentionInsert } from 'platejs/mention';
 import {
   toReactPlugin,
   type EditableSiblingProps,
@@ -200,7 +209,7 @@ function registerMentionPreview(
   registry.entries.set(key, entry);
 
   if (!registry.teardown) {
-    const root = editor.api.dom.root();
+    const root = getEditorRootElement(editor);
 
     if (root) {
       const currentRegistry = registry;
@@ -220,9 +229,9 @@ function registerMentionPreview(
         }
 
         if (!event.altKey || event.key !== 'Enter') return;
-        if (!editor.api.dom.isFocused()) return;
+        if (!isEditorFocused(editor)) return;
 
-        const selection = editor.read.selection.value();
+        const selection = selectionGet(editor);
 
         if (
           !selection ||
@@ -233,9 +242,9 @@ function registerMentionPreview(
         }
 
         for (const candidate of currentRegistry.entries.values()) {
-          const path = editor.read.nodes.path(candidate.element);
+          const path = nodesPath(editor, candidate.element);
 
-          if (path && editor.read.selection.intersects(path)) {
+          if (path && selectionIntersects(editor, path)) {
             event.preventDefault();
             event.stopPropagation();
             candidate.toggle();
@@ -364,10 +373,10 @@ export function MentionElement(
 
   const closePreview = React.useCallback(() => {
     handlePreviewOpenChange(false);
-    if (readOnly || editor.read.view.isReadOnly()) {
+    if (readOnly || editor.state.readOnly) {
       chipEl?.focus({ preventScroll: true });
     } else {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
   }, [chipEl, editor, handlePreviewOpenChange, readOnly]);
 
@@ -384,7 +393,7 @@ export function MentionElement(
   React.useEffect(() => {
     if (!hasPreview) return undefined;
 
-    const entry = editor.read.nodes.get(element);
+    const entry = nodesGet(editor, element);
 
     if (!entry) return undefined;
 
@@ -677,7 +686,7 @@ export function MentionDateGroup() {
         <InlineComboboxItem
           key={option.label}
           onSelect={(tx) => {
-            tx.plugin(DatePlugin).insert({ value: option.value });
+            dateInsert(tx, { value: option.value });
           }}
         >
           <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
@@ -819,7 +828,8 @@ const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
     item.onSelect(tx);
     return;
   }
-  tx.plugin(MentionPlugin).insert(
+  mentionInsert(
+    tx,
     { label: item.label, ref: item.ref },
     { trailingSpace: true }
   );
@@ -1061,8 +1071,8 @@ function MentionComboboxContent({
     const queryEnd = rangeEnd(match.range);
 
     editor.update({ history: 'skip' }, (tx) => {
-      tx.text.delete({ at: { anchor: queryStart, focus: queryEnd } });
-      tx.selection.set(queryStart);
+      textDelete(tx, { at: { anchor: queryStart, focus: queryEnd } });
+      selectionSet(tx, queryStart);
     });
   }, [editor, match]);
 
@@ -1254,7 +1264,8 @@ function MentionComboboxContent({
           <InlineComboboxItem
             key={item.ref}
             onSelect={(tx) => {
-              tx.plugin(MentionPlugin).insert(
+              mentionInsert(
+                tx,
                 {
                   label: item.label,
                   ref: item.ref,

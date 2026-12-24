@@ -1,4 +1,4 @@
-import { AuthoredPlugin } from '../../authored';
+import { authoredOutcome, authoredReviewOf } from '../../authored';
 import {
   type Descendant,
   type Editor,
@@ -7,13 +7,21 @@ import {
   isElementNode,
   isTextNode,
 } from '../../core';
-import type {
-  BaseInkPlugin,
-  InkDigitizedMeta,
-  InkMark,
-  InkPassage,
-  InkPassageSvg,
-  InkPassageSvgSuggestion,
+import {
+  type BaseInkPlugin,
+  type InkDigitizedMeta,
+  type InkMark,
+  type InkPassage,
+  type InkPassageSvgSuggestion,
+  inkCopy,
+  inkDigitized,
+  inkMark,
+  inkMarks,
+  inkPassages,
+  inkRenderPassageSvg,
+  inkRound,
+  inkSetDigitized,
+  inkShownMarks,
 } from '../ink';
 import {
   isEditorDraftView,
@@ -95,7 +103,7 @@ const inspectInkMarkBlocks = (
   if (mark.blocks.length === 0) return null;
 
   for (const block of mark.blocks) {
-    const saved = ink.read.copy(block.copy);
+    const saved = inkCopy(editor, block.copy);
 
     if (!saved) return null;
 
@@ -127,9 +135,8 @@ const extractPassageSuggestions = (
   passage: InkPassage
 ): readonly InkPassageSvgSuggestion[] => {
   const { editor } = ctx;
-  const authored = editor.plugin(AuthoredPlugin);
 
-  if (!authored.installed) return [];
+  if (!editor.kit.pluginsByKey.has('authored')) return [];
 
   const passageStart = passage.start;
   const passageEnd = passage.start + passage.text.length;
@@ -160,7 +167,7 @@ const extractPassageSuggestions = (
   };
 
   const reviewKindOf = (node: unknown): 'delete' | 'insert' | null => {
-    const review = authored.read.reviewOf(node);
+    const review = authoredReviewOf(editor, node);
     let kind: 'delete' | 'insert' | null = null;
 
     for (const mark of review.marks) {
@@ -208,8 +215,8 @@ const extractPassageSuggestions = (
     for (const child of node.children) {
       if (
         isElementNode(child) &&
-        editor.read.schema.isInline(child) &&
-        editor.read.schema.isVoid(child)
+        editor.state.schema.isInline(child) &&
+        editor.state.schema.isVoid(child)
       ) {
         const voidKind = mergeSuggestionKind(
           effectiveKind,
@@ -281,7 +288,7 @@ const prepareReadInkSync = (
   let requestedIds: string[];
 
   if (roundId !== undefined) {
-    const round = ink.read.round(roundId);
+    const round = inkRound(editor, roundId);
 
     if (!round) {
       return makeError(
@@ -303,7 +310,7 @@ const prepareReadInkSync = (
   } else if (Array.isArray(input.markIds)) {
     requestedIds = [...new Set(input.markIds as string[])];
   } else {
-    requestedIds = ink.read.shownMarks().map((mark) => mark.id);
+    requestedIds = inkShownMarks(editor).map((mark) => mark.id);
   }
 
   const activeMarkIds: string[] = [];
@@ -311,7 +318,7 @@ const prepareReadInkSync = (
   const activeBlockIds = new Set<string>();
 
   for (const markId of requestedIds) {
-    const mark = ink.read.mark(markId);
+    const mark = inkMark(editor, markId);
 
     if (!mark) continue;
     if (authorFilter !== undefined && mark.author !== authorFilter) continue;
@@ -331,9 +338,9 @@ const prepareReadInkSync = (
   const priorMarkIdSet = new Set<string>();
 
   if (includePrior && activeBlockIds.size > 0) {
-    for (const mark of ink.read.marks()) {
+    for (const mark of inkMarks(ctx.editor)) {
       if (activeMarkIdSet.has(mark.id)) continue;
-      if (ink.read.digitized(mark.id) === undefined) continue;
+      if (inkDigitized(ctx.editor, mark.id) === undefined) continue;
       if (authorFilter !== undefined && mark.author !== authorFilter) {
         continue;
       }
@@ -355,7 +362,7 @@ const prepareReadInkSync = (
       ? [...activeMarkIds, ...priorMarkIds]
       : activeMarkIds;
   const rawPassages =
-    activeMarkIds.length > 0 ? ink.read.passages(passageInputIds) : [];
+    activeMarkIds.length > 0 ? inkPassages(editor, passageInputIds) : [];
   const visiblePassages: Array<
     Readonly<{
       node: ElementNode;
@@ -432,33 +439,21 @@ const finalizeReadInkResult = (
 ): EditorReadInkResult => {
   const { editor, readBlockRevision, readCurrentRevision } = ctx;
   const ink = getInstalledInk(editor);
-  const renderPassageSvg = (
-    ink?.read as
-      | {
-          readonly renderPassageSvg?: (
-            passage: InkPassage,
-            options?: Readonly<{
-              maxSide?: number;
-              priorMarkIds?: readonly string[];
-              suggestions?: readonly InkPassageSvgSuggestion[];
-            }>
-          ) => InkPassageSvg | null;
-        }
-      | undefined
-  )?.renderPassageSvg;
   const passages: EditorInkPassage[] = prepared.capped.map((item, index) => {
     const image = renderedImages ? (renderedImages[index] ?? null) : undefined;
     const svg =
       image === null || image === undefined
-        ? (renderPassageSvg?.(item.passage, {
-            maxSide: prepared.maxSide,
-            ...(item.priorMarkIds.length > 0
-              ? { priorMarkIds: item.priorMarkIds }
-              : {}),
-            ...(item.suggestions.length > 0
-              ? { suggestions: item.suggestions }
-              : {}),
-          }) ?? null)
+        ? ink
+          ? inkRenderPassageSvg(editor, item.passage, {
+              maxSide: prepared.maxSide,
+              ...(item.priorMarkIds.length > 0
+                ? { priorMarkIds: item.priorMarkIds }
+                : {}),
+              ...(item.suggestions.length > 0
+                ? { suggestions: item.suggestions }
+                : {}),
+            })
+          : null
         : undefined;
 
     return Object.freeze({
@@ -484,7 +479,7 @@ const finalizeReadInkResult = (
   for (const passage of passages) {
     blockRevisions[passage.blockId] = passage.revision;
     for (const entry of passage.marks) {
-      const mark = ink?.read.mark(entry.id);
+      const mark = ink ? inkMark(editor, entry.id) : undefined;
 
       if (!mark) continue;
 
@@ -581,7 +576,7 @@ export const validateInkMarkTargets = (
     );
   }
 
-  if (editor.read.view.isReadOnly()) {
+  if (editor.state.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -606,7 +601,7 @@ export const validateInkMarkTargets = (
   const touchedBlocks = new Map<string, ElementNode>();
 
   for (const markId of markIds) {
-    const mark = ink.read.mark(markId);
+    const mark = inkMark(editor, markId);
 
     if (!mark) {
       return makeError(
@@ -726,10 +721,8 @@ export const runSetInkDigitized = (
     changeIds &&
     changeIds.length > 0 &&
     (!threadIds || threadIds.length === 0) &&
-    editor.plugin(AuthoredPlugin).installed &&
-    changeIds.every(
-      (cid) => editor.plugin(AuthoredPlugin).read.outcome(cid) === 'rejected'
-    )
+    editor.kit.pluginsByKey.has('authored') &&
+    changeIds.every((cid) => authoredOutcome(editor, cid) === 'rejected')
   ) {
     return makeError(
       'stale',
@@ -754,7 +747,7 @@ export const runSetInkDigitized = (
     updateResult = editor.update.result((tx) => {
       tx.history.skip();
       if (inkHandle) {
-        tx.plugin(inkHandle).setDigitized(markIds, digitizedValue);
+        inkSetDigitized(tx, markIds, digitizedValue);
       }
     });
   } catch (error) {

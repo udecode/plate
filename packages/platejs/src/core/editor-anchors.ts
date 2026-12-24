@@ -1,5 +1,6 @@
 import type { Editor } from './editor-types';
 import type { Selection } from './public-types';
+import { childrenGet } from './queries/roots';
 import {
   captureTextQuoteAnchorInNodes,
   type Range,
@@ -10,7 +11,7 @@ import type { Point, Step } from './types';
 
 /** Captures a resilient text-quote anchor with prefix and suffix context for a range. */
 export const captureTextQuoteAnchor = (editor: Editor, range: Range) =>
-  captureTextQuoteAnchorInNodes(editor.read.children(), range);
+  captureTextQuoteAnchorInNodes(childrenGet(editor), range);
 
 /** Result of relocating a text-quote anchor, with match status and resolved range. */
 export type RelocatedTextQuoteAnchor =
@@ -32,7 +33,7 @@ export function relocateTextQuoteAnchor(
   anchor: TextQuoteAnchor,
   _options?: Record<string, unknown>
 ): RelocatedTextQuoteAnchor {
-  const res = relocateTextQuoteAnchorInNodes(editor.read.children(), anchor);
+  const res = relocateTextQuoteAnchorInNodes(childrenGet(editor), anchor);
   if (
     res.status === 'found' ||
     res.status === 'exact' ||

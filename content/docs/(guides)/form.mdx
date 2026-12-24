@@ -147,13 +147,13 @@ export function EditorForm() {
 
 ## Approach 2: sync on blur
 
-When you only need the final document when the user leaves the editor, clicks Save, or submits the form, read `editor.read.value()` inside `onBlur` instead of updating form state on every keystroke:
+When you only need the final document when the user leaves the editor, clicks Save, or submits the form, read `valueGet(editor)` inside `onBlur` instead of updating form state on every keystroke:
 
 ```tsx
 <EditorRoot editor={editor}>
   <EditorContent
     onBlur={() => {
-      setValue('content', editor.read.value());
+      setValue('content', valueGet(editor));
     }}
   />
 </EditorRoot>
@@ -163,10 +163,10 @@ Form state stays untouched while the user types and updates when focus leaves th
 
 ## Approach 3: controlled replacement
 
-To replace the editor with an explicit external snapshot (see [Controlled Value](/docs/controlled)), call `editor.update.value.replace(...)` (or `tx.value.replace(...)` inside a transaction):
+To replace the editor with an explicit external snapshot (see [Controlled Value](/docs/controlled)), call `editor.update((tx) => valueReplace(tx, ...))` (or `valueReplace(tx, ...)` inside a transaction):
 
 ```ts
-editor.update.value.replace(formStateValue);
+editor.update((tx) => { valueReplace(tx, formStateValue); });
 ```
 
 A snapshot holds `children`, `roots`, `meta`, `records`, and `selection` (or a `PersistedDocument` envelope). Replacement applies the supplied selection or clears it when omitted, resets local history, removes omitted roots, and resets omitted persisted meta. Pass `{ records: 'replace' }` as the second argument to replace existing keyed records instead of merging them (the default is `'merge'`, which keeps existing records when `records` is omitted).
@@ -181,6 +181,7 @@ Sync changes into the form with `onValueChange`, and replace the editor document
 import { useForm } from 'react-hook-form';
 import type { EditorDocumentValue } from 'platejs';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { valueReplace } from 'platejs';
 
 type FormValues = {
   content: EditorDocumentValue;
@@ -220,7 +221,7 @@ export function SaveAndResetForm() {
         type="button"
         onClick={() => {
           form.reset();
-          editor.update.value.replace(form.getValues('content'));
+          editor.update((tx) => { valueReplace(tx, form.getValues('content')); });
         }}
       >
         Reset
@@ -384,7 +385,7 @@ export function EditorForm() {
 
 </Steps>
 
-`initialValue` is read once when `useCreateEditor` creates the editor. For an explicit external reset, replace the document once with `editor.update.value.replace(...)`.
+`initialValue` is read once when `useCreateEditor` creates the editor. For an explicit external reset, replace the document once with `editor.update((tx) => valueReplace(tx, ...))`.
 
 ## Best practices
 

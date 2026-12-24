@@ -8,7 +8,14 @@ import {
   MessageSquareTextIcon,
   XIcon,
 } from 'lucide-react';
-import { type Descendant, isElementNode, nodeText } from 'platejs';
+import {
+  type Descendant,
+  isElementNode,
+  nodeText,
+  childrenGet,
+  nodesById,
+  nodesReplaceChildren,
+} from 'platejs';
 import {
   evaluateCronRules,
   evaluateRowTriggers,
@@ -26,7 +33,7 @@ import {
   submitRowUpdateRequest,
   unlockApprovedRow,
 } from 'platejs/database/automations';
-import { BaseLockPlugin } from 'platejs/lock';
+import { lockNodes, unlockNodes } from 'platejs/lock';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -496,7 +503,7 @@ export function RowAutomationsWorkbench({
   tableTitle?: string;
 }) {
   const editor = useEditor();
-  const table = useEditorSelector((ed) => findTable(ed.read.children()), {
+  const table = useEditorSelector((ed) => findTable(childrenGet(ed)), {
     dependsOn: 'document',
   });
   const [meta, setMeta] = React.useState(initialRows);
@@ -559,13 +566,13 @@ export function RowAutomationsWorkbench({
       let missingUnlockTarget = false;
       const unlocked = editor.update.result((tx) => {
         for (const [, after] of unlocks) {
-          const entry = tx.nodes.byId(after.id);
+          const entry = nodesById(tx, after.id);
 
           if (!entry) {
             missingUnlockTarget = true;
             return;
           }
-          tx.plugin(BaseLockPlugin).unlock({ at: entry.key });
+          unlockNodes(tx, { at: entry.key });
         }
       });
 
@@ -578,10 +585,8 @@ export function RowAutomationsWorkbench({
     let mutatedEditor = false;
     let missingTarget = false;
     const written = editor.update.result((tx) => {
-      const lock = tx.plugin(BaseLockPlugin);
-
       for (const [before, after] of pairs) {
-        const entry = tx.nodes.byId(after.id);
+        const entry = nodesById(tx, after.id);
 
         if (!entry || !isElementNode(entry.node)) {
           missingTarget = true;
@@ -600,22 +605,20 @@ export function RowAutomationsWorkbench({
             return;
           }
           mutatedEditor = true;
-          tx.nodes.replaceChildren(
+          nodesReplaceChildren(
+            tx,
             [{ children: [{ text }], type: 'paragraph' }],
             { at: [...entry.path, index] }
           );
         });
         if (!before.locked && after.locked) {
           mutatedEditor = true;
-          lock.lock({ at: entry.key });
+          lockNodes(tx, { at: entry.key });
         }
       }
     });
 
-    seenRef.current = readTableValues(
-      findTable(editor.read.children()),
-      columns
-    );
+    seenRef.current = readTableValues(findTable(childrenGet(editor)), columns);
     if (
       missingTarget ||
       written.status === 'refused' ||
@@ -624,9 +627,9 @@ export function RowAutomationsWorkbench({
       if (unlocks.length > 0) {
         editor.update((tx) => {
           for (const [, after] of unlocks) {
-            const entry = tx.nodes.byId(after.id);
+            const entry = nodesById(tx, after.id);
 
-            if (entry) tx.plugin(BaseLockPlugin).lock({ at: entry.key });
+            if (entry) lockNodes(tx, { at: entry.key });
           }
         });
       }

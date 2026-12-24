@@ -1,4 +1,4 @@
-export { DOMPlugin } from './auto-scroll';
+export { domAutoScroll, domIsAutoScrolling, DOMPlugin } from './auto-scroll';
 export { CHILD_TEXT_INDEX_THRESHOLD, ChildTextIndex } from './child-text-index';
 export {
   clearDropIndicators,

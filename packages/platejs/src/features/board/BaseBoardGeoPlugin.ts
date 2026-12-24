@@ -1,4 +1,4 @@
-import type { ElementNode } from '../../core';
+import type { Editor, ElementNode, NodeKey, Transaction } from '../../core';
 import type { BoardShapePlace } from './boardFrame.internal';
 import type { BoardSize } from './boardGeometry.internal';
 import {
@@ -6,11 +6,14 @@ import {
   BOARD_GEO_SIZE,
   BOARD_GEO_TYPE,
   BOARD_GEOS,
+  type BoardShapeInsertProps,
   defineBoardShape,
+  runBoardShapeInsert,
 } from './boardShape.internal';
 import {
   BOARD_GEO_STYLES,
   type BoardDash,
+  type BoardStyles,
   type BoardStyleSize,
 } from './boardStyle.internal';
 
@@ -33,6 +36,12 @@ export interface BoardGeoElement extends ElementNode {
   readonly zIndex?: string;
 }
 
+/** Input options for inserting a geometric shape onto a board. */
+export type BoardGeoInsertInput = BoardShapeInsertProps<
+  Partial<Pick<BoardStyles, keyof typeof BOARD_GEO_STYLES>> &
+    Record<string, unknown>
+>;
+
 /** A geometric shape on a board, with a text label. */
 export const BaseBoardGeoPlugin = defineBoardShape<
   typeof BOARD_GEO_TYPE,
@@ -44,3 +53,20 @@ export const BaseBoardGeoPlugin = defineBoardShape<
   size: BOARD_GEO_SIZE,
   styles: BOARD_GEO_STYLES,
 });
+
+const BOARD_GEO_DEFAULTS = { ...BOARD_GEO_STYLES, geo: BOARD_GEO_DEFAULT };
+
+/** Inserts a geometric shape onto `options.board` in `target` and returns its `shapeId`. */
+export const boardGeoInsert = (
+  target: Editor | Transaction,
+  props: BoardGeoInsertInput,
+  options: Readonly<{ board: NodeKey | string }>
+): string | undefined =>
+  runBoardShapeInsert(
+    target,
+    BOARD_GEO_TYPE,
+    BOARD_GEO_SIZE,
+    BOARD_GEO_DEFAULTS,
+    props,
+    options
+  );

@@ -1,4 +1,3 @@
-import { AuthoredPlugin } from '../../authored';
 import type { Editor, ElementNode, Range } from '../../core';
 import {
   createAIEditorView as createEditorView,
@@ -131,7 +130,7 @@ export const createEditorAgentContext = (
   const editor = confinedEditor ?? rawEditor;
   const isRootHidden = confinedEditor === null;
   const readCurrentRevision = (): string =>
-    isRootHidden ? '0' : String(editor.read.revision());
+    isRootHidden ? '0' : String(editor.state.version);
   const hasLens =
     (options.lens !== undefined && options.lens !== 'allow-all') ||
     isEditorLensView(rawEditor);
@@ -141,7 +140,7 @@ export const createEditorAgentContext = (
   const inkEnabled = Boolean(options.ink);
   const renderInkImages = getInkImageRenderer(options);
   const prefix = validatePrefix(options.prefix ?? DEFAULT_PREFIX);
-  const pinnedRoot = rawEditor.read.view.root();
+  const pinnedRoot = rawEditor.state.root;
   const ephemeral = Boolean(runtimeConfig?.ephemeral);
   const blockAdapters = options.blocks;
   const { allowRemoteMediaUrl, recordProviders } = options;
@@ -379,7 +378,7 @@ export const createEditorAgentContext = (
   };
 
   const getProposeView = (): Editor | null => {
-    if (!editor.plugin(AuthoredPlugin).installed) return null;
+    if (!editor.kit.pluginsByKey.has('authored')) return null;
 
     if (!cachedProposeView) {
       cachedProposeView = createAuthoredEditorView(editor, {
@@ -394,7 +393,7 @@ export const createEditorAgentContext = (
   };
 
   const getDirectEditView = (): Editor => {
-    if (editor.plugin(AuthoredPlugin).installed) {
+    if (editor.kit.pluginsByKey.has('authored')) {
       if (!cachedDirectEditView) {
         cachedDirectEditView = createAuthoredEditorView(editor, {
           authorId,

@@ -8,10 +8,16 @@ import {
   isElementNode,
   pathIsAncestor,
   rangeIsExpanded,
+  nodesBlocks,
+  nodesGet,
+  selectionGet,
+  selectionNodeEntries,
+  textString,
+  valueGet,
 } from 'platejs';
 import type { AIVisibilityLens } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import * as React from 'react';
 
 export type AIModelOption = Readonly<{
@@ -207,7 +213,7 @@ export const aiVisibilityLens: AIVisibilityLens = 'allow-all';
 export const resolveAIVisibleView = (editor: Editor): Editor | null => {
   if (aiVisibilityLens === 'allow-all') return editor;
 
-  const root = editor.read.view.root();
+  const { root } = editor.state;
 
   try {
     return createEditorView(editor, {
@@ -239,11 +245,11 @@ export const serializeAIVisibleMarkdown = (
 
   if (!markdown.installed) return '';
 
-  const root = view.read.view.root();
+  const { root } = view.state;
   const children: ElementNode[] = [];
 
   for (const [, path] of entries) {
-    const visible = view.read.nodes.get(path);
+    const visible = nodesGet(view, path);
 
     if (visible && isElementNode(visible[0])) {
       children.push(visible[0]);
@@ -252,7 +258,7 @@ export const serializeAIVisibleMarkdown = (
 
   if (children.length === 0) return '';
 
-  const value = view.read.value();
+  const value = valueGet(view);
   let roots: Record<string, ElementNode[]> | undefined;
 
   if (value.roots) {
@@ -298,7 +304,7 @@ export const serializeAIVisibleMarkdown = (
     }
   }
 
-  const result = markdown.api.serialize({
+  const result = markdownSerialize(view, {
     document: {
       children,
       ...(value.records && (root === undefined || root === 'main')
@@ -332,17 +338,15 @@ export const readAISelectionExcerpt = (
 
   if (!view) return { blockIds: [], markdown: '' };
 
-  const selection = view.read.selection();
-  const selected = view.read.selection
-    .nodes()
-    .flatMap(([node, path]) =>
-      isElementNode(node) ? [[node, path] as const] : []
-    );
+  const selection = selectionGet(view);
+  const selected = selectionNodeEntries(view).flatMap(([node, path]) =>
+    isElementNode(node) ? [[node, path] as const] : []
+  );
   const touched =
     selected.length > 0
       ? selected
       : selection
-        ? [...view.read.nodes.blocks({ at: selection, mode: 'highest' })]
+        ? [...nodesBlocks(view, { at: selection, mode: 'highest' })]
         : [];
   // A container and its own child blocks would serialize the same text twice.
   const entries = touched.filter(
@@ -358,7 +362,7 @@ export const readAISelectionExcerpt = (
     selection &&
     rangeIsExpanded(selection)
   ) {
-    const text = view.read.text.string(selection).trim();
+    const text = textString(view, selection).trim();
 
     if (text) return { blockIds, markdown: text };
   }

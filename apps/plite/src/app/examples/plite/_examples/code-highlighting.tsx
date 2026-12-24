@@ -11,6 +11,20 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  InsertText,
+  nodesBlock,
+  nodesGet,
+  nodesRemove,
+  nodesReplace,
+  pointsStart,
+  rangesGet,
+  selectionSet,
+  textDelete,
+  textInsert,
+  textString,
+  SetNodes,
+  childrenGet,
+  selectionGet,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
@@ -56,12 +70,12 @@ const CodeBlockTextPastePlugin = definePlugin('codeBlockTextPaste', {
     around(domCommands.insertData, ({ input, next, state }) => {
       const text = input.getData('text/plain');
 
-      if (!text || state.nodes.block()?.[0].type !== CodeBlockType) {
+      if (!text || nodesBlock(state)?.[0].type !== CodeBlockType) {
         return next();
       }
 
       return state.transaction((tx) => {
-        tx.text.insert(text.replace(/\r\n?/g, '\n'));
+        textInsert(tx, text.replace(/\r\n?/g, '\n'));
       });
     }),
   ],
@@ -166,7 +180,9 @@ const App = () => {
           );
 
           if (!handledCode && isTab) {
-            editor.update.text.insert(CodeIndent);
+            editor.update((tx) => {
+              tx.run(InsertText, { text: CodeIndent });
+            });
           }
 
           return true;
@@ -221,8 +237,8 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
     if (!selection) return;
 
     const [start, end] = getOrderedPoints(selection);
-    const startBlock = tx.nodes.block({ at: start });
-    const endBlock = tx.nodes.block({ at: end });
+    const startBlock = nodesBlock(tx, { at: start });
+    const endBlock = nodesBlock(tx, { at: end });
 
     if (!startBlock || !endBlock) return;
 
@@ -242,7 +258,7 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
     const blocks: Array<NodeEntry<ElementNode>> = [];
 
     for (let index = startIndex; index <= endIndex; index++) {
-      const entry = tx.nodes.get([...parentPath, index]);
+      const entry = nodesGet(tx, [...parentPath, index]);
 
       if (entry && isElementNode(entry[0])) {
         blocks.push(entry as NodeEntry<ElementNode>);
@@ -261,10 +277,10 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
         const [, blockPath] = blocks[index];
 
         if (isAncestorPath(blockPath, point.path)) {
-          const blockStart = tx.points.start(blockPath);
-          const range = blockStart && tx.ranges.get(blockStart, point);
+          const blockStart = pointsStart(tx, blockPath);
+          const range = blockStart && rangesGet(tx, blockStart, point);
 
-          offset += range ? tx.text.string(range).length : 0;
+          offset += range ? textString(tx, range).length : 0;
 
           return { offset, path: [...firstBlock[1], 0] };
         }
@@ -280,10 +296,11 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
     };
 
     for (const [, blockPath] of blocks.slice(1).reverse()) {
-      tx.nodes.remove({ at: blockPath });
+      nodesRemove(tx, { at: blockPath });
     }
 
-    tx.nodes.replace(
+    nodesReplace(
+      tx,
       {
         children: toChildren(values.join('\n')),
         language: 'html',
@@ -291,7 +308,7 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
       },
       { at: firstBlock[1] }
     );
-    tx.selection.set(nextSelection);
+    selectionSet(tx, nextSelection);
   });
 };
 
@@ -358,10 +375,12 @@ const codeHighlightingSource = {
         render: () => (
           <LanguageSelect
             onChange={(e) => {
-              editor.update.nodes.set(
-                { language: e.target.value },
-                { at: node }
-              );
+              editor.update((tx) => {
+                tx.run(SetNodes, {
+                  options: { at: node },
+                  props: { language: e.target.value },
+                });
+              });
             }}
             value={language}
           />
@@ -387,8 +406,8 @@ const insertCodeBlockBreak = (
   }
 
   const snapshot = editor.read((state) => ({
-    children: state.children(),
-    selection: state.selection(),
+    children: childrenGet(state),
+    selection: selectionGet(state),
   }));
   const { selection } = snapshot;
 
@@ -423,7 +442,9 @@ const insertCodeBlockBreak = (
     textNode.text.slice(end.offset).match(/^[ \t]*/)?.[0].length ?? 0;
   const indent = ' '.repeat(Math.max(0, indentDepth - suffixIndent));
 
-  editor.update.text.insert(`\n${indent}`, { at: selection });
+  editor.update((tx) => {
+    tx.run(InsertText, { at: selection, text: `\n${indent}` });
+  });
 
   return true;
 };
@@ -437,8 +458,8 @@ const preventLeadingCodeBlockBackspace = (
   }
 
   const snapshot = editor.read((state) => ({
-    children: state.children(),
-    selection: state.selection(),
+    children: childrenGet(state),
+    selection: selectionGet(state),
   }));
   const { selection } = snapshot;
 
@@ -474,8 +495,8 @@ const preventLeadingCodeBlockBackspace = (
 
 const updateSelectedCode = (editor: CustomEditor, action: CodeIndentAction) => {
   const snapshot = editor.read((state) => ({
-    children: state.children(),
-    selection: state.selection(),
+    children: childrenGet(state),
+    selection: selectionGet(state),
   }));
   const { selection } = snapshot;
 
@@ -515,7 +536,7 @@ const updateSelectedCode = (editor: CustomEditor, action: CodeIndentAction) => {
   editor.update((tx) => {
     for (const lineStart of lineStarts) {
       if (action === 'indent') {
-        tx.text.insert(CodeIndent, {
+        textInsert(tx, CodeIndent, {
           at: { path: start.path, offset: lineStart },
         });
         continue;
@@ -524,7 +545,7 @@ const updateSelectedCode = (editor: CustomEditor, action: CodeIndentAction) => {
       const outdentWidth = getOutdentWidth(textNode.text, lineStart);
 
       if (outdentWidth > 0) {
-        tx.text.delete({
+        textDelete(tx, {
           at: {
             anchor: { path: start.path, offset: lineStart },
             focus: {

@@ -22,6 +22,7 @@ import {
   PipetteIcon,
   SlidersHorizontalIcon,
 } from 'lucide-react';
+import { focusEditor, selectionGet } from 'platejs';
 import {
   FontBackgroundColorPlugin,
   FontColorPlugin,
@@ -31,6 +32,12 @@ import {
   useEditorSelector,
   useModelEditor,
   useOptionalEditor,
+  fontBackgroundColorClear,
+  fontBackgroundColorSet,
+  fontBackgroundColorValue,
+  fontColorClear,
+  fontColorSet,
+  fontColorValue,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -98,24 +105,24 @@ type ColorPlugin = typeof FontBackgroundColorPlugin | typeof FontColorPlugin;
 
 function setColor(editor: Editor, plugin: ColorPlugin, value: string) {
   if (plugin.name === FontBackgroundColorPlugin.name) {
-    editor.plugin(FontBackgroundColorPlugin).update.set(value);
+    fontBackgroundColorSet(editor, value);
   } else {
-    editor.plugin(FontColorPlugin).update.set(value);
+    fontColorSet(editor, value);
   }
 }
 
 function clearColor(editor: Editor, plugin: ColorPlugin) {
   if (plugin.name === FontBackgroundColorPlugin.name) {
-    editor.plugin(FontBackgroundColorPlugin).update.clear();
+    fontBackgroundColorClear(editor);
   } else {
-    editor.plugin(FontColorPlugin).update.clear();
+    fontColorClear(editor);
   }
 }
 
 function getColor(editor: Editor, plugin: ColorPlugin) {
   return plugin.name === FontBackgroundColorPlugin.name
-    ? editor.plugin(FontBackgroundColorPlugin).read.value()
-    : editor.plugin(FontColorPlugin).read.value();
+    ? fontBackgroundColorValue(editor)
+    : fontColorValue(editor);
 }
 
 export type ColorOption = {
@@ -201,9 +208,9 @@ function MountedFontColorToolbarButton({
       const next = value.trim();
 
       if (
-        editor.read.view.isReadOnly() ||
+        editor.state.readOnly ||
         !editor.plugin(plugin).installed ||
-        !editor.read.selection() ||
+        !selectionGet(editor) ||
         parseColor(next) === null
       ) {
         return;
@@ -264,12 +271,12 @@ function MountedFontColorToolbarButton({
         data-slot="font-color-menu"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <ColorPickerContent
           clearColor={() => {
-            if (editor.read.view.isReadOnly() || !editor.read.selection()) {
+            if (editor.state.readOnly || !selectionGet(editor)) {
               return;
             }
 
@@ -357,9 +364,9 @@ export function TextColorToolbarButton({
 
   const apply = (plugin: ColorPlugin, value: string | null, label?: string) => {
     if (
-      editor.read.view.isReadOnly() ||
+      editor.state.readOnly ||
       !editor.plugin(plugin).installed ||
-      !editor.read.selection()
+      !selectionGet(editor)
     ) {
       return;
     }
@@ -440,7 +447,7 @@ export function TextColorToolbarButton({
         side={resolvedSide}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <TooltipProvider>

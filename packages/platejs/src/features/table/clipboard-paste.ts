@@ -1,5 +1,6 @@
 import {
   type ContentSlice,
+  AuthoredPolicyPort,
   type Descendant,
   type Editor,
   type ElementNode,
@@ -13,6 +14,20 @@ import {
   rangeEdges,
   selectionGrid,
   selectionRoot,
+  InsertText,
+  nodeGet,
+  nodesReplace,
+  pointsEnd,
+  pointsStart,
+  readClipboardSlice,
+  ReplaceSlice,
+  selectionGet,
+  selectionIsCollapsed,
+  htmlParseSlice,
+  sliceDelete,
+  sliceReplace,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
 import {
   clearTableCellsInTx,
@@ -82,7 +97,7 @@ export function pasteCells(
   editor: Editor,
   input: Pick<DataTransfer, 'getData'>,
   view = readTableSelectionInfo(editor),
-  transfer = editor.api.dom.clipboard.readSlice(input)
+  transfer = readClipboardSlice(editor, input)
 ) {
   if (!view?.rectangular || view.cells.length < 2) return null;
   if (
@@ -96,16 +111,13 @@ export function pasteCells(
   if (transfer.kind === 'slice') {
     ({ slice } = transfer);
   } else if (transfer.kind === 'html' && /<table\b/i.test(transfer.html)) {
-    const parsed = editor.api.html?.parseSlice(transfer.html);
+    const parsed = htmlParseSlice(editor, transfer.html);
     if (!parsed?.ok) return null;
     ({ slice } = parsed);
   } else if (transfer.kind === 'text' && transfer.text.includes('\t')) {
-    const authored = editor.api.authored as
-      | { view?: () => { intent?: string } }
-      | undefined;
     if (
       input.getData('vscode-editor-data') ||
-      authored?.view?.()?.intent === 'propose'
+      editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting'
     ) {
       return null;
     }
@@ -127,9 +139,11 @@ export function pasteCells(
   const grid = buildTableSlotGrid(table);
   if (!grid) return null;
   const inserted =
-    !editor.read.view.isReadOnly() &&
+    !editor.state.readOnly &&
     !isTableGridLocked(view.table[0]) &&
-    editor.update.slice.replace(slice) !== null;
+    editor.update((tx) => {
+      tx.run(ReplaceSlice, { slice });
+    }) !== null;
   const { minRow, maxRow, minCol, maxCol } = view.bounds;
   const omitted = grid.cells.filter(
     ({ r, c }) => r > maxRow - minRow || c > maxCol - minCol
@@ -170,10 +184,10 @@ export function aroundTableInsertBreak({
     return next();
   }
   const [start, end] = rangeEdges(selection);
-  const first = tx.points.start([], root);
-  const last = tx.points.end([], root);
+  const first = pointsStart(tx, [], root);
+  const last = pointsEnd(tx, [], root);
   if (first && last && pointEquals(first, start) && pointEquals(last, end)) {
-    tx.slice.delete();
+    sliceDelete(tx);
   }
   return next();
 }
@@ -190,7 +204,7 @@ export function aroundTableInsertData({
   readonly next: () => unknown;
 }) {
   if (!input?.getData) return next();
-  const transfer = editor.api.dom.clipboard.readSlice(input);
+  const transfer = readClipboardSlice(editor, input);
   const view = readTableSelectionInfo(editor);
   if (pasteCells(editor, input, view, transfer)) return true;
   if (
@@ -216,13 +230,13 @@ export function aroundTableInsertData({
   }
   const text: string =
     transfer.kind === 'text' ? transfer.text : transfer.markdown;
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   if (!selection || !text || input.getData('vscode-editor-data')) {
     return next();
   }
   const block =
     selection.kind === 'text'
-      ? editor.read.node(selection.anchor.path.slice(0, -1), selection.root)
+      ? nodeGet(editor, selection.anchor.path.slice(0, -1), selection.root)
       : null;
   if (
     block &&
@@ -230,17 +244,18 @@ export function aroundTableInsertData({
     block.type === 'codeBlock' &&
     text.includes('\t')
   ) {
-    return editor.update.text.insert(text) !== null;
+    return (
+      editor.update((tx) => {
+        tx.run(InsertText, { text });
+      }) !== null
+    );
   }
-  const authored = editor.api.authored as
-    | { view?: () => { intent?: string } }
-    | undefined;
   if (
     transfer.kind === 'text' &&
     text.includes('\t') &&
     (!view || view.rectangular) &&
     (multiple || config.expandOnPaste !== false) &&
-    authored?.view?.()?.intent !== 'propose'
+    editor.getPort(AuthoredPolicyPort)?.getMode() !== 'suggesting'
   ) {
     const parsed = tableFromTsv(text, multiple);
     if (parsed) {
@@ -254,7 +269,7 @@ export function aroundTableInsertData({
       ) {
         return (
           editor.tx((tx) =>
-            tx.nodes.replace(parsed, {
+            nodesReplace(tx, parsed, {
               at: selection.anchor.path.slice(0, -1),
               root: selection.root,
             })
@@ -262,23 +277,31 @@ export function aroundTableInsertData({
         );
       }
       return (
-        editor.update.slice.replace({
-          content: [parsed],
-          openEnd: 0,
-          openStart: 0,
+        editor.update((tx) => {
+          tx.run(ReplaceSlice, {
+            slice: {
+              content: [parsed],
+              openEnd: 0,
+              openStart: 0,
+            },
+          });
         }) !== null
       );
     }
   }
   if (!multiple) return next();
   return (
-    editor.update.slice.replace({
-      content: text
-        .replace(/(?:\r?\n)+$/, '')
-        .split(/\r?\n/)
-        .map((line) => ({ type: 'paragraph', children: [{ text: line }] })),
-      openEnd: 0,
-      openStart: 0,
+    editor.update((tx) => {
+      tx.run(ReplaceSlice, {
+        slice: {
+          content: text
+            .replace(/(?:\r?\n)+$/, '')
+            .split(/\r?\n/)
+            .map((line) => ({ type: 'paragraph', children: [{ text: line }] })),
+          openEnd: 0,
+          openStart: 0,
+        },
+      });
     }) !== null
   );
 }
@@ -302,7 +325,7 @@ export function aroundTableReplaceSlice({
   if (!view || !slice.content?.length) return next();
   const hasEndMatter = (node: Descendant): boolean =>
     isElementNode(node) &&
-    (editor.read.schema.getElementSlicePolicy?.(node.type)?.endMatter ===
+    (editor.state.schema.getElementSlicePolicy?.(node.type)?.endMatter ===
       true ||
       node.children.some(hasEndMatter));
   if (slice.content.some(hasEndMatter)) return next();
@@ -314,7 +337,7 @@ export function aroundTableReplaceSlice({
     const grid = buildTableSlotGrid(table);
     if (!grid) return false;
     if (slice.openStart || slice.openEnd) {
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
       const sourceGrid = buildTableSlotGrid(source);
       if (
         !sourceGrid ||
@@ -324,7 +347,7 @@ export function aroundTableReplaceSlice({
         !slice.openStart ||
         !slice.openEnd ||
         selection?.kind !== 'text' ||
-        !editor.read.selection.isCollapsed() ||
+        !selectionIsCollapsed(editor) ||
         view.cells.length !== 1 ||
         selection.anchor.offset !== 0
       ) {
@@ -332,7 +355,8 @@ export function aroundTableReplaceSlice({
       }
       const { minRow, minCol } = view.bounds;
       const cell = grid.cells[grid.slots[minRow][minCol]];
-      const start: { path: Path } | null = editor.read.points.start(
+      const start: { path: Path } | null = pointsStart(
+        editor,
         view.cells[0][1],
         view.root
       );
@@ -353,12 +377,15 @@ export function aroundTableReplaceSlice({
       }));
       return runTx((tx) => {
         const last = sourceGrid.cells[sourceGrid.h - 1];
-        tx.slice.replace({
+        sliceReplace(tx, {
           content: last.node.children,
           openStart: 1,
           openEnd: 1,
         });
-        tx.insertNodes(path, minRow, copyTableTile(tx, rows), view.root);
+        nodesInsert(tx, copyTableTile(tx, rows), {
+          at: [...path, minRow],
+          root: view.root,
+        });
       });
     }
     const { minCol, maxCol, minRow, maxRow } = view.bounds;
@@ -376,7 +403,7 @@ export function aroundTableReplaceSlice({
       )
     );
   }
-  if (view.cells.length === 1 && editor.read.selection()?.kind === 'text') {
+  if (view.cells.length === 1 && selectionGet(editor)?.kind === 'text') {
     return next();
   }
   const blocks: ContentSlice['content'] = slice.content.every(
@@ -387,16 +414,19 @@ export function aroundTableReplaceSlice({
   return runTx((tx) => {
     const rootCopies = new Map<string, string>();
     for (const [cell, cellPath] of view.cells) {
-      tx.removeNodes(cellPath, 0, cell.children.length, view.root);
+      nodesReplaceChildren(tx, [], {
+        at: cellPath,
+        count: cell.children.length,
+        index: 0,
+        root: view.root,
+      });
       const afterCell = getNodeAtDoc(tx.getValue(), cellPath, view.root);
       const insertAt =
         afterCell && isElementNode(afterCell) ? afterCell.children.length : 0;
-      tx.insertNodes(
-        cellPath,
-        insertAt,
-        copyTableTile(tx, blocks, slice.roots, rootCopies),
-        view.root
-      );
+      nodesInsert(tx, copyTableTile(tx, blocks, slice.roots, rootCopies), {
+        at: [...cellPath, insertAt],
+        root: view.root,
+      });
     }
   });
 }

@@ -1,4 +1,4 @@
-import { HtmlPlugin, definePlugin } from 'platejs';
+import { HtmlPlugin, definePlugin, nodesPath, SetNodes } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
@@ -99,13 +99,18 @@ const VideoElement = ({
       </div>
       <UrlInput
         onChange={(val) => {
-          const path = editor.read.nodes.path(element);
+          const path = nodesPath(editor, element);
 
           if (!path) {
             return;
           }
 
-          editor.update.nodes.set({ url: val }, { at: path, voids: true });
+          editor.update((tx) => {
+            tx.run(SetNodes, {
+              options: { at: path, voids: true },
+              props: { url: val },
+            });
+          });
         }}
         url={url}
       />

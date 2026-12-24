@@ -84,6 +84,7 @@ npm install platejs
 import { importDocx } from "platejs/docx";
 import { createEditor } from "platejs/react";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
+import { valueReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: BaseEditorKit,
@@ -98,7 +99,7 @@ export async function importFile(file: File) {
     return { diagnostics: result.diagnostics };
   }
 
-  editor.update.value.replace(result.document);
+  editor.update((tx) => { valueReplace(tx, result.document); });
 
   return {
     comments: result.comments,
@@ -149,6 +150,7 @@ Word 目录（带有 `editor:toc` 标签的 `w:sdt` 内容控件、包裹 `TOC` 
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
 import { exportDocx } from "platejs/docx";
 import { importDocx } from "platejs/docx";
+import { valueReplace } from 'platejs';
 
 const imported = await importDocx(file, {
   plugins: BaseEditorKit,
@@ -157,7 +159,7 @@ const imported = await importDocx(file, {
 
 if (!imported.ok) return imported.diagnostics;
 
-editor.update.value.replace(imported.document);
+editor.update((tx) => { valueReplace(tx, imported.document); });
 
 const exported = await exportDocx(editor, {
   projection: "review",
@@ -186,14 +188,15 @@ imported.source?.dispose();
 使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `BaseCommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
 
 ```ts
-import { BaseCommentsPlugin } from "platejs/comments";
+import { BaseCommentsPlugin, commentsApplyRemote } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
+import { valueReplace } from 'platejs';
 
 const imported = await importDocx(file, { plugins: BaseEditorKit });
 if (imported.ok) {
-  editor.update.value.replace(imported.document);
+  editor.update((tx) => { valueReplace(tx, imported.document); });
   const { upserts, users } = fromDocxComments(editor, imported.comments);
-  editor.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
+  commentsApplyRemote(editor, { upserts });
 }
 ```
 
@@ -269,7 +272,7 @@ export async function exportStoredDocx(document: EditorDocumentValue) {
 
 `accepted` 忽略待定变更，`proposed` 应用待定变更，`review` 写入 Word tracked-change 标记。Accepted 与 proposed 导出会警告它们决定的待处理 change。
 
-Review 文件包含 Word 显示的内容：文本、批注，以及带作者信息的修订。它还会在 custom XML part 中保存每个含有待处理 change 的主根顶层 block 以及文档的审阅记录，并在该 block 单独编译一次、且未与其他主根 block 或外部根共用外层表格或容器时，用书签把它绑定到 Word 段落（无法安全绑定的 block 回退为 Word 修订）。导入该文件时，Word 未修改的已绑定 block 会被恢复，详见[导入修订](#导入修订)。由插件 `formats.docx` 编码器（通过 `contentRoot(slot)` 与 `encodeBlocks`）输出的命名根会将其文本、批注和修订导出到 Word；未输出的命名根和文档元数据会被省略。需要完整保留命名根和文档元数据以供往返时，按 [Serializing](/docs/serializing) 所述，把 `editor.read.value()` 以 JSON 形式与文件一起保存。
+Review 文件包含 Word 显示的内容：文本、批注，以及带作者信息的修订。它还会在 custom XML part 中保存每个含有待处理 change 的主根顶层 block 以及文档的审阅记录，并在该 block 单独编译一次、且未与其他主根 block 或外部根共用外层表格或容器时，用书签把它绑定到 Word 段落（无法安全绑定的 block 回退为 Word 修订）。导入该文件时，Word 未修改的已绑定 block 会被恢复，详见[导入修订](#导入修订)。由插件 `formats.docx` 编码器（通过 `contentRoot(slot)` 与 `encodeBlocks`）输出的命名根会将其文本、批注和修订导出到 Word；未输出的命名根和文档元数据会被省略。需要完整保留命名根和文档元数据以供往返时，按 [Serializing](/docs/serializing) 所述，把 `valueGet(editor)` 以 JSON 形式与文件一起保存。
 
 ### 定义 DOCX 映射
 
@@ -369,7 +372,7 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 
 ### 导出批注
 
-传入范围指向编辑器存储文档（即 `editor.read.value()` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
+传入范围指向编辑器存储文档（即 `valueGet(editor)` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
 
 ```tsx
 import { exportDocx, toDocxComments } from "platejs/docx";

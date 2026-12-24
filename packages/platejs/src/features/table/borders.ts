@@ -3,6 +3,8 @@ import {
   isElementNode,
   type Path,
   type Selection,
+  nodeGet,
+  selectionGet,
 } from '../../core';
 import { isCellBorderEdgeVisible, readTableCellInfo } from './queries-cell';
 import { readTableSelectionInfo } from './queries-selection';
@@ -86,7 +88,7 @@ interface BorderTargetScope {
 export function resolveBorderTargetScope(
   editor: Editor,
   at?: unknown,
-  selection: Selection | null = editor.read.selection()
+  selection: Selection | null = selectionGet(editor)
 ): BorderTargetScope | null {
   if (Array.isArray(at)) {
     const root =
@@ -94,7 +96,7 @@ export function resolveBorderTargetScope(
         ? (selection.root ?? undefined)
         : undefined;
     const rowPath = at;
-    const row = editor.read.node(rowPath, root);
+    const row = nodeGet(editor, rowPath, root);
     if (isTableRowNode(row) && isElementNode(row)) {
       return resolveBorderTargetScope(editor, undefined, {
         kind: 'node',
@@ -168,7 +170,7 @@ export function resolveBorderTargetScope(
   const cellPath = cellInfo.entry[1];
   if (cellPath.length < 3) return null;
   const tablePath = cellPath.slice(0, -2);
-  const tableNode = editor.read.node(tablePath, cellInfo.root);
+  const tableNode = nodeGet(editor, tablePath, cellInfo.root);
   if (!tableNode || !isElementNode(tableNode)) return null;
   const table = tableNode as TableElement;
   const map = TableMap.get(table);

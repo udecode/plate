@@ -2,6 +2,7 @@ import {
   cloneValue,
   type DocumentValue,
   type Editor,
+  persistedGet,
   sameValue,
 } from '../../core';
 import { validateSharedStateRecords } from '../../core/persistence';
@@ -150,11 +151,9 @@ function readPersistedFromEditor(
   fallbackDoc: DocumentValue
 ): StoredPersistedEnvelope {
   const ed = editor as Editor | null | undefined;
-  const persisted = (
-    ed?.read as unknown as {
-      readonly persisted?: () => StoredPersistedEnvelope;
-    }
-  )?.persisted?.();
+  const persisted = (ed ? persistedGet(ed) : undefined) as
+    | StoredPersistedEnvelope
+    | undefined;
   if (persisted?.document) {
     return {
       document: cloneValue(persisted.document),

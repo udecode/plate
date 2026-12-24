@@ -1,7 +1,7 @@
 'use client';
 
 import type { Editor as PlateEditor } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { authoredSetView, authoredView } from 'platejs/authored';
 import { EditorRoot, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -41,7 +41,7 @@ function ProjectionToggle() {
   const editor = useEditor();
   const active = useEditorSelector(
     (current) => {
-      const view = current.plugin(AuthoredPlugin).read.view();
+      const view = authoredView(current);
       return 'preview' in view ? view.preview : 'review';
     },
     { dependsOn: 'authored' }
@@ -57,7 +57,7 @@ function ProjectionToggle() {
         <ToolbarButton
           key={key}
           className="h-7 px-2 text-xs data-[state=on]:bg-background data-[state=on]:shadow-xs"
-          onClick={() => editor.plugin(AuthoredPlugin).api.setView(view)}
+          onClick={() => authoredSetView(editor, view)}
           pressed={active === key}
         >
           {label}

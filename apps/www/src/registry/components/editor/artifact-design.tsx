@@ -14,6 +14,7 @@ import type {
   EditorDocumentValue,
   PluginReference,
 } from 'platejs';
+import { historySnapshot, undo, valueGet } from 'platejs';
 import {
   ARTIFACT_DESIGN_RECORD_SET,
   ARTIFACT_DESIGN_TOKEN_KEYS,
@@ -558,7 +559,7 @@ export function ArtifactDesignWorkspace({
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const hasDesignContent = useEditorSelector(
     editor,
-    (current) => !isBlankArtifactDocument(current.read.value()),
+    (current) => !isBlankArtifactDocument(valueGet(current)),
     { dependsOn: 'document' }
   );
   const isSyncConnected =
@@ -568,8 +569,7 @@ export function ArtifactDesignWorkspace({
   // remote room commits alike.
   const designRecord = useEditorSelector(
     editor,
-    (current) =>
-      readArtifactDesignRecord(current.read.value(), DESIGN_FRAME_ID),
+    (current) => readArtifactDesignRecord(valueGet(current), DESIGN_FRAME_ID),
     { dependsOn: { recordSet: artifactDesignStateSet }, equalityFn: sameRecord }
   );
 
@@ -632,7 +632,7 @@ export function ArtifactDesignWorkspace({
 
   React.useEffect(() => {
     if (!cacheKey || !isSyncConnected) return;
-    scheduleDesignCacheWrite(editor.read.value());
+    scheduleDesignCacheWrite(valueGet(editor));
   }, [
     cacheKey,
     designRecord,
@@ -650,7 +650,7 @@ export function ArtifactDesignWorkspace({
   }, [flushDesignCache]);
   const canUndo = useEditorSelector(
     editor,
-    (current) => current.read.history().undos.length > 0
+    (current) => historySnapshot(current).undos.length > 0
   );
   const presets = React.useMemo(
     () => [...BUILT_IN_DESIGN_PRESETS, ...(savedPresets ?? [])],
@@ -822,7 +822,7 @@ export function ArtifactDesignWorkspace({
               className="w-full max-w-none shadow-none"
               diffs={designDiffs}
               onChange={applyTokens}
-              onUndo={() => editor.api.history.undo()}
+              onUndo={() => undo(editor)}
               target="Live block surface"
               value={tokens}
             />

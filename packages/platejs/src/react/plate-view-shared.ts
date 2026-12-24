@@ -872,7 +872,7 @@ export interface NodeWrapperDescriptor {
 export function collectNodeWrapperDescriptors(
   editor: Editor,
   slotName: 'wrapNode' | 'wrapNodeChildren',
-  readOnly = editor.read.view.isReadOnly()
+  readOnly = editor.state.readOnly
 ): readonly NodeWrapperDescriptor[] {
   const out: NodeWrapperDescriptor[] = [];
   const seen = new Set<unknown>();

@@ -170,7 +170,7 @@ export function EditorForm() {
   <EditorContent
     onBlur={() => {
       // 仅在失焦时同步
-      setValue("content", editor.read.value());
+      setValue("content", valueGet(editor));
     }}
   />
 </EditorRoot>
@@ -184,7 +184,7 @@ export function EditorForm() {
 
 ```ts
 editor.update((tx) => {
-  tx.value.replace(formStateValue);
+  valueReplace(tx, formStateValue);
 });
 ```
 
@@ -201,6 +201,7 @@ editor.update((tx) => {
 ```tsx
 import { useForm } from "react-hook-form";
 import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
+import { valueReplace } from 'platejs';
 
 function MyForm() {
   const form = useForm({
@@ -237,7 +238,7 @@ function MyForm() {
           form.reset();
           // 从重置后的表单状态替换编辑器值
           editor.update((tx) => {
-            tx.value.replace(form.getValues("content"));
+            valueReplace(tx, form.getValues("content"));
           });
         }}
       >
@@ -445,11 +446,11 @@ export function EditorForm() {
 
 - 验证并持久化完整文档值。
 - `initialValue` 只读取一次。显式外部重置时，通过
-  `tx.value.replace(...)` 替换一次编辑器文档。
+  `valueReplace(tx, ...)` 替换一次编辑器文档。
 
 ## 最佳实践
 
 1. **使用非受控编辑器**：让 Plate 管理自己的状态，仅在必要时更新表单。
-2. **最小化替换**：每次 `tx.value.replace(...)` 都会适配完整文档、重置本地历史记录，并在未提供选区时清空选区。
+2. **最小化替换**：每次 `valueReplace(tx, ...)` 都会适配完整文档、重置本地历史记录，并在未提供选区时清空选区。
 3. **在适当的时机验证**：决定是需要即时验证（输入时）还是在失焦/提交时验证。
 4. **同时重置**：如果重置表单，从重置后的表单状态替换编辑器值。

@@ -8,8 +8,12 @@ import {
   type Path,
   pathEquals,
   type Selection,
-  ToggleMark,
+  marksGet,
+  nodeGet,
+  selectionGet,
+  toggleMark,
 } from '../../core';
+import { unwrapParentEditor } from '../../core/commit-pipeline';
 
 const isTableCellType = (type: string): boolean =>
   type === 'td' ||
@@ -35,7 +39,7 @@ function resolveTableCellCoord(
 } | null {
   for (let depth = path.length; depth >= 3; depth -= 1) {
     const cellPath = path.slice(0, depth);
-    const cellNode = ed.read.node(cellPath, root);
+    const cellNode = nodeGet(ed, cellPath, root);
     if (
       !cellNode ||
       !isElementNode(cellNode) ||
@@ -44,12 +48,12 @@ function resolveTableCellCoord(
       continue;
     }
     const rowPath = cellPath.slice(0, -1);
-    const rowNode = ed.read.node(rowPath, root);
+    const rowNode = nodeGet(ed, rowPath, root);
     if (!rowNode || !isElementNode(rowNode) || !isTableRowType(rowNode.type)) {
       continue;
     }
     const tablePath = cellPath.slice(0, -2);
-    const tableNode = ed.read.node(tablePath, root);
+    const tableNode = nodeGet(ed, tablePath, root);
     if (tableNode && isElementNode(tableNode) && tableNode.type === 'table') {
       const colIdx = cellPath.at(-1);
       const rowIdx = cellPath.at(-2);
@@ -93,7 +97,7 @@ function resolveSelectedCellPaths(
     for (let r = minRow; r <= maxRow; r += 1) {
       for (let c = minCol; c <= maxCol; c += 1) {
         const p: Path = [...sel.tablePath, r, c];
-        if (ed.read.node(p, root)) derived.push(p);
+        if (nodeGet(ed, p, root)) derived.push(p);
       }
     }
     return derived.length > 0 ? { paths: derived, root } : null;
@@ -101,7 +105,7 @@ function resolveSelectedCellPaths(
   if (sel.kind === 'node' && sel.paths.length > 0) {
     const root = typeof sel.root === 'string' ? sel.root : undefined;
     const allCells = sel.paths.every((p) => {
-      const node = ed.read.node(p, root);
+      const node = nodeGet(ed, p, root);
       return Boolean(node && isElementNode(node) && isTableCellType(node.type));
     });
     if (allCells) {
@@ -176,14 +180,18 @@ function collectTextLeavesInPaths(
     }
   };
   for (const p of paths) {
-    const node = ed.read.node(p, root);
+    const node = nodeGet(ed, p, root);
     if (node) walk(node, p);
   }
   return out;
 }
 
-function toggleMarkAt(ed: Editor, mark: string): void {
-  const sel = ed.read.selection();
+/** Toggles an inline basic mark key on `editor`'s current selection. */
+export function toggleBasicMark(ed: Editor, mark: string): void {
+  if (unwrapParentEditor(ed) !== ed && ed.state.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  const sel = selectionGet(ed);
   if (!sel) return;
 
   if (sel.kind === 'text') {
@@ -211,13 +219,13 @@ function toggleMarkAt(ed: Editor, mark: string): void {
   }
 
   ed.tx((tx) => {
-    if (tx.marks) tx.marks.toggle(mark, true);
-    else tx.run(ToggleMark, { key: mark, value: true });
+    toggleMark(tx, mark, true);
   });
 }
 
-function isMarkActive(ed: Editor, mark: string): boolean {
-  const sel = ed.read.selection();
+/** Returns whether an inline basic mark key is active on `editor`'s current selection. */
+export function isBasicMarkActive(ed: Editor, mark: string): boolean {
+  const sel = selectionGet(ed);
   if (!sel) return false;
   const cellSelection = resolveSelectedCellPaths(ed, sel);
   if (cellSelection) {
@@ -241,22 +249,70 @@ function isMarkActive(ed: Editor, mark: string): boolean {
     );
   }
   if (sel.kind !== 'text') return false;
-  const curMarks = ed.read.marks();
+  const curMarks = marksGet(ed);
   if (curMarks !== null) {
     return Boolean(curMarks[mark]);
   }
-  const leaf = ed.read.node(sel.anchor.path, sel.root);
+  const leaf = nodeGet(ed, sel.anchor.path, sel.root);
   return Boolean(leaf && isTextNode(leaf) && leaf[mark]);
 }
+
+/** Returns whether bold formatting is active on `editor`. */
+export const boldIsActive = (editor: Editor): boolean =>
+  isBasicMarkActive(editor, 'bold');
+
+/** Toggles bold formatting on `editor`. */
+export const boldToggle = (editor: Editor): void =>
+  toggleBasicMark(editor, 'bold');
+
+/** Returns whether italic formatting is active on `editor`. */
+export const italicIsActive = (editor: Editor): boolean =>
+  isBasicMarkActive(editor, 'italic');
+
+/** Toggles italic formatting on `editor`. */
+export const italicToggle = (editor: Editor): void =>
+  toggleBasicMark(editor, 'italic');
+
+/** Returns whether underline formatting is active on `editor`. */
+export const underlineIsActive = (editor: Editor): boolean =>
+  isBasicMarkActive(editor, 'underline');
+
+/** Toggles underline formatting on `editor`. */
+export const underlineToggle = (editor: Editor): void =>
+  toggleBasicMark(editor, 'underline');
+
+/** Returns whether strikethrough formatting is active on `editor`. */
+export const strikethroughIsActive = (editor: Editor): boolean =>
+  isBasicMarkActive(editor, 'strikethrough');
+
+/** Toggles strikethrough formatting on `editor`. */
+export const strikethroughToggle = (editor: Editor): void =>
+  toggleBasicMark(editor, 'strikethrough');
+
+/** Returns whether inline code formatting is active on `editor`. */
+export const codeIsActive = (editor: Editor): boolean =>
+  isBasicMarkActive(editor, 'code');
+
+/** Toggles inline code formatting on `editor`. */
+export const codeToggle = (editor: Editor): void =>
+  toggleBasicMark(editor, 'code');
+
+/** Returns whether highlight formatting is active on `editor`. */
+export const highlightIsActive = (editor: Editor): boolean =>
+  isBasicMarkActive(editor, 'highlight');
+
+/** Toggles highlight formatting on `editor`. */
+export const highlightToggle = (editor: Editor): void =>
+  toggleBasicMark(editor, 'highlight');
 
 const defineMarkPlugin = <const TKey extends string>(
   key: TKey,
   shortcut?: string
 ) =>
   definePlugin({
-    commands: ({ editor }) => ({ toggle: () => toggleMarkAt(editor, key) }),
+    commands: ({ editor }) => ({ toggle: () => toggleBasicMark(editor, key) }),
     key,
-    read: ({ editor }) => ({ isActive: () => isMarkActive(editor, key) }),
+    read: ({ editor }) => ({ isActive: () => isBasicMarkActive(editor, key) }),
     schema: { mark: { key } },
     ...(shortcut
       ? {

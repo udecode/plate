@@ -19,6 +19,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { Editor, ElementNode, Value } from 'platejs';
+import { nodesSet, rootGet, valueGet } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
@@ -792,12 +793,12 @@ export function SyncedComponentStateElement(
   const data = (props.element as Record<string, unknown>).componentData;
 
   const updateSharedData = (nextData: StatusTrackerData | VotingTableData) => {
-    if (editor.read.view.isReadOnly() || isEditorProposing(editor)) return;
+    if (editor.state.readOnly || isEditorProposing(editor)) return;
     editor.update((tx) => {
-      tx.nodes.set({ componentData: nextData }, { at: props.element });
+      nodesSet(tx, { componentData: nextData }, { at: props.element });
     });
     if (syncedId && currentRootKey && workspace) {
-      const updatedRoot = editor.read.value().roots?.[currentRootKey];
+      const updatedRoot = valueGet(editor).roots?.[currentRootKey];
       if (updatedRoot) {
         workspace.onPublishRoot(
           syncedId,
@@ -937,7 +938,7 @@ export function SyncedBlockElement(
   const isStructured = useEditorSelector(
     (currentEditor) => {
       if (typeof bodyKey !== 'string') return false;
-      const rootNodes = currentEditor.read.root(bodyKey);
+      const rootNodes = rootGet(currentEditor, bodyKey);
       return (
         Array.isArray(rootNodes) &&
         extractComponentStateFromRoot(rootNodes) !== null
@@ -1044,7 +1045,7 @@ export function SyncedBlockElement(
   };
 
   const handleUnsyncAll = () => {
-    if (!syncedId || proposing || editor.read.view.isReadOnly()) return;
+    if (!syncedId || proposing || editor.state.readOnly) return;
     setMoreOpen(false);
     workspace?.onUnsyncAll(syncedId);
     if (path) {

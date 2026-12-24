@@ -134,10 +134,12 @@ export function attachSurfaceReaderProps<T extends object>(
       value: onSetExtensions,
     },
     state: {
+      configurable: true,
       enumerable: false,
       get: () => createEditorState(build(true)),
     },
     '~state': {
+      configurable: true,
       enumerable: false,
       get: () => build(false),
     },

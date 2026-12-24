@@ -54,7 +54,7 @@ function resolveWrappedRootKey(
     });
     if (found !== null) return found;
   }
-  return editor ? (editor.read.view.root() ?? 'main') : '';
+  return editor ? (editor.state.root ?? 'main') : '';
 }
 
 function PaginationFootnoteOrdinalsBridge({

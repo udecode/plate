@@ -1,4 +1,11 @@
-import { ContentSlice, type ElementNode, isElementNode } from '../../../core';
+import {
+  ContentSlice,
+  type ElementNode,
+  isElementNode,
+  htmlParseSlice,
+  nodesIsEmpty,
+  selectionGet,
+} from '../../../core';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -320,12 +327,12 @@ export const attachBoardClipboard = (
 
     const html = data.getData('text/html');
     const parsed = html
-      ? editor.api.html?.parseSlice(html, { lossPolicy: 'allow' })
+      ? htmlParseSlice(editor, html, { lossPolicy: 'allow' })
       : undefined;
 
     if (!parsed?.ok || !parsed.slice) return undefined;
 
-    const imageSpec = editor.read.schema.element(
+    const imageSpec = editor.state.schema.element(
       editor.plugin(BaseBoardImagePlugin).schema.type
     ) as
       | {
@@ -353,7 +360,7 @@ export const attachBoardClipboard = (
     const blocks = parsed.slice.content.filter(
       (block: unknown) =>
         isPictureBlock(block) ||
-        !(isElementNode(block) && editor.read.nodes.isEmpty(block))
+        !(isElementNode(block) && nodesIsEmpty(editor, block))
     );
     const pictures = blocks.flatMap((block: unknown) => {
       if (!isPictureBlock(block)) return [];
@@ -395,7 +402,7 @@ export const attachBoardClipboard = (
       if (!innerHtml.trim()) {
         return [{ children: [{ text: '' }], type: 'paragraph' }];
       }
-      const parsed = editor.api.html?.parseSlice(innerHtml, {
+      const parsed = htmlParseSlice(editor, innerHtml, {
         lossPolicy: 'allow',
       });
 
@@ -480,7 +487,7 @@ export const attachBoardClipboard = (
 
         if (!shape) continue;
         const parsed = el.innerHTML.trim()
-          ? editor.api.html?.parseSlice(el.innerHTML, { lossPolicy: 'allow' })
+          ? htmlParseSlice(editor, el.innerHTML, { lossPolicy: 'allow' })
           : undefined;
         const rawPic = parsed?.ok
           ? parsed.slice?.content.find(
@@ -623,7 +630,7 @@ export const attachBoardClipboard = (
             core.pasteNote(data, point)) ||
             (core.selectedShapes().length > 0 && core.paste(data)));
 
-    if (!pasted && !onTarget && (!open || editor.read.selection())) {
+    if (!pasted && !onTarget && (!open || selectionGet(editor))) {
       return false;
     }
     // native-override: a hovered board without a text caret has no document paste target.

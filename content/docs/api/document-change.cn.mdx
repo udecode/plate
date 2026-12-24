@@ -11,14 +11,14 @@ description: Plate 规范文档变更、序列化和重放。
 解析后的内容用 `ContentSlice` 表示。单次更新会运行已安装的粘贴命令策略。
 
 ```ts
-import { ContentSlice } from 'platejs';
+import { ContentSlice, ReplaceSlice } from 'platejs';
 
-editor.update.slice.replace(ContentSlice.closed([
+editor.update((tx) => { tx.run(ReplaceSlice, { slice: ContentSlice.closed([
   { type: 'paragraph', children: [{ text: 'Paste' }] },
-]));
+]) }); });
 ```
 
-`editor.read.slice.fit(slice, options)` 返回未发布的 `TransactionSpec` 或
+`sliceFit(editor, slice, options)` 返回未发布的 `TransactionSpec` 或
 `false`。它与回调中的 `tx.slice.replace` 一样，
 直接进行规范适配，不运行命令处理器或粘贴落点读取。
 

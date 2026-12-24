@@ -5,6 +5,13 @@ export {
   serializeHtml,
   serializeNodesToHtml,
 } from './compiler';
+export {
+  htmlDeserialize,
+  htmlParse,
+  htmlParseDocument,
+  htmlParseSlice,
+  htmlSerialize,
+} from './editor-html';
 export type {
   HtmlApi,
   HtmlAuthoredProjectionDiagnostic,

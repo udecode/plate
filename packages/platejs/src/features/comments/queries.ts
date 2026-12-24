@@ -11,6 +11,8 @@ import {
   type Selection,
   rangeEdges,
   selectionRoot,
+  childrenGet,
+  nodeGet,
 } from '../../core';
 import {
   encodeCommentAnchorFromStream,
@@ -87,7 +89,7 @@ export function readThreadAttachment(
   }
   const storedAnchor = readAnchorsRecord(ctx)[id];
   const root = toDocRoot(storedAnchor?.root);
-  if (!root && toDocRoot(ctx.ed.read.view.root())) {
+  if (!root && toDocRoot(ctx.ed.state.root)) {
     return { status: 'unavailable', type: 'range' };
   }
   const rootNodes = getRootNodes(ctx.ed, root);
@@ -155,8 +157,8 @@ export function findCommentIdsAt(
   if (!location) return [];
   const found = new Set<string>();
   const addFromPath = (p: Path, rawRoot?: string, offset?: number) => {
-    const scoped = toDocRoot(ctx.ed.read.view.root());
-    const root = toDocRoot(rawRoot ?? ctx.ed.read.view.root());
+    const scoped = toDocRoot(ctx.ed.state.root);
+    const root = toDocRoot(rawRoot ?? ctx.ed.state.root);
     if (
       scoped &&
       root !== scoped &&
@@ -164,7 +166,7 @@ export function findCommentIdsAt(
     ) {
       return;
     }
-    const node = ctx.ed.read.node(p, root);
+    const node = nodeGet(ctx.ed, p, root);
     if (node) {
       if (isTextNode(node)) {
         addLeafIds(node, found);
@@ -209,7 +211,7 @@ export function findCommentIdsAt(
   };
 
   if (typeof location === 'string') {
-    const idx = findBlockIndexByElementId(ctx.ed.read.children(), location);
+    const idx = findBlockIndexByElementId(childrenGet(ctx.ed), location);
     if (idx !== -1) addFromPath([idx]);
   } else if (Array.isArray(location)) {
     addFromPath(location as Path);

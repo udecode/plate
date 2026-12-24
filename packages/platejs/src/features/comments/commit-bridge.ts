@@ -10,6 +10,7 @@ import {
   subscribeEditorViewState,
   rangeIsCollapsed,
   selectionRoot,
+  nodeKey,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import { mapPoint } from '../../core/steps';
@@ -363,7 +364,7 @@ export function subscribeAttachments(
   listener: (change: AttachmentChange) => void
 ): () => void {
   if (EDITOR_INTERNALS.get(ctx.rootEd)?.isDestroyed()) return () => {};
-  const scoped = toDocRoot(ctx.ed.read.view.root());
+  const scoped = toDocRoot(ctx.ed.state.root);
   let previous = readAnchorsRecord(ctx);
   const tracked = new Set<CommentAnchor>();
   const observedRanges =
@@ -403,7 +404,7 @@ export function subscribeAttachments(
     }
   };
   track(previous);
-  let { schema } = ctx.ed.read;
+  let { schema } = ctx.ed.state;
   const preview = () => readAuthoredChangeBridge(ctx.ed)?.view?.()?.preview;
   const projected = () =>
     new Map(
@@ -415,13 +416,13 @@ export function subscribeAttachments(
     readAuthoredChangeBridge(ctx.ed) || ctx.documentView ? projected() : null;
   const refresh = (change?: AttachmentChange) => {
     const schemaChanged =
-      schema !== ctx.ed.read.schema ||
+      schema !== ctx.ed.state.schema ||
       Boolean(
         change &&
         getSessionState(ctx).lastHandledCommit?.kitChanged &&
         change.reason === 'editor'
       );
-    ({ schema } = ctx.ed.read);
+    ({ schema } = ctx.ed.state);
     if (ctx.documentView && !schemaChanged) return;
     const next = readAnchorsRecord(ctx);
     const ids = new Set(
@@ -450,7 +451,7 @@ export function subscribeAttachments(
           anchor.start.elementId
         )?.[0];
         for (const leaf of block?.segments ?? []) {
-          const key = ctx.ed.read.key(leaf.path, anchor.root);
+          const key = nodeKey(ctx.ed, leaf.path, anchor.root);
           if (key) keys.add(String(key));
         }
       }

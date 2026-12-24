@@ -1,4 +1,4 @@
-import { isElementNode } from '../../../core';
+import { isElementNode, nodeKey } from '../../../core';
 import {
   type EditorCommit,
   type EditorCoreStateView,
@@ -376,7 +376,7 @@ export const advanceInkPlaces = (
     for (const step of commit.steps) {
       if (step.kind !== 'spliceText' && step.kind !== 'setLeafMarks') continue;
       for (let depth = 1; depth < step.path.length; depth++) {
-        const key = editor.read.key(step.path.slice(0, depth), step.root);
+        const key = nodeKey(editor, step.path.slice(0, depth), step.root);
         if (key) trackKey(key);
       }
     }

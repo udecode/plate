@@ -9,13 +9,25 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { createEditorView, type Range, selectionRoot } from 'platejs';
+import {
+  createEditorView,
+  type Range,
+  selectionRoot,
+  getEditableElement,
+  revealEditorTarget,
+  scrollEditorIntoView,
+} from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredChangeGroup,
   type AuthoredGroupQuery,
   AuthoredPlugin,
   suggestionColorOf,
+  authoredChanges,
+  authoredGroupDetails,
+  authoredGroups,
+  authoredSetView,
+  authoredView,
 } from 'platejs/authored';
 import {
   AuthoredReactPlugin,
@@ -100,7 +112,7 @@ function ReviewTargetStyles({
   const scopeId = React.useId();
 
   React.useEffect(() => {
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     if (!editable) return undefined;
 
     editable.setAttribute('data-editor-review-scope', scopeId);
@@ -196,15 +208,17 @@ const matchingEditorHost = (
   areas: EditorRootAreas<Editor>,
   target: Node
 ): HTMLElement | null => {
-  const mainHost = editor.api.dom.editable();
+  const mainHost = getEditableElement(editor);
 
   if (mainHost && containsShadowAware(mainHost, target)) return mainHost;
 
   for (const root of areas.standaloneRoots) {
-    const standaloneHost = createEditorView(editor, {
-      readOnly: true,
-      root,
-    }).api.dom.editable();
+    const standaloneHost = getEditableElement(
+      createEditorView(editor, {
+        readOnly: true,
+        root,
+      })
+    );
 
     if (standaloneHost && containsShadowAware(standaloneHost, target)) {
       return standaloneHost;
@@ -215,8 +229,7 @@ const matchingEditorHost = (
 };
 
 const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
-  const authored = editor.plugin(AuthoredPlugin);
-  const changes = authored.read.changes({
+  const changes = authoredChanges(editor, {
     group: groupId,
     limit: MAX_SUMMARY_MEMBERS,
   }).items;
@@ -241,7 +254,7 @@ const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
 
   if (kind === 'insert' || kind === 'delete' || kind === 'mixed') {
     const parts =
-      authored.read.groupDetails(groupId, { limit: MAX_SUMMARY_MEMBERS })
+      authoredGroupDetails(editor, groupId, { limit: MAX_SUMMARY_MEMBERS })
         ?.parts ?? [];
 
     if (parts.length > 0 && parts.every((part) => part.kind === 'content')) {
@@ -277,7 +290,7 @@ const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
 };
 
 const revealInDetails = (view: Editor | null | undefined, range: Range) =>
-  Boolean(view?.api.dom?.reveal(range));
+  Boolean(view ? revealEditorTarget(view, range) : undefined);
 
 const scrollGroupRangeIntoView = ({
   areas,
@@ -290,7 +303,7 @@ const scrollGroupRangeIntoView = ({
   range: Range;
   scrollMargin: number;
 }) => {
-  const viewRoot = editor.read.view.root();
+  const viewRoot = editor.state.root;
   const matchRoot = selectionRoot(range);
   const mountedNested =
     matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
@@ -302,7 +315,7 @@ const scrollGroupRangeIntoView = ({
       : (mountedNested ??
         createEditorView(editor, { readOnly: true, root: matchRoot }));
   const run = () =>
-    target.api.dom.scrollIntoView(range, {
+    scrollEditorIntoView(target, range, {
       block: 'nearest',
       scrollMargin,
       scrollMode: 'if-needed',
@@ -762,14 +775,12 @@ function SuggestionReviewBarContent({
   const cancelScrollRef = React.useRef<(() => void) | null>(null);
   const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
 
-  const readOnly = useEditorSelector(
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
-  );
-  const view = useEditorSelector(
-    (current) => current.plugin(AuthoredPlugin).read.view(),
-    { dependsOn: 'authored' }
-  );
+  const readOnly = useEditorSelector((current) => current.state.readOnly, {
+    dependsOn: 'readOnly',
+  });
+  const view = useEditorSelector((current) => authoredView(current), {
+    dependsOn: 'authored',
+  });
   const isPreview = 'preview' in view;
   const intent = 'intent' in view ? view.intent : null;
   const reviewView: ReviewView = !isPreview
@@ -927,13 +938,12 @@ function SuggestionReviewBarContent({
   const setReviewView = (next: ReviewView) => {
     setOutcomeState(null);
     setBlockedInView(null);
-    editor
-      .plugin(AuthoredPlugin)
-      .api.setView(
-        next === 'markup'
-          ? { intent: lastIntentRef.current }
-          : { preview: next === 'final' ? 'proposed' : 'accepted' }
-      );
+    authoredSetView(
+      editor,
+      next === 'markup'
+        ? { intent: lastIntentRef.current }
+        : { preview: next === 'final' ? 'proposed' : 'accepted' }
+    );
   };
 
   const scrollToGroup = (groupId: string) => {
@@ -977,8 +987,6 @@ function SuggestionReviewBarContent({
     if (!activeGroup || readOnly || isPreview) return;
     if (action === 'accept' && !canAccept) return;
     if (action === 'reject' && !canReject) return;
-
-    const authored = editor.plugin(AuthoredPlugin);
     const previousIndex = Math.max(0, effectiveIndex);
     const conflictAuthorById =
       action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
@@ -995,7 +1003,7 @@ function SuggestionReviewBarContent({
       const query: AuthoredGroupQuery | undefined = authorFilter
         ? { authorId: authorFilter }
         : undefined;
-      const remaining = authored.read.groups(query);
+      const remaining = authoredGroups(editor, query);
       const nextIndex = Math.min(previousIndex, remaining.length - 1);
       const next = remaining[nextIndex] ?? null;
 
@@ -1054,8 +1062,6 @@ function SuggestionReviewBarContent({
     related: readonly string[] = []
   ) => {
     if (!canDecideAll || groups.length === 0) return;
-
-    const authored = editor.plugin(AuthoredPlugin);
     const conflictAuthorById =
       action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
     const { outcome: result } = decideSuggestionBatch({
@@ -1076,7 +1082,8 @@ function SuggestionReviewBarContent({
         setSelectedAuthor(null);
       }
       if (result.status === 'applied' && !suppressDecisionToast) {
-        const remainingInScope = authored.read.groups(
+        const remainingInScope = authoredGroups(
+          editor,
           authorFilter ? { authorId: authorFilter } : undefined
         );
         const decidedCount =
@@ -1090,7 +1097,7 @@ function SuggestionReviewBarContent({
             : Math.max(
                 groups.length,
                 allGroups.length -
-                  authored.read.groups().length -
+                  authoredGroups(editor).length -
                   (result.dropped?.length ?? 0)
               );
         const rewindChangeId = result.ids[0];

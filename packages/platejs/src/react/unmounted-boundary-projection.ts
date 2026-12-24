@@ -8,6 +8,11 @@ import {
   type Point,
   type TextSelection,
   nodeTexts,
+  blockCount,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  selectionGet,
 } from '../core';
 import type { MountedBlockSlotView } from '../dom';
 import {
@@ -56,8 +61,8 @@ export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
     for (let d = 1; d < path.length; d += 1) {
       const pPath = path.slice(0, d);
       const cPath = path.slice(0, d + 1);
-      const parent = editor.read.node(pPath, root);
-      const child = editor.read.node(cPath, root);
+      const parent = nodeGet(editor, pPath, root);
+      const child = nodeGet(editor, cPath, root);
       if (!parent || !isElementNode(parent) || !child) return null;
       const { type } = parent;
       const bd =
@@ -74,13 +79,13 @@ export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
       ) {
         continue;
       }
-      const pKey = editor.read.key(parent, root);
+      const pKey = nodeKey(editor, parent, root);
       const hole =
         pKey !== null && !ctx.externalTextRuntime.real?.hasEntry(pKey)
           ? holes.get(pKey)
           : undefined;
       if (!hole?.contentDOM || isContentDOMMounted(hole.contentDOM)) continue;
-      const childKey = editor.read.key(child, root);
+      const childKey = nodeKey(editor, child, root);
       return childKey === null
         ? null
         : { childKey, childPath: cPath, parentPath: pPath, parentType: type };
@@ -268,7 +273,7 @@ export function createSelectionProjection(
   };
 
   const projectVisibleSelectionForUnmounted = () => {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const selRoot = normalizeRoot(sel && 'root' in sel ? sel.root : undefined);
     if (normViewRoot === undefined && selRoot !== undefined) {
       resetProjection(resolveMainOwnerBlockIndex(selRoot));
@@ -298,7 +303,7 @@ export function createSelectionProjection(
         state.projectedSel = dom ? null : 'caret';
         return;
       }
-      const total = editor.read.blockCount(normViewRoot);
+      const total = blockCount(editor, normViewRoot);
       const aIdx = sel.anchor.path[0] ?? 0;
       const fIdx = sel.focus.path[0] ?? 0;
       unmountedBetween = hasUnmountedBetween(sel.anchor, sel.focus);
@@ -473,7 +478,7 @@ export function createSelectionProjection(
     const [from, to] = orderedSelectionPoints(sel);
     let excluded = false;
     const chunks = new Map<number, string>();
-    for (const [leaf, path] of nodeTexts(editor.read.children(normViewRoot), {
+    for (const [leaf, path] of nodeTexts(childrenGet(editor, normViewRoot), {
       from: from.path,
       to: to.path,
     })) {

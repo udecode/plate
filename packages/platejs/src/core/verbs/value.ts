@@ -204,12 +204,14 @@ export const diffChildList = (
   if (insertSlice.length) tx.insertNodes(parentPath, prefix, insertSlice, root);
 };
 
+/** Repairs the document value against schema constraints in a transaction. */
 export const valueRepair = (tx: Transaction) => {
   const draft = getTxDraft(tx);
   assertOpen(draft);
   draft.repairRequested = true;
 };
 
+/** Replaces the root document children (and optional named roots) in a transaction. */
 export const valueReplace = (
   tx: Transaction,
   input: Parameters<Transaction['value']['replace']>[0]

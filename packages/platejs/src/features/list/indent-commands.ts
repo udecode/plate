@@ -8,6 +8,9 @@ import {
   sameValue,
   type Selection as CoreSelection,
   isElementNode,
+  nodesBlocks,
+  nodesGet,
+  nodesSet,
 } from '../../core';
 import {
   indentTargetTypes,
@@ -86,7 +89,7 @@ const resolveIndentTargets = (
   const root = resolveIndentRoot(opts, sel);
   const at = opts?.at ?? sel ?? undefined;
   if (at !== undefined) {
-    const rawTargets = tx.nodes.blocks({
+    const rawTargets = nodesBlocks(tx, {
       at: at as any,
       mode: opts?.mode ?? 'lowest',
       ...(root !== undefined ? { root } : {}),
@@ -98,7 +101,7 @@ const resolveIndentTargets = (
       const normalized = targets.map((entry) => {
         const [node, path] = entry;
         if (node.type === 'summary' && path.length > 1) {
-          const parent = tx.nodes.get(path.slice(0, -1), root);
+          const parent = nodesGet(tx, path.slice(0, -1), root);
           if (
             parent &&
             isElementNode(parent[0]) &&
@@ -123,7 +126,7 @@ const resolveIndentTargets = (
 
 export const indentSiblings = (tx: Transaction, path: Path, root?: string) => {
   if (path.length === 1) return tx.children(root);
-  const parent = tx.nodes.get(path.slice(0, -1), root)?.[0];
+  const parent = nodesGet(tx, path.slice(0, -1), root)?.[0];
   return parent && isElementNode(parent) ? parent.children : [];
 };
 const listFamilyCache = new WeakMap<
@@ -242,7 +245,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
       pathsToUpdate.push(path);
     }
     for (const path of pathsToUpdate) {
-      tx.setNodeProps(path, { indent, indentStart: undefined }, root);
+      nodesSet(tx, { indent, indentStart: undefined }, { at: path, root });
     }
     return pathsToUpdate.length > 0;
   };
@@ -271,7 +274,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
       ]);
     }
     for (const [path, patch] of updates) {
-      tx.setNodeProps(path, patch, root);
+      nodesSet(tx, patch, { at: path, root });
     }
     return updates.length > 0;
   };
@@ -352,7 +355,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
             next
           );
         }
-        tx.setNodeProps(p, patch, root);
+        nodesSet(tx, patch, { at: p, root });
         changed = true;
       }
     }
@@ -443,7 +446,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
     }
 
     for (const [path, nextPatch] of updates) {
-      tx.setNodeProps(path, nextPatch, root);
+      nodesSet(tx, nextPatch, { at: path, root });
     }
 
     return updates.length > 0;
@@ -477,10 +480,10 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
       ) {
         continue;
       }
-      tx.setNodeProps(
-        path,
+      nodesSet(
+        tx,
         { tabStops: normalized.length > 0 ? normalized : undefined },
-        root
+        { at: path, root }
       );
       changed = true;
     }

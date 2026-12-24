@@ -10,6 +10,9 @@ import {
   BaseBoardStrokePlugin,
   BaseBoardTextPlugin,
   type BoardMemberEntry,
+  boardArrowEnds,
+  boardShape,
+  boardStrokePath,
 } from 'platejs/board';
 import { BaseImagePlugin, type ImageElement } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
@@ -86,9 +89,7 @@ export function BoardNoteElementStatic(
   props: EditorElementProps<typeof BaseBoardNotePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(
-    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
-  );
+  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -146,9 +147,7 @@ export function BoardTextElementStatic(
   props: EditorElementProps<typeof BaseBoardTextPlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(
-    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
-  );
+  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -193,9 +192,7 @@ export function BoardGeoElementStatic(
   props: EditorElementProps<typeof BaseBoardGeoPlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(
-    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
-  );
+  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -256,9 +253,7 @@ export function BoardFrameElementStatic(
 ) {
   const { editor, element } = props;
   const clipId = `board-frame-clip-${(element.shapeId || 'frame').replaceAll(/[^A-Za-z0-9_-]/g, '_')}-${props.path.join('-')}`;
-  const box = boxOf(
-    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
-  );
+  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -302,9 +297,7 @@ export function BoardArrowElementStatic(
   props: EditorElementProps<typeof BaseBoardArrowPlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const ends = editor
-    .plugin(BaseBoardPlugin)
-    .read.arrowEnds(element.shapeId ?? '');
+  const ends = boardArrowEnds(editor, element.shapeId ?? '');
 
   if (!ends) return <EditorElement {...props} />;
 
@@ -375,10 +368,9 @@ export function BoardStrokeElementStatic(
   >
 ) {
   const { editor, element } = props;
-  const board = editor.plugin(BaseBoardPlugin);
   const id = element.shapeId ?? '';
-  const box = boxOf(board.read.shape(id));
-  const drawn = board.read.strokePath(id);
+  const box = boxOf(boardShape(editor, id));
+  const drawn = boardStrokePath(editor, id);
 
   if (!box || !drawn) return <EditorElement {...props} />;
 
@@ -410,9 +402,7 @@ export function BoardImageElementStatic(
   props: EditorElementProps<typeof BaseBoardImagePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(
-    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
-  );
+  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
   const image = editor.plugin(BaseImagePlugin);
   const [child] = element.children;
   const uploaded =

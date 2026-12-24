@@ -1,3 +1,4 @@
+import { SyncApiPort, SyncApiResolverPort } from '../../../core';
 import type { InkBrush, InkSample } from '../../../features/ink';
 import { inkOutline } from './inkPaint.internal';
 import type { Editor } from './vnextCompat.internal';
@@ -27,7 +28,9 @@ type InkSyncPresenceApi = Readonly<{
 }>;
 
 const readInkSyncApi = (editor: Editor): InkSyncPresenceApi | null => {
-  const { sync } = editor.api as Readonly<{ sync?: unknown }>;
+  const sync =
+    editor.getPort?.(SyncApiResolverPort)?.(editor) ??
+    editor.getPort?.(SyncApiPort);
 
   if (!sync || typeof sync !== 'object') return null;
   const candidate = sync as Partial<InkSyncPresenceApi>;

@@ -16,6 +16,27 @@ import {
   isTextNode,
   nodeText,
   rangeIsCollapsed,
+  breakInsert,
+  childrenGet,
+  focusEditor,
+  historySnapshot,
+  nodesInsert,
+  nodesMerge,
+  nodesMove,
+  nodesRemove,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesUnset,
+  nodesUnwrap,
+  nodesWrap,
+  redo,
+  selectionSet,
+  sliceDelete,
+  sliceReplace,
+  textDeleteBackward,
+  textInsert,
+  toggleMark,
+  undo,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -27,7 +48,13 @@ import {
   useEditorHistory,
   useEditorSelector,
 } from 'platejs/react';
-import { sync } from 'platejs/sync';
+import {
+  sync,
+  syncDecide,
+  syncSetOnline,
+  syncStatus,
+  syncSubscribeStatus,
+} from 'platejs/sync';
 import {
   useSyncKept,
   useSyncRemoteCursor,
@@ -185,7 +212,7 @@ const createExampleRoom = (): ExampleRoom => {
     initialValue: cloneValue(INITIAL_VALUE),
     plugins: [schemaSlot.of(createCollaborationSchema(1))],
   });
-  const identity = probe.read.schema.identity();
+  const identity = probe.state.schema.identity();
 
   probe.destroy();
 
@@ -277,18 +304,18 @@ const getFirstBlockTextEntry = (
 
 const runPeerCommand = (editor: SyncEditor, command: PeerCommand) => {
   editor.update({ history: 'new-batch' }, command);
-  editor.api.dom.focus({ retries: 1 });
+  focusEditor(editor, { retries: 1 });
 };
 
 const selectHello = (editor: SyncEditor) => {
-  const entry = getFirstBlockTextEntry(editor.read.children(), 'first');
+  const entry = getFirstBlockTextEntry(childrenGet(editor), 'first');
 
   if (!entry) return;
 
   const length = Math.min(5, entry.text.length);
 
   editor.update((tx) => {
-    tx.selection.set({
+    selectionSet(tx, {
       anchor: { offset: 0, path: entry.path },
       focus: { offset: length, path: entry.path },
     });
@@ -302,10 +329,10 @@ const appendText = (peer: PeerDefinition, tx: PeerCommandTx) => {
 
   const offset = entry.text.length + peer.appendText.length;
 
-  tx.text.insert(peer.appendText, {
+  textInsert(tx, peer.appendText, {
     at: { offset: entry.text.length, path: entry.path },
   });
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { offset, path: entry.path },
     focus: { offset, path: entry.path },
   });
@@ -318,10 +345,10 @@ const insertExclamation = (tx: PeerCommandTx) => {
 
   const offset = entry.text.length + 1;
 
-  tx.text.insert('!', {
+  textInsert(tx, '!', {
     at: { offset: entry.text.length, path: entry.path },
   });
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { offset, path: entry.path },
     focus: { offset, path: entry.path },
   });
@@ -334,14 +361,14 @@ const toggleBold = (tx: PeerCommandTx) => {
     const entry = getFirstBlockTextEntry(tx.value().children, 'first');
 
     if (entry) {
-      tx.selection.set({
+      selectionSet(tx, {
         anchor: { offset: 0, path: entry.path },
         focus: { offset: Math.min(5, entry.text.length), path: entry.path },
       });
     }
   }
 
-  tx.marks.toggle('bold');
+  toggleMark(tx, 'bold');
 };
 
 const replaceDocument = (peer: PeerDefinition, tx: PeerCommandTx) => {
@@ -350,8 +377,8 @@ const replaceDocument = (peer: PeerDefinition, tx: PeerCommandTx) => {
     focus: { offset: peer.replacementText.length, path: [0, 0] },
   } satisfies Range;
 
-  tx.nodes.replaceChildren([paragraph(peer.replacementText)], { at: [] });
-  tx.selection.set(selection);
+  nodesReplaceChildren(tx, [paragraph(peer.replacementText)], { at: [] });
+  selectionSet(tx, selection);
 };
 
 const splitFirstText = (tx: PeerCommandTx) => {
@@ -365,43 +392,43 @@ const splitFirstText = (tx: PeerCommandTx) => {
 
   const offset = Math.max(1, Math.floor(entry.text.length / 2));
 
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { offset, path: entry.path },
     focus: { offset, path: entry.path },
   });
-  tx.break.insert();
+  breakInsert(tx);
 };
 
 const wrapFirstBlock = (tx: PeerCommandTx) => {
-  tx.selection.set(null);
-  tx.nodes.wrap({ children: [], type: 'block-quote' }, { at: [0] });
-  tx.selection.set(null);
+  selectionSet(tx, null);
+  nodesWrap(tx, { children: [], type: 'block-quote' }, { at: [0] });
+  selectionSet(tx, null);
 };
 
 const removeSecondBlock = (tx: PeerCommandTx) => {
   if (tx.value().children.length < 2) return;
 
-  tx.nodes.remove({ at: [1] });
+  nodesRemove(tx, { at: [1] });
 };
 
 const mergeSecondBlock = (tx: PeerCommandTx) => {
   if (tx.value().children.length < 2) return;
 
-  tx.nodes.merge({ at: [1] });
+  nodesMerge(tx, { at: [1] });
 };
 
 const moveFirstBlockDown = (tx: PeerCommandTx) => {
   const count = tx.value().children.length;
 
   for (let index = count; index < 2; index += 1) {
-    tx.nodes.insert(paragraph(`block ${index + 1}`), { at: [index] });
+    nodesInsert(tx, paragraph(`block ${index + 1}`), { at: [index] });
   }
 
-  tx.nodes.move({ at: [0], to: [1] });
+  nodesMove(tx, { at: [0], to: [1] });
 };
 
 const setFirstBlockRole = (tx: PeerCommandTx) => {
-  tx.nodes.set({ role: 'title' }, { at: [0] });
+  nodesSet(tx, { role: 'title' }, { at: [0] });
 };
 
 const unsetFirstBlockRole = (tx: PeerCommandTx) => {
@@ -409,7 +436,7 @@ const unsetFirstBlockRole = (tx: PeerCommandTx) => {
 
   if (!firstBlock || !('role' in firstBlock)) return;
 
-  tx.nodes.unset('role', { at: [0] });
+  nodesUnset(tx, 'role', { at: [0] });
 };
 
 const firstBlockIsQuote = (tx: PeerCommandTx) => {
@@ -425,7 +452,7 @@ const firstBlockIsQuote = (tx: PeerCommandTx) => {
 const unwrapFirstBlock = (tx: PeerCommandTx) => {
   if (!firstBlockIsQuote(tx)) return;
 
-  tx.nodes.unwrap({ at: [0] });
+  nodesUnwrap(tx, { at: [0] });
 };
 
 const liftFirstWrappedBlock = (tx: PeerCommandTx) => {
@@ -440,11 +467,11 @@ const liftFirstWrappedBlock = (tx: PeerCommandTx) => {
   }
 
   if (hasDescendantChildren(firstBlock) && firstBlock.children.length > 1) {
-    tx.nodes.move({ at: [0, 0], to: [0] });
+    nodesMove(tx, { at: [0, 0], to: [0] });
     return;
   }
 
-  tx.nodes.unwrap({ at: [0] });
+  nodesUnwrap(tx, { at: [0] });
 };
 
 const insertFragmentText = (peer: PeerDefinition, tx: PeerCommandTx) => {
@@ -452,17 +479,17 @@ const insertFragmentText = (peer: PeerDefinition, tx: PeerCommandTx) => {
 
   if (!entry) return;
 
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { offset: entry.text.length, path: entry.path },
     focus: { offset: entry.text.length, path: entry.path },
   });
-  tx.slice.replace(ContentSlice.closed([{ text: `${peer.name} fragment` }]));
+  sliceReplace(tx, ContentSlice.closed([{ text: `${peer.name} fragment` }]));
 };
 
 const moveFirstBlockAfterSecond = (tx: PeerCommandTx) => {
   if (tx.value().children.length < 2) return;
 
-  tx.nodes.move({ at: [0], to: [1] });
+  nodesMove(tx, { at: [0], to: [1] });
 };
 
 const deleteFirstFragment = (tx: PeerCommandTx) => {
@@ -474,11 +501,11 @@ const deleteFirstFragment = (tx: PeerCommandTx) => {
 
   if (length === 0) return;
 
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { offset: 0, path: entry.path },
     focus: { offset: length, path: entry.path },
   });
-  tx.slice.delete();
+  sliceDelete(tx);
 };
 
 const deleteBackwardFromFirstBlockEnd = (tx: PeerCommandTx) => {
@@ -486,11 +513,11 @@ const deleteBackwardFromFirstBlockEnd = (tx: PeerCommandTx) => {
 
   if (!entry || entry.text.length === 0) return;
 
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { offset: entry.text.length, path: entry.path },
     focus: { offset: entry.text.length, path: entry.path },
   });
-  tx.text.deleteBackward({ unit: 'character' });
+  textDeleteBackward(tx, { unit: 'character' });
 };
 
 const handleHistoryKeyDown = (
@@ -512,9 +539,9 @@ const handleHistoryKeyDown = (
   event.nativeEvent.stopImmediatePropagation();
 
   if (event.shiftKey) {
-    editor.api.history.redo();
+    redo(editor);
   } else {
-    editor.api.history.undo();
+    undo(editor);
   }
 
   return true;
@@ -647,24 +674,24 @@ const attemptIncompatibleJoin = async (
   });
 
   try {
-    const finalStatus = await new Promise<
-      ReturnType<typeof candidate.api.sync.status>
-    >((resolve) => {
-      const check = () => {
-        const current = candidate.api.sync.status();
+    const finalStatus = await new Promise<ReturnType<typeof syncStatus>>(
+      (resolve) => {
+        const check = () => {
+          const current = syncStatus(candidate);
 
-        if (
-          current.connection === 'connected' ||
-          current.connection === 'stopped'
-        ) {
-          stop();
-          resolve(current);
-        }
-      };
-      const stop = candidate.api.sync.subscribeStatus(check);
+          if (
+            current.connection === 'connected' ||
+            current.connection === 'stopped'
+          ) {
+            stop();
+            resolve(current);
+          }
+        };
+        const stop = syncSubscribeStatus(candidate, check);
 
-      check();
-    });
+        check();
+      }
+    );
 
     return {
       error:
@@ -673,8 +700,7 @@ const attemptIncompatibleJoin = async (
           finalStatus.stoppedReason === 'unservable')
           ? 'protocol mismatch'
           : 'accepted',
-      localText: candidate.read
-        .children()
+      localText: childrenGet(candidate)
         .map((node) => nodeText(node))
         .join('\n'),
     };
@@ -701,7 +727,7 @@ const PeerPanelContent = ({
 
   const { canRedo, canUndo } = useEditorHistory({ editor });
   const historyDepths = useEditorSelector(editor, (current) => {
-    const { redos, undos } = current.read.history();
+    const { redos, undos } = historySnapshot(current);
 
     return `undo:${undos.length};redo:${redos.length}`;
   });
@@ -762,7 +788,7 @@ const PeerPanelContent = ({
               <div className="flex gap-1">
                 <Button
                   onClick={() => {
-                    void editor.api.sync.decide(item.id, 'apply');
+                    void syncDecide(editor, item.id, 'apply');
                   }}
                   size="sm"
                   type="button"
@@ -772,7 +798,7 @@ const PeerPanelContent = ({
                 </Button>
                 <Button
                   onClick={() => {
-                    void editor.api.sync.decide(item.id, 'discard');
+                    void syncDecide(editor, item.id, 'discard');
                   }}
                   size="sm"
                   type="button"
@@ -848,7 +874,7 @@ const PeerPanelContent = ({
         </CommandButton>
         <CommandButton
           onRun={() => {
-            editor.api.sync.setOnline(false);
+            syncSetOnline(editor, false);
           }}
           testId={`sync-peer-${peer.id}-disconnect`}
         >
@@ -856,7 +882,7 @@ const PeerPanelContent = ({
         </CommandButton>
         <CommandButton
           onRun={() => {
-            editor.api.sync.setOnline(true);
+            syncSetOnline(editor, true);
           }}
           testId={`sync-peer-${peer.id}-connect`}
         >
@@ -865,7 +891,7 @@ const PeerPanelContent = ({
         <CommandButton
           disabled={!canUndo}
           onRun={() => {
-            editor.api.history.undo();
+            undo(editor);
           }}
           testId={`sync-peer-${peer.id}-undo`}
         >
@@ -874,7 +900,7 @@ const PeerPanelContent = ({
         <CommandButton
           disabled={!canRedo}
           onRun={() => {
-            editor.api.history.redo();
+            redo(editor);
           }}
           testId={`sync-peer-${peer.id}-redo`}
         >

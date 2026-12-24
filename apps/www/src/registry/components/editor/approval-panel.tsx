@@ -11,6 +11,7 @@ import {
   ShieldIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { getEditableElement, resolveDOMNode, valueGet } from 'platejs';
 import {
   APPROVAL_HASH_VERSION,
   type ApprovalDocumentInput,
@@ -24,7 +25,7 @@ import {
   actorMatchesOwners,
   evaluateDocumentGovernance,
 } from 'platejs/approvals';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, lockNodes, unlockNodes } from 'platejs/lock';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -303,17 +304,17 @@ function useApprovalSectionFrames(report: DocumentGovernanceReport | null) {
     const stamps = collectFrameStamps(report);
 
     const sync = () => {
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
       const next = new Set<HTMLElement>();
 
       if (editable) {
-        const { children } = editor.read.value();
+        const { children } = valueGet(editor);
 
         for (const [blockIndex, stamp] of stamps) {
           const node = children[blockIndex];
           if (!node) continue;
 
-          const el = editor.api.dom.resolveDOMNode(node);
+          const el = resolveDOMNode(editor, node);
           if (!(el instanceof HTMLElement) || !editable.contains(el)) continue;
 
           const { indent } = node as { indent?: unknown };
@@ -339,7 +340,7 @@ function useApprovalSectionFrames(report: DocumentGovernanceReport | null) {
 
     sync();
 
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     if (
       !editable ||
       stamps.size === 0 ||
@@ -430,7 +431,7 @@ export function ApprovalGovernancePanel({
   }>({ report: null, token: null });
   const evalSeqRef = React.useRef(0);
 
-  const documentValue = useEditorSelector((inner) => inner.read.value(), {
+  const documentValue = useEditorSelector((inner) => valueGet(inner), {
     dependsOn: 'document',
   });
 
@@ -532,8 +533,7 @@ export function ApprovalGovernancePanel({
       const idSet = new Set(blockIds);
 
       editor.update((tx) => {
-        const lockUpdate = tx.plugin(BaseLockPlugin);
-        const liveChildren = editor.read.value().children;
+        const liveChildren = valueGet(editor).children;
         const targetIndices: number[] = [];
 
         if (idSet.size > 0) {
@@ -551,9 +551,9 @@ export function ApprovalGovernancePanel({
           const key = tx.key([index]);
           if (!key) continue;
           if (lock) {
-            lockUpdate.lock({ at: key });
+            lockNodes(tx, { at: key });
           } else {
-            lockUpdate.unlock({ at: key });
+            unlockNodes(tx, { at: key });
           }
         }
       });

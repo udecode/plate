@@ -13,6 +13,9 @@ import {
   type Range,
   pathCompare,
   pathEquals,
+  getEditableElement,
+  selectionGet,
+  toDOMRange,
 } from '../../../core';
 import {
   isHTMLElementNode,
@@ -279,7 +282,7 @@ export function useAnchorGeometryFrame(
       editableRef?.current ??
       (editor
         ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-          editor.api?.dom?.editable?.() ??
+          getEditableElement(editor) ??
           null)
         : null);
 
@@ -419,7 +422,7 @@ export function useLineBoxAnchors(
       editableRef?.current ??
       (editor
         ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-          editor.api?.dom?.editable?.() ??
+          getEditableElement(editor) ??
           null)
         : null);
     const getContainer = () => containerRef?.current ?? null;
@@ -527,7 +530,7 @@ export function useRangeAnchorGeometry(
       editableRef?.current ??
       (editor
         ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-          editor.api?.dom?.editable?.() ??
+          getEditableElement(editor) ??
           null)
         : null);
     const getContainer = () => containerRef?.current ?? null;
@@ -775,13 +778,13 @@ export function useSelectionGeometry(options?: {
         (editor
           ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ?? null)
           : null);
-      const sel = editor?.read.selection();
+      const sel = editor ? selectionGet(editor) : undefined;
       if (sel?.kind === 'text' && editor) {
         const backward =
           pathCompare(sel.anchor.path, sel.focus.path) > 0 ||
           (pathEquals(sel.anchor.path, sel.focus.path) &&
             sel.anchor.offset > sel.focus.offset);
-        const domRange = editor.api?.dom?.toDOMRange?.(sel);
+        const domRange = toDOMRange(editor, sel);
         if (
           domRange &&
           (!editable || editable.contains(domRange.commonAncestorContainer))

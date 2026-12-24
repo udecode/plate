@@ -642,9 +642,9 @@ export function readSheetDatabase(
 
 /** Read one synced Sheets database from an editor or server editor view. */
 export const readSheetDatabaseFromEditor = (
-  editor: SheetRecordsView,
+  host: SheetRecordsView,
   databaseId = DEFAULT_SHEET_DATABASE_ID
-) => readSheetDatabase(editor.read.records, databaseId);
+) => readSheetDatabase(host.read.records, databaseId);
 
 const toJson = (value: unknown): EditorJsonValue => {
   if (

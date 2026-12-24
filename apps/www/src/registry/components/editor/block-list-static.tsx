@@ -1,9 +1,10 @@
 import { cn } from 'cn';
 import {
-  BaseListPlugin,
+  type BaseListPlugin,
   type Editor,
   type ElementNode,
   type ListType,
+  listMarker,
 } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
 import { BaseImagePlugin } from 'platejs/media';
@@ -47,8 +48,7 @@ export function createBlockListStatic(
     }
 
     return function BlockListStaticWrapper(innerProps) {
-      const list = innerProps.editor.plugin(BaseListPlugin);
-      const marker = list.read.marker(innerProps.path);
+      const marker = listMarker(innerProps.editor, innerProps.path);
       const listStart = listType === 'numbered' ? marker?.ordinal : undefined;
 
       return (

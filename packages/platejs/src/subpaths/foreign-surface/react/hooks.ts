@@ -8,17 +8,35 @@ import {
 } from 'react';
 
 import {
+  canRedo,
+  canUndo,
   type Editor as CoreEditor,
-  type NodeKey,
-  type Path,
+  focusEditor,
+  getEditableElement,
+  hasHistory,
   isElementNode,
   isTextNode,
-  type Point,
+  nodeGet,
+  nodeKey,
+  type NodeKey,
+  nodesEntries,
+  nodesGet,
+  nodesPath,
+  type Path,
   pathEquals,
+  type Point,
+  pointsAfter,
+  pointsBefore,
+  redo,
   type Selection,
+  undo,
 } from '../../../core';
-import { clearDOMSelection, isComposingKeyEvent, isHotkey } from '../../../dom';
-import { registerClosedShadowRoot } from '../../../dom/hotkeys';
+import { clearDOMSelection, isComposingKeyEvent } from '../../../dom';
+import { historyKey } from '../../../dom/input/android';
+import {
+  registerClosedShadowRoot,
+  usesAppleDOMHotkeys,
+} from '../../../dom/platform';
 import {
   type ElementContextValue,
   recordFocusedRootEditable,
@@ -27,7 +45,6 @@ import {
   ElementContext,
 } from '../../../react';
 import { writeSelectionToMountedEditable } from '../../../react/plate-view-lazy-shared';
-import { getEditorHistoryPort } from '../../history/react/port';
 import {
   setLastFocusedEditor,
   useLatestRef,
@@ -84,15 +101,15 @@ export function resolveNodeKeyPath(
 ): Path | null {
   if (rawKey === null || rawKey === undefined) return null;
   try {
-    const direct = editor.read.nodes.path(rawKey);
+    const direct = nodesPath(editor, rawKey);
     if (direct && direct.length > 0) return direct;
   } catch {
     // fall through to linear key match
   }
   const keyStr = String(rawKey);
-  for (const [node, path] of editor.read.nodes()) {
+  for (const [node, path] of nodesEntries(editor)) {
     if (path.length === 0) continue;
-    const k = editor.read.key(node);
+    const k = nodeKey(editor, node);
     if (k !== null && k !== undefined && String(k) === keyStr) {
       return path;
     }
@@ -112,9 +129,9 @@ export function resolveHostBlockPath(
       return explicitAt.length > 0 ? (explicitAt as Path) : null;
     }
     if (isElementNode(explicitAt) || isTextNode(explicitAt)) {
-      return editor.read.nodes.path(explicitAt) ?? null;
+      return nodesPath(editor, explicitAt) ?? null;
     }
-    const hit = editor.read.nodes.get(explicitAt as any)?.[1];
+    const hit = nodesGet(editor, explicitAt as any)?.[1];
     if (hit && hit.length > 0) return hit;
   }
   if (elementCtx) {
@@ -143,8 +160,8 @@ export function resolveHostBlockPath(
 function isPathInsideVoid(editor: CoreEditor, path: Path): Path | null {
   for (let len = 1; len <= path.length; len += 1) {
     const ancPath = path.slice(0, len);
-    const node = editor.read.node(ancPath);
-    if (node && isElementNode(node) && editor.read.schema.isVoid(node)) {
+    const node = nodeGet(editor, ancPath);
+    if (node && isElementNode(node) && editor.state.schema.isVoid(node)) {
       return ancPath;
     }
   }
@@ -160,8 +177,8 @@ export function findAdjacentEditableExitPoint(
   for (let step = 0; step < 64; step += 1) {
     const point =
       direction === 'backward'
-        ? editor.read.points.before(cursor)
-        : editor.read.points.after(cursor);
+        ? pointsBefore(editor, cursor)
+        : pointsAfter(editor, cursor);
     if (!point) return null;
     const voidPath = isPathInsideVoid(editor, point.path);
     if (!voidPath) return point;
@@ -193,7 +210,7 @@ export function focusEditableWithSelection(
       }
     }
   } else {
-    editor.api?.dom?.focus?.();
+    focusEditor(editor);
   }
   if (nextSel) {
     editor.tx(
@@ -240,7 +257,7 @@ export function useForeignSurface(options?: UseForeignSurfaceOptions) {
       if (editor) {
         const editable =
           EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-          editor.api?.dom?.editable?.() ??
+          getEditableElement(editor) ??
           null;
         const path = resolveHostBlockPath(
           editor,
@@ -328,36 +345,23 @@ export function useForeignSurface(options?: UseForeignSurfaceOptions) {
         !isNativeText &&
         typeof rawEvent.key === 'string'
       ) {
-        const hotkeyEv = {
-          altKey: rawEvent.altKey,
-          code: rawEvent.code,
-          ctrlKey: rawEvent.ctrlKey,
-          key: rawEvent.key,
-          metaKey: rawEvent.metaKey,
-          shiftKey: rawEvent.shiftKey,
-        };
-        const isRedo =
-          isHotkey('mod+shift+z', hotkeyEv) || isHotkey('mod+y', hotkeyEv);
-        const isUndo = !isRedo && isHotkey('mod+z', hotkeyEv);
-        if (isUndo || isRedo) {
-          const port = getEditorHistoryPort(editor) as
-            | (ReturnType<typeof getEditorHistoryPort> & {
-                readonly pending?: () => 'redo' | 'undo' | null;
-              })
-            | undefined;
-          if (port) {
-            const canRun = isRedo
-              ? (port.canRedo?.() ?? true)
-              : (port.canUndo?.() ?? true);
-            if (canRun) {
-              // native-override: route foreign surface Mod+Z/Mod+Shift+Z to host editor history
-              rawEvent.preventDefault?.();
-              rawEvent.stopPropagation?.();
-              if (isRedo) port.redo();
-              else port.undo();
-              return;
-            }
-          }
+        const mod = usesAppleDOMHotkeys()
+          ? rawEvent.metaKey && !rawEvent.ctrlKey
+          : rawEvent.ctrlKey && !rawEvent.metaKey;
+        const isRedo = mod
+          ? historyKey(rawEvent as unknown as KeyboardEvent)
+          : undefined;
+        if (
+          isRedo !== undefined &&
+          hasHistory(editor) &&
+          (isRedo ? canRedo(editor) : canUndo(editor))
+        ) {
+          // native-override: route foreign surface Mod+Z/Mod+Shift+Z to host editor history
+          rawEvent.preventDefault?.();
+          rawEvent.stopPropagation?.();
+          if (isRedo) redo(editor);
+          else undo(editor);
+          return;
         }
       }
 

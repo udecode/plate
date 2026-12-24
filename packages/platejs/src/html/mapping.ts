@@ -4,6 +4,7 @@ import {
   type Editor,
   type ElementNode,
   getPluginLineage,
+  nodesPath,
 } from '../core';
 import { getEditorPluginRuntime } from '../core/editor-plugins';
 import { reportTransferError } from '../core/transfer-formats';
@@ -310,8 +311,13 @@ export function compileMappings(editor: Editor) {
       }) => {
         const url = element.getAttribute('href');
         if (!url) return undefined;
-        const { getAttributes } = editor.plugin({ key: 'link' }).api;
-        if (getAttributes && !getAttributes({ url }).href) {
+        const linkEntry = editor.kit.pluginsByKey.get('link');
+        const getLinkAttrs = (
+          linkEntry && Reflect.get(editor.plugin(linkEntry.handle), 'api')
+        )?.getAttributes as
+          | ((link: Readonly<{ url: string }>) => { readonly href?: string })
+          | undefined;
+        if (getLinkAttrs && !getLinkAttrs({ url }).href) {
           report({
             action: 'unwrapped',
             kind: 'attribute',
@@ -355,7 +361,9 @@ export function compileMappings(editor: Editor) {
   rules.sort(compareRules);
   assertStaticConflicts(rules);
   const state: HtmlMappingContext = {
-    nodes: editor.read.nodes,
+    nodes: {
+      path: (target: any) => nodesPath(editor, target),
+    } as Editor['read']['nodes'],
     properties,
     property: ({ key, placement, type }) => {
       const bucket = byKey.get(`${placement}:${key}`);

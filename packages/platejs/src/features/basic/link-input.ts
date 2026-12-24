@@ -6,6 +6,8 @@ import {
   type Transaction,
   type Point,
   type TextNode,
+  textInsertAt,
+  nodesInsert,
 } from '../../core';
 
 export function findInlineLinkEndExit(
@@ -73,7 +75,12 @@ export function insertTextExitingInlineLink(
     return false;
   };
   if (nextSib && isTextNode(nextSib) && !hasMark(nextSib)) {
-    tx.insertText(exit.afterLinkPath, 0, text, params.root);
+    textInsertAt(
+      tx,
+      { offset: 0, path: exit.afterLinkPath },
+      text,
+      params.root
+    );
   } else if (nextSib && isTextNode(nextSib) && nextSib.text.length === 0) {
     const clearPatch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(nextSib)) {
@@ -84,9 +91,17 @@ export function insertTextExitingInlineLink(
     if (Object.keys(clearPatch).length > 0) {
       tx.setLeafMarks(exit.afterLinkPath, clearPatch, params.root);
     }
-    tx.insertText(exit.afterLinkPath, 0, text, params.root);
+    textInsertAt(
+      tx,
+      { offset: 0, path: exit.afterLinkPath },
+      text,
+      params.root
+    );
   } else {
-    tx.insertNodes(exit.parentPath, exit.linkIdx + 1, [{ text }], params.root);
+    nodesInsert(tx, [{ text }], {
+      at: [...exit.parentPath, exit.linkIdx + 1],
+      root: params.root,
+    });
   }
   tx.setStoredMarks(null);
   const caretAfter: Point = { offset: text.length, path: exit.afterLinkPath };

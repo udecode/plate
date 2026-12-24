@@ -2,15 +2,29 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
-import { type Editor, HtmlPlugin, nodeText } from 'platejs';
+import {
+  type Editor,
+  focusEditor,
+  HtmlPlugin,
+  htmlSerialize,
+  nodeText,
+  resolveWindow,
+  valueGet,
+  getEditableElement,
+} from 'platejs';
 import {
   AuthoredPlugin,
   type AuthoredView,
   projectAuthoredDocument,
+  authoredGroups,
+  authoredSetView,
+  authoredView,
 } from 'platejs/authored';
+import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
+import { paginationGetPage } from 'platejs/pagination/react';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
@@ -122,23 +136,14 @@ const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
 };
 
 const readEditorPageSettings = (editor: Editor): PageSettings | null => {
-  const stored = decodeStoredPageSettings(editor.read.value());
+  const stored = decodeStoredPageSettings(valueGet(editor));
 
   if (stored !== null) return stored;
 
-  const entry = editor.kit?.pluginsByKey?.get('pagination');
-
-  if (!entry) return null;
+  if (!editor.kit?.pluginsByKey?.has('pagination')) return null;
 
   try {
-    const inst = editor.plugin(entry.handle as never) as {
-      readonly api?: { readonly getPage?: () => unknown };
-      readonly installed?: boolean;
-    };
-
-    if (inst?.installed && typeof inst.api?.getPage === 'function') {
-      return pageSettingsCodec.decode(inst.api.getPage());
-    }
+    return pageSettingsCodec.decode(paginationGetPage(editor));
   } catch {
     // Ignore invalid plugin page state and fall back to defaults.
   }
@@ -181,7 +186,7 @@ const formatPrintPageRule = (
 // pending suggested heading never names a file that excludes it and a review
 // export never mixes inserted and deleted heading text.
 const exportedHeading = (model: Editor, projection: WordProjection) => {
-  const value = model.read.value();
+  const value = valueGet(model);
   const headingProjection: CleanProjection =
     projection === 'review' ? 'proposed' : projection;
   const projected = model.plugin(AuthoredPlugin).installed
@@ -633,7 +638,7 @@ export function ExportToolbarButton({
     if (!sheetOpenRef.current) return undefined;
     sheetOpenRef.current = false;
     if (suppressFinalFocusRef.current) return undefined;
-    const timer = setTimeout(() => editor.api.dom.focus(), 0);
+    const timer = setTimeout(() => focusEditor(editor), 0);
 
     return () => clearTimeout(timer);
   }, [editor, isMobile, open]);
@@ -643,14 +648,14 @@ export function ExportToolbarButton({
       if (!open) return '0:0:0:0';
 
       const authored = model.plugin(AuthoredPlugin);
-      const changes = authored.installed ? authored.read.groups().length : 0;
+      const changes = authored.installed ? authoredGroups(model).length : 0;
       const comments = model.plugin(CommentsPlugin);
       let rangeThreads = 0;
       let changeThreads = 0;
 
       if (comments.installed) {
-        for (const { id } of comments.api.getThreads()) {
-          const status = comments.api.attachment(id)?.status;
+        for (const { id } of commentsGetThreads(model)) {
+          const status = commentsAttachment(model, id)?.status;
 
           if (status === 'attached') rangeThreads += 1;
           else if (status === 'pending') changeThreads += 1;
@@ -699,14 +704,14 @@ export function ExportToolbarButton({
     const authored = editor.plugin(AuthoredPlugin);
 
     if (!authored.installed) return undefined;
-    authored.api.setView({ preview: canvasPreview });
+    authoredSetView(editor, { preview: canvasPreview });
 
-    return () => authored.api.setView(openedView);
+    return () => authoredSetView(editor, openedView);
   }, [canvasPreview, editor, openedView]);
 
   React.useLayoutEffect(() => {
     if (!hidesComments) return undefined;
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     const target = editable?.closest('[data-slot="editor-frame"]') ?? editable;
 
     target?.setAttribute('data-export-clean-preview', '');
@@ -784,8 +789,7 @@ export function ExportToolbarButton({
     });
   };
 
-  const getOwnerDocument = () =>
-    editor.api.dom.resolveWindow()?.document ?? document;
+  const getOwnerDocument = () => resolveWindow(editor)?.document ?? document;
 
   const serializeSemanticHtml = () => {
     const htmlPlugin = model.plugin(HtmlPlugin);
@@ -796,7 +800,7 @@ export function ExportToolbarButton({
       return null;
     }
 
-    const result = htmlPlugin.api.serialize({
+    const result = htmlSerialize(model, {
       lossPolicy: 'allow',
       projection,
     });
@@ -958,7 +962,7 @@ export function ExportToolbarButton({
       return null;
     }
 
-    const result = markdown.api.serialize({ projection });
+    const result = markdownSerialize(model, { projection });
 
     if (!result.ok) {
       toast.error(
@@ -1018,7 +1022,7 @@ export function ExportToolbarButton({
 
         const authored = model.plugin(AuthoredPlugin);
         const pendingChanges = authored.installed
-          ? authored.read.groups().length
+          ? authoredGroups(model).length
           : 0;
         const resolvedWordProjection: WordProjection = cleanCopy
           ? 'accepted'
@@ -1173,7 +1177,7 @@ export function ExportToolbarButton({
       setWordProjectionChoice(undefined);
       const authored = editor.plugin(AuthoredPlugin);
 
-      setOpenedView(authored.installed ? authored.read.view() : null);
+      setOpenedView(authored.installed ? authoredView(editor) : null);
     }
     setOpen(nextOpen);
   };
@@ -1519,7 +1523,7 @@ export function ExportToolbarButton({
 
               return;
             }
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           {panel}

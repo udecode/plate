@@ -1,3 +1,4 @@
+import { getEditableElement, getEditorRootElement } from '../../../core';
 import type {
   InkBox,
   InkBrush,
@@ -701,7 +702,8 @@ export const createDocumentAnchorResolver = (
   view: Editor,
   origin: InkLayerOrigin
 ) => {
-  const mounted = view.api.dom.editable?.() ?? view.api.dom.root?.() ?? null;
+  const mounted =
+    getEditableElement(view) ?? getEditorRootElement(view) ?? null;
   const editable = mounted instanceof HTMLElement ? mounted : null;
   const clipCache = new Map<Element, InkElementBoxes>();
   const voidTargets = inkVoidBlocks(view).flatMap((block) => {

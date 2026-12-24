@@ -10,8 +10,21 @@ import {
   nodeText,
   nodeTexts,
   pointCompare,
+  getEditableElement,
+  nodesPath,
+  resolveDOMNode,
+  selectionGet,
+  textDelete,
+  textInsert,
+  valueGet,
+  nodeKey as plateNodeKey,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  authoredChange,
+  authoredDecide,
+  authoredPropose,
+  authoredReviewOf,
+} from 'platejs/authored';
 import type { PageLayoutPage } from 'platejs/pagination';
 import {
   type Editor as PlateEditor,
@@ -131,13 +144,13 @@ export function decideBookRewrite(
   action: 'accept' | 'reject',
   newBatch = true
 ) {
-  const change = editor.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID);
+  const change = authoredChange(editor, BOOK_CHANGE_ID);
 
   if (!change) return;
 
   editor.update((tx) => {
     if (newBatch) tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).decide([{ action, changes: [change] }]);
+    authoredDecide(tx, [{ action, changes: [change] }]);
   });
 }
 
@@ -169,7 +182,7 @@ export function proposeBookRewrite(
   after: string,
   reason: string
 ) {
-  const block = valueChildren(editor.read.value())[blockIndex];
+  const block = valueChildren(valueGet(editor))[blockIndex];
 
   if (!block || !isElementNode(block)) return false;
 
@@ -179,7 +192,7 @@ export function proposeBookRewrite(
 
   createEditorView(editor, { authorId: BOOK_AUTHOR_ID }).update((tx) => {
     tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).propose({
+    authoredPropose(tx, {
       changeId: BOOK_CHANGE_ID,
       data: { reason },
     });
@@ -188,8 +201,8 @@ export function proposeBookRewrite(
     const focus = blockPoint(block, blockIndex, hunk.end);
 
     if (!anchor || !focus) return;
-    if (hunk.deleteText) tx.text.delete({ at: { anchor, focus } });
-    if (hunk.insertText) tx.text.insert(hunk.insertText, { at: anchor });
+    if (hunk.deleteText) textDelete(tx, { at: { anchor, focus } });
+    if (hunk.insertText) textInsert(tx, hunk.insertText, { at: anchor });
   });
 
   return true;
@@ -234,7 +247,7 @@ export function resolvePageBlockElements(
   slices: readonly BookPageSlice[],
   pageIndex: number
 ): HTMLElement[] {
-  const totalBlocks = valueChildren(editor.read.value()).length;
+  const totalBlocks = valueChildren(valueGet(editor)).length;
   const range = resolvePageBlockRange(slices, pageIndex, totalBlocks);
 
   if (!range) return [];
@@ -243,7 +256,7 @@ export function resolvePageBlockElements(
     const result: Array<ReturnType<typeof state.key>> = [];
 
     for (let i = range.start; i <= range.end; i += 1) {
-      result.push(state.key([i]));
+      result.push(plateNodeKey(state, [i]));
     }
 
     return result;
@@ -253,7 +266,7 @@ export function resolvePageBlockElements(
 
   for (const key of keys) {
     if (!key) continue;
-    const el = editor.api.dom.resolveDOMNode(key);
+    const el = resolveDOMNode(editor, key);
 
     if (el && el.dataset.editorNode === 'element') {
       elements.push(el);
@@ -546,12 +559,12 @@ export function resolvePointInBlocks(
   }
 
   const nodeKey = bestBlock.dataset.editorNodeKey;
-  const path = nodeKey ? editor.read.nodes.path(nodeKey) : null;
+  const path = nodeKey ? nodesPath(editor, nodeKey) : null;
   const blockIndex = path?.[0];
 
   if (typeof blockIndex !== 'number') return null;
 
-  const modelBlock = valueChildren(editor.read.value())[blockIndex];
+  const modelBlock = valueChildren(valueGet(editor))[blockIndex];
 
   if (!modelBlock || !isElementNode(modelBlock)) return null;
 
@@ -725,7 +738,7 @@ function MirrorSelectionHighlight({
   version: number;
 }) {
   const editor = useEditor();
-  const selection = useEditorSelector((current) => current.read.selection());
+  const selection = useEditorSelector((current) => selectionGet(current));
   const [rects, setRects] = React.useState<
     ReadonlyArray<{ height: number; left: number; top: number; width: number }>
   >([]);
@@ -748,7 +761,7 @@ function MirrorSelectionHighlight({
     const endPt = forward ? selection.focus : selection.anchor;
     const startBlock = startPt.path[0] ?? 0;
     const endBlock = endPt.path[0] ?? 0;
-    const children = valueChildren(editor.read.value());
+    const children = valueChildren(valueGet(editor));
     const hostRect = host.getBoundingClientRect();
     const invScale = scale > 0 ? 1 / scale : 1;
     const next: Array<{
@@ -766,7 +779,7 @@ function MirrorSelectionHighlight({
         continue;
       }
       const nodeKey = child.dataset.editorNodeKey;
-      const path = nodeKey ? editor.read.nodes.path(nodeKey) : null;
+      const path = nodeKey ? nodesPath(editor, nodeKey) : null;
       const idx = path?.[0];
 
       if (typeof idx !== 'number' || idx < startBlock || idx > endBlock) {
@@ -862,7 +875,7 @@ export function PageMirror({
 
   React.useLayoutEffect(() => {
     const host = ref.current;
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
 
     if (!host) return;
     host.replaceChildren(
@@ -1742,8 +1755,6 @@ export function findBookMatches(
   const needle = query.trim().toLowerCase();
 
   if (needle.length < 2) return { matches: [], needleLength: 0, total: 0 };
-
-  const authoredRead = editor.plugin(AuthoredPlugin).read;
   const matches: FindMatch[] = [];
   let total = 0;
 
@@ -1755,9 +1766,9 @@ export function findBookMatches(
     let fullOffset = 0;
 
     for (const [leaf] of nodeTexts(node)) {
-      const isDeleted = authoredRead
-        .reviewOf(leaf)
-        .marks.some((mark) => mark.kind === 'delete');
+      const isDeleted = authoredReviewOf(editor, leaf).marks.some(
+        (mark) => mark.kind === 'delete'
+      );
 
       if (!isDeleted) {
         for (let i = 0; i < leaf.text.length; i += 1) {
@@ -1811,7 +1822,7 @@ export function FindResults({
 }) {
   const selector = React.useCallback(
     (current: PlateEditor) =>
-      findBookMatches(current, current.read.value(), query),
+      findBookMatches(current, valueGet(current), query),
     [query]
   );
   const { matches, needleLength, total } = useEditorSelector(selector, {

@@ -77,8 +77,8 @@ export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
 };
 
 /**
- * Verified 1:1 `DOMEditor.<method>(editor, ...args)` -> `editor.api.dom.<method>(...args)` allowlist.
- * Excludes `androidPendingDiffs` and `androidScheduleFlush` (not on `editor.api.dom`).
+ * Verified 1:1 `DOMEditor.<method>(editor, ...args)` DOM helper allowlist.
+ * Excludes `androidPendingDiffs` and `androidScheduleFlush` (not exposed on the DOM host).
  */
 export const SAFE_DOM_EDITOR_METHODS = new Set([
   'blur',
@@ -108,7 +108,7 @@ export const SAFE_DOM_EDITOR_METHODS = new Set([
 ]);
 
 /**
- * Verified 1:1 `DOMEditor.clipboard.<method>(editor, ...args)` -> `editor.api.dom.clipboard.<method>(...args)` allowlist.
+ * Verified 1:1 `DOMEditor.clipboard.<method>(editor, ...args)` clipboard helper allowlist.
  */
 export const SAFE_DOM_EDITOR_CLIPBOARD_METHODS = new Set([
   'cut',
@@ -131,7 +131,7 @@ export const AST_REWRITTEN_SYMBOLS: Readonly<
   },
   'plitejs/dom': {
     DOMEditor:
-      'Safe 1:1 calls rewritten to editor.api.dom.<method>(...); unsupported or unbound uses diagnosed.',
+      'Safe 1:1 calls rewritten to platejs DOM helpers; unsupported or unbound uses diagnosed.',
     dom: 'Hoisted to clipboardFormatKey on plitejs/react constructors when options are static.',
   },
   'plitejs/history': {
@@ -185,9 +185,9 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
   'plitejs/dom#isPlainTextOnlyPaste':
     'isPlainTextOnlyPaste is internal to plitejs/dom and has no platejs/dom export.',
   'plitejs/dom#writeDOMFragmentData':
-    'writeDOMFragmentData is internal to plitejs/dom; use editor.api.dom.clipboard.writeSlice or writeDataTransferFragment.',
+    'writeDOMFragmentData is internal to plitejs/dom; use writeClipboardSlice or writeDataTransferFragment.',
   'plitejs/dom#writeDOMRangeData':
-    'writeDOMRangeData is internal to plitejs/dom; use editor.api.dom.clipboard.writeSelection.',
+    'writeDOMRangeData is internal to plitejs/dom; use writeClipboardSelection.',
   'plitejs/dom#DOMPlugin':
     'Plate installs DOM support automatically in platejs/react; remove DOMPlugin references.',
   'plitejs/dom#DOMPluginTypes':
@@ -344,7 +344,7 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
   'plitejs/react#CommandDispatcher':
     'CommandDispatcher is Plite-only; call editor.update or editor.tf directly in Plate.',
   'plitejs/react#CommandFocusPolicy':
-    'CommandFocusPolicy is Plite-only; manage focus explicitly with editor.api.dom.focus() in Plate.',
+    'CommandFocusPolicy is Plite-only; manage focus explicitly with focusEditor(editor) in Plate.',
   'plitejs/react#EditorDOMSpec':
     'EditorDOMSpec is Plite-only; declare declarative DOM specs on Plate plugin render.domSpec, Component.domSpec, or wrapNodeChildren.domSpec instead of passing domSpec on EditorContent.',
   'plitejs/react#EditorPlaceholder':
@@ -442,7 +442,7 @@ export const REMOVED_PLITE_REACT_DIAGNOSTICS: Readonly<Record<string, string>> =
     useContentRoot:
       'useContentRoot was removed from plitejs/react and platejs/react; use slots.contentRoot, useChildRoot, and useRootChrome.',
     useEditorSelection:
-      'useEditorSelection was removed from plitejs/react and platejs/react; use useEditorSelector((editor) => editor.read.selection(), { dependsOn: "selection" }).',
+      'useEditorSelection was removed from plitejs/react and platejs/react; use useEditorSelector((editor) => selectionGet(editor), { dependsOn: "selection" }).',
     useElementPath:
       'useElementPath was renamed to usePath in plitejs/react (nullable outside a rendered element); platejs/react usePath throws outside an element component.',
     useNodeSelector:

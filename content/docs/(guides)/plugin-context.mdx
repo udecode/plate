@@ -111,8 +111,7 @@ import {
   property,
   schema,
   target,
-  txLocate,
-} from 'platejs';
+  txLocate, nodesSet, nodesUnset } from 'platejs';
 
 export const LineHeightPlugin = definePlugin('lineHeight', {
   schema: ({ targetElementTypes }) => ({
@@ -125,9 +124,9 @@ export const LineHeightPlugin = definePlugin('lineHeight', {
   targetPlugins: [BaseParagraphPlugin],
   update: ({ tx }) => ({
     set: txLocate(false, (value: number) =>
-      tx.nodes.set({ lineHeight: value })
+      nodesSet(tx, { lineHeight: value })
     ),
-    unset: () => tx.nodes.unset('lineHeight'),
+    unset: () => nodesUnset(tx, 'lineHeight'),
   }),
 });
 ```
@@ -375,14 +374,18 @@ import { useEditor, useViewStore } from 'platejs/react';
 import { FocusModePlugin } from './focus-mode-plugin';
 
 export function FocusModeButton() {
-  const { update } = useEditor().plugin(FocusModePlugin);
+  const { viewStore } = useEditor().plugin(FocusModePlugin);
   const enabled = useViewStore(FocusModePlugin, 'enabled');
 
   return (
     <button
       aria-pressed={enabled}
       type="button"
-      onClick={() => update.toggle()}
+      onClick={() =>
+        viewStore.set((draft) => {
+          draft.enabled = !draft.enabled;
+        })
+      }
     >
       Focus mode
     </button>

@@ -8,8 +8,8 @@ import {
   ExternalLinkIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
-import { nodeText } from 'platejs';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { nodeText, valueGet } from 'platejs';
+import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
 import type * as React from 'react';
 import { toast } from 'sonner';
@@ -39,13 +39,12 @@ const serializePage = (editor: PageAiEditor): string => {
   const markdown = editor.plugin(MarkdownPlugin);
 
   if (markdown.installed) {
-    const result = markdown.api.serialize({ projection: 'accepted' });
+    const result = markdownSerialize(editor, { projection: 'accepted' });
 
     if (result.ok) return result.data;
   }
 
-  return editor.read
-    .value()
+  return valueGet(editor)
     .children.map((node) => nodeText(node))
     .filter(Boolean)
     .join('\n\n');

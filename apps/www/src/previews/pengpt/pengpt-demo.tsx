@@ -8,8 +8,17 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import type { Value } from 'platejs';
-import { BaseInkPlugin } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import { inkMarks, inkRemove, inkShownMarks } from 'platejs/ink';
+import {
+  InkPlugin,
+  inkSetPicked,
+  inkStopReplay,
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+  inkReplayMarks,
+  inkSetHidden,
+  inkSetTool,
+} from 'platejs/ink/react';
 import {
   definePlugin,
   EditorElement,
@@ -131,9 +140,7 @@ export const PenSheetPlugin = definePlugin('penSheet', {
 
 function PenSheetElement(props: EditorElementProps<typeof PenSheetPlugin>) {
   const id = typeof props.element.id === 'string' ? props.element.id : SHEET_ID;
-  const hasInk = useEditorSelector(
-    (ed) => ed.plugin(BaseInkPlugin).read.shownMarks().length > 0
-  );
+  const hasInk = useEditorSelector((ed) => inkShownMarks(ed).length > 0);
   return (
     <EditorElement
       {...props}
@@ -176,9 +183,7 @@ function PenGptWorkspace() {
     InkPlugin,
     (s) => !s.hidden && (s.tool !== null || s.picked.length > 0)
   );
-  const hasInk = useEditorSelector(
-    (ed) => ed.plugin(BaseInkPlugin).read.shownMarks().length > 0
-  );
+  const hasInk = useEditorSelector((ed) => inkShownMarks(ed).length > 0);
   const [engine, setEngine] = React.useState<pen.PenEngine | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
@@ -194,7 +199,7 @@ function PenGptWorkspace() {
 
   const stop = React.useCallback(() => {
     rt.current.writeId += 1;
-    editor.plugin(InkPlugin).api.stopReplay();
+    inkStopReplay(editor);
     setBusy(false);
   }, [editor]);
 
@@ -216,8 +221,7 @@ function PenGptWorkspace() {
     s.writeId += 1;
     const myWrite = s.writeId;
     const animate = opts?.animate ?? true;
-    const ink = editor.plugin(InkPlugin).api;
-    const hasMarks = editor.plugin(BaseInkPlugin).read.shownMarks().length > 0;
+    const hasMarks = inkShownMarks(editor).length > 0;
     const nextL = s.cursor.x > S.left ? s.cursor.line + 2 : s.cursor.line + 1;
     s.cursor = {
       line: hasMarks && nextL < S.lines ? nextL : 0,
@@ -237,7 +241,7 @@ function PenGptWorkspace() {
         opts?.seed ?? Math.floor(Math.random() * 100_000)
       )) {
         if (myWrite !== s.writeId) return;
-        let box = ink.measureAnchor({
+        let box = inkMeasureAnchor(editor, {
           blockId: SHEET_ID,
           kind: 'block',
         })?.box;
@@ -246,7 +250,7 @@ function PenGptWorkspace() {
             requestAnimationFrame(() => resolve());
           });
           if (myWrite !== s.writeId) return;
-          box = ink.measureAnchor({
+          box = inkMeasureAnchor(editor, {
             blockId: SHEET_ID,
             kind: 'block',
           })?.box;
@@ -262,7 +266,7 @@ function PenGptWorkspace() {
             size: 1.9,
           };
           for (const stroke of BOAT_SKETCH) {
-            ink.addAnchoredMark({
+            inkAddAnchoredMark(editor, {
               at: (strokeAt += 80),
               brush: sketchBrush,
               history: 'skip',
@@ -278,7 +282,7 @@ function PenGptWorkspace() {
         const ids = pen
           .placePenWordOnSheet(word, s.cursor, box.width)
           .map((pts) => {
-            const id = ink.addAnchoredMark({
+            const id = inkAddAnchoredMark(editor, {
               at: (strokeAt += 80),
               brush,
               history: opts?.skipHistory
@@ -295,7 +299,9 @@ function PenGptWorkspace() {
           .filter((id): id is string => Boolean(id));
         if (animate && ids.length) {
           requestAnimationFrame(
-            () => myWrite === s.writeId && ink.replayMarks({ ids, speed: 1.6 })
+            () =>
+              myWrite === s.writeId &&
+              inkReplayMarks(editor, { ids, speed: 1.6 })
           );
         }
       }
@@ -305,10 +311,7 @@ function PenGptWorkspace() {
   };
 
   const seedOpening = React.useEffectEvent((eng: pen.PenEngine) => {
-    if (
-      rt.current.cleared ||
-      editor.plugin(BaseInkPlugin).read.shownMarks().length > 0
-    ) {
+    if (rt.current.cleared || inkShownMarks(editor).length > 0) {
       return;
     }
     void write(OPENING_REPLY, {
@@ -359,12 +362,9 @@ function PenGptWorkspace() {
     stop();
     rt.current.cleared = true;
     rt.current.cursor = { line: 0, x: S.left };
-    const ids = editor
-      .plugin(BaseInkPlugin)
-      .read.marks()
-      .map((m) => m.id);
-    if (ids.length) editor.update((tx) => tx.plugin(BaseInkPlugin).remove(ids));
-    editor.plugin(InkPlugin).api.setPicked([]);
+    const ids = inkMarks(editor).map((m) => m.id);
+    if (ids.length) editor.update((tx) => inkRemove(tx, ids));
+    inkSetPicked(editor, []);
   };
 
   const submitLabel = writing
@@ -382,16 +382,15 @@ function PenGptWorkspace() {
             aria-label="Draw"
             className="gap-1.5 px-2.5 text-xs"
             onClick={() => {
-              const ink = editor.plugin(InkPlugin).api;
               if (drawActive) {
-                ink.setTool(null);
+                inkSetTool(editor, null);
                 return;
               }
               const prefs = getInkBrushPrefs(editor);
               if (editor.plugin(InkPlugin).viewStore.get('hidden')) {
-                ink.setHidden(false);
+                inkSetHidden(editor, false);
               }
-              ink.setTool(toolForInkKind(prefs, prefs.lastKind));
+              inkSetTool(editor, toolForInkKind(prefs, prefs.lastKind));
             }}
             pressed={drawActive}
             tooltip="Draw freehand on the page"
@@ -404,9 +403,8 @@ function PenGptWorkspace() {
             className="gap-1.5 px-2 text-xs"
             disabled={!replaying && !hasInk}
             onClick={() => {
-              const ink = editor.plugin(InkPlugin).api;
-              if (replaying) ink.stopReplay();
-              else ink.replayMarks();
+              if (replaying) inkStopReplay(editor);
+              else inkReplayMarks(editor);
             }}
             pressed={replaying}
             tooltip={replaying ? 'Stop replay' : 'Replay handwriting'}

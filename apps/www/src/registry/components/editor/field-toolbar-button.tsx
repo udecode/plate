@@ -1,7 +1,8 @@
 'use client';
 
 import { BracesIcon } from 'lucide-react';
-import { BaseFieldPlugin } from 'platejs/field';
+import { focusEditor } from 'platejs';
+import { BaseFieldPlugin, fieldInsert, fieldList } from 'platejs/field';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -63,7 +64,7 @@ function FieldToolbarButtonInner({ label }: { label?: React.ReactNode }) {
         align="start"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         {KINDS.map(({ kind, label: kindLabel }) => (
@@ -71,13 +72,12 @@ function FieldToolbarButtonInner({ label }: { label?: React.ReactNode }) {
             key={kind}
             className="min-w-[180px]"
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
-
-              const fields = editor.plugin(BaseFieldPlugin);
-              const role = fields.read.fields()[0]?.node.role ?? 'signer';
+              if (editor.state.readOnly) return;
+              const role = fieldList(editor)[0]?.node.role ?? 'signer';
 
               editor.update((tx) => {
-                tx.plugin(BaseFieldPlugin).insert(
+                fieldInsert(
+                  tx,
                   { kind, label: kindLabel, role },
                   { select: true }
                 );

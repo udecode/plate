@@ -7,6 +7,8 @@ import {
   isElementNode,
   type Path,
   selectionRoot,
+  childrenGet,
+  nodeKey,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -57,8 +59,8 @@ export function queryAuthoredGroups(
   }
 
   const { at } = query;
-  const viewRoot = editor.read.view.root() ?? 'main';
-  const children = editor.read.children();
+  const viewRoot = editor.state.root ?? 'main';
+  const children = childrenGet(editor);
   const rawDoc = getRawDocumentValue(editor);
   const rawChildren =
     viewRoot === 'main'
@@ -349,8 +351,8 @@ export function queryAuthoredViewBlocks(
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   const { getGroupsCache } = cache;
   const { allItems } = getGroupsCache();
-  const viewRoot = editor.read.view.root() ?? 'main';
-  const children = editor.read.children();
+  const viewRoot = editor.state.root ?? 'main';
+  const children = childrenGet(editor);
   const rawDoc = getRawDocumentValue(editor);
   const rawChildren =
     viewRoot === 'main'
@@ -475,8 +477,8 @@ export function queryAuthoredViewBlocks(
     sorted.map((projIdx) => {
       const block = children[projIdx];
       const rawKey =
-        editor.read.key(block) ??
-        editor.read.key([projIdx]) ??
+        nodeKey(editor, block) ??
+        nodeKey(editor, [projIdx]) ??
         (isElementNode(block) && typeof block.id === 'string' && block.id
           ? block.id
           : `block-${projIdx}`);

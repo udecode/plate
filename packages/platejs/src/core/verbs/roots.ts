@@ -1,6 +1,7 @@
 import {
   assertSafeObjectKey,
   cloneValue,
+  getNodeAt,
   isSafeObjectKey,
   pathCompare,
   pathIsAncestor,
@@ -8,6 +9,7 @@ import {
 import type { Editor } from '../editor-types';
 import { findEdgeTextPointIn } from '../node-query';
 import { asObject, isString, nonEmptyString } from '../plugin-utils';
+import { readStateOf } from '../reader';
 import { getTxScope } from '../scope-coords';
 import { resolveSelectionRoot, trySelectionRoot } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
@@ -41,10 +43,11 @@ export interface ChildRootOwner {
   readonly slot?: string;
 }
 
+/** Creates a named content root with initial children in a transaction. */
 export const rootsCreate = (
   tx: Transaction,
   name: string,
-  kids?: readonly Descendant[]
+  kids?: readonly any[]
 ) => {
   const d = draftOf(tx);
   if (isTxIntercepted(d)) {
@@ -53,6 +56,7 @@ export const rootsCreate = (
   }
   createRoot(d, name, kids);
 };
+/** Deletes a named content root in a transaction. */
 export const rootsDelete = (tx: Transaction, name: string) => {
   const d = draftOf(tx);
   if (isTxIntercepted(d)) {
@@ -62,6 +66,7 @@ export const rootsDelete = (tx: Transaction, name: string) => {
   deleteRoot(d, name);
 };
 
+/** Forks a named content root into a new root key in a transaction. */
 export function rootsFork(
   tx: Transaction,
   newRoot: string,
@@ -168,10 +173,11 @@ export function rootsFork(
   }
 }
 
+/** Replaces the children of a named content root in a transaction. */
 export const rootsReplace = (
   tx: Transaction,
   name: string,
-  kids: DocumentValue | readonly Descendant[]
+  kids: DocumentValue | readonly any[]
 ) => {
   const d = draftOf(tx);
   const next = Array.isArray(kids) ? kids : (kids as DocumentValue).children;
@@ -208,42 +214,42 @@ export const elementReferencesChildRoot = (
 ) => scanRefs(n, t);
 export const getFirstChildRootOfElement = (n: Descendant) => scanRefs(n);
 
+const boundaryPoint = (
+  e: Editor,
+  path: Path,
+  r: string | undefined,
+  edge: 'end' | 'start'
+) => {
+  const { doc } = readStateOf(e);
+  const childrenOf = (root?: string) =>
+    !root || root === 'main' ? doc.children : (readR(doc.roots, root) ?? []);
+  return findEdgeTextPointIn(
+    (p, root) => getNodeAt(childrenOf(root), p),
+    childrenOf,
+    path,
+    edge === 'end',
+    r
+  );
+};
+
 export const getRootBoundaryPointInEditor = (
   e: Editor,
   k: string,
   edge: 'end' | 'start'
-) =>
-  findEdgeTextPointIn(
-    e.read.node,
-    e.read.children,
-    [],
-    edge === 'end',
-    k === 'main' ? undefined : k,
-    undefined,
-    undefined
-  );
+) => boundaryPoint(e, [], k === 'main' ? undefined : k, edge);
 
 export const getBlockBoundaryPointInEditor = (
   e: Editor,
   i: number,
   r: string | undefined,
   edge: 'end' | 'start'
-) =>
-  findEdgeTextPointIn(
-    () => e.read.blockAt(i, r),
-    e.read.children,
-    [i],
-    edge === 'end',
-    r,
-    undefined,
-    undefined
-  );
+) => boundaryPoint(e, [i], r, edge);
 
 export function findChildRootOwner(
   e: Editor,
   ck: string
 ): ChildRootOwner | null {
-  const val = e.read.value();
+  const val = readStateOf(e).doc;
   const scan = (
     ns: readonly Descendant[],
     ownerRoot: string,

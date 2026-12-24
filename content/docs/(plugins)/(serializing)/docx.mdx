@@ -87,6 +87,7 @@ npm install platejs
 import { importDocx } from "platejs/docx";
 import { createEditor } from "platejs/react";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
+import { valueReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: BaseEditorKit,
@@ -101,7 +102,7 @@ export async function importFile(file: File) {
     return { diagnostics: result.diagnostics };
   }
 
-  editor.update.value.replace(result.document);
+  editor.update((tx) => { valueReplace(tx, result.document); });
 
   return {
     comments: result.comments,
@@ -154,6 +155,7 @@ Set `retainSource: true` when the same editor imports, edits, and exports a Word
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
 import { exportDocx } from "platejs/docx";
 import { importDocx } from "platejs/docx";
+import { valueReplace } from 'platejs';
 
 const imported = await importDocx(file, {
   getAuthor: (userId) => users[userId],
@@ -163,7 +165,7 @@ const imported = await importDocx(file, {
 
 if (!imported.ok) return imported.diagnostics;
 
-editor.update.value.replace(imported.document);
+editor.update((tx) => { valueReplace(tx, imported.document); });
 
 const exported = await exportDocx(editor, {
   getAuthor: (userId) => users[userId],
@@ -195,14 +197,15 @@ The importer returns comment format facts without writing app comment storage. E
 Use `fromDocxComments(editor, result.comments)` from `platejs/docx` to map imported Word comments (including `reactions` on `message.data.reactions`) onto an editor that installs `BaseCommentsPlugin`, returning `{ imported, originals, skipped, upserts, users }` ready for `applyRemote({ upserts })`, `toDocxComments`, and `UserDirectoryProvider`:
 
 ```ts
-import { BaseCommentsPlugin } from "platejs/comments";
+import { BaseCommentsPlugin, commentsApplyRemote } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
+import { valueReplace } from 'platejs';
 
 const imported = await importDocx(file, { plugins: BaseEditorKit });
 if (imported.ok) {
-  editor.update.value.replace(imported.document);
+  editor.update((tx) => { valueReplace(tx, imported.document); });
   const { upserts, users } = fromDocxComments(editor, imported.comments);
-  editor.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
+  commentsApplyRemote(editor, { upserts });
 }
 ```
 
@@ -280,7 +283,7 @@ Choose `accepted` to omit pending changes, `proposed` to apply them, or `review`
 
 To produce a clean external copy without comments, pending suggestions, review XML parts, or retained source packages, pass `projection: 'accepted'` and omit both `comments` and `source`. In the copied `ExportToolbarButton`, turn off **Include comments & changes** to export this copy.
 
-A review file contains what Word displays: text, comments, and tracked revisions with their authors. It also stores each main-root top-level block that holds a pending change, with the document's review records, in a custom XML part, and binds each block to its Word paragraphs with a bookmark when that block compiles once on its own without sharing an enclosing table or container with a foreign root or another main block (blocks that cannot bind safely fall back to Word tracked revisions). Importing the file restores the bound blocks Word left unchanged, as [Import tracked revisions](#import-tracked-revisions) describes. Named roots emitted by a plugin's `formats.docx` encoder (using `contentRoot(slot)` and `encodeBlocks`) export their text, comments, and tracked revisions to Word, while unrendered named roots and document metadata are omitted. To keep named roots and document metadata intact for round-trip, save `editor.read.value()` as JSON beside the file, as [Serializing](/docs/serializing) describes.
+A review file contains what Word displays: text, comments, and tracked revisions with their authors. It also stores each main-root top-level block that holds a pending change, with the document's review records, in a custom XML part, and binds each block to its Word paragraphs with a bookmark when that block compiles once on its own without sharing an enclosing table or container with a foreign root or another main block (blocks that cannot bind safely fall back to Word tracked revisions). Importing the file restores the bound blocks Word left unchanged, as [Import tracked revisions](#import-tracked-revisions) describes. Named roots emitted by a plugin's `formats.docx` encoder (using `contentRoot(slot)` and `encodeBlocks`) export their text, comments, and tracked revisions to Word, while unrendered named roots and document metadata are omitted. To keep named roots and document metadata intact for round-trip, save `valueGet(editor)` as JSON beside the file, as [Serializing](/docs/serializing) describes.
 
 ### Define DOCX mappings
 
@@ -385,7 +388,7 @@ When regeneration or patching runs, omitted `comments` means that no comments ar
 
 ### Export comments
 
-Pass comments whose ranges address the editor's stored document, the value `editor.read.value()` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { getAuthor, originals, projection })` from `platejs/docx` to convert live `BaseCommentsPlugin` threads into `DocxComment[]` in stored coordinates:
+Pass comments whose ranges address the editor's stored document, the value `valueGet(editor)` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { getAuthor, originals, projection })` from `platejs/docx` to convert live `BaseCommentsPlugin` threads into `DocxComment[]` in stored coordinates:
 
 ```tsx
 import { exportDocx, toDocxComments } from "platejs/docx";

@@ -11,6 +11,11 @@ import {
   property,
   schema,
   isElementList,
+  nodesReplaceChildren,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+  valueGet,
 } from 'platejs';
 import {
   canReparentTab,
@@ -239,15 +244,15 @@ function writeManifestRoot(
   const existing = tx.value().roots?.[DOCUMENT_TABS_MANIFEST_ROOT];
   const manifestNodes: Value = entries.map((entry) => ({ ...entry }));
   if (existing === undefined) {
-    tx.roots.create(DOCUMENT_TABS_MANIFEST_ROOT, manifestNodes);
+    rootsCreate(tx, DOCUMENT_TABS_MANIFEST_ROOT, manifestNodes);
   } else {
-    tx.roots.replace(DOCUMENT_TABS_MANIFEST_ROOT, manifestNodes);
+    rootsReplace(tx, DOCUMENT_TABS_MANIFEST_ROOT, manifestNodes);
   }
 }
 
 /** Read and validate the current tab tree from a live Plate editor. */
 export function readDocumentTabs(editor: Editor): DocumentTabsExtractionResult {
-  return extractDocumentTabs(editor.read.value());
+  return extractDocumentTabs(valueGet(editor));
 }
 
 /** Create a new tab or subtab (max 3 levels) in one atomic undoable transaction. */
@@ -292,7 +297,7 @@ export function createDocumentTab(
       : mintUniqueTabId(options.tabId, existingIds)
     : mintUniqueTabId(title, existingIds);
   const rootKey = toDocumentTabRootKey(tabId);
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const existingRootNames = new Set<string>(Object.keys(doc.roots ?? {}));
   const extraRoots: Record<string, Value> = {};
   const hasHeading = editor.plugin(BaseHeadingPlugin).installed;
@@ -344,12 +349,12 @@ export function createDocumentTab(
 
   editor.update((tx) => {
     for (const [extraRootName, extraRootNodes] of Object.entries(extraRoots)) {
-      tx.roots.create(extraRootName, extraRootNodes);
+      rootsCreate(tx, extraRootName, extraRootNodes);
     }
     const manifest = readManifestFromDocument(tx.value());
     manifest.push(newEntry);
     writeManifestRoot(tx, manifest);
-    tx.roots.create(rootKey, initialChildren);
+    rootsCreate(tx, rootKey, initialChildren);
   });
 
   return tabId;
@@ -378,7 +383,7 @@ export function deleteDocumentTab(editor: Editor, tabId: string): boolean {
     writeManifestRoot(tx, manifest);
     for (const rootKey of removeRoots) {
       if (tx.value().roots?.[rootKey] !== undefined) {
-        tx.roots.delete(rootKey);
+        rootsDelete(tx, rootKey);
       }
     }
   });
@@ -520,7 +525,7 @@ export function duplicateDocumentTab(
   if (!source) return null;
   if (extracted.flat.length >= DOCUMENT_TAB_MAX_COUNT) return null;
 
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const sourceNodes =
     source.rootKey === 'main' ? doc.children : doc.roots?.[source.rootKey];
 
@@ -558,9 +563,9 @@ export function duplicateDocumentTab(
 
   editor.update((tx) => {
     for (const [rootName, rootNodes] of Object.entries(extraRoots)) {
-      tx.roots.create(rootName, rootNodes);
+      rootsCreate(tx, rootName, rootNodes);
     }
-    tx.roots.create(nextRootKey, clonedChildren);
+    rootsCreate(tx, nextRootKey, clonedChildren);
     writeManifestRoot(tx, nextManifest);
   });
 
@@ -581,7 +586,7 @@ export function splitDocumentIntoTabs(
   if (existingTabs.flat.length > 1 && !options?.replaceExisting) {
     return 0;
   }
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const plan = planSplitDocumentIntoTabs(doc, options);
   const { mainChildren } = plan;
   if (plan.manifestEntries.length <= 1 || !isElementList(mainChildren)) {
@@ -592,13 +597,13 @@ export function splitDocumentIntoTabs(
     const existingRoots = tx.value().roots ?? {};
     for (const rootName of Object.keys(existingRoots)) {
       if (rootName.startsWith('tab:')) {
-        tx.roots.delete(rootName);
+        rootsDelete(tx, rootName);
       }
     }
-    tx.nodes.replaceChildren(mainChildren, { at: [] });
+    nodesReplaceChildren(tx, mainChildren, { at: [] });
     writeManifestRoot(tx, plan.manifestEntries);
     for (const [rootKey, nodes] of Object.entries(plan.tabRoots)) {
-      tx.roots.create(rootKey, nodes);
+      rootsCreate(tx, rootKey, nodes);
     }
   });
 

@@ -1,6 +1,7 @@
 import {
   type CodecEntry,
   definePlugin,
+  type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
@@ -8,7 +9,17 @@ import {
   pluginNodeType,
   type Point,
   type Transaction,
+  nodesInsert,
+  textInsert,
 } from '../../core';
+import { runBlockUpdate } from '../../core/tx-internal';
+
+/** Target location options when inserting an inline date node. */
+export interface DateInsertOptions {
+  readonly at?: Path | Point;
+  readonly root?: string;
+  readonly select?: boolean;
+}
 
 const CANONICAL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -78,6 +89,71 @@ function googleDocsDate(raw: string): string | undefined {
   }
   const date = new Date(label);
   return Number.isFinite(date.getTime()) ? formatDateValue(date) : undefined;
+}
+
+/** Inserts an inline date element followed by a trailing space on `target`. */
+export function dateInsert(
+  target: Editor | Transaction,
+  { value = new Date() }: Readonly<{ value?: Date | string }> = {},
+  opts?: DateInsertOptions
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const stored =
+      value instanceof Date
+        ? Number.isNaN(value.getTime())
+          ? undefined
+          : formatDateValue(value)
+        : value.trim();
+    if (!stored) return false;
+    const sel = tx.selection();
+    const root =
+      opts?.root ??
+      (sel && typeof sel.root === 'string' ? sel.root : undefined);
+    const dateNode: DateElement = {
+      children: [{ text: '' }],
+      type: 'date',
+      value: stored,
+    };
+
+    if (Array.isArray(opts?.at)) {
+      if (opts.at.length < 2) return false;
+      const parentPath = opts.at.slice(0, -1);
+      const idx = opts.at.at(-1) ?? 0;
+      nodesInsert(tx, [dateNode, { text: ' ' }], {
+        at: [...parentPath, idx],
+        root,
+      });
+      const afterPath = [...parentPath, idx + 1];
+      tx.setSelection({
+        anchor: { offset: 1, path: afterPath },
+        focus: { offset: 1, path: afterPath },
+        kind: 'text',
+        ...(root !== undefined ? { root } : {}),
+      });
+      return true;
+    }
+
+    const isPointAt =
+      opts?.at !== undefined &&
+      typeof opts.at === 'object' &&
+      'path' in opts.at &&
+      'offset' in opts.at;
+    if (isPointAt) {
+      if (opts.at.path.length < 2) return false;
+    } else if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
+      return false;
+    }
+
+    const before = tx.getValue();
+    nodesInsert(tx, dateNode, {
+      ...(isPointAt ? { at: opts.at } : {}),
+      ...(root !== undefined ? { root } : {}),
+      select: false,
+    });
+    if (tx.getValue() === before) return false;
+    textInsert(tx, ' ', root !== undefined ? { root } : undefined);
+    return true;
+  });
 }
 
 /** Headless plugin providing inline date elements and HTML codecs. */
@@ -212,66 +288,9 @@ export const BaseDatePlugin = definePlugin({
     const tx = ctx.tx as Transaction;
     return {
       insert: (
-        { value = new Date() }: Readonly<{ value?: Date | string }> = {},
-        opts?: {
-          readonly at?: Path | Point;
-          readonly root?: string;
-          readonly select?: boolean;
-        }
-      ): boolean => {
-        const stored =
-          value instanceof Date
-            ? Number.isNaN(value.getTime())
-              ? undefined
-              : formatDateValue(value)
-            : value.trim();
-        if (!stored) return false;
-        const sel = tx.selection();
-        const root =
-          opts?.root ??
-          (sel && typeof sel.root === 'string' ? sel.root : undefined);
-        const dateNode: DateElement = {
-          children: [{ text: '' }],
-          type: 'date',
-          value: stored,
-        };
-
-        if (Array.isArray(opts?.at)) {
-          if (opts.at.length < 2) return false;
-          const parentPath = opts.at.slice(0, -1);
-          const idx = opts.at.at(-1) ?? 0;
-          tx.insertNodes(parentPath, idx, [dateNode, { text: ' ' }], root);
-          const afterPath = [...parentPath, idx + 1];
-          tx.setSelection({
-            anchor: { offset: 1, path: afterPath },
-            focus: { offset: 1, path: afterPath },
-            kind: 'text',
-            ...(root !== undefined ? { root } : {}),
-          });
-          return true;
-        }
-
-        const isPointAt =
-          opts?.at !== undefined &&
-          typeof opts.at === 'object' &&
-          'path' in opts.at &&
-          'offset' in opts.at;
-        if (isPointAt) {
-          if (opts.at.path.length < 2) return false;
-        } else if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
-          return false;
-        }
-
-        const before = tx.getValue();
-        tx.nodes.insert(dateNode, {
-          ...(isPointAt ? { at: opts.at } : {}),
-          ...(root !== undefined ? { root } : {}),
-          select: false,
-        });
-        if (tx.getValue() === before) return false;
-        tx.text.insert(' ', root !== undefined ? { root } : undefined);
-        return true;
-      },
+        input: Readonly<{ value?: Date | string }> = {},
+        opts?: DateInsertOptions
+      ): boolean => dateInsert(tx, input, opts),
     };
   },
 });

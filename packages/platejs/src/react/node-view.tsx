@@ -19,6 +19,9 @@ import {
   type Precedence,
   provide,
   sanitizeHtmlFragment,
+  childrenGet,
+  nodeKey as plateNodeKey,
+  selectionGet,
 } from '../core';
 import type { WidgetHoleHooks, WidgetHoleInfo } from '../dom';
 import {
@@ -264,7 +267,7 @@ function addPathAncestors(
 ): void {
   for (let len = 1; len <= path.length; len += 1) {
     const prefix = len === path.length ? path : path.slice(0, len);
-    const key = editor.read.key(prefix, root);
+    const key = plateNodeKey(editor, prefix, root);
     if (key !== null) keys.add(key);
   }
 }
@@ -277,7 +280,7 @@ function addDescendantElementKeys(
   keys: Set<NodeKey>
 ): void {
   if (!isElementNode(node)) return;
-  const key = editor.read.key(path, root);
+  const key = plateNodeKey(editor, path, root);
   if (key !== null) keys.add(key);
   for (let i = 0; i < node.children.length; i += 1) {
     const child = node.children[i];
@@ -304,14 +307,14 @@ function addRangeSelectionKeys(
   const hi = Math.max(a0, f0);
   ranges.push([lo, hi]);
   if (lo === hi) return;
-  const children = editor.read.children(root);
+  const children = childrenGet(editor, root);
   const end = Math.min(hi, children.length - 1);
   // Cap eager per-block enumeration for massive Select-All; `canPark` also enforces O(1) range pins.
   if (end - lo > 1024) return;
   for (let i = lo; i <= end; i += 1) {
     const block = children[i];
     if (i === lo || i === hi) {
-      const k = editor.read.key([i], root);
+      const k = plateNodeKey(editor, [i], root);
       if (k !== null) keys.add(k);
     } else if (block) {
       addDescendantElementKeys(editor, root, block, [i], keys);
@@ -330,7 +333,7 @@ function collectSelectionPins(
 ): SelectionPinSnapshot {
   const keys = new Set<NodeKey>();
   const topBlockRanges: Array<readonly [number, number]> = [];
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (!sel || sel.kind === 'record') return { keys, topBlockRanges };
   if (root && root !== 'main' && sel.root !== root) {
     return { keys, topBlockRanges };
@@ -857,9 +860,7 @@ function createProgressiveHydrationController(ctx: {
     }
 
     const selPins = collectSelectionPins(editor, root);
-    const readOnly = Boolean(
-      editor.read.readOnly() || editor.read.view.isReadOnly()
-    );
+    const readOnly = Boolean(editor.state.readOnly);
     let changed = false;
     for (const [key, hole] of holes) {
       const entry = currentEntries.get(hole.node.type);
@@ -974,9 +975,7 @@ function createProgressiveHydrationController(ctx: {
       if (!entry || entry.tier === 'eager' || hydratedKeys.has(key)) return;
       const host = getHostEl(hole);
       if (entry.renderStatic) {
-        const readOnly = Boolean(
-          editor.read.readOnly() || editor.read.view.isReadOnly()
-        );
+        const readOnly = Boolean(editor.state.readOnly);
         applyStaticFallback(
           container,
           host,

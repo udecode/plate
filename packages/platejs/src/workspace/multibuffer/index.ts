@@ -12,9 +12,17 @@ import {
   isSafeObjectKey,
   type Path,
   type Point,
+  type PortToken,
   type Range,
   sameValue,
   type Selection,
+  childrenGet,
+  selectionGet,
+  textInsert,
+  valueGet,
+  valueReplace,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type { DocHandleStatus, DocUrl, Workspace } from '../client';
@@ -371,8 +379,7 @@ export function createMultiBuffer<
       excerptCount: publicExcerpts.length,
       readyCount: publicExcerpts.filter((e) => e.status === 'ready').length,
       revision,
-      selection:
-        blockMap.length > 0 ? (compEd.read?.selection?.() ?? null) : null,
+      selection: blockMap.length > 0 ? (selectionGet(compEd) ?? null) : null,
       writableCount: publicExcerpts.filter((e) => e.writable).length,
     });
 
@@ -454,7 +461,7 @@ export function createMultiBuffer<
 
       const handle = workspace.doc(st.docId);
       const srcEd = handle.editor() as unknown as Editor | null;
-      if (!srcEd?.read?.value) {
+      if (!srcEd || !('~state' in srcEd)) {
         st.blockCount = 0;
         st.endBlockIndex = st.startBlockIndex;
         st.sourceStartIndex = 0;
@@ -464,7 +471,7 @@ export function createMultiBuffer<
         continue;
       }
 
-      const rawDoc = srcEd.read.value();
+      const rawDoc = valueGet(srcEd);
       let rootKids: readonly Descendant[];
       if (typeof lens?.projectValue === 'function') {
         rootKids = getRootChildren(lens.projectValue(rawDoc), st.root);
@@ -573,13 +580,13 @@ export function createMultiBuffer<
       nextBlocks.length > 0
         ? nextBlocks
         : [{ children: [{ text: '' }], type: 'paragraph' }];
-    const currentChildren = compEd.read?.children?.() ?? [];
+    const currentChildren = childrenGet(compEd) ?? [];
     if (sameValue(currentChildren, targetChildren)) return;
     reconciling = true;
     try {
       compEd.tx(
         (tx) => {
-          tx.value.replace(targetChildren);
+          valueReplace(tx, targetChildren);
         },
         { merge: false, origin: 'multibuffer:reconcile', save: false }
       );
@@ -719,9 +726,7 @@ export function createMultiBuffer<
         )?.definition?.blocks;
       if (lensBlocks) {
         const srcEd = getSourceEditor(st.docId);
-        const srcKids = srcEd
-          ? getRootChildren(srcEd.read.value(), st.root)
-          : [];
+        const srcKids = srcEd ? getRootChildren(valueGet(srcEd), st.root) : [];
         for (
           let ci = Math.max(exStart, prefix);
           ci < Math.min(exEndBefore, beforeEnd);
@@ -793,7 +798,7 @@ export function createMultiBuffer<
           0,
           st.sourceEndIndex - st.sourceStartIndex + 1
         );
-        const curSlice = getRootChildren(srcEd.read.value(), st.root).slice(
+        const curSlice = getRootChildren(valueGet(srcEd), st.root).slice(
           srcStart,
           srcStart + removeCount
         );
@@ -824,15 +829,18 @@ export function createMultiBuffer<
         srcEd.tx(
           (tx) => {
             if (remSliceCount > 0) {
-              tx.removeNodes(
-                [],
-                srcStart + slicePrefix,
-                remSliceCount,
-                srcRoot
-              );
+              nodesReplaceChildren(tx, [], {
+                at: [],
+                count: remSliceCount,
+                index: srcStart + slicePrefix,
+                root: srcRoot,
+              });
             }
             if (insSlice.length > 0) {
-              tx.insertNodes([], srcStart + slicePrefix, insSlice, srcRoot);
+              nodesInsert(tx, insSlice, {
+                at: [srcStart + slicePrefix],
+                root: srcRoot,
+              });
             }
           },
           {
@@ -862,22 +870,21 @@ export function createMultiBuffer<
         })
       : null;
 
-  const lockEntry = compEd?.kit?.pluginsByKey?.get('lock');
-  const lockApi = lockEntry
-    ? (compEd.plugin(lockEntry.handle).api as
-        | {
-            readonly onRefusal?: (
-              listener: (event: {
-                readonly path?: readonly number[];
-                readonly reason?: string;
-              }) => void
-            ) => () => void;
-          }
-        | undefined)
-    : undefined;
+  const LOCK_REFUSAL_PORT: PortToken<
+    (
+      listener: (event: {
+        readonly path?: readonly number[];
+        readonly reason?: string;
+      }) => void
+    ) => () => void
+  > = {
+    description: 'lock.onRefusal',
+    id: Symbol.for('platejs.port.lock.onRefusal'),
+  };
+  const onLockRefusal = compEd?.getPort?.(LOCK_REFUSAL_PORT);
   const stopLockRefusalSub =
-    typeof lockApi?.onRefusal === 'function'
-      ? lockApi.onRefusal((event) => {
+    typeof onLockRefusal === 'function'
+      ? onLockRefusal((event) => {
           if (disposed || reconciling) return;
           const blockIdx =
             Array.isArray(event.path) && typeof event.path[0] === 'number'
@@ -1022,7 +1029,7 @@ export function createMultiBuffer<
       reconciling = false;
     }
     notify();
-    return compEd.read?.selection?.() ?? normalized;
+    return selectionGet(compEd) ?? normalized;
   };
 
   const replaceRanges = (
@@ -1087,7 +1094,7 @@ export function createMultiBuffer<
             focus: edit.range.focus,
             kind: 'text',
           });
-          tx.text.insert(edit.text);
+          textInsert(tx, edit.text);
         }
       },
       {

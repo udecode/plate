@@ -27,6 +27,13 @@ import {
   type Point,
   sameValue,
   type Step,
+  blockCount as plateBlockCount,
+  nodeKey,
+  resolveDOMNode,
+  resolveDOMPoint,
+  valueGet,
+  valueReplace,
+  nodesInsert,
 } from '../../../core';
 import {
   bindGeometryDOMObservers,
@@ -45,6 +52,8 @@ import {
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
   SYNC_INTERNAL_PORT,
+  SyncApiResolverPort,
+  type ResolvedSyncApi,
   type SyncApi,
   type SyncConnectionState,
   type SyncControllerApi,
@@ -938,7 +947,7 @@ function createEditorSyncEntry(
           id: `kept:${key}`,
           preview,
           previewDocuments: () => {
-            const before = cloneValue(editor.read.value());
+            const before = cloneValue(valueGet(editor));
             try {
               const after = applyStepsToValue(before, stepsCopy);
               return sameValue(before, after) ? null : { after, before };
@@ -1044,7 +1053,7 @@ function createEditorSyncEntry(
         ...(stepsCopy.length > 0
           ? {
               previewDocuments: () => {
-                const before = cloneValue(editor.read.value());
+                const before = cloneValue(valueGet(editor));
                 try {
                   const after = applyStepsToValue(before, stepsCopy);
                   return sameValue(before, after) ? null : { after, before };
@@ -1484,7 +1493,7 @@ function createEditorSyncEntry(
 
     const ctrl = readSyncController(editor);
     if (
-      viewEditor.read.view.isReadOnly() ||
+      viewEditor.state.readOnly ||
       ctrl?.isReadOnly() ||
       cachedStatus.access === 'read'
     ) {
@@ -1560,7 +1569,7 @@ function createEditorSyncEntry(
         committed = runForAction(() => {
           const result = editor.tx(
             (tx) => {
-              tx.value.replace(preview.after);
+              valueReplace(tx, preview.after);
             },
             { origin }
           );
@@ -1570,10 +1579,12 @@ function createEditorSyncEntry(
         committed = runForAction(() => {
           const result = editor.tx(
             (tx) => {
-              const count = editor.read.blockCount();
-              tx.insertNodes([], count, [
-                { children: [{ text: entry.item.text }], type: 'paragraph' },
-              ]);
+              const count = plateBlockCount(editor);
+              nodesInsert(
+                tx,
+                [{ children: [{ text: entry.item.text }], type: 'paragraph' }],
+                { at: [count] }
+              );
             },
             { origin }
           );
@@ -1848,7 +1859,7 @@ function getOrCreateHubSyncApi(
           editor
         ),
       resolveKept: (id: string, action: SyncKeptAction) =>
-        editor.read.view.isReadOnly()
+        editor.state.readOnly
           ? false
           : (hubApi.resolveKept?.(id, action) ?? false),
     };
@@ -1874,6 +1885,21 @@ function createSyncReactOptionsCapability(
   return {
     createSessionState: (host) => {
       host.registerPort(SYNC_REACT_OPTIONS_PORT, options);
+      host.registerPort(
+        SyncApiResolverPort,
+        (ed: Editor): ResolvedSyncApi | null => {
+          const rootEditor = resolveRootEditor(ed);
+          const base = getOrCreateHubSyncApi(ed, options);
+          const getCtrl = () =>
+            rootEditor ? readSyncController(rootEditor) : null;
+          return {
+            ...base,
+            getCommittedLog: () => getCtrl()?.getCommittedLog() ?? [],
+            getPendingOutbound: () => getCtrl()?.getPendingOutbound() ?? [],
+            getPersistedState: () => getCtrl()?.getPersistedState() ?? null,
+          };
+        }
+      );
       return {
         state: options,
       };
@@ -1951,7 +1977,7 @@ function readActiveRemoteSelectionSnapshot(
   if (remoteList.length === 0) {
     return { blockRanges: [], signature: '' };
   }
-  const viewRoot = normalizeRemoteRoot(editor.read.view?.root?.());
+  const viewRoot = normalizeRemoteRoot(editor?.state.root);
   const blockRanges: Array<readonly [number, number]> = [];
   const parts: string[] = [];
   for (const cursor of remoteList) {
@@ -1994,8 +2020,8 @@ function collectRemoteSelectionRefreshHint(
   readonly blockIndices?: readonly number[];
   readonly nodeKeys: readonly NodeKey[] | 'all';
 } {
-  const viewRoot = normalizeRemoteRoot(editor.read.view?.root?.());
-  const blockCount = editor.read.blockCount(viewRoot);
+  const viewRoot = normalizeRemoteRoot(editor?.state.root);
+  const blockCount = plateBlockCount(editor, viewRoot);
   const seenBlocks = new Set<number>();
   const blockIndices: number[] = [];
   const nodeKeys: NodeKey[] = [];
@@ -2007,7 +2033,7 @@ function collectRemoteSelectionRefreshHint(
       if (seenBlocks.has(idx)) continue;
       seenBlocks.add(idx);
       if (seenBlocks.size > 64) return { nodeKeys: 'all' };
-      const key = editor.read.key([idx], viewRoot);
+      const key = nodeKey(editor, [idx], viewRoot);
       if (!key) return { nodeKeys: 'all' };
       blockIndices.push(idx);
       nodeKeys.push(key);
@@ -2054,7 +2080,7 @@ function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
       const api = getOrCreateHubSyncApi(editor);
       const remoteList = api.remoteCursors();
       if (remoteList.length === 0) return [];
-      const viewRoot = normalizeRemoteRoot(editor.read.view?.root?.());
+      const viewRoot = normalizeRemoteRoot(editor?.state.root);
       const mappedConfigs =
         mappers.length > 0
           ? mappers.map((fn) => fn({ api, editor }))
@@ -2378,7 +2404,7 @@ function findDomElementAtPath(
   editor?: Editor | null
 ): HTMLElement | null {
   const win = getOwnerWindow(rootEl);
-  const resolved = editor?.api?.dom?.resolveDOMNode?.(path);
+  const resolved = editor ? resolveDOMNode(editor, path) : undefined;
   if (isHTMLElementNode(resolved, win)) return resolved;
 
   let current: HTMLElement = rootEl;
@@ -2433,7 +2459,7 @@ function resolveDomPoint(
   point: Point,
   editor?: Editor | null
 ): { readonly node: Node; readonly offset: number } | null {
-  const raw = editor?.api?.dom?.resolveDOMPoint?.(point) as
+  const raw = (editor ? resolveDOMPoint(editor, point) : undefined) as
     | readonly [Node, number]
     | { readonly node: Node; readonly offset: number }
     | null

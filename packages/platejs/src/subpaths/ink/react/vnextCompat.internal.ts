@@ -1,6 +1,15 @@
 import { useEffect } from 'react';
 
-import { subscribeEditorViewState as coreSubscribeEditorViewState } from '../../../core';
+import {
+  subscribeEditorViewState as coreSubscribeEditorViewState,
+  getEditableElement,
+  getEditorRootElement,
+  isEditorComposing,
+  nodeKey,
+  nodesById,
+  nodesGet,
+  resolveDOMNode,
+} from '../../../core';
 import {
   clearDOMSelection,
   isComposingKeyEvent as domIsComposingKeyEvent,
@@ -127,11 +136,7 @@ export const isComposingKeyEvent = (
     typeof editorOrComposing === 'boolean'
       ? editorOrComposing
       : Boolean(
-          (
-            editorOrComposing?.api?.dom as
-              | { readonly isComposing?: () => boolean }
-              | undefined
-          )?.isComposing?.()
+          editorOrComposing && isEditorComposing(editorOrComposing as any)
         );
 
   return domIsComposingKeyEvent(native, isComposing);
@@ -141,12 +146,12 @@ export const subscribeEditorViewState = (
   editor: RuntimeAnyEditor,
   listener: (change: string) => void
 ): (() => void) => {
-  let prevReadOnly = Boolean(editor.read.view?.isReadOnly?.());
+  let prevReadOnly = Boolean(editor?.state.readOnly);
   let prevPreview = readShownPreview(editor);
   let prevProposeOnly = isProposeOnlyView(editor);
 
   return coreSubscribeEditorViewState(editor, () => {
-    const nextReadOnly = Boolean(editor.read.view?.isReadOnly?.());
+    const nextReadOnly = Boolean(editor?.state.readOnly);
     const nextPreview = readShownPreview(editor);
     const nextProposeOnly = isProposeOnlyView(editor);
 
@@ -292,7 +297,7 @@ export const normalizeInkNodeKey = (
 ): NodeKey | null => {
   if (rawKey === null || rawKey === undefined || rawKey === '') return null;
   if (typeof rawKey === 'number') return rawKey;
-  const entry = editor.read.nodes.get(rawKey as unknown as NodeKey);
+  const entry = nodesGet(editor, rawKey as unknown as NodeKey);
 
   if (entry) {
     const canonical = editor.key(entry[0]);
@@ -311,8 +316,8 @@ export const resolveInkDOMNode = (
 ): HTMLElement | null => {
   const root =
     editable ??
-    editor.api?.dom?.editable?.() ??
-    editor.api?.dom?.root?.() ??
+    getEditableElement(editor) ??
+    getEditorRootElement(editor) ??
     null;
 
   if (key !== null && key !== undefined && root instanceof HTMLElement) {
@@ -355,11 +360,11 @@ export const resolveInkDOMNode = (
   const targetPath =
     path ??
     (key !== null && key !== undefined
-      ? editor.read.nodes.get(key as NodeKey)?.[1]
+      ? nodesGet(editor, key as NodeKey)?.[1]
       : undefined);
 
   if (targetPath) {
-    const resolved = editor.api?.dom?.resolveDOMNode?.(targetPath);
+    const resolved = resolveDOMNode(editor, targetPath);
 
     if (typeof HTMLElement !== 'undefined' && resolved instanceof HTMLElement) {
       return resolved;
@@ -367,7 +372,7 @@ export const resolveInkDOMNode = (
   }
 
   if (key !== null && key !== undefined) {
-    const resolved = editor.api?.dom?.resolveDOMNode?.(key);
+    const resolved = resolveDOMNode(editor, key);
 
     if (typeof HTMLElement !== 'undefined' && resolved instanceof HTMLElement) {
       return resolved;
@@ -389,11 +394,11 @@ export const resolveAnchorElement = (
   ): HTMLElement | null => resolveInkDOMNode(editor, key, path, editable);
 
   if (typeof target === 'string') {
-    const found = editor.read.nodes.byId(target);
+    const found = nodesById(editor, target);
     const byKey = resolveByKey(found?.key, found?.path);
 
     if (byKey) return byKey;
-    const root = editable ?? editor.api?.dom?.editable?.() ?? null;
+    const root = editable ?? getEditableElement(editor) ?? null;
 
     if (!root) return null;
     const escaped =
@@ -417,7 +422,7 @@ export const resolveAnchorElement = (
     return resolveAnchorElement(editor, blockId, editable);
   }
   if (target.path) {
-    const key = editor.read.key(target.path);
+    const key = nodeKey(editor, target.path);
 
     return resolveByKey(key, target.path);
   }
@@ -452,14 +457,10 @@ export const setInkDrawOverlayActive = (
   active: boolean
 ): void => {
   drawOverlayActiveEditors.set(editor, active);
-  const editable = editor.api?.dom?.editable?.();
+  const editable = getEditableElement(editor);
 
   if (typeof HTMLElement !== 'undefined' && editable instanceof HTMLElement) {
-    applyInkFreezeToEditable(
-      editable,
-      active,
-      Boolean(editor.read.view?.isReadOnly?.())
-    );
+    applyInkFreezeToEditable(editable, active, Boolean(editor?.state.readOnly));
   }
 };
 

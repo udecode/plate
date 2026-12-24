@@ -1,5 +1,6 @@
-import { AuthoredPlugin } from '../../authored';
+import { authoredReviewOf } from '../../authored';
 import {
+  CommentsPort,
   type Descendant,
   type ElementNode,
   type Path,
@@ -11,6 +12,15 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot as plateSelectionRoot,
+  blockAt,
+  blockCount as plateBlockCount,
+  childrenGet,
+  nodesBlock,
+  nodesBlocks,
+  nodesEntries,
+  selectionGet,
+  selectionNodeEntries,
+  textString,
 } from '../../core';
 import { isLensPathPrunedContainer } from './aiDraftRuntime.internal';
 import {
@@ -38,6 +48,8 @@ import {
 } from './editorAgentBlocks.internal';
 import type { EditorAgentRuntimeContext } from './editorAgentContext.internal';
 import type {
+  CommentAttachment,
+  CommentThread,
   EditorFindResult,
   EditorReadBlock,
   EditorReadResult,
@@ -55,14 +67,13 @@ const readVisibleSelection = (
   truncated: boolean;
 }> => {
   const { editor, pinnedRoot } = ctx;
-  const selectedNodes = editor.read.selection.nodes();
+  const selectedNodes = selectionNodeEntries(editor);
 
   if (selectedNodes.length > 0) {
-    const rawSelection = editor.read.selection.value();
+    const rawSelection = selectionGet(editor);
     const selectionRoot =
-      (rawSelection
-        ? plateSelectionRoot(rawSelection)
-        : editor.read.view.root()) ?? 'main';
+      (rawSelection ? plateSelectionRoot(rawSelection) : editor.state.root) ??
+      'main';
 
     if (selectionRoot !== (pinnedRoot ?? 'main')) {
       return { selection: null, truncated: false };
@@ -130,7 +141,7 @@ const readVisibleSelection = (
     };
   }
 
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection) return { selection: null, truncated: false };
 
@@ -140,7 +151,7 @@ const readVisibleSelection = (
     return { selection: null, truncated: false };
   }
 
-  const selectedBlocks = [...editor.read.nodes.blocks({ at: selection })];
+  const selectedBlocks = [...nodesBlocks(editor, { at: selection })];
 
   if (selectedBlocks.length === 0) {
     return { selection: null, truncated: false };
@@ -182,24 +193,24 @@ const readVisibleSelection = (
   let rawText = '';
 
   if (!anyDirty) {
-    rawText = editor.read.text.string(selection);
+    rawText = textString(editor, selection);
   } else {
-    const authored = editor.plugin(AuthoredPlugin);
+    const hasAuthored = editor.kit.pluginsByKey.has('authored');
     const [start, end] = rangeEdges(selection);
     const parts: string[] = [];
     let lastBlockPath: Path | null = null;
 
-    for (const [textNode, textPath] of editor.read.nodes.entries({
+    for (const [textNode, textPath] of nodesEntries(editor, {
       at: selection,
       match: isTextNode,
     })) {
-      if (authored.installed) {
+      if (hasAuthored) {
         let deleted = false;
 
-        for (const [levelNode] of editor.read.nodes.levels({
+        for (const [levelNode] of nodesEntries(editor, {
           at: textPath,
         })) {
-          const review = authored.read.reviewOf(levelNode);
+          const review = authoredReviewOf(editor, levelNode);
 
           if (
             review.hidden ||
@@ -214,7 +225,7 @@ const readVisibleSelection = (
       }
 
       const blockPath =
-        editor.read.nodes.block({ at: textPath })?.[1] ?? textPath.slice(0, -1);
+        nodesBlock(editor, { at: textPath })?.[1] ?? textPath.slice(0, -1);
 
       if (lastBlockPath && !pathEquals(lastBlockPath, blockPath)) {
         parts.push('\n');
@@ -252,20 +263,26 @@ const createOpenCommentsCounter = (
   if (!commentsEnabled) return null;
 
   const commentsPlugin = editor.plugin(COMMENTS_PLUGIN_HANDLE);
+  const commentsPort = editor.getPort(CommentsPort);
 
-  if (!commentsPlugin.installed) return null;
+  if (!commentsPlugin.installed || !commentsPort) return null;
 
   const visibilityCache = new Map<string, boolean>();
   const openChangeThreads: Array<
     Readonly<{ id: string; ranges: readonly Range[] }>
   > = [];
 
-  for (const thread of commentsPlugin.api.getThreads()) {
+  for (const thread of commentsPort.getThreads(
+    editor
+  ) as readonly CommentThread[]) {
     if (thread.resolution !== null || thread.target.type !== 'change') {
       continue;
     }
 
-    const attachment = commentsPlugin.api.attachment(thread.id);
+    const attachment = commentsPort.attachment(editor, thread.id) as
+      | CommentAttachment
+      | null
+      | undefined;
 
     if (
       !attachment ||
@@ -294,7 +311,9 @@ const createOpenCommentsCounter = (
 
     if (cached !== undefined) return cached;
 
-    const thread = commentsPlugin.api.getThread(threadId);
+    const thread = commentsPort.getThread(editor, threadId) as
+      | CommentThread
+      | undefined;
 
     if (!thread || thread.resolution !== null) {
       visibilityCache.set(threadId, false);
@@ -302,7 +321,10 @@ const createOpenCommentsCounter = (
       return false;
     }
 
-    const attachment = commentsPlugin.api.attachment(threadId);
+    const attachment = commentsPort.attachment(editor, threadId) as
+      | CommentAttachment
+      | null
+      | undefined;
     const { visible } = inspectCommentThreadVisibility(
       editor,
       thread,
@@ -319,7 +341,7 @@ const createOpenCommentsCounter = (
   return (path: Path): number => {
     const matchingIds = new Set<string>();
 
-    for (const id of commentsPlugin.api.idsAt(path)) {
+    for (const id of commentsPort.idsAt(editor, path)) {
       if (isVisibleOpenRangeThread(id)) {
         matchingIds.add(id);
       }
@@ -522,7 +544,7 @@ export const runRead = (
         const child = nodes[index];
 
         if (!child || !isElementNode(child)) continue;
-        if (editor.read.schema.isInline(child)) continue;
+        if (editor.state.schema.isInline(child)) continue;
 
         const path: Path = [...parentPath, index];
         const dirty = isBlockPotentiallyDirty(child, path, proposedContext);
@@ -531,7 +553,7 @@ export const runRead = (
           : resolveHeadingLevel(editor, child);
         const recurse = () => {
           if (
-            !editor.read.schema.isVoid(child) &&
+            !editor.state.schema.isVoid(child) &&
             child.children.some((item) => isElementNode(item))
           ) {
             walkOutline(child.children, path);
@@ -588,7 +610,7 @@ export const runRead = (
       }
     };
 
-    walkOutline(editor.read.children(), []);
+    walkOutline(childrenGet(editor), []);
     const more = Math.max(0, visibleCount - nextVisibleCursor);
 
     return makeReadResult(
@@ -700,14 +722,14 @@ export const runRead = (
   }
 
   const startIndex = parseCursorIndex(input.cursor) ?? 0;
-  const blockCount = editor.read.blockCount();
+  const blockCount = plateBlockCount(editor);
 
   if (proposedContext.dirtyTopLevelIndices === null) {
     let nextIndex = Math.min(startIndex, blockCount);
 
     for (; nextIndex < blockCount; nextIndex += 1) {
       if (blocks.length >= limit) break;
-      const child = editor.read.blockAt(nextIndex);
+      const child = blockAt(editor, nextIndex);
 
       if (!child || !isElementNode(child)) continue;
 
@@ -748,7 +770,7 @@ export const runRead = (
   let pageDone = false;
 
   for (let index = 0; index < blockCount; index += 1) {
-    const child = editor.read.blockAt(index);
+    const child = blockAt(editor, index);
 
     if (!child || !isElementNode(child)) continue;
 
@@ -777,7 +799,7 @@ export const runRead = (
             if (dirtyIndex <= index || dirtyIndex >= blockCount) {
               continue;
             }
-            const dirtyChild = editor.read.blockAt(dirtyIndex);
+            const dirtyChild = blockAt(editor, dirtyIndex);
 
             if (
               !dirtyChild ||
@@ -870,8 +892,8 @@ export const runFind = (
   const query = input.query as string;
   const limit = (input.limit as number | undefined) ?? DEFAULT_FIND_LIMIT;
   const lowerQuery = query.toLowerCase();
-  const isReadOnly = editor.read.view.isReadOnly();
-  const blockCount = editor.read.blockCount();
+  const isReadOnly = editor.state.readOnly;
+  const blockCount = plateBlockCount(editor);
   const proposedContext = createProposedBlockContext(editor, pinnedRoot);
   const matches: Array<
     Readonly<{
@@ -884,7 +906,7 @@ export const runFind = (
   let truncated = false;
 
   for (let index = 0; index < blockCount; index += 1) {
-    const child = editor.read.blockAt(index);
+    const child = blockAt(editor, index);
 
     if (!child || !isElementNode(child)) continue;
 

@@ -18,6 +18,8 @@ import {
   type Path,
   type Point,
   type TextNode,
+  childrenGet,
+  chunksGet,
 } from '../core';
 import {
   type ChildPatch,
@@ -728,11 +730,8 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
 
 function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const virtual = hasAttr(el, 'data-virtual-slot');
-  for (
-    let i = virtual ? 0 : VIRTUAL_STYLE_PROPS.length - 1;
-    i < VIRTUAL_STYLE_PROPS.length;
-    i += 1
-  ) {
+  const n = VIRTUAL_STYLE_PROPS.length;
+  for (let i = virtual ? 0 : n - 1; i < n; i += 1) {
     const p = VIRTUAL_STYLE_PROPS[i];
     const v = el.style.getPropertyValue(p);
     if (v) next.style.setProperty(p, v);
@@ -1631,10 +1630,10 @@ export function reconcileCommitToDOM(
   track?: DOMSyncTrack,
   deferComposingBlock?: (blockIndex: number) => void
 ): boolean {
-  const nextChunks = editor.read.chunks(root);
-  const nextChildren = nextChunks ? null : editor.read.children(root);
+  const nextChunks = chunksGet(editor, root);
+  const nextChildren = nextChunks ? null : childrenGet(editor, root);
   const blockAt = (i: number) => getChildAt(nextChunks, nextChildren, i);
-  const allNext = () => nextChildren ?? editor.read.children(root);
+  const allNext = () => nextChildren ?? childrenGet(editor, root);
   if (commit.sessionSwapped) {
     slotView.mountAll(allNext(), resolveKey, nextChunks);
     return true;

@@ -8,8 +8,19 @@ import {
   type NodeKey,
   rangeEdges,
   rangeIsCollapsed,
+  nodesBlock,
+  nodesGet,
+  nodesIsEmpty,
+  selectionGet,
 } from 'platejs';
-import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
+import {
+  type AIPluginState,
+  aiHide,
+  AIPlugin,
+  aiShow,
+  aiStop,
+  aiToggleShowChanges,
+} from 'platejs/ai/react';
 import {
   type Editor,
   type RenderNodeWrapperProps,
@@ -54,21 +65,20 @@ const resolveOwnerEditor = (editor: Editor): Editor => {
 
 const showAI = (editor: Editor) => {
   const owner = resolveOwnerEditor(editor);
-  const selection = editor.read.selection() ?? owner.read.selection();
+  const selection = selectionGet(editor) ?? selectionGet(owner);
   let anchorKey: NodeKey | null = null;
 
   if (selection) {
     const [, end] = rangeEdges(selection);
     const endBlock =
-      editor.read.nodes.block({ at: end }) ??
-      owner.read.nodes.block({ at: end });
+      nodesBlock(editor, { at: end }) ?? nodesBlock(owner, { at: end });
 
     if (endBlock) {
       anchorKey = editor.key(endBlock[0]) ?? owner.key(endBlock[0]) ?? null;
     }
   }
 
-  return owner.plugin(AIPlugin).api.show(anchorKey ? { anchorKey } : undefined);
+  return aiShow(owner, anchorKey ? { anchorKey } : undefined);
 };
 
 const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
@@ -119,11 +129,11 @@ function AIInlinePreview({
   const turnCount = usePluginStore(AIPlugin, 'turnCount');
   const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
   const replacesEmptyParagraph = useEditorSelector((current) => {
-    const paragraph = current.read.nodes.get(element, {
+    const paragraph = nodesGet(current, element, {
       type: current.plugin(BaseParagraphPlugin).schema.type,
     });
 
-    return !!paragraph && current.read.nodes.isEmpty(paragraph[0]);
+    return !!paragraph && nodesIsEmpty(current, paragraph[0]);
   });
 
   return (
@@ -153,7 +163,7 @@ function AIInlinePreview({
               )}
               data-slot="ai-show-changes"
               type="button"
-              onClick={() => editor.plugin(AIPlugin).api.toggleShowChanges()}
+              onClick={() => aiToggleShowChanges(editor)}
               onMouseDown={(event) => event.preventDefault()}
             >
               {showChanges ? 'Hide changes' : 'Show changes'}
@@ -223,13 +233,13 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
     space: {
       keys: 'space',
       handler: ({ editor }) => {
-        if (editor.read.view.isReadOnly()) return false;
+        if (editor.state.readOnly) return false;
 
-        const selection = editor.read.selection();
+        const selection = selectionGet(editor);
 
         if (!selection || !rangeIsCollapsed(selection)) return false;
 
-        const block = editor.read.nodes.block();
+        const block = nodesBlock(editor);
 
         if (!block) return false;
 
@@ -239,7 +249,7 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
         if (
           !paragraph.installed ||
           node.type !== paragraph.schema.type ||
-          !editor.read.nodes.isEmpty(node)
+          !nodesIsEmpty(editor, node)
         ) {
           return false;
         }
@@ -251,16 +261,18 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
       keys: 'escape',
       // `AIIntegration` ends the request once the session stops.
       handler: ({ editor }) => {
-        const ownerAI = resolveOwnerEditor(editor).plugin(AIPlugin);
-        const targetApi = ownerAI.installed ? ownerAI.api : api;
+        const ownerEditor = resolveOwnerEditor(editor);
+        const ownerAI = ownerEditor.plugin(AIPlugin);
         const snapshot = ownerAI.installed ? ownerAI.store.get() : store.get();
         if (snapshot.status === 'streaming') {
-          targetApi.stop();
+          if (ownerAI.installed) aiStop(ownerEditor);
+          else api.stop();
 
           return true;
         }
         if (snapshot.open || (snapshot.draftNodes?.length ?? 0) > 0) {
-          targetApi.hide();
+          if (ownerAI.installed) aiHide(ownerEditor);
+          else api.hide();
 
           return true;
         }

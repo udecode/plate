@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import { useCallback, useMemo } from 'react';
 
+import { nodesGet } from '../../../../core';
 import type { TableControlsResult } from '../types';
 import type { SurfaceRefs, TableSurfaceContext } from './context';
 import {
@@ -394,7 +395,7 @@ export function useSurfaceControls(
       refresh,
       resolveAxisIndex: (_axis, anchor, fallback) => {
         if (anchor && editor) {
-          const entry = editor.read.nodes.get(anchor.key);
+          const entry = nodesGet(editor, anchor.key);
           if (entry) {
             const idx = entry[1].at(-1);
             if (typeof idx === 'number') return idx;

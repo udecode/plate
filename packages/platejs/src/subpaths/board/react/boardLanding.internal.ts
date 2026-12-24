@@ -1,9 +1,16 @@
-import type { Descendant } from '../../../core';
-import { isElementNode } from '../../../core';
 import {
-  BaseBoardImagePlugin,
-  BaseBoardNotePlugin,
-  BaseBoardPlugin,
+  type Descendant,
+  indicateEditorDrag,
+  htmlParseSlice,
+  isElementNode,
+  selectionSet,
+  nodesInsert,
+  nodesReplaceChildren,
+} from '../../../core';
+import {
+  boardImageInsert,
+  boardInsertCopy,
+  boardNoteInsert,
   type BoardPlace,
   type BoardSize,
 } from '../../../features/board';
@@ -84,9 +91,7 @@ export const createBoardLanding = ({
 
   const land = (slice: ContentSlice, place?: BoardPlace) => {
     const ids = write((tx) =>
-      tx
-        .plugin(BaseBoardPlugin)
-        .insertCopy(slice, { board, ...(place ? { place } : {}) })
+      boardInsertCopy(tx, slice, { board, ...(place ? { place } : {}) })
     );
 
     if (!ids) return false;
@@ -108,12 +113,11 @@ export const createBoardLanding = ({
 
     return children.flatMap((child, at) => {
       const box = sizes[at];
-      const id = tx
-        .plugin(BaseBoardImagePlugin)
-        .insert(
-          { children: [child], ...box, x, y: point.y - box.height / 2 },
-          { board }
-        );
+      const id = boardImageInsert(
+        tx,
+        { children: [child], ...box, x, y: point.y - box.height / 2 },
+        { board }
+      );
 
       x += box.width + PICTURE_GAP;
 
@@ -237,7 +241,7 @@ export const createBoardLanding = ({
 
     const fillNote = (tx: Transaction, holderPath: readonly number[]) => {
       if (html) {
-        const parsed = editor.api.html?.parseSlice(html, {
+        const parsed = htmlParseSlice(editor, html, {
           lossPolicy: 'allow',
         });
 
@@ -246,8 +250,13 @@ export const createBoardLanding = ({
             isElementNode(item) ? item : { children: [item], type: 'paragraph' }
           );
 
-          tx.removeNodes(holderPath, 0, 1, root);
-          tx.insertNodes(holderPath, 0, blocks, root);
+          nodesReplaceChildren(tx, [], {
+            at: holderPath,
+            count: 1,
+            index: 0,
+            root,
+          });
+          nodesInsert(tx, blocks, { at: [...holderPath, 0], root });
 
           return;
         }
@@ -259,8 +268,13 @@ export const createBoardLanding = ({
           type: 'paragraph',
         }));
 
-        tx.removeNodes(holderPath, 0, 1, root);
-        tx.insertNodes(holderPath, 0, paragraphs, root);
+        nodesReplaceChildren(tx, [], {
+          at: holderPath,
+          count: 1,
+          index: 0,
+          root,
+        });
+        nodesInsert(tx, paragraphs, { at: [...holderPath, 0], root });
       }
     };
 
@@ -274,7 +288,8 @@ export const createBoardLanding = ({
 
     return insertAndSelect(
       (tx) => {
-        const id = tx.plugin(BaseBoardNotePlugin).insert(
+        const id = boardNoteInsert(
+          tx,
           {
             height,
             width,
@@ -291,7 +306,7 @@ export const createBoardLanding = ({
         if (matchingPasteRules.length > 0) {
           const at = { offset: 0, path: [...holder.path, 0, 0], root };
 
-          tx.selection.set({ anchor: at, focus: at });
+          selectionSet(tx, { anchor: at, focus: at });
           pendingPoint = at;
 
           return id;
@@ -375,11 +390,7 @@ export const createBoardLanding = ({
     event.preventDefault();
     event.stopPropagation();
     data.dropEffect = 'copy';
-    (
-      mounted.api.dom as {
-        readonly drag?: { readonly indicate?: (target: null) => void };
-      }
-    )?.drag?.indicate?.(null);
+    indicateEditorDrag(mounted, null);
     if (event.type !== 'drop') return;
     measure();
     landPictureFiles(

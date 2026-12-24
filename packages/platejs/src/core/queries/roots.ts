@@ -1,4 +1,4 @@
-import { chunkedGet } from '../chunk-list';
+import { chunkedGet, snapshotDocument } from '../chunk-list';
 import { getNodeAt, getOwn, isSafeObjectKey } from '../clone';
 import { getDocRootNodes } from '../commit-pipeline';
 import { findInRootList, searchNodeEntries } from '../node-index';
@@ -7,48 +7,65 @@ import { isString } from '../plugin-utils';
 import { countWork } from '../ports';
 import { type Reader, type ReadState, readStateOf } from '../reader';
 import { optRoot, visitAllRootRefs } from '../tx-utils';
-import type { Descendant, DocumentValue, NodeKey, Path, Point } from '../types';
+import type {
+  Descendant,
+  DocumentValue,
+  ElementNode,
+  NodeKey,
+  Path,
+  Point,
+} from '../types';
 
 const liveState = (reader: Reader): ReadState | null => {
   const s = readStateOf(reader);
   return s.destroyed ? null : s;
 };
 
-const queryRoot = (s: ReadState, root?: string): string | undefined =>
-  root === 'main'
-    ? undefined
-    : root !== undefined
-      ? root
-      : s.root === 'main'
-        ? undefined
-        : s.root;
+const queryRoot = (s: ReadState, root?: string | null): string | undefined => {
+  const r = root === null ? undefined : (root ?? s.root);
+  return r === 'main' ? undefined : r;
+};
 
 const mainChunks = (s: ReadState, r: string | undefined) =>
   r === undefined && !s.isProjected ? s.getChunks?.(undefined) : null;
 
 /** Returns the visible `DocumentValue` from `reader` (projected when inside a lens or authored view). */
-export const valueGet = (reader: Reader): DocumentValue =>
-  liveState(reader)?.doc ?? { children: [] };
+export const valueGet = (
+  reader: Reader
+): DocumentValue & {
+  readonly children: readonly ElementNode[];
+  readonly [key: string]: unknown;
+} => {
+  const s = liveState(reader);
+  return (s ? snapshotDocument(s.doc) : { children: [] }) as DocumentValue & {
+    readonly children: readonly ElementNode[];
+    readonly [key: string]: unknown;
+  };
+};
 
 /** Returns the visible top-level children for `root` (defaults to the active root). */
 export const childrenGet = (
   reader: Reader,
-  root?: string
-): readonly Descendant[] => {
+  root?: string | null
+): ReadonlyArray<ElementNode & { readonly children: readonly any[] }> => {
   const s = liveState(reader);
-  return s ? getDocRootNodes(s.doc, queryRoot(s, root)) : [];
+  return (s ? getDocRootNodes(s.doc, queryRoot(s, root)) : []) as ReadonlyArray<
+    ElementNode & { readonly children: readonly any[] }
+  >;
 };
 
 /** Returns the visible children of a named root (or `'main'`), or `undefined` if absent. */
 export const rootGet = (
   reader: Reader,
   name: string
-): readonly Descendant[] | undefined =>
-  !isSafeObjectKey(name)
+): ReadonlyArray<ElementNode & { readonly children: readonly any[] }> =>
+  (!isSafeObjectKey(name)
     ? undefined
     : name === 'main'
       ? childrenGet(reader, 'main')
-      : getOwn(liveState(reader)?.doc.roots, name);
+      : getOwn(liveState(reader)?.doc.roots, name)) as unknown as ReadonlyArray<
+    ElementNode & { readonly children: readonly any[] }
+  >;
 
 /** Lists all visible named roots along with their owning element references. */
 export function rootsGet(reader: Reader) {
@@ -95,7 +112,7 @@ export function rootsGet(reader: Reader) {
 export function blockAt(
   reader: Reader,
   index: number,
-  root?: string
+  root?: string | null
 ): Descendant | null {
   const s = liveState(reader);
   if (!s) return null;
@@ -105,7 +122,7 @@ export function blockAt(
 }
 
 /** Returns the number of visible top-level blocks in `root`. */
-export function blockCount(reader: Reader, root?: string): number {
+export function blockCount(reader: Reader, root?: string | null): number {
   const s = liveState(reader);
   if (!s) return 0;
   const r = queryRoot(s, root);
@@ -116,7 +133,7 @@ export function blockCount(reader: Reader, root?: string): number {
 export const nodeGet = (
   reader: Reader,
   path: Path,
-  root?: string
+  root?: string | null
 ): Descendant | null => {
   const s = liveState(reader);
   return s ? getNodeAt(getDocRootNodes(s.doc, queryRoot(s, root)), path) : null;
@@ -126,7 +143,7 @@ export const nodeGet = (
 export function nodeKey(
   reader: Reader,
   at: Path | Descendant | string,
-  root?: string
+  root?: string | null
 ): NodeKey | null {
   const s = liveState(reader);
   if (!s || isString(at) || !s.getNodeKey) return null;
@@ -137,23 +154,24 @@ export function nodeKey(
 export function findNodeEntryWithRoot(
   reader: Reader,
   at: unknown,
-  root?: string,
+  root?: string | null,
   idOnly = false
 ):
   | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
   | undefined {
   const state = liveState(reader);
   if (!state) return undefined;
+  const normR = root ?? undefined;
   if (state.findNodeEntry) {
     return state.findNodeEntry(
       at,
-      root ?? (state.root === 'main' ? undefined : state.root),
+      normR ?? (state.root === 'main' ? undefined : state.root),
       idOnly
     );
   }
   return searchNodeEntries(
     at,
-    root,
+    normR,
     idOnly,
     () => Object.keys(state.doc.roots ?? {}),
     (r, target, mode) => {
@@ -172,8 +190,8 @@ export function findNodeEntryWithRoot(
 /** Resolves the path of a node, runtime key, or id inside `reader`, or `null` if missing. */
 export const nodesPath = (
   reader: Reader,
-  at: Path | Descendant | NodeKey | string,
-  root?: string
+  at: Path | Descendant | NodeKey | Point | string,
+  root?: string | null
 ): Path | null =>
   Array.isArray(at)
     ? at

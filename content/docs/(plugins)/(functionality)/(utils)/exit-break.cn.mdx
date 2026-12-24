@@ -42,10 +42,11 @@ const editor = createEditor({
 
 ## 手动配置
 
-使用 `definePlugin` 将快捷键直接绑定到 [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions)：
+使用 `definePlugin` 将快捷键直接绑定到 [`breakExit(tx, options?)`](/docs/api/editor-transforms#breakexittx-options)：
 
 ```tsx
 import { createEditor, definePlugin } from 'platejs/react';
+import { breakExit } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -55,14 +56,14 @@ const editor = createEditor({
       shortcuts: {
         insert: {
           handler: ({ editor }) =>
-            !editor.read.view.isReadOnly() &&
-            editor.update((tx) => tx.break.exit()) !== false,
+            !editor.state.readOnly &&
+            editor.update((tx) => breakExit(tx)) !== false,
           keys: 'mod+enter',
         },
         insertBefore: {
           handler: ({ editor }) =>
-            !editor.read.view.isReadOnly() &&
-            editor.update((tx) => tx.break.exit({ before: true })) !== false,
+            !editor.state.readOnly &&
+            editor.update((tx) => breakExit(tx, { before: true })) !== false,
           keys: 'mod+shift+enter',
         },
       },
@@ -84,7 +85,7 @@ const editor = createEditor({
 
 ## 转换 API
 
-在 `editor.update(...)` 中调用 [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions)，或直接调用 `editor.update.break.exit(options?)`。
+在 `editor.update(...)` 中调用 [`breakExit(tx, options?)`](/docs/api/editor-transforms#breakexittx-options)。
 
 - `before?: boolean`: 在退出的结构之前而不是之后插入新块。
 - `match?: (node: ElementNode, path: Path) => boolean`: 过滤允许退出的层级。

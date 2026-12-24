@@ -1,6 +1,6 @@
-import { createEditorView, type Path, isElementNode } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseLockPlugin } from 'platejs/lock';
+import { createEditorView, type Path, isElementNode, nodesGet } from 'platejs';
+import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 
 /**
@@ -19,7 +19,7 @@ export const canEditNodeAt = (
     : editor;
   const lock = view.plugin(BaseLockPlugin);
 
-  if (lock.installed && lock.read.isLocked(at)) {
+  if (lock.installed && isLocked(view, at)) {
     return false;
   }
 
@@ -28,14 +28,13 @@ export const canEditNodeAt = (
   if (!authored.installed) return true;
 
   const entry = options?.type
-    ? view.read.nodes.get(at, { type: options.type })
-    : view.read.nodes.get(at);
+    ? nodesGet(view, at, { type: options.type })
+    : nodesGet(view, at);
   const node = entry?.[0];
 
   if (!node) return false;
 
-  const { reviewOf } = authored.read;
-  const nodeReview = reviewOf(node);
+  const nodeReview = authoredReviewOf(editor, node);
 
   if (
     nodeReview.hidden ||
@@ -45,7 +44,7 @@ export const canEditNodeAt = (
     (isElementNode(node) &&
       node.children.length > 0 &&
       node.children.every((child) => {
-        const review = reviewOf(child);
+        const review = authoredReviewOf(editor, child);
 
         return (
           review.hidden || review.marks.some(({ kind }) => kind === 'delete')
@@ -56,8 +55,8 @@ export const canEditNodeAt = (
   }
 
   for (let depth = at.length - 1; depth > 0; depth -= 1) {
-    const ancestor = view.read.nodes.get(at.slice(0, depth))?.[0];
-    const review = ancestor ? reviewOf(ancestor) : undefined;
+    const ancestor = nodesGet(view, at.slice(0, depth))?.[0];
+    const review = ancestor ? authoredReviewOf(editor, ancestor) : undefined;
 
     if (
       review &&

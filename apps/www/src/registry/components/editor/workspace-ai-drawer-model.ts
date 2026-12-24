@@ -1,4 +1,4 @@
-import { isElementNode, nodeText } from 'platejs';
+import { isElementNode, nodeText, childrenGet } from 'platejs';
 import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
@@ -1351,7 +1351,7 @@ export const listPageBlocks = (
   const needle = query.trim().toLowerCase();
   const items: PromptEditorItem[] = [];
 
-  for (const node of view.read.children()) {
+  for (const node of childrenGet(view)) {
     if (items.length >= BLOCK_ITEM_LIMIT) break;
     if (!isElementNode(node) || typeof node.id !== 'string') {
       continue;

@@ -1,8 +1,14 @@
 'use client';
 
 import { cn } from 'cn';
+import {
+  focusEditor,
+  getEditableElement,
+  selectionSetNodes,
+  startEditorDrag,
+} from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
-import { VideoPlugin } from 'platejs/media';
+import { VideoPlugin, videoSet } from 'platejs/media';
 import {
   EditorElement,
   useEditor,
@@ -97,7 +103,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
               onResizeEnd={(width) =>
                 editor.update((tx) => {
                   tx.history.isolate();
-                  tx.plugin(VideoPlugin).set({ width }, { at: path });
+                  videoSet(tx, { width }, { at: path });
                 })
               }
               width={props.element.width}
@@ -127,7 +133,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                     draggable
                     onDragStart={(event) => {
                       if (
-                        !editor.api.dom.drag.start(event.nativeEvent, {
+                        !startEditorDrag(editor, event.nativeEvent, {
                           node: props.element,
                         })
                       ) {
@@ -163,7 +169,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                     draggable
                     onDragStart={(event) => {
                       if (
-                        !editor.api.dom.drag.start(event.nativeEvent, {
+                        !startEditorDrag(editor, event.nativeEvent, {
                           node: props.element,
                         })
                       ) {
@@ -183,10 +189,12 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                         // The native controls take focus once a click ends, so
                         // arrow keys would drive the player. Select the video
                         // and give the keyboard back to the editor without restoring a stale text range.
-                        editor.update.selection.setNodes([props.element], {
-                          mode: 'object',
+                        editor.update((tx) => {
+                          selectionSetNodes(tx, [props.element], {
+                            mode: 'object',
+                          });
                         });
-                        const editable = editor.api.dom.editable();
+                        const editable = getEditableElement(editor);
 
                         editable?.ownerDocument
                           .getSelection()
@@ -194,7 +202,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                         if (editable?.isConnected) {
                           editable.focus({ preventScroll: true });
                         } else {
-                          editor.api.dom.focus();
+                          focusEditor(editor);
                         }
                         editable?.ownerDocument
                           .getSelection()
@@ -213,7 +221,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                     draggable
                     onDragStart={(event) => {
                       if (
-                        !editor.api.dom.drag.start(event.nativeEvent, {
+                        !startEditorDrag(editor, event.nativeEvent, {
                           node: props.element,
                         })
                       ) {

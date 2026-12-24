@@ -5,6 +5,7 @@ import {
   type LeafDecorationSpan,
   type Path,
   pathEquals,
+  childrenGet,
 } from '../core';
 import {
   asObject,
@@ -23,10 +24,16 @@ export function buildRuntimeDecoratorPluginCtx(
   const entry = pluginKey ? editor.kit.pluginsByKey.get(pluginKey) : undefined;
   if (!entry) return {};
   try {
-    const { api, options, read, store, viewStore } = editor.plugin(
-      entry.handle
-    );
-    return { api, options, plugin: entry.handle, read, store, viewStore };
+    const portal = editor.plugin(entry.handle);
+    const { options, store, viewStore } = portal;
+    return {
+      api: Reflect.get(portal, 'api'),
+      options,
+      plugin: entry.handle,
+      read: Reflect.get(portal, 'read'),
+      store,
+      viewStore,
+    };
   } catch {
     return {};
   }
@@ -97,7 +104,7 @@ export function readRuntimeItems(
   ) {
     return [];
   }
-  const version = editor.read.version();
+  const { version } = editor.state;
   const sources = cache
     ? getOrInit(runtimeReads, editor, () => new WeakMap())
     : runtimeReads.get(editor);
@@ -236,7 +243,7 @@ export function createRuntimeNodeDecoratorSync({
     sync() {
       if (!nodeDecorators.length) return;
       const desired = new Map<HTMLElement, Map<string, string>>();
-      const children = editor.read.children(root);
+      const children = childrenGet(editor, root);
       const indices =
         slotView.isVirtualized && slotView.getMountedBlockIndices
           ? slotView.getMountedBlockIndices()

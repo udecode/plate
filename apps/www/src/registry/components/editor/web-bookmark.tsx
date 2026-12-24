@@ -10,6 +10,13 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
+  focusEditor,
+  nodesPath,
+  selectionIntersects,
+  RemoveNodes,
+  SetNodes,
+} from 'platejs';
+import {
   type EditorElementProps,
   EditorElement,
   toReactPlugin,
@@ -285,8 +292,8 @@ export function WebBookmarkElement(
   // A bookmark inserted from the slash menu is selected on its first render.
   const [createOpen, setCreateOpen] = React.useState(() => {
     if (url || readOnly) return false;
-    const path = editor.read.nodes.path(element);
-    return path ? editor.read.selection.intersects(path) : false;
+    const path = nodesPath(editor, element);
+    return path ? selectionIntersects(editor, path) : false;
   });
   const [editOpen, setEditOpen] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
@@ -307,14 +314,16 @@ export function WebBookmarkElement(
   // again from its key.
   const writeBookmark = (bookmark: WebBookmarkProps) => {
     const key = editor.key(element);
-    const path = key == null ? undefined : editor.read.nodes.path(key);
+    const path = key == null ? undefined : nodesPath(editor, key);
 
     if (!path) return;
 
-    editor.update.nodes.set(
-      { ...CLEARED_METADATA, ...sanitizeWebBookmarkProps(bookmark) },
-      { at: path }
-    );
+    editor.update((tx) => {
+      tx.run(SetNodes, {
+        options: { at: path },
+        props: { ...CLEARED_METADATA, ...sanitizeWebBookmarkProps(bookmark) },
+      });
+    });
   };
 
   if (!url) {
@@ -337,7 +346,7 @@ export function WebBookmarkElement(
 
                     writeBookmark(bookmark);
                     setCreateOpen(false);
-                    editor.api.dom.focus();
+                    focusEditor(editor);
                   }}
                 />
               </PopoverContent>
@@ -453,10 +462,13 @@ export function WebBookmarkElement(
                 type="button"
                 onClick={() => {
                   const key = editor.key(element);
-                  const path =
-                    key == null ? undefined : editor.read.nodes.path(key);
+                  const path = key == null ? undefined : nodesPath(editor, key);
 
-                  if (path) editor.update.nodes.remove({ at: path });
+                  if (path) {
+                    editor.update((tx) => {
+                      tx.run(RemoveNodes, { options: { at: path } });
+                    });
+                  }
                 }}
               >
                 <Trash2Icon />

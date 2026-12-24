@@ -1,4 +1,5 @@
 import type { Editor, Path, Point, Range } from '../../core';
+import { blockAt, pointsEnd, pointsStart } from '../../core';
 import type {
   EditorAgentPresenceState,
   EditorToolResult,
@@ -128,8 +129,8 @@ export const resolveBlockPresenceRange = (
   placement: 'end' | 'full' | 'start',
   pinnedRoot?: RootKey
 ): Range | null => {
-  const start = editor.read.points.start(path);
-  const end = editor.read.points.end(path);
+  const start = pointsStart(editor, path);
+  const end = pointsEnd(editor, path);
 
   if (placement === 'start') {
     return start
@@ -247,7 +248,8 @@ export const encodeRangeToWireSelectionFromEditor = (
     const root = point.root ?? fallbackRoot ?? 'main';
     const topIndex = point.path[0];
     if (typeof topIndex !== 'number') return null;
-    const topBlock = editor.read.blockAt(
+    const topBlock = blockAt(
+      editor,
       topIndex,
       root === 'main' ? undefined : root
     ) as JsonNodeLike | null;

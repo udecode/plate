@@ -1,4 +1,5 @@
 import {
+  type Editor,
   type EditorDocumentValue,
   type ElementNode,
   type MarkDecoration,
@@ -7,6 +8,7 @@ import {
   property,
   isElementNode,
   isTextNode,
+  childrenGet,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -292,13 +294,13 @@ export const BaseDocAudioPlugin = definePlugin('docAudio', {
         return decorations;
       }
 
-      const viewRoot = view.read.view.root() ?? 'main';
+      const viewRoot = view.state.root ?? 'main';
       if (viewRoot !== audioState.activeRootKey) {
         return decorations;
       }
 
       const candidateIds = collectMatchingBlockIds(
-        view.read.children(),
+        childrenGet(view),
         path,
         viewRoot
       );
@@ -322,40 +324,53 @@ export const BaseDocAudioPlugin = definePlugin('docAudio', {
     },
     static: false,
   },
-  api: ({ store }) => ({
-    clearActiveCue: () => {
-      store.set({
-        activeBlockIds: [],
-        activeCueIndex: -1,
-        status: 'idle',
-      });
-    },
-    requestPlayback: (button: AudioButtonProps) => {
-      const prevToken = store.get('requestToken');
-      store.set({
-        requestPlay: {
-          ...button,
-          speed: clampDocAudioSpeed(button.speed),
-        },
-        requestToken: prevToken + 1,
-      });
-    },
-    setActiveCue: (next: {
-      readonly blockIds: readonly string[];
-      readonly cueIndex: number;
-      readonly rootKey: string;
-      readonly status: DocAudioPlaybackStatus;
-    }) => {
-      store.set({
-        activeBlockIds: [...next.blockIds],
-        activeCueIndex: next.cueIndex,
-        activeRootKey: next.rootKey,
-        status: next.status,
-      });
-    },
-  }),
   initialState: createInitialDocAudioViewState,
 });
+
+export function docAudioClearActiveCue(editor: Editor): void {
+  const docAudio = editor.plugin(BaseDocAudioPlugin);
+  if (!docAudio.installed) return;
+  docAudio.store.set({
+    activeBlockIds: [],
+    activeCueIndex: -1,
+    status: 'idle',
+  });
+}
+
+export function docAudioRequestPlayback(
+  editor: Editor,
+  button: AudioButtonProps
+): void {
+  const docAudio = editor.plugin(BaseDocAudioPlugin);
+  if (!docAudio.installed) return;
+  const prevToken = docAudio.store.get('requestToken');
+  docAudio.store.set({
+    requestPlay: {
+      ...button,
+      speed: clampDocAudioSpeed(button.speed),
+    },
+    requestToken: prevToken + 1,
+  });
+}
+
+export function docAudioSetActiveCue(
+  editor: Editor,
+  next: {
+    readonly blockIds: readonly string[];
+    readonly cueIndex: number;
+    readonly rootKey: string;
+    readonly status: DocAudioPlaybackStatus;
+  }
+): void {
+  const docAudio = editor.plugin(BaseDocAudioPlugin);
+  if (!docAudio.installed) return;
+  docAudio.store.set({
+    activeBlockIds: [...next.blockIds],
+    activeCueIndex: next.cueIndex,
+    activeRootKey: next.rootKey,
+    status: next.status,
+  });
+}
 
 export type AudioButtonElementType = {
   readonly children: readonly [{ readonly text: '' }];

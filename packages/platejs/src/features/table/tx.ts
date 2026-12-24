@@ -1,3 +1,4 @@
+import { nodesInsert, nodesSet, nodesReplaceChildren } from '../../core';
 import { cloneValue } from '../../core/clone';
 import { findAncestor } from '../../core/node-query';
 import { isNumber, isString, asObject } from '../../core/plugin-utils';
@@ -18,6 +19,8 @@ import {
   isElementNode,
 } from '../../core/types';
 import { getSelectionRoot } from '../../core/verbs/selection';
+import { tableResize, tableSetCellBackground } from './api';
+import type { TableResize } from './types';
 
 /** Binds row, column and cell commands to the current transaction. */
 export function tableCommands(tx: Transaction) {
@@ -194,10 +197,13 @@ export function tableCommands(tx: Transaction) {
       const rowPath = (r: number) => [...containerPath, rowChildIndices[r]];
       const changeSpan = (hit: PlacedCell, key: 'rowSpan' | 'colSpan') => {
         const span = hit[key] + (insert ? 1 : -1);
-        tx.setNodeProps(
-          [...containerPath, rowChildIndices[hit.r], hit.c],
+        nodesSet(
+          tx,
           { [key]: span > 1 ? span : undefined },
-          selRoot
+          {
+            at: [...containerPath, rowChildIndices[hit.r], hit.c],
+            root: selRoot,
+          }
         );
       };
       if (axis === 'column') {
@@ -215,10 +221,20 @@ export function tableCommands(tx: Transaction) {
           const hit = occupied[r][index];
           if (insert && (!hit || hit.col === index)) {
             const at = byRow[r].filter((p) => p.col < index).length;
-            tx.insertNodes(rowPath(r), at, [emptyCell()], selRoot);
+            nodesInsert(tx, [emptyCell()], {
+              at: [...rowPath(r), at],
+              root: selRoot,
+            });
           } else if (hit?.r === r) {
             if (hit.colSpan > 1) changeSpan(hit, 'colSpan');
-            else tx.removeNodes(rowPath(r), hit.c, 1, selRoot);
+            else {
+              nodesReplaceChildren(tx, [], {
+                at: rowPath(r),
+                count: 1,
+                index: hit.c,
+                root: selRoot,
+              });
+            }
           }
         }
         return true;
@@ -239,12 +255,10 @@ export function tableCommands(tx: Transaction) {
           { length: Math.max(1, width - spanningCols) },
           emptyCell
         );
-        tx.insertNodes(
-          containerPath,
-          at,
-          [{ children, type: rowType }],
-          selRoot
-        );
+        nodesInsert(tx, [{ children, type: rowType }], {
+          at: [...containerPath, at],
+          root: selRoot,
+        });
       } else {
         const nextRow = byRow[index + 1];
         let inserted = 0;
@@ -259,10 +273,18 @@ export function tableCommands(tx: Transaction) {
           }
           if (!cell.children.length) cell.children = emptyCell().children;
           const at = nextRow.filter((p) => p.col < carry.col).length + inserted;
-          tx.insertNodes(rowPath(index + 1), at, [cell], selRoot);
+          nodesInsert(tx, [cell], {
+            at: [...rowPath(index + 1), at],
+            root: selRoot,
+          });
           inserted += 1;
         }
-        tx.removeNodes(containerPath, rowChildIndices[index], 1, selRoot);
+        nodesReplaceChildren(tx, [], {
+          at: containerPath,
+          count: 1,
+          index: rowChildIndices[index],
+          root: selRoot,
+        });
       }
       return true;
     };
@@ -276,10 +298,13 @@ export function tableCommands(tx: Transaction) {
     const editor = draft.params.editor as
       | import('../../core/editor-types').Editor
       | undefined;
-    const table = editor?.kit.pluginsByKey.get('table');
-    if (!table) return false;
-    const commands = tx.plugin(table.handle);
-    return commands[command]?.(input) ?? false;
+    if (!editor?.kit.pluginsByKey.has('table')) return false;
+    return command === 'resize'
+      ? tableResize(tx, input as TableResize & { readonly at?: unknown })
+      : tableSetCellBackground(
+          tx,
+          input as Readonly<{ at?: unknown; color: string | null }>
+        );
   };
 
   return {

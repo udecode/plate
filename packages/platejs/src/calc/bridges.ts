@@ -1,3 +1,4 @@
+import { recordEntries, recordGet } from '../core';
 import { calcNodeKey } from './keys';
 import type {
   CalcEditorSource,
@@ -11,6 +12,21 @@ import type {
   ConnectWorkspaceCalcOptions,
   ConnectWorkspaceQueryCalcOptions,
 } from './types';
+
+const readSourceRecordEntries = (
+  recordSource: CalcEditorSource,
+  setName: string
+): ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]> =>
+  recordEntries(recordSource, setName);
+
+const readSourceRecord = (
+  recordSource: CalcEditorSource,
+  setName: string,
+  id: string
+): Readonly<Record<string, unknown>> | undefined =>
+  recordGet(recordSource, setName, id) as
+    | Readonly<Record<string, unknown>>
+    | undefined;
 
 const recordGroupKey = (
   docId: string | undefined,
@@ -82,7 +98,10 @@ export const connectEditorCalc = <TValue>(
 
   graph.batch(() => {
     for (const setName of recordSets) {
-      for (const [recordId, record] of editor.read.records.entries(setName)) {
+      for (const [recordId, record] of readSourceRecordEntries(
+        editor,
+        setName
+      )) {
         syncRecord(setName, recordId, record);
       }
     }
@@ -106,7 +125,7 @@ export const connectEditorCalc = <TValue>(
           syncRecord(
             delta.recordSet,
             delta.id,
-            editor.read.records.get(delta.recordSet, delta.id)
+            readSourceRecord(editor, delta.recordSet, delta.id)
           );
         }
       }
@@ -284,7 +303,8 @@ export const connectWorkspaceCalc = <TValue>(
         const seenGroups = new Set<string>();
 
         for (const setName of watchedSets) {
-          for (const [recordId, rec] of hydratedEditor.read.records.entries(
+          for (const [recordId, rec] of readSourceRecordEntries(
+            hydratedEditor,
             setName
           )) {
             seenGroups.add(recordGroupKey(docId, setName, recordId));

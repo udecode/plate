@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { FileTextIcon } from 'lucide-react';
+import { focusEditor, selectionSetNodes, startEditorDrag } from 'platejs';
 import { FilePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
@@ -56,15 +57,17 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
                 // click of a double-click follows the link.
                 if (!readOnly && event.detail !== 2) {
                   event.preventDefault();
-                  editor.update.selection.setNodes([props.element], {
-                    mode: 'object',
+                  editor.update((tx) => {
+                    selectionSetNodes(tx, [props.element], {
+                      mode: 'object',
+                    });
                   });
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }
               }}
               onDragStart={(event) => {
                 if (
-                  !editor.api.dom.drag.start(event.nativeEvent, {
+                  !startEditorDrag(editor, event.nativeEvent, {
                     node: props.element,
                   })
                 ) {

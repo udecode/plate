@@ -1,20 +1,28 @@
-import { comparePoints, pathCompare, pathStartsWith, sameValue } from './clone';
+import { comparePoints, pathCompare, pathStartsWith } from './clone';
 import {
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
+  getSurfaceRuntime,
   READ_NODE_LOOKUPS,
   SURFACE_RUNTIMES,
 } from './commit-pipeline';
-import { getEditorHistoryCoordinator } from './editor';
 import type {
+  Editor,
   EditorRead,
   ReadNodesHelper,
   ReadSelectionHelper,
 } from './editor-types';
 import { createKernelRead, readMiddleware } from './kernel-read';
 import { createNodeLookup } from './node-index';
-import { asObject, getOrInit, isFunction, isObj } from './plugin-utils';
-import { countWork } from './ports';
+import { asObject, isFunction, isObj } from './plugin-utils';
+import {
+  HISTORY_QUERY_FNS,
+  historySnapshot,
+  indexGet,
+  transferCheck,
+  transferNodes,
+  uniqueHolder,
+} from './queries/editor';
 import {
   nodesAbove,
   nodesBlock,
@@ -69,15 +77,7 @@ import type { ContentSlice } from './tree-api';
 import { isPointLike, isRangeLike, orderRangePoints } from './tx-delete';
 import { isSetRootInDoc } from './tx-operations';
 import { dedupeNodeSelectionPaths, optRoot, parentAndIndex } from './tx-utils';
-import type {
-  ElementNode,
-  HistoryReadSnapshot,
-  NodeKey,
-  Path,
-  Point,
-  ReadView,
-  Selection,
-} from './types';
+import type { ElementNode, NodeKey, Path, Point, Selection } from './types';
 import { isElementNode, isTextNode } from './types';
 
 type PointWithRoot = Point & { readonly root?: string };
@@ -87,21 +87,19 @@ type RangeLike = {
   readonly root?: string;
 };
 
-export function historyQueryMethods(rt: EditorSurfaceRuntime) {
-  const src = () =>
-    getEditorHistoryCoordinator(rt.getEditor()) ?? rt.getHistoryPort();
-  const can = (m: 'canRedo' | 'canUndo') => () =>
-    !rt.isWriteBlocked() && Boolean(src()?.[m]?.());
-  const canRedo = can('canRedo');
-  const canUndo = can('canUndo');
-  return {
-    canRedo,
-    canUndo,
-    hasRedo: canRedo,
-    hasUndo: canUndo,
-    pending: (): 'redo' | 'undo' | null => src()?.pending?.() ?? null,
-  };
-}
+export const bindEditorMethods = <
+  T extends Record<string, (r: any, ...a: any[]) => any>,
+>(
+  ed: () => Editor,
+  fns: T
+) => {
+  const out: Record<string, (...a: any[]) => any> = {};
+  for (const k of Object.keys(fns)) {
+    const fn = fns[k];
+    out[k] = (...a: any[]) => fn(ed(), ...a);
+  }
+  return out as any;
+};
 
 export function collectContributions(
   editor: ReturnType<EditorSurfaceRuntime['getEditor']>,
@@ -131,23 +129,6 @@ export function collectContributions(
   return [...seen];
 }
 
-export const isSetContentRoot = (
-  rt: EditorSurfaceRuntime,
-  rootName: string | undefined
-): boolean =>
-  isSetRootInDoc(rt.getEditor().kit.schema, rt.getProjectedRead(), rootName);
-
-function searchRoots<T>(
-  rt: EditorSurfaceRuntime,
-  lookup: (root: string) => T | null
-): T | null {
-  for (const root of Object.keys(rt.getProjectedRead().roots)) {
-    const hit = lookup(root);
-    if (hit !== null) return hit;
-  }
-  return null;
-}
-
 export function findElementEntry(
   rt: EditorSurfaceRuntime,
   read: EditorRead,
@@ -159,21 +140,32 @@ export function findElementEntry(
     const e = read.nodes.get(key as NodeKey, r);
     return e && isElementNode(e[0]) ? ([e[0], e[1], r] as const) : null;
   };
-  return lookup(pref) ?? (pref === undefined ? searchRoots(rt, lookup) : null);
+  const first = lookup(pref);
+  if (first || pref !== undefined) return first;
+  for (const root of Object.keys(rt.getProjectedRead().roots)) {
+    const hit = lookup(root);
+    if (hit !== null) return hit;
+  }
+  return null;
 }
 
 const noopUndef = () => undefined;
 
-type IndexCacheEntry = readonly [number, number, ReadView | undefined, unknown];
-type IndexArgCache = readonly [
-  WeakMap<object, IndexCacheEntry>,
-  Map<unknown, IndexCacheEntry>,
-];
+const SURFACE_NODE_LOOKUPS =
+  /*#__PURE__*/
+  new WeakMap<EditorRead, ReturnType<typeof createNodeLookup>>();
+
+export const getSurfaceNodeLookup = (
+  editor: Editor | EditorRead
+): ReturnType<typeof createNodeLookup> | undefined =>
+  SURFACE_NODE_LOOKUPS.get(editor as EditorRead) ??
+  SURFACE_NODE_LOOKUPS.get((editor as Editor).read);
 
 function initSurfaceRead(rt: EditorSurfaceRuntime, selectionRoot?: string) {
   const read = createKernelRead(rt, selectionRoot);
   SURFACE_RUNTIMES.set(read, rt);
   const lookup = createNodeLookup(rt, read);
+  SURFACE_NODE_LOOKUPS.set(read, lookup);
   READ_NODE_LOOKUPS.set(read, lookup.findByKeyOrRefWithRoot);
   return { lookup, read };
 }
@@ -184,64 +176,72 @@ export function createMountedRead(
 ): EditorRead {
   const { read } = initSurfaceRead(rt, selectionRoot);
   return Object.assign(read, {
-    nodes: {
-      get: (at?: any, opts?: any) => nodesGet(rt.getEditor(), at, opts),
-      path: (at: any, root?: string) => nodesPath(rt.getEditor(), at, root),
-    },
+    nodes: bindEditorMethods(() => rt.getEditor(), {
+      get: nodesGet,
+      path: nodesPath,
+    }),
   });
 }
+
+export const SHARED_NODE_QUERIES = {
+  above: nodesAbove,
+  find: nodesFind,
+  get: nodesGet,
+  some: nodesSome,
+  toArray: nodesToArray,
+};
+
+export const SHARED_POINT_QUERIES = {
+  after: pointsAfter,
+  before: pointsBefore,
+  end: pointsEnd,
+  start: pointsStart,
+};
 
 export function createEditorRead(
   rt: EditorSurfaceRuntime,
   selectionRoot = rt.scopedRoot
 ): EditorRead {
-  const { scopedRoot } = rt;
-  const { lookup, read } = initSurfaceRead(rt, selectionRoot);
+  const { read } = initSurfaceRead(rt, selectionRoot);
   const withReadMw = readMiddleware(rt);
-  const { ensurePropMap, findByKeyOrRefWithRoot, getRootNodeLookupIndex } =
-    lookup;
 
-  let indexCache: WeakMap<object, Map<object, IndexArgCache>> | undefined;
   type EditorSchema = ReturnType<typeof rt.getEditor>['kit']['schema'];
-  let cachedRawSchema: EditorSchema | null = null;
-  let cachedBoundSchema: EditorSchema | null = null;
-  const getSchema = () => {
-    const raw = rt.getEditor().kit.schema;
-    if (cachedRawSchema === raw && cachedBoundSchema) return cachedBoundSchema;
-    cachedRawSchema = raw;
-    return (cachedBoundSchema = {
-      ...raw,
-      canPlace: (nodes: unknown, options?: Record<string, unknown>) =>
-        schemaCanPlace(rt.getEditor(), nodes, options),
-    });
-  };
-
+  let cachedRaw: EditorSchema | null = null;
+  let cachedBound: EditorSchema | null = null;
   const ed = () => rt.getEditor();
-  const bind =
-    <F extends (r: any, ...a: any[]) => any>(fn: F) =>
-    (...a: any[]) =>
-      fn(ed(), ...a);
+  const getSchema = () => {
+    const raw = ed().kit.schema;
+    return cachedRaw === raw && cachedBound
+      ? cachedBound
+      : ((cachedRaw = raw),
+        (cachedBound = {
+          ...raw,
+          canPlace: (nodes: unknown, options?: Record<string, unknown>) =>
+            schemaCanPlace(ed(), nodes, options),
+        }));
+  };
   const bindAll = <T extends Record<string, (r: any, ...a: any[]) => any>>(
     fns: T
-  ) =>
-    Object.fromEntries(
-      Object.entries(fns).map(([k, fn]) => [k, bind(fn)])
-    ) as any;
-  const nodesIter = bind(nodesEntries);
-  const fragment = bind(fragmentGet);
+  ) => bindEditorMethods(ed, fns);
+  const { fragment, index, marks, nodesIter, roots } = bindAll({
+    fragment: fragmentGet,
+    index: indexGet,
+    marks: marksGet,
+    nodesIter: nodesEntries,
+    roots: rootsGet,
+  });
   const getSel = read.selection;
 
-  const readNodesHelper: ReadNodesHelper = Object.assign(nodesIter, {
-    ...bindAll({
-      above: nodesAbove,
+  const readNodesHelper: ReadNodesHelper = Object.assign(
+    nodesIter,
+    bindAll({
+      ...SHARED_NODE_QUERIES,
       block: nodesBlock,
       blocks: nodesBlocks,
       byId: nodesById,
       byType: nodesByType,
       children: nodesChildren,
-      find: nodesFind,
       first: nodesFirst,
-      get: nodesGet,
       isContent: nodesIsContent,
       isEmpty: nodesIsEmpty,
       isInline: nodesIsInline,
@@ -250,20 +250,21 @@ export function createEditorRead(
       leaf: nodesLeaf,
       parent: nodesParent,
       path: nodesPath,
-      some: nodesSome,
       string: textString,
-      toArray: nodesToArray,
     }),
-    elementReadOnly: () => false,
-    entries: nodesIter as ReadNodesHelper['entries'],
-    fragment,
-    levels: nodesIter,
-    next: noopUndef,
-    previous: noopUndef,
-  });
+    {
+      elementReadOnly: () => false,
+      entries: nodesIter as ReadNodesHelper['entries'],
+      fragment,
+      levels: nodesIter,
+      next: noopUndef,
+      previous: noopUndef,
+    }
+  );
 
-  const readSelectionHelper: ReadSelectionHelper = Object.assign(getSel, {
-    ...bindAll({
+  const readSelectionHelper: ReadSelectionHelper = Object.assign(
+    getSel,
+    bindAll({
       contains: selectionContains,
       grid: selectionGridCells,
       intersects: selectionIntersects,
@@ -277,77 +278,23 @@ export function createEditorRead(
       range: selectionRange,
       ranges: selectionRanges,
     }),
-    value: getSel,
-  });
-
-  const histQueries = historyQueryMethods(rt);
+    { value: getSel }
+  );
 
   Object.assign(read, {
     fragment,
     history: Object.assign(
-      (): HistoryReadSnapshot =>
-        rt.getHistoryPort()?.getSnapshot?.() ?? {
-          pending: histQueries.pending,
-          redos: [],
-          undos: [],
-        },
-      histQueries
+      () => historySnapshot(ed()),
+      bindAll(HISTORY_QUERY_FNS)
     ),
-    index: <T>(
-      index: {
-        readonly compute?: (ctx: any, arg?: any) => T;
-        readonly equals?: (a: any, b: any) => boolean;
-      },
-      arg?: any
-    ): T => {
-      if (!isFunction(index?.compute)) return undefined as T;
-      const session = rt.getSession();
-      const argCache = getOrInit(
-        getOrInit((indexCache ??= new WeakMap()), session, () => new Map()),
-        index,
-        (): IndexArgCache => [new WeakMap(), new Map()]
-      );
-      const cache = isObj(arg) || isFunction(arg) ? argCache[0] : argCache[1];
-      const prev = cache.get(arg);
-      const { readEpoch, version } = session;
-      const pv = rt.isProjected() ? rt.getProjectedRead() : undefined;
-      if (
-        prev &&
-        prev[0] === version &&
-        prev[1] === readEpoch &&
-        (!pv || prev[2] === pv)
-      ) {
-        return prev[3] as T;
-      }
-      const next = index.compute(read, arg);
-      const value =
-        prev && isFunction(index.equals) && index.equals(prev[3], next)
-          ? (prev[3] as T)
-          : next;
-      cache.set(arg, [version, readEpoch, pv, value]);
-      return value;
-    },
-    marks: bind(marksGet),
+    index,
+    marks,
     nodes: readNodesHelper,
-    points: bindAll({
-      after: pointsAfter,
-      before: pointsBefore,
-      end: pointsEnd,
-      start: pointsStart,
-    }),
-    ranges: { get: bind(rangesGet) },
-    roots: bind(rootsGet),
+    points: bindAll(SHARED_POINT_QUERIES),
+    ranges: bindAll({ get: rangesGet }),
+    roots,
     selection: readSelectionHelper,
-    slice: {
-      export: ({ at }: { at?: Selection } = {}): ContentSlice => {
-        const selection =
-          at && !at.kind ? { ...at, kind: 'text' as const } : (at ?? getSel());
-        return withReadMw('slice.export', { selection }, () =>
-          sliceExport(ed(), selection ? { at: selection } : undefined)
-        );
-      },
-      fitContent: bind(sliceFitContent),
-    },
+    slice: bindAll({ export: sliceExport, fitContent: sliceFitContent }),
     text: {
       string: (at?: Path | Selection, root?: string) =>
         withReadMw('text.string', { at, root }, (r: unknown) =>
@@ -356,112 +303,8 @@ export function createEditorRead(
             : readNodesHelper.string(at, root)
         ),
     },
-    transfer: {
-      check: (
-        input?: unknown,
-        options?: { readonly intent?: 'copy' | 'move' }
-      ) =>
-        rt.isWriteBlocked()
-          ? { admitted: false, reason: 'read-only-target' }
-          : withReadMw('transfer.check', input, (resolved) => {
-              if (resolved == null) return { admitted: true };
-              const plan = evaluateTransferPlan(
-                rt,
-                read,
-                resolved,
-                options?.intent ?? 'move'
-              );
-              return plan.admitted
-                ? {
-                    admitted: true,
-                    to: plan.text
-                      ? { point: plan.text.point }
-                      : plan.targetEdge,
-                  }
-                : { admitted: false, reason: plan.reason };
-            }),
-      nodes: (opts?: Record<string, unknown>) =>
-        withReadMw('transfer.nodes', opts, (): readonly NodeKey[] => {
-          if (rt.isDestroyed()) return [];
-          const sel = getSel();
-          const selRoot = explicitRootOf(sel);
-          const nodeArg = opts?.node;
-          let targetRoot =
-            explicitRootOf(opts) ??
-            (nodeArg === undefined ? (selRoot ?? scopedRoot) : scopedRoot);
-          let resolvedPath: Path | null = null;
-          if (nodeArg !== undefined) {
-            if (Array.isArray(nodeArg)) resolvedPath = nodeArg as Path;
-            else {
-              const hit = findByKeyOrRefWithRoot(nodeArg, targetRoot);
-              if (hit) {
-                resolvedPath = hit.entry[1];
-                targetRoot ??= hit.root;
-              }
-            }
-            if (!resolvedPath) return [];
-          }
-          const selPaths =
-            sel?.kind === 'node' &&
-            (selRoot ?? 'main') === (targetRoot ?? 'main')
-              ? readSelectionHelper.nodes(optRoot(targetRoot)).map(([, p]) => p)
-              : [];
-          const rawPaths = resolvedPath
-            ? selPaths.some((p) => pathCompare(p, resolvedPath) === 0)
-              ? selPaths
-              : [resolvedPath]
-            : selPaths.length
-              ? selPaths
-              : sel?.kind === 'text'
-                ? readNodesHelper
-                    .blocks({ at: sel, mode: 'lowest', ...optRoot(targetRoot) })
-                    .map(([, p]) => p)
-                : sel?.kind === 'grid'
-                  ? [sel.tablePath]
-                  : [];
-          return dedupeNodeSelectionPaths(rawPaths).flatMap((p) => {
-            const node = read.node(p, targetRoot);
-            const key = isElementNode(node) ? read.key(node, targetRoot) : null;
-            return key !== null ? [key] : [];
-          });
-        }),
-    },
-    unique: {
-      holder: (
-        property: string,
-        value: unknown,
-        opts?: { readonly root?: string }
-      ) => {
-        countWork('unique.holderQuery');
-        if (rt.isDestroyed() || value === undefined) return null;
-        const session = rt.getSession();
-        const lookupInRoot = (rootName: string | undefined) => {
-          const propMap = ensurePropMap(
-            getRootNodeLookupIndex(rootName ?? 'main', session),
-            property
-          );
-          let match = propMap.get(value);
-          if (!match && isObj(value)) {
-            for (const [cand, entry] of propMap) {
-              if (sameValue(cand, value)) {
-                match = entry;
-                break;
-              }
-            }
-          }
-          return match
-            ? Object.freeze({
-                key: session.getNodeKey(match[0]),
-                path: match[1],
-                root: rootName ?? 'main',
-              })
-            : null;
-        };
-        return opts?.root !== undefined
-          ? lookupInRoot(normRoot(opts.root))
-          : (lookupInRoot(undefined) ?? searchRoots(rt, lookupInRoot));
-      },
-    },
+    transfer: bindAll({ check: transferCheck, nodes: transferNodes }),
+    unique: bindAll({ holder: uniqueHolder }),
   });
   Object.defineProperty(read, 'schema', {
     configurable: true,
@@ -521,7 +364,7 @@ export function evaluateSideTransfer<T>(
   execute: boolean,
   onSide: (ctx: SideTransferContext) => T
 ): T | { readonly admitted: false; readonly reason: string } {
-  const rt = SURFACE_RUNTIMES.get(editor.read);
+  const rt = getSurfaceRuntime(editor);
   return rt
     ? (evaluateTransferPlan(
         rt,
@@ -690,8 +533,8 @@ export function evaluateTransferPlan(
       byPath.set(found[1].join(','), [found[0], found[1]]);
     }
   } else {
-    for (const key of read.transfer.nodes(optRoot(targetRoot))) {
-      const found = read.nodes.get(key, targetRoot);
+    for (const key of transferNodes(editor, optRoot(targetRoot))) {
+      const found = nodesGet(editor, key, targetRoot);
       if (found && isElementNode(found[0])) {
         byPath.set(found[1].join(','), [found[0], found[1]]);
       }
@@ -742,7 +585,9 @@ export function evaluateTransferPlan(
       targetRoot,
     });
   const blockedRootMove = (parent: Path) =>
-    intent === 'move' && !parent.length && isSetContentRoot(rt, targetRoot);
+    intent === 'move' &&
+    !parent.length &&
+    isSetRootInDoc(schema, rt.getProjectedRead(), targetRoot);
   const admit = (
     edge: 'after' | 'before' | 'inside',
     node: ElementNode,
@@ -906,3 +751,7 @@ export function evaluateTransferPlan(
     ? admit(edge, targetNode, targetPath, moves, insertTo)
     : fail('no-op');
 }
+
+/** Returns the legacy `editor.read` bag (which also implements `Reader`) for coexistence adapters. */
+export const getLegacyEditorRead = (editor: Editor): Editor['read'] =>
+  editor.read;

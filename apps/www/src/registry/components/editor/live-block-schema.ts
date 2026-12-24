@@ -15,6 +15,10 @@ import {
   type ElementNode,
   type Path,
   property,
+  nodesInsert,
+  nodesReplace,
+  valueGet,
+  recordGet,
 } from 'platejs';
 import type { EditorBlockToolAdapter, EditorBlockToolSchema } from 'platejs/ai';
 import {
@@ -594,12 +598,12 @@ export const insertLiveBlock = (
   };
 
   editor.update((tx) => {
-    const targetPath = options?.at ?? [editor.read.value().children.length];
+    const targetPath = options?.at ?? [valueGet(editor).children.length];
 
     if (options?.replace && options.at) {
-      tx.nodes.replace([node], { at: options.at });
+      nodesReplace(tx, [node], { at: options.at });
     } else {
-      tx.nodes.insert([node], { at: targetPath });
+      nodesInsert(tx, [node], { at: targetPath });
     }
     if (stateMode === 'document') {
       tx.records.put(liveBlockDocStateSet, blockId, { $v: 1 });
@@ -753,7 +757,7 @@ export const liveBlockAgentAdapter: EditorBlockToolAdapter = Object.freeze({
       typeof el.stateVersion === 'number' ? el.stateVersion : 1;
     const docRecord =
       stateMode === 'document' && blockId
-        ? ctx.read.records.get(liveBlockDocStateSet, blockId)
+        ? recordGet(ctx.read, liveBlockDocStateSet, blockId)
         : undefined;
     const effectiveState = mergeLiveBlockState(
       spec.state,

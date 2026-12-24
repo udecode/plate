@@ -1,8 +1,10 @@
 import {
   type EditorDocumentValue,
+  type Reader,
   definePlugin,
   defineRecordSet,
   property,
+  recordGet,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -227,7 +229,7 @@ export function extractSupertagRecordFromDocument(
 
 type SupertagRecordSet = ReturnType<typeof defineRecordSet>;
 
-export interface SupertagRecordWritableEditor {
+export interface SupertagRecordWritableEditor extends Reader {
   readonly read: {
     readonly records: {
       readonly get: (
@@ -260,7 +262,8 @@ export function patchDocSupertagProperty(
 ): void {
   const key = normalizePropertyKey(field);
   if (!key) return;
-  const current = editor.read.records.get(
+  const current = recordGet(
+    editor,
     supertagPropsRecordSet,
     SUPERTAG_PROPS_RECORD_KEY
   );
@@ -283,7 +286,8 @@ export function toggleDocSupertag(
 ): void {
   const tag = normalizeSupertagId(rawTag);
   if (!tag) return;
-  const current = editor.read.records.get(
+  const current = recordGet(
+    editor,
     supertagTagsRecordSet,
     SUPERTAG_TAGS_RECORD_KEY
   );

@@ -7,6 +7,8 @@ import type {
   DOMElementSpecHint,
   DOMLeafSpecHint,
 } from '../core/plugins';
+import { nodeKey } from '../core/queries/roots';
+import type { Reader } from '../core/reader';
 import {
   applyKitInjectsToSpec,
   CORE_INTERNAL_EDITOR_ATTRS,
@@ -769,15 +771,11 @@ const resolveRenderNodeKey = (
 ): string | undefined => {
   const k =
     options.resolveKey?.(node) ??
-    (
-      options.editor as
-        | {
-            readonly read?: {
-              readonly key?: (n: Descendant) => NodeKey | null;
-            };
-          }
-        | undefined
-    )?.read?.key?.(node);
+    (options.editor &&
+    typeof options.editor === 'object' &&
+    '~state' in options.editor
+      ? nodeKey(options.editor as Reader, node)
+      : undefined);
   return k != null ? String(k) : undefined;
 };
 

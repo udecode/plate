@@ -18,7 +18,17 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { type Descendant, type Editor, createEditorView } from 'platejs';
+import {
+  type Descendant,
+  type Editor,
+  createEditorView,
+  scrollEditorIntoView,
+  nodesInsert,
+  pointsEnd,
+  selectionGet,
+  selectionSet,
+  valueGet,
+} from 'platejs';
 import {
   type OrgDeepResearchManagedPolicy,
   type ResearchBudget,
@@ -43,7 +53,7 @@ import {
   updateResearchPlanStep,
   verifyResearchReportCitations,
 } from 'platejs/ai/research';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import { formatCitationCluster } from 'platejs/citations';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 import * as React from 'react';
@@ -66,7 +76,10 @@ import {
   CitationWorkspaceProvider,
   useCitationWorkspace,
 } from '@/registry/components/editor/citation';
-import type { BaseCitationPlugin } from '@/registry/components/editor/citation-plugin';
+import {
+  type BaseCitationPlugin,
+  insertCitation,
+} from '@/registry/components/editor/citation-plugin';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -375,13 +388,13 @@ export function insertDeepResearchCitation(
   source: ResearchSourceRecord
 ): boolean {
   if (!editor.plugin(CitationPlugin).installed) return false;
-  let at = editor.read.selection();
-  const blocks = editor.read.value().children;
+  let at = selectionGet(editor);
+  const blocks = valueGet(editor).children;
   for (let index = blocks.length - 1; !at && index >= 0; index -= 1) {
     const block = blocks[index];
     const point =
       block && 'children' in block && block.children.some((c) => 'text' in c)
-        ? editor.read.points.end([index])
+        ? pointsEnd(editor, [index])
         : null;
     if (point) at = { anchor: point, focus: point };
   }
@@ -389,8 +402,9 @@ export function insertDeepResearchCitation(
   const selection = at;
   try {
     editor.update((tx) => {
-      tx.selection.set(selection);
-      tx.plugin(CitationPlugin).insertCitation(
+      selectionSet(tx, selection);
+      insertCitation(
+        tx,
         { form: 'parenthetical', keys: [source.citationKey] },
         { trailingSpace: true }
       );
@@ -1008,7 +1022,7 @@ export function useDeepResearchWorkspace({
   );
 
   const recheckCitationsAgainstEditor = React.useCallback(() => {
-    const value = editor.read.value();
+    const value = valueGet(editor);
     const docText = normalizeResearchQuoteText(JSON.stringify(value));
     const nextInvalid = new Set<string>();
     for (const claim of report.claims) {
@@ -1062,12 +1076,12 @@ export function useDeepResearchWorkspace({
         const blocks = buildCitedPlateReportValue(output.report, {
           includeSummary: false,
         }) as unknown as Descendant[];
-        const at = editor.read.value().children.length;
+        const at = valueGet(editor).children.length;
         const changeId = `deep-research:${output.report.runId}:${shortResearchDigest(planDigestSha256)}`;
         createEditorView(editor, { authorId: DEEP_RESEARCH_AUTHOR_ID }).update(
           (tx) => {
             tx.history.newBatch();
-            tx.plugin(AuthoredPlugin).propose({
+            authoredPropose(tx, {
               changeId,
               data: {
                 kind: 'deep-research',
@@ -1075,12 +1089,12 @@ export function useDeepResearchWorkspace({
                 runId: output.report.runId,
               },
             });
-            tx.nodes.insert(blocks, { at: [at] });
+            nodesInsert(tx, blocks, { at: [at] });
           }
         );
         const targetPath = [at];
         const scrollToInserted = () => {
-          editor.api.dom?.scrollIntoView(targetPath, {
+          scrollEditorIntoView(editor, targetPath, {
             block: 'center',
             scrollMode: 'if-needed',
           });

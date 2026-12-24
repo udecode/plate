@@ -1,6 +1,21 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import {
+  marksGet,
+  metaGet,
+  recordGet,
+  rootGet,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
+  valueGet,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesSplit,
+} from 'platejs';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot as createReactRoot } from 'react-dom/client';
@@ -141,22 +156,22 @@ export function createVnextDriver(): GoldenDriver {
           runOp((tx) => tx.deleteRoot(name));
         },
         deleteText: (path, offset, length, root) => {
-          runOp((tx) => tx.deleteText(path, offset, length, root));
+          runOp((tx) => textDeleteAt(tx, { offset, path }, length, root));
         },
         destroy: () => editor.destroy(),
         getLastStepInversionCheck: () => lastInversionCheck,
-        getMeta: () => editor.read.meta(),
-        getRecord: (collection, id) => editor.read.record(collection, id),
-        getRoot: (name) => editor.read.root(name),
-        getSelection: () => editor.read.selection() as GoldenSelection | null,
-        getStoredMarks: () => editor.read.marks(),
-        getValue: () => editor.read.value() as GoldenDocumentValue,
-        getVersion: () => editor.read.version(),
+        getMeta: () => metaGet(editor),
+        getRecord: (collection, id) => recordGet(editor, collection, id),
+        getRoot: (name) => rootGet(editor, name),
+        getSelection: () => selectionGet(editor) as GoldenSelection | null,
+        getStoredMarks: () => marksGet(editor),
+        getValue: () => valueGet(editor),
+        getVersion: () => editor.state.version,
         insertNodes: (path, index, nodes, root) => {
-          runOp((tx) => tx.insertNodes(path, index, nodes, root));
+          runOp((tx) => nodesInsert(tx, nodes, { at: [...path, index], root }));
         },
         insertText: (path, offset, text, root) => {
-          runOp((tx) => tx.insertText(path, offset, text, root));
+          runOp((tx) => textInsertAt(tx, { offset, path }, text, root));
         },
         joinNodes: (path, root) => {
           runOp((tx) => tx.joinNodes(path, root));
@@ -176,14 +191,16 @@ export function createVnextDriver(): GoldenDriver {
           };
         },
         moveNode: (from, to, root) => {
-          runOp((tx) => tx.moveNode(from, to, root, root));
+          runOp((tx) => nodesMove(tx, { at: from, to, root }));
         },
         redo: () => editor.getPort(HistoryReplayPort)?.redo() ?? false,
         removeMark: (path, mark) => {
           runOp((tx) => tx.setLeafMarks(path, { [mark]: undefined }));
         },
         removeNodes: (path, index, count, root) => {
-          runOp((tx) => tx.removeNodes(path, index, count, root));
+          runOp((tx) =>
+            nodesReplaceChildren(tx, [], { at: path, count, index, root })
+          );
         },
         runBatch: (fn, batchOpts = {}) => {
           const commit = editor.tx(
@@ -206,7 +223,7 @@ export function createVnextDriver(): GoldenDriver {
           runOp((tx) => tx.setMeta(patch));
         },
         setNodeProps: (path, props, root) => {
-          runOp((tx) => tx.setNodeProps(path, props, root));
+          runOp((tx) => nodesSet(tx, props, { at: path, root }));
         },
         setRecord: (collection, id, value) => {
           runOp((tx) => tx.setRecord(collection, id, value));
@@ -226,7 +243,7 @@ export function createVnextDriver(): GoldenDriver {
           runOp((tx) => tx.setStoredMarks(marks));
         },
         splitNode: (path, position, root) => {
-          runOp((tx) => tx.splitNode(path, position, undefined, root));
+          runOp((tx) => nodesSplit(tx, { at: path, position, root }));
         },
         undo: () => editor.getPort(HistoryReplayPort)?.undo() ?? false,
       };

@@ -7,9 +7,17 @@ import {
   isElementNode,
   isTextNode,
   nodeNodes,
+  childrenGet,
+  nodesById,
+  nodesInsert,
+  nodesRemove,
+  nodesSet,
+  selectionGet,
+  selectionSet,
 } from 'platejs';
 import type { InkBrush, InkCopy, InkMark, InkStroke } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import { inkMarks, inkRemove } from 'platejs/ink';
+import { inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/ink/react';
 
 export type PocketLayout = 'between-lines' | 'between-words' | 'wrapped';
 export type MarginStage = 'allocated-row' | 'bare-margin' | 'crossing-pill';
@@ -397,10 +405,12 @@ export function resolveSpaceInkProgramCards(
 }
 
 const lineRangesOf = (ed: Editor, blockId: string, text: string) => {
-  const block = ed.read.nodes.byId(blockId)?.node;
-  const lines = ed
-    .plugin(InkPlugin)
-    .api.measureAnchor({ blockId, kind: 'text', text })?.lineBoxes;
+  const block = nodesById(ed, blockId)?.node;
+  const lines = inkMeasureAnchor(ed, {
+    blockId,
+    kind: 'text',
+    text,
+  })?.lineBoxes;
   if (!lines || !isElementNode(block)) return [];
   // Ink offsets count an inline pocket as one character.
   const flat = block.children
@@ -429,7 +439,7 @@ const addMark = (
 ) => {
   const ids: string[] = [];
   for (const [i, range] of lineRangesOf(ed, blockId, text).entries()) {
-    const id = ed.plugin(InkPlugin).api.addAnchoredMark({
+    const id = inkAddAnchoredMark(ed, {
       brush,
       history: history ?? (i > 0 ? 'merge' : undefined),
       samples,
@@ -458,11 +468,10 @@ const SEED_MARKS = [
 const seededMarkIds = new WeakMap<Editor, readonly string[]>();
 
 const paintSeedMarks = (ed: Editor): boolean => {
-  const ink = ed.plugin(InkPlugin);
   const [b0, t0] = SEED_MARKS[0];
   if (
-    !ink.api.measureAnchor({ blockId: b0, kind: 'text', text: t0 })
-      ?.segmentBoxes.length
+    !inkMeasureAnchor(ed, { blockId: b0, kind: 'text', text: t0 })?.segmentBoxes
+      .length
   ) {
     return false;
   }
@@ -477,26 +486,25 @@ const paintSeedMarks = (ed: Editor): boolean => {
 };
 
 export const seedSpaceInkMarks = (ed: Editor): boolean => {
-  if (ed.plugin(InkPlugin).read.marks().length > 0) return true;
+  if (inkMarks(ed).length > 0) return true;
   return paintSeedMarks(ed);
 };
 
 export const reseedSpaceInkMarks = (ed: Editor): boolean => {
   const prev = seededMarkIds.get(ed);
   if (!prev || prev.length === 0) return false;
-  const ink = ed.plugin(InkPlugin);
-  const live = new Set(ink.read.marks().map((m) => m.id));
+  const live = new Set(inkMarks(ed).map((m) => m.id));
   const stale = prev.filter((id) => live.has(id));
   if (stale.length === 0) return false;
   const [b0, t0] = SEED_MARKS[0];
   if (
-    !ink.api.measureAnchor({ blockId: b0, kind: 'text', text: t0 })
-      ?.segmentBoxes.length
+    !inkMeasureAnchor(ed, { blockId: b0, kind: 'text', text: t0 })?.segmentBoxes
+      .length
   ) {
     return false;
   }
   ed.update({ history: 'skip' }, (tx) => {
-    tx.plugin(InkPlugin).remove(stale);
+    inkRemove(tx, stale);
   });
   return paintSeedMarks(ed);
 };
@@ -537,16 +545,16 @@ export const updateSpaceInkPocket = (
   pocketId: string,
   patch: Partial<SpaceInkPocketElementNode>
 ) => {
-  const at = ed.read.nodes.byId(pocketId)?.path;
+  const at = nodesById(ed, pocketId)?.path;
   if (!at) return false;
-  ed.update((tx) => tx.nodes.set(patch, { at }));
+  ed.update((tx) => nodesSet(tx, patch, { at }));
   return true;
 };
 
 export const removeSpaceInkPocket = (ed: Editor, pocketId: string) => {
-  const at = ed.read.nodes.byId(pocketId)?.path;
+  const at = nodesById(ed, pocketId)?.path;
   if (!at) return false;
-  ed.update((tx) => tx.nodes.remove({ at }));
+  ed.update((tx) => nodesRemove(tx, { at }));
   return true;
 };
 
@@ -555,7 +563,7 @@ let nextPocketSeq = 1;
 export const proseBlockNearest = (ed: Editor, clientY: number) => {
   let nearest: string | undefined;
   let nearestGap = Infinity;
-  for (const block of ed.read.children()) {
+  for (const block of childrenGet(ed)) {
     if (
       !isElementNode(block) ||
       block.type !== 'paragraph' ||
@@ -564,9 +572,7 @@ export const proseBlockNearest = (ed: Editor, clientY: number) => {
     ) {
       continue;
     }
-    const rect = ed
-      .plugin(InkPlugin)
-      .api.measureAnchor({ blockId: block.id, kind: 'block' })
+    const rect = inkMeasureAnchor(ed, { blockId: block.id, kind: 'block' })
       ?.geometry.viewportRect;
     if (!rect) continue;
     const gap = Math.max(
@@ -584,7 +590,7 @@ export const proseBlockNearest = (ed: Editor, clientY: number) => {
 
 // The break after a sentence, past its space so the next line has no indent.
 const partingPoint = (ed: Editor, blockId: string) => {
-  const entry = ed.read.nodes.byId(blockId);
+  const entry = nodesById(ed, blockId);
   if (!entry || !isElementNode(entry.node)) return null;
   const index = entry.node.children.findLastIndex((c) => isTextNode(c));
   const leaf = entry.node.children[index];
@@ -598,7 +604,7 @@ const partingPoint = (ed: Editor, blockId: string) => {
 
 const coldBlockFor = (ed: Editor, layout: PocketLayout, preferred: string) => {
   if (layout !== 'between-lines') return preferred;
-  const entry = ed.read.nodes.byId(preferred);
+  const entry = nodesById(ed, preferred);
   const hasWrap =
     entry &&
     isElementNode(entry.node) &&
@@ -606,7 +612,7 @@ const coldBlockFor = (ed: Editor, layout: PocketLayout, preferred: string) => {
       (c) => isSpaceInkPocket(c) && c.layout === 'wrapped'
     );
   if (!hasWrap) return preferred;
-  const blocks = ed.read.children();
+  const blocks = childrenGet(ed);
   const idx = blocks.findIndex((b) => isElementNode(b) && b.id === preferred);
   const next = blocks
     .slice(Math.max(0, idx + 1))
@@ -629,23 +635,23 @@ export function insertSpaceInkPocket(
   const id = `pocket-user-${nextPocketSeq}`;
   nextPocketSeq += 1;
   const node = pk(id, layout, b[4], b[0], b[1]);
-  const hasSelection = ed.read.selection() !== null;
-  const blocks = ed.read.children();
+  const hasSelection = selectionGet(ed) !== null;
+  const blocks = childrenGet(ed);
   const last = blocks.length - 1;
   const lastBlock = blocks[last];
   const targetBlock = coldBlockFor(ed, layout, coldBlockId);
   ed.update((tx) => {
     if (hasSelection) {
-      tx.nodes.insert(node);
+      nodesInsert(tx, node);
       return;
     }
-    tx.nodes.insert(node, {
+    nodesInsert(tx, node, {
       at: partingPoint(ed, targetBlock) ?? [
         last,
         isElementNode(lastBlock) ? lastBlock.children.length : 0,
       ],
     });
-    tx.selection.set(null);
+    selectionSet(tx, null);
   });
   return id;
 }

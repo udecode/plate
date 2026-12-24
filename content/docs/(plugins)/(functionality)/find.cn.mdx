@@ -59,18 +59,18 @@ const editor = createEditor({
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseFindPlugin } from 'platejs/find';
+import { BaseFindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
 
 const editor = createEditor({ plugins: [BaseFindPlugin] });
 const find = editor.plugin(BaseFindPlugin);
 
-find.api.search('example', { caseSensitive: true, wholeWord: true });
-find.api.move(1);
-find.api.matches();
+findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
+findMove(editor, 1);
+findGetMatches(editor);
 find.store.get('activeMatch');
-find.update.select();
-find.update.replace('sample');
-find.update.replaceAll('sample');
+findSelect(editor);
+findReplace(editor, 'sample');
+findReplaceAll(editor, 'sample');
 ```
 
 `api.search(query, options?)` 按文档阅读顺序在主文档和每个命名内容根中执行搜索（将每个命名根的结果并入其首个拥有者的位置），空字符串清除结果。`FindOptions`（`caseSensitive`、`wholeWord`、`regexp`）中省略的选项默认值为 `false`。主根匹配项保持无 `root` 的范围坐标，命名根匹配项在 `anchor` 和 `focus` 上携带 `root`。行内空节点（inline void）会分段文本，匹配不会跨越行内空节点。

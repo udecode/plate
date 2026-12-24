@@ -116,6 +116,7 @@ type CommandContext = {
   readonly editor: Editor;
   readonly input: any;
   readonly state: {
+    readonly '~state': import('./reader').ReadState;
     readonly key: Editor['read']['key'];
     readonly nodes: ReadNodesHelper;
     readonly points: any;

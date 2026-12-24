@@ -148,17 +148,17 @@ list.update.toggle({ type: 'bulleted' });
 list.update.toggle({ type: 'numbered' });
 list.update.toggle({ type: 'task' });
 
-list.update.restart();
-list.update.restart({ start: 4 });
-list.update.continue();
+listRestart(editor);
+listRestart(editor, { start: 4 });
+listContinue(editor);
 
-indent.update.increase();
-indent.update.decrease();
-list.update.clear();
-list.update.insert({ type: 'numbered' }, { replaceEmpty: true, select: true });
-list.update.upsert({ type: 'task' });
-list.read.isActive({ type: 'numbered' });
-list.read.isActive({ style: 'upper-roman', type: 'numbered' });
+indentIncrease(editor);
+indentDecrease(editor);
+listClear(editor);
+listInsert(editor, { type: 'numbered' }, { replaceEmpty: true, select: true });
+listUpsert(editor, { type: 'task' });
+listIsActive(editor, { type: 'numbered' });
+listIsActive(editor, { style: 'upper-roman', type: 'numbered' });
 ~~~
 
 `set` applies list semantics without toggling an existing list off. Omitting `style`
@@ -193,7 +193,7 @@ item together with the blocks under it, such as nested items and continuation
 paragraphs, up to the next block at its depth or shallower. Decreasing an outer
 list item clears its list fields; Shift+Tab keeps an outer item outside a quote
 and lifts one inside a quote. Drag and Cut take the same blocks through
-`editor.read.transfer.nodes()`.
+`transferNodes(editor)`.
 
 `set` and `toggle` on a Details title turn the title into an item and put the
 body one level under it. They return `false` and change nothing when a body block
@@ -202,7 +202,7 @@ blocks stay unchanged too.
 
 ## Pasting lists
 
-Native paste and the one-shot `editor.update.slice.replace` method apply List's
+Native paste and the one-shot `tx.run(ReplaceSlice, ...)` method apply List's
 depth, numbering and empty-target rules. Callback transaction replacements and
 detached fitting bypass this command policy.
 

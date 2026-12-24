@@ -1,10 +1,21 @@
 import type * as React from 'react';
 
-import { type Editor, isElementNode, type Path } from '../../../../core';
 import {
-  BaseTablePlugin,
+  type Editor,
+  isElementNode,
+  type Path,
+  getEditableElement,
+  nodesGet,
+  pointsStart,
+  selectionSet,
+} from '../../../../core';
+import {
   type TableElement,
   TableMap,
+  tableInsertColumn,
+  tableInsertRow,
+  tableRemoveColumn,
+  tableRemoveRow,
 } from '../../../../features/table';
 import {
   buildGridSelection,
@@ -44,9 +55,8 @@ export function extendTableAxisInEditor(
   const { tablePath } = loc;
   const committed = editor.tx(
     (tx) => {
-      const cmds = tx.plugin(BaseTablePlugin);
       for (let i = 0; i < count; i++) {
-        const table = tx.nodes.get(tablePath)?.[0];
+        const table = nodesGet(tx, tablePath)?.[0];
         if (!table || !isElementNode(table)) break;
         const grid = TableMap.get(table);
         const size = axis === 'row' ? grid.height : grid.width;
@@ -57,7 +67,7 @@ export function extendTableAxisInEditor(
           )(table as TableElement, tablePath, size - 1);
           if (
             entries.some((entry) => {
-              const cell = tx.nodes.get(entry.path)?.[0];
+              const cell = nodesGet(tx, entry.path)?.[0];
               return (
                 entry.colSpan > 1 ||
                 entry.rowSpan > 1 ||
@@ -81,19 +91,19 @@ export function extendTableAxisInEditor(
         const ok =
           axis === 'row'
             ? delta > 0
-              ? cmds.insertRow(tablePath, size)
-              : cmds.deleteRow(tablePath, size - 1)
+              ? tableInsertRow(tx, tablePath, size)
+              : tableRemoveRow(tx, tablePath, size - 1)
             : delta > 0
-              ? cmds.insertColumn(tablePath, size)
-              : cmds.deleteColumn(tablePath, size - 1);
+              ? tableInsertColumn(tx, tablePath, size)
+              : tableRemoveColumn(tx, tablePath, size - 1);
         if (!ok) break;
         if (delta > 0) {
-          const point = tx.points.start([
+          const point = pointsStart(tx, [
             ...tablePath,
             axis === 'row' ? size : 0,
             axis === 'column' ? size : 0,
           ]);
-          if (point) tx.selection.set(point);
+          if (point) selectionSet(tx, point);
         }
       }
     },
@@ -213,7 +223,7 @@ export function buildColumnHandleProps(params: {
             );
           });
           clearNativeSelectionPreservingFocus(
-            editor.api?.dom?.editable?.() ?? null
+            getEditableElement(editor) ?? null
           );
         }
       }
@@ -500,7 +510,6 @@ export function buildExtendAndInsertPropFactories(params: {
         if (!editor || readOnly) return;
         const loc = getTableLocation();
         if (!loc) return;
-        const cmds = editor.use(BaseTablePlugin).do;
         if (axis === 'column') {
           const gap = refs.get('insertGap').column;
           const insertAt = gap
@@ -508,7 +517,7 @@ export function buildExtendAndInsertPropFactories(params: {
               ? gap.colIndex
               : gap.colIndex + 1
             : activeColIndex + 1;
-          cmds.insertColumn(loc.tablePath, insertAt);
+          tableInsertColumn(editor, loc.tablePath, insertAt);
         } else {
           const gap = refs.get('insertGap').row;
           const insertAt = gap
@@ -516,7 +525,7 @@ export function buildExtendAndInsertPropFactories(params: {
               ? gap.rowIndex
               : gap.rowIndex + 1
             : activeRowIndex + 1;
-          cmds.insertRow(loc.tablePath, insertAt);
+          tableInsertRow(editor, loc.tablePath, insertAt);
         }
         refs.set('focusWithin', false);
         hideControls();

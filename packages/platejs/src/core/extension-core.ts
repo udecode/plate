@@ -18,6 +18,10 @@ export const BUILTIN_CMD =
   /*#__PURE__*/
   Symbol('platejs.builtinCmd');
 
+export const BUILTIN_CMD_RUNNER =
+  /*#__PURE__*/
+  Symbol('platejs.builtinCmdRunner');
+
 export const PRECEDENCE_RANK: Readonly<Record<Precedence, number>> =
   /*#__PURE__*/
   Object.freeze({

@@ -4,13 +4,29 @@ import {
   type Editor,
   type ElementNode,
   getPlainText,
+  HOOK_NONE,
   isElementNode,
+  ListCommandPort,
   type NodeKey,
   type Path,
   pathEquals,
+  nodeGet,
+  nodeKey,
+  nodesBlocks,
+  nodesChildren,
+  nodesPath,
+  nodesSet,
+  selectionGet,
 } from '../../core';
-import { getSelectionRoot } from '../basic-styles/selection';
 import { ParagraphPlugin as BaseParagraphPlugin } from '../basic/paragraph';
+import {
+  indentDecrease,
+  listIsActive,
+  listMarker,
+  listSet,
+  type ListSetProps,
+  registerListStoreGetter,
+} from './api';
 import { exitListOnBackwardDelete } from './commands';
 import type { BlockCorrection } from './indent-commands';
 import { activateListHtmlIfPresent, num } from './indent-options';
@@ -26,14 +42,41 @@ import {
   type ListType,
   normalizeElementListKind,
 } from './markers';
-import { advanceListIndex, listMarkerCache, readListMarker } from './numbering';
+import { advanceListIndex, readListMarker } from './numbering';
 
 /** Manage list indentation, numbering, and task state on blocks. */
 export const BaseListPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
-    activate: ({ editor }) =>
-      activateListHtmlIfPresent(editor as Editor, readListMarker),
+    capabilities: [
+      {
+        createSessionState: (host) => {
+          host.registerPort(ListCommandPort, {
+            set: (tx, props) => listSet(tx, props as ListSetProps | undefined),
+          });
+          return { state: null };
+        },
+        hookMask: HOOK_NONE,
+        id: Symbol.for('platejs.vnext.list.command-port'),
+      },
+    ],
+    activate: ({ editor, state, store }) => {
+      const ed = editor as Editor;
+      const resolvedStore = (store ?? state) as
+        | {
+            readonly get: () => { defaultLevelStyles?: DefaultListStyleScheme };
+          }
+        | undefined;
+      const unregStore = resolvedStore
+        ? registerListStoreGetter(ed, () => resolvedStore.get())
+        : undefined;
+      const htmlCleanup = activateListHtmlIfPresent(ed, readListMarker);
+      if (!unregStore) return htmlCleanup;
+      return () => {
+        unregStore();
+        htmlCleanup?.();
+      };
+    },
     afterPublish: ({ commit }) => {
       const change = commit as Commit;
       if (change?.docChanged) advanceListIndex(change);
@@ -65,11 +108,10 @@ export const BaseListPlugin =
             patch.listLevels = undefined;
           }
           if (Object.keys(patch).length) {
-            tx.setNodeProps(
-              path,
-              patch,
-              typeof root === 'string' ? root : undefined
-            );
+            nodesSet(tx, patch, {
+              at: path,
+              root: typeof root === 'string' ? root : undefined,
+            });
           }
         },
       },
@@ -77,97 +119,24 @@ export const BaseListPlugin =
     dependencies: [BaseIndentPlugin, BaseParagraphPlugin],
     key: 'list',
     read: ({ editor, state, store }) => {
-      const computeMarkerForTarget = (
-        at: unknown,
-        root?: string
-      ): ListMarker | undefined => {
-        let targetEl: ElementNode | null = null;
-        if (Array.isArray(at)) {
-          const n = editor.read.node(at as Path, root);
-          if (n && isElementNode(n)) targetEl = n;
-        } else if (at && typeof at === 'object' && isElementNode(at)) {
-          targetEl = at;
-        }
-        if (!targetEl) return undefined;
-        const kind = normalizeElementListKind(targetEl);
-        if (!kind) return undefined;
-
-        const children = editor.read.children(root);
-        if (!listMarkerCache.has(children)) {
-          const commit = editor.read.lastCommit?.();
-          if (commit?.after.children === children) advanceListIndex(commit);
-        }
-        const defaultLevelStyles = (
+      const readDefaultStyles = () =>
+        (
           (store ?? state) as
             | {
                 get: () => { defaultLevelStyles?: DefaultListStyleScheme };
               }
             | undefined
         )?.get()?.defaultLevelStyles;
-        return readListMarker(children, targetEl, defaultLevelStyles);
-      };
+      const computeMarkerForTarget = (
+        at: unknown,
+        root?: string
+      ): ListMarker | undefined =>
+        listMarker(editor, at, root, readDefaultStyles());
       return {
         isActive: (opts?: {
           readonly style?: ListStyle;
           readonly type?: ListType | (string & {});
-        }) => {
-          const sel = editor.read.selection();
-          if (!sel) return false;
-          const root = getSelectionRoot(sel);
-          const blocks: readonly ElementNode[] =
-            sel.kind === 'node'
-              ? sel.paths
-                  .map((p) => editor.read.node(p, root))
-                  .filter((n): n is ElementNode =>
-                    Boolean(n && isElementNode(n))
-                  )
-              : editor.read.nodes
-                  .blocks({
-                    at: sel,
-                    mode: 'lowest',
-                    root,
-                  })
-                  .map(([block]) => block)
-                  .filter((n): n is ElementNode => isElementNode(n));
-          if (blocks.length === 0) return false;
-          const wantedType = opts?.type
-            ? opts.type === 'task' || opts.type === 'todo'
-              ? 'task'
-              : opts.type === 'numbered' || opts.type === 'decimal'
-                ? 'numbered'
-                : opts.type === 'bulleted' || opts.type === 'disc'
-                  ? 'bulleted'
-                  : opts.type
-            : undefined;
-          return blocks.some((block) => {
-            const kind = normalizeElementListKind(block);
-            if (!kind) return false;
-            if (wantedType) {
-              if (
-                wantedType === 'task' ||
-                wantedType === 'bulleted' ||
-                wantedType === 'numbered'
-              ) {
-                if (kind !== wantedType) return false;
-              } else if (
-                (block.listStyleType ?? block.listType) !== wantedType
-              ) {
-                return false;
-              }
-            }
-            if (opts?.style !== undefined) {
-              const marker = computeMarkerForTarget(block, root);
-              if (
-                marker?.style !== opts.style &&
-                block.listStyle !== opts.style &&
-                block.listStyleType !== opts.style
-              ) {
-                return false;
-              }
-            }
-            return true;
-          });
-        },
+        }) => listIsActive(editor, opts, readDefaultStyles()),
         marker: computeMarkerForTarget,
         ordinal: (at: unknown) => computeMarkerForTarget(at)?.ordinal,
       };
@@ -183,10 +152,10 @@ export const BaseListPlugin =
         exitListOnBackwardDelete(editor),
       'Mod+Enter': {
         handler: ({ editor }: { readonly editor: Editor }) => {
-          const sel = editor.read.selection();
+          const sel = selectionGet(editor);
           if (!sel || sel.kind !== 'text') return false;
           const { root } = sel;
-          const blocks = editor.read.nodes.blocks({
+          const blocks = nodesBlocks(editor, {
             at: sel,
             mode: 'lowest',
             root,
@@ -202,7 +171,7 @@ export const BaseListPlugin =
           );
           editor.tx((tx) => {
             for (const [, path] of taskEntries) {
-              tx.setNodeProps(path, { checked: nextChecked }, root);
+              nodesSet(tx, { checked: nextChecked }, { at: path, root });
             }
           });
           return true;
@@ -227,22 +196,25 @@ export const BaseListPlugin =
         ({ editor, input, next }) =>
           transferList(editor, input, 'move', next) ?? next()
       ),
-      around('delete', ({ editor: cmdEditor, input, next }) => {
-        if (input?.direction === 'forward') return next();
-        if (exitListOnBackwardDelete(cmdEditor)) {
+      around('delete', ({ editor: cmdEditor, input, next, tx }) => {
+        if (input?.at !== undefined || input?.direction === 'forward') {
+          return next();
+        }
+        if (exitListOnBackwardDelete(cmdEditor, tx)) {
           return true;
         }
         return next();
       }),
-      around('insertBreak', ({ editor: cmdEditor, next }) => {
-        const selBefore = cmdEditor.read.selection();
+      around('insertBreak', ({ editor: cmdEditor, next, tx }) => {
+        const selBefore = tx ? tx.selection() : selectionGet(cmdEditor);
         if (
           selBefore?.kind === 'text' &&
           selBefore.anchor.offset === 0 &&
           selBefore.focus.offset === 0 &&
           pathEquals(selBefore.anchor.path, selBefore.focus.path)
         ) {
-          const node = cmdEditor.read.node(
+          const node = nodeGet(
+            cmdEditor,
             selBefore.anchor.path.slice(0, -1),
             selBefore.root
           );
@@ -252,7 +224,7 @@ export const BaseListPlugin =
             normalizeElementListKind(node) &&
             getPlainText([node]) === ''
           ) {
-            return cmdEditor.plugin(BaseIndentPlugin).update.decrease();
+            return indentDecrease(tx ?? cmdEditor);
           }
         }
         return next();
@@ -263,16 +235,14 @@ export const BaseListPlugin =
         const keys = next() as NodeKey[];
         const result = new Set<NodeKey>();
         const root =
-          input?.root ??
-          editor.read.view.root() ??
-          editor.read.selection()?.root;
+          input?.root ?? editor.state.root ?? selectionGet(editor)?.root;
         for (const key of keys) {
           result.add(String(key));
-          const path = editor.read.nodes.path(key, root);
+          const path = nodesPath(editor, key, root);
           if (!path) continue;
-          const node = editor.read.node(path, root);
+          const node = nodeGet(editor, path, root);
           if (!node || !isElementNode(node) || !node.listType) continue;
-          const siblings = editor.read.nodes.children(path.slice(0, -1), root);
+          const siblings = nodesChildren(editor, path.slice(0, -1), root);
           for (
             let index = (path.at(-1) ?? 0) + 1;
             index < siblings.length;
@@ -285,7 +255,7 @@ export const BaseListPlugin =
             ) {
               break;
             }
-            const childKey = editor.read.key(child, root);
+            const childKey = nodeKey(editor, child, root);
             if (childKey) result.add(String(childKey));
           }
         }

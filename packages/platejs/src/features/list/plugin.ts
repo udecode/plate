@@ -1,1 +1,22 @@
-export { BaseListPlugin } from './index';
+export {
+  BaseListPlugin,
+  type ListActiveOptions,
+  type ListClearOptions,
+  type ListContinueOptions,
+  type ListInsertOptions,
+  type ListInsertProps,
+  type ListRestartOptions,
+  type ListSetProps,
+  type ListToggleOptions,
+  type ListUpsertProps,
+  listClear,
+  listContinue,
+  listInsert,
+  listIsActive,
+  listMarker,
+  listOrdinal,
+  listRestart,
+  listSet,
+  listToggle,
+  listUpsert,
+} from './index';

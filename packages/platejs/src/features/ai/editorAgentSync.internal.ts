@@ -1,4 +1,3 @@
-import { AuthoredPlugin } from '../../authored';
 import type { Editor, Range } from '../../core';
 import { composeLenses, defineLens } from '../../lens';
 import {
@@ -588,7 +587,7 @@ export const createSyncServerAgentInternal = (
 
           if (
             effectiveAccess === 'suggest' &&
-            !roomView.plugin(AuthoredPlugin).installed
+            !roomView.kit.pluginsByKey.has('authored')
           ) {
             return {
               presenceRange: null,

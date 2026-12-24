@@ -93,18 +93,15 @@ Check if a `value` implements the `Range` interface.
 
 ## Editor reads
 
-`editor.read.ranges` reads ranges against the editor's document. It also holds
-`edges`, `fromEntries`, `get`, `project` and `unhang`.
+`rangesGet` reads ranges against the editor's document.
 
-#### `editor.read.ranges.isEmpty(range: Range) => boolean`
+#### `rangeIsCollapsed(range: Range) => boolean`
 
-Check whether a `range` covers nothing a reader sees: no letter, and no void
-element, such as a mention, wholly inside it. A collapsed range is empty, and
-so is one that crosses only the edges of text leaves or containers. It reads
-only the range's own nodes.
+Check whether a `range` is collapsed (anchor equals focus), or read the visible
+text spanned by a range with `textString(editor, range)`.
 
 ```typescript
-const covers = !editor.read.ranges.isEmpty(range);
+const covers = !rangeIsCollapsed(range) && textString(editor, range).length > 0;
 ```
 
 ## Point

@@ -575,12 +575,7 @@
     },
     "source-hash:partition:dnd": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:table",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:html", "source-hash:tsconfig"],
       "inputs": [
         "src/features/dnd/**",
         "!src/**/*.spec.*",
@@ -596,6 +591,7 @@
       "dependsOn": [
         "source-hash:partition:dnd",
         "source-hash:partition:react",
+        "source-hash:partition:table",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2990,6 +2986,7 @@
         "source-hash:partition:board-react",
         "source-hash:partition:find",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:sync-react",
@@ -3022,6 +3019,7 @@
         "source-hash:partition:authored-react",
         "source-hash:partition:board-react",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lock",
         "source-hash:partition:math",
         "source-hash:partition:media",
         "source-hash:partition:sync-react",
@@ -3115,6 +3113,7 @@
         "source-hash:partition:lock",
         "source-hash:partition:mention",
         "source-hash:partition:root",
+        "source-hash:partition:sync",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -3177,9 +3176,9 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:comments-react",
-        "source-hash:partition:hyperscript",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -3388,9 +3387,12 @@
         "source-hash:partition:callout",
         "source-hash:partition:details",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:react",
+        "source-hash:partition:sync",
+        "source-hash:partition:table",
         "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
@@ -3485,7 +3487,9 @@
         "source-hash:partition:column",
         "source-hash:partition:dnd",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lock",
         "source-hash:partition:root",
+        "source-hash:partition:table",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -3618,6 +3622,7 @@
         "source-hash:partition:markdown-core",
         "source-hash:partition:math",
         "source-hash:partition:mention",
+        "source-hash:partition:pagination",
         "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:partition:toc",
@@ -3891,6 +3896,8 @@
         "source-hash:partition:find",
         "source-hash:partition:hyperscript",
         "source-hash:partition:root",
+        "source-hash:partition:sync",
+        "source-hash:partition:testing-browser",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4159,6 +4166,7 @@
         "source-hash:partition:field",
         "source-hash:partition:hyperscript",
         "source-hash:partition:markdown",
+        "source-hash:partition:sync",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4320,10 +4328,12 @@
         "source-hash:partition:callout",
         "source-hash:partition:column",
         "source-hash:partition:details",
+        "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:root",
+        "source-hash:partition:table",
         "source-hash:partition:testing",
         "source-hash:partition:upload",
         "source-hash:test-harness"
@@ -4450,6 +4460,7 @@
       "dependsOn": [
         "source-hash:partition:hyperscript",
         "source-hash:partition:root",
+        "source-hash:partition:sync",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4477,6 +4488,7 @@
       "dependsOn": [
         "source-hash:partition:hyperscript",
         "source-hash:partition:non-printing-react",
+        "source-hash:partition:sync",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5424,6 +5436,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:lock",
+        "source-hash:partition:sync",
         "source-hash:partition:table-react",
         "source-hash:partition:testing",
         "source-hash:test-harness"
@@ -5457,6 +5470,7 @@
         "source-hash:partition:hyperscript",
         "source-hash:partition:pagination",
         "source-hash:partition:root",
+        "source-hash:partition:sync",
         "source-hash:partition:toc",
         "source-hash:test-harness"
       ],
@@ -5516,6 +5530,8 @@
         "source-hash:partition:docx-paste",
         "source-hash:partition:media",
         "source-hash:partition:react",
+        "source-hash:partition:sync",
+        "source-hash:partition:table",
         "source-hash:partition:testing",
         "source-hash:partition:upload",
         "source-hash:test-harness"

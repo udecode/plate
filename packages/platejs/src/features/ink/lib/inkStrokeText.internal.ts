@@ -1,4 +1,4 @@
-import { nodeText } from '../../../core';
+import { nodeText, nodesById } from '../../../core';
 import {
   getRecordSetVersion,
   type NodeKey,
@@ -103,7 +103,7 @@ const resolveBindingFromRecord = (
     return null;
   }
 
-  const entry = editor.read.nodes.byId(record.blockId);
+  const entry = nodesById(editor, record.blockId);
 
   if (!entry) return null;
 
@@ -161,7 +161,7 @@ export const readStrokeTextBindings = (
   return bindings.length === 0 ? EMPTY_BINDINGS : Object.freeze(bindings);
 };
 
-// Lightweight vNext index descriptors compatible with `editor.read.index(...)`
+// Lightweight vNext index descriptors compatible with `indexGet(editor, ...)`
 export const inkStrokeTextBindingIndex = {
   compute: (
     read: {

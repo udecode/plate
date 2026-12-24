@@ -10,6 +10,9 @@ import {
   type ParagraphBorderStyle,
   isElementNode,
   selectionRoot,
+  focusEditor,
+  nodesBlocks,
+  selectionGet,
 } from 'platejs';
 import {
   ParagraphBorderPlugin,
@@ -18,6 +21,10 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
+  paragraphBorderClear,
+  paragraphBorderSet,
+  paragraphShadingClear,
+  paragraphShadingSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -224,11 +231,11 @@ function MountedParagraphBorderToolbarButton(
 
   const selectionState = useEditorSelector(
     (current): ParagraphStyleState => {
-      const selection = current.read.selection();
+      const selection = selectionGet(current);
 
       if (!selection) return NO_PARAGRAPH_STYLE;
 
-      const firstBlock = current.read.nodes.blocks({
+      const firstBlock = nodesBlocks(current, {
         mode: 'lowest',
         root: selectionRoot(selection),
       })[0]?.[0];
@@ -276,18 +283,16 @@ function MountedParagraphBorderToolbarButton(
   };
 
   const canApply = () =>
-    !editor.read.view.isReadOnly() && editor.read.selection() !== null;
+    !editor.state.readOnly && selectionGet(editor) !== null;
 
   const applyBorder = (next: ParagraphBorder | undefined) => {
     if (!canApply() || !installed.border) return;
 
     const normalized = normalizeParagraphBorder(next);
-    const borderPlugin = editor.plugin(ParagraphBorderPlugin);
-
     if (!normalized) {
-      borderPlugin.update.clear();
+      paragraphBorderClear(editor);
     } else {
-      borderPlugin.update.set(normalized);
+      paragraphBorderSet(editor, normalized);
     }
   };
 
@@ -357,23 +362,20 @@ function MountedParagraphBorderToolbarButton(
     });
     editor.update((tx) => {
       if (installed.border) {
-        tx.plugin(ParagraphBorderPlugin).set(calloutBorder);
+        paragraphBorderSet(tx, calloutBorder);
       }
       if (installed.shading) {
-        tx.plugin(ParagraphShadingPlugin).set('rgba(59, 130, 246, 0.14)');
+        paragraphShadingSet(tx, 'rgba(59, 130, 246, 0.14)');
       }
     });
   };
 
   const applyShading = (color: string | null) => {
     if (!canApply() || !installed.shading) return;
-
-    const shadingPlugin = editor.plugin(ParagraphShadingPlugin);
-
     if (color === null) {
-      shadingPlugin.update.clear();
+      paragraphShadingClear(editor);
     } else {
-      shadingPlugin.update.set(color);
+      paragraphShadingSet(editor, color);
     }
   };
 
@@ -381,8 +383,8 @@ function MountedParagraphBorderToolbarButton(
     if (!canApply()) return;
 
     editor.update((tx) => {
-      if (installed.border) tx.plugin(ParagraphBorderPlugin).clear();
-      if (installed.shading) tx.plugin(ParagraphShadingPlugin).clear();
+      if (installed.border) paragraphBorderClear(tx);
+      if (installed.shading) paragraphShadingClear(tx);
     });
   };
 
@@ -423,7 +425,7 @@ function MountedParagraphBorderToolbarButton(
         data-slot="paragraph-border-popover"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <div className="flex flex-col gap-3">
@@ -703,7 +705,7 @@ function MountedParagraphBorderToolbarButton(
               variant="secondary"
               onClick={() => {
                 setOpen(false);
-                editor.api.dom.focus();
+                focusEditor(editor);
               }}
             >
               Done

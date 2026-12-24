@@ -10,6 +10,13 @@ import {
   Scan,
   TextIcon,
 } from 'lucide-react';
+import {
+  focusEditor,
+  getEditableElement,
+  resolveWindow,
+  selectionSetNodes,
+  startEditorDrag,
+} from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
 import {
@@ -17,6 +24,7 @@ import {
   type ImageFocus,
   type ImageWrap,
   ImagePlugin,
+  imageSet,
 } from 'platejs/media';
 import {
   EditorElement,
@@ -37,7 +45,7 @@ import {
   isInertRemoteMedia,
   PendingRemoteMediaCard,
 } from './inert-remote-media';
-import { MediaPreviewPlugin } from './media-preview-dialog';
+import { MediaPreviewPlugin, openMediaPreview } from './media-preview-dialog';
 import { MediaToolbar, useObjectSelected } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
@@ -238,7 +246,7 @@ function PreviewableImageElement(
 const readEditableContentWidth = (
   editor: ReturnType<typeof useEditor>
 ): number | undefined => {
-  const editable = editor.api.dom.editable();
+  const editable = getEditableElement(editor);
 
   if (!editable) return undefined;
 
@@ -277,7 +285,7 @@ const createEditableWidthStore = (
         return () => {};
       }
 
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
 
       if (!editable) return () => {};
 
@@ -374,11 +382,15 @@ function ImageElementView({
     inert || !preview.installed || isCropping
       ? undefined
       : () => {
-          editor.update.selection.setNodes([props.element], {
-            mode: 'object',
-          });
-          editor.api.dom.resolveWindow()?.getSelection()?.removeAllRanges();
-          preview.api.open(path, props.element.url);
+          if (!editor.state.readOnly) {
+            editor.update((tx) => {
+              selectionSetNodes(tx, [props.element], {
+                mode: 'object',
+              });
+            });
+          }
+          resolveWindow(editor)?.getSelection()?.removeAllRanges();
+          openMediaPreview(editor, path, props.element.url);
         };
   const handleImageDoubleClick = openPreview
     ? (event: React.MouseEvent<HTMLImageElement>) => {
@@ -420,14 +432,11 @@ function ImageElementView({
     (nextCrop: ImageCrop | undefined, nextFocus: ImageFocus | undefined) => {
       editor.update((tx) => {
         tx.history.isolate();
-        tx.plugin(ImagePlugin).set(
-          { crop: nextCrop, focus: nextFocus },
-          { at: path }
-        );
+        imageSet(tx, { crop: nextCrop, focus: nextFocus }, { at: path });
       });
       setCropping(false);
       setPlacingFocus(false);
-      editor.api.dom.focus();
+      focusEditor(editor);
     },
     [editor, path]
   );
@@ -442,7 +451,7 @@ function ImageElementView({
   const cancelCrop = () => {
     setCropping(false);
     setPlacingFocus(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const resetCrop = () => {
@@ -456,7 +465,7 @@ function ImageElementView({
 
     const doc =
       cropStageRef.current?.ownerDocument ??
-      editor.api.dom.editable()?.ownerDocument ??
+      getEditableElement(editor)?.ownerDocument ??
       document;
     const rawTarget = event.target;
     const scopeNode =
@@ -465,7 +474,7 @@ function ImageElementView({
         : doc.activeElement;
     const scopeElement =
       scopeNode instanceof Element ? scopeNode : scopeNode?.parentElement;
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     const cropStage = cropStageRef.current;
     const cropToolbar = scopeElement?.closest(
       '[data-slot="image-crop-toolbar"]'
@@ -495,7 +504,7 @@ function ImageElementView({
       event.stopImmediatePropagation();
       setCropping(false);
       setPlacingFocus(false);
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
   });
 
@@ -504,7 +513,7 @@ function ImageElementView({
 
     const doc =
       cropStageRef.current?.ownerDocument ??
-      editor.api.dom.editable()?.ownerDocument ??
+      getEditableElement(editor)?.ownerDocument ??
       document;
     const win = doc.defaultView ?? window;
 
@@ -578,7 +587,7 @@ function ImageElementView({
 
   React.useLayoutEffect(() => {
     if (!isWrapped) return undefined;
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
     if (!editable) return undefined;
     const next = (IMAGE_WRAP_COUNTS.get(editable) ?? 0) + 1;
     IMAGE_WRAP_COUNTS.set(editable, next);
@@ -597,7 +606,8 @@ function ImageElementView({
   const setWrap = (nextWrap: ImageWrap | undefined) => {
     editor.update((tx) => {
       tx.history.isolate();
-      tx.plugin(ImagePlugin).set(
+      imageSet(
+        tx,
         nextWrap
           ? { wrap: nextWrap }
           : { wrap: undefined, wrapMargin: undefined },
@@ -611,7 +621,7 @@ function ImageElementView({
 
     editor.update((tx) => {
       tx.history.isolate();
-      tx.plugin(ImagePlugin).set({ wrapMargin: clamped }, { at: path });
+      imageSet(tx, { wrapMargin: clamped }, { at: path });
     });
   };
 
@@ -624,7 +634,7 @@ function ImageElementView({
 
     const handleDragStart = (event: React.DragEvent<HTMLImageElement>) => {
       if (
-        !editor.api.dom.drag.start(event.nativeEvent, {
+        !startEditorDrag(editor, event.nativeEvent, {
           node: props.element,
         })
       ) {
@@ -1054,10 +1064,7 @@ function ImageElementView({
         onSave: (nextAlt) => {
           editor.update((tx) => {
             tx.history.isolate();
-            tx.plugin(ImagePlugin).set(
-              { alt: nextAlt.trim() || undefined },
-              { at: path }
-            );
+            imageSet(tx, { alt: nextAlt.trim() || undefined }, { at: path });
           });
         },
         placeholder: 'Describe the image...',
@@ -1099,7 +1106,7 @@ function ImageElementView({
               onResizeEnd={(width) =>
                 editor.update((tx) => {
                   tx.history.isolate();
-                  tx.plugin(ImagePlugin).set({ width }, { at: path });
+                  imageSet(tx, { width }, { at: path });
                 })
               }
             >

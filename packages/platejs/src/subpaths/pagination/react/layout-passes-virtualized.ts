@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
+import { blockCount, nodeKey } from '../../../core';
 import type {
   PageInsertionBudget,
   PageLayoutSnapshot,
@@ -318,7 +319,7 @@ export function runVirtualizedLayoutPass(
 
   const activeRoot = editable.getAttribute('data-editor-root') || 'main';
   const normRoot = activeRoot === 'main' ? undefined : activeRoot;
-  const totalCount = editor.read.blockCount(normRoot);
+  const totalCount = blockCount(editor, normRoot);
 
   if (totalCount === 0) {
     publishEmptyLayoutState(ctx, activeFlow, true);
@@ -328,7 +329,7 @@ export function runVirtualizedLayoutPass(
   const allKeys = new Array<string>(totalCount);
   const keyToModelIndex = new Map<string, number>();
   for (let i = 0; i < totalCount; i += 1) {
-    const rawKey = editor.read.key([i], normRoot);
+    const rawKey = nodeKey(editor, [i], normRoot);
     const keyStr =
       rawKey !== null && rawKey !== undefined ? String(rawKey) : String(i);
     allKeys[i] = keyStr;

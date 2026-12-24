@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { historyRecord, historyRegister, nodesSet } from '../../../core';
 import {
   BaseDatabasePlugin,
   type BaseDatabasePluginState,
@@ -331,7 +332,7 @@ export function useDatabaseView({
       if (elementViewId !== viewId) {
         editor.update((tx) => {
           tx.history?.skip?.();
-          tx.nodes.set({ viewId }, { at: path });
+          nodesSet(tx, { viewId }, { at: path });
         });
       }
     } else {
@@ -724,7 +725,7 @@ function acquireMemoryDatabaseHistory(
       notify,
       unregister: noop,
     };
-    entry.unregister = editor.api.history.register(databaseWriteEffect, {
+    entry.unregister = historyRegister(editor, databaseWriteEffect, {
       replay: (step) => {
         try {
           store.replay?.(buildMemoryReplayRequest(step));
@@ -839,7 +840,7 @@ export function useMemoryDatabase(
             target: 'after',
             writeId: createLocalKey(),
           };
-          editor.api.history.record(databaseWriteEffect, step);
+          historyRecord(editor, databaseWriteEffect, step);
         }
         return true;
       } catch (error) {

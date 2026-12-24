@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import type { Editor as CoreEditor } from '../../core';
+import { getEditableElement, getEditorRootElement } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import {
   useOptionalEditor as useCoreOptionalEditor,
@@ -106,7 +107,7 @@ export function useEditableRef(): RefObject<HTMLDivElement | null> {
     () => ({
       current:
         isNested && editor
-          ? (editor.api.dom.editable() as HTMLDivElement | null)
+          ? (getEditableElement(editor) as HTMLDivElement | null)
           : null,
     }),
     [editor, isNested]
@@ -141,25 +142,21 @@ export const resolveOptionalTargetEditor = (
 const useDomElement = (
   explicit: unknown,
   prop: 'editableElement' | 'rootElement' | 'scrollElement',
-  apiMethod?: 'editable' | 'root'
+  fallback?: (ed: CoreEditor) => unknown
 ): HTMLElement | null =>
   useDomRuntimeValue(
     resolveOptionalTargetEditor(explicit, useContextOrControllerEditor()),
     (ed, rt) =>
-      ed
-        ? (rt?.[prop] ??
-          (apiMethod ? ed.api?.dom?.[apiMethod]?.() : null) ??
-          null)
-        : null
+      ed ? ((rt?.[prop] ?? fallback?.(ed) ?? null) as HTMLElement | null) : null
   );
 
 /** Subscribes to the mounted contenteditable HTMLElement for an editor. */
 export const useEditorEditableElement = (explicitEditor?: unknown) =>
-  useDomElement(explicitEditor, 'editableElement', 'editable');
+  useDomElement(explicitEditor, 'editableElement', getEditableElement);
 
 /** Subscribes to the mounted root wrapper HTMLElement for an editor. */
 export const useEditorRootElement = (explicitEditor?: unknown) =>
-  useDomElement(explicitEditor, 'rootElement', 'root');
+  useDomElement(explicitEditor, 'rootElement', getEditorRootElement);
 
 /** Subscribes to the scroll container HTMLElement associated with an editor. */
 export const useEditorScrollElement = (explicitEditor?: unknown) =>

@@ -38,8 +38,20 @@ import {
   type EditorLens,
   type EditorViewOptions,
   createEditorView,
+  childrenGet,
+  lastCommitGet,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  resolveWindow,
+  valueGet,
 } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  projectAuthoredDocument,
+  authoredDecide,
+  authoredChanges,
+} from 'platejs/authored';
 import {
   DECK_THEMES,
   type DeckJsonNode,
@@ -59,7 +71,7 @@ import {
   selectDeckSlideRootIndices,
 } from 'platejs/deck';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { InkPlugin } from 'platejs/ink/react';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
 import {
   EditorContent,
   EditorRoot,
@@ -456,7 +468,7 @@ export function splitDeckSlide(
 ): boolean {
   if (slide.kind !== 'document') return false;
 
-  const children = editor.read.value().children as unknown as DeckJsonNode[];
+  const children = valueGet(editor).children as unknown as DeckJsonNode[];
   const indices = selectDeckSlideRootIndices(children, 'main', slide, {
     ...options,
     includeHidden: true,
@@ -500,7 +512,7 @@ export function splitDeckSlide(
 
     editor.update((tx) => {
       tx.history.newBatch();
-      tx.nodes.insert(splitSeparator, { at: [insertAt] });
+      nodesInsert(tx, splitSeparator, { at: [insertAt] });
     });
 
     return true;
@@ -533,9 +545,9 @@ export function splitDeckSlide(
       editor.update((tx) => {
         tx.history.newBatch();
         for (let r = rows.length - 1; r >= keepCount + 1; r -= 1) {
-          tx.nodes.remove({ at: [bodyIndex, r] });
+          nodesRemove(tx, { at: [bodyIndex, r] });
         }
-        tx.nodes.insert([...splitSeparator, secondTable], {
+        nodesInsert(tx, [...splitSeparator, secondTable], {
           at: [bodyIndex + 1],
         });
       });
@@ -572,8 +584,8 @@ export function splitDeckSlide(
 
       editor.update((tx) => {
         tx.history.newBatch();
-        tx.nodes.remove({ at: [bodyIndex] });
-        tx.nodes.insert([firstCode, ...splitSeparator, secondCode], {
+        nodesRemove(tx, { at: [bodyIndex] });
+        nodesInsert(tx, [firstCode, ...splitSeparator, secondCode], {
           at: [bodyIndex],
         });
       });
@@ -587,11 +599,9 @@ export function splitDeckSlide(
 
   editor.update((tx) => {
     tx.history.newBatch();
-    tx.nodes.insert(
-      [
-        ...splitSeparator,
-        { children: [{ text: '' }], type: 'paragraph' } as Descendant,
-      ],
+    nodesInsert(
+      tx,
+      [...splitSeparator, { children: [{ text: '' }], type: 'paragraph' }],
       { at: [insertAt] }
     );
   });
@@ -822,10 +832,11 @@ function resolveProjectedEditorDocument(
   editor: Editor,
   projection: 'accepted' | 'proposed'
 ): EditorDocumentValue {
-  const raw = editor.read.value();
+  const raw = valueGet(editor);
   const authored = editor.plugin(AuthoredPlugin);
   const hasPendingAuthored =
-    authored.installed && authored.read.changes({ limit: 1 }).items.length > 0;
+    authored.installed &&
+    authoredChanges(editor, { limit: 1 }).items.length > 0;
 
   return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
 }
@@ -860,7 +871,7 @@ function canReuseDeckOnActiveSlideTextEdit(
   previous: DeckProjection,
   activeSlideId: string
 ): boolean {
-  const commit = editor.read.lastCommit();
+  const commit = lastCommitGet(editor);
 
   if (!commit) return false;
   if (
@@ -876,7 +887,7 @@ function canReuseDeckOnActiveSlideTextEdit(
 
   if (
     authored.installed &&
-    authored.read.changes({ limit: 1 }).items.length > 0
+    authoredChanges(editor, { limit: 1 }).items.length > 0
   ) {
     return false;
   }
@@ -897,10 +908,10 @@ function canReuseDeckOnActiveSlideTextEdit(
   if (touchedKeys.length === 0) return false;
 
   const activeIndices = new Set(activeSlide.source.blockIndices);
-  const children = editor.read.children();
+  const children = childrenGet(editor);
 
   for (const key of touchedKeys) {
-    const entry = editor.read.nodes.get(key);
+    const entry = nodesGet(editor, key);
 
     if (!entry) return false;
 
@@ -1047,12 +1058,12 @@ export function useProjectedDeck(
 
       previousActiveIdRef.current = activeLiveSlideId;
 
-      const rawValue = current.read.value();
-      const revision = current.read.revision();
+      const rawValue = valueGet(current);
+      const revision = current.state.version;
       const authored = current.plugin(AuthoredPlugin);
       const hasPendingAuthored =
         authored.installed &&
-        authored.read.changes({ limit: 1 }).items.length > 0;
+        authoredChanges(current, { limit: 1 }).items.length > 0;
       const cached = lastSnapshotRef.current;
 
       if (
@@ -1219,7 +1230,7 @@ export function createDeckSlideView(
   const authoredPlugin = editor.plugin(AuthoredPlugin);
   const hasPendingAuthored =
     authoredPlugin.installed &&
-    authoredPlugin.read.changes({ limit: 1 }).items.length > 0;
+    authoredChanges(editor, { limit: 1 }).items.length > 0;
   const authored =
     authoredOption ??
     (hasPendingAuthored ? { preview: projection } : undefined);
@@ -1474,7 +1485,7 @@ export async function printDeck(
   const projectionMode = options.projection ?? 'accepted';
   const presentation = options.presentation ?? DEFAULT_DECK_PRESENTATION;
   const includeNotes = options.includeNotes ?? false;
-  const storedDesign = readDeckDesignRecord(editor.read.value());
+  const storedDesign = readDeckDesignRecord(valueGet(editor));
   const stageSize =
     options.defaultStageSize ??
     (storedDesign?.aspectRatio
@@ -1534,11 +1545,11 @@ export async function printDeck(
     );
   }
 
-  const ownerDoc = editor.api.dom.resolveWindow()?.document ?? document;
+  const ownerDoc = resolveWindow(editor)?.document ?? document;
   const resolvedTheme = options.theme
     ? resolveDeckTheme(options.theme)
     : storedDesign
-      ? resolveDeckDesignTokens(editor.read.value(), 'minimal')
+      ? resolveDeckDesignTokens(valueGet(editor), 'minimal')
       : null;
   const isDarkTheme =
     options.theme === 'dark' ||
@@ -1641,7 +1652,7 @@ export function DeckLiveSlide({
 }: DeckLiveSlideProps) {
   const editorReadOnly = useEditorSelector(
     editor,
-    (current) => current.read.view.isReadOnly(),
+    (current) => current.state.readOnly,
     { dependsOn: 'readOnly' }
   );
   const hasPendingAuthored = useEditorSelector(
@@ -1652,7 +1663,8 @@ export function DeckLiveSlide({
       const plugin = current.plugin(AuthoredPlugin);
 
       return (
-        plugin.installed && plugin.read.changes({ limit: 1 }).items.length > 0
+        plugin.installed &&
+        authoredChanges(current, { limit: 1 }).items.length > 0
       );
     },
     { dependsOn: 'authored' }
@@ -1661,7 +1673,7 @@ export function DeckLiveSlide({
   const hasBoardPlugin = useEditorSelector(
     editor,
     (current) =>
-      current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
+      current.state.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
     { dependsOn: 'structure' }
   );
 
@@ -1950,7 +1962,7 @@ function DeckStaticLiveLensThumbnail({
 
   const slideRevision = useEditorSelector(
     slideView ?? editor,
-    (current) => current.read.revision(),
+    (current) => current.state.version,
     { dependsOn: 'document' }
   );
 
@@ -2465,7 +2477,7 @@ export function DeckSlideCanvas({
   const hasBoardPlugin = useEditorSelector(
     editor,
     (current) =>
-      current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
+      current.state.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
     { dependsOn: 'structure' }
   );
   const isLiveBoardFrame =
@@ -3091,7 +3103,7 @@ function DeckPresenterModal({
 }>) {
   const editorReadOnly = useEditorSelector(
     editor,
-    (current) => current.read.view.isReadOnly(),
+    (current) => current.state.readOnly,
     { dependsOn: 'readOnly' }
   );
   const hasPendingAuthored = useEditorSelector(
@@ -3101,7 +3113,7 @@ function DeckPresenterModal({
 
       return (
         authored.installed &&
-        authored.read.changes({ limit: 1 }).items.length > 0
+        authoredChanges(current, { limit: 1 }).items.length > 0
       );
     },
     { dependsOn: 'authored' }
@@ -3530,19 +3542,17 @@ function DeckPresenterModal({
 
   const togglePresenterInk = React.useCallback(() => {
     if (!hasInkPlugin || !isStageEditable) return;
-    const ink = editor.plugin(InkPlugin).api;
-
     setInkActive((prev) => {
       const next = !prev;
 
       if (next) {
-        ink.setHidden(false);
-        ink.setTool({
+        inkSetHidden(editor, false);
+        inkSetTool(editor, {
           brush: { color: '#ef4444', opacity: 1, size: 3 },
           type: 'draw',
         });
       } else {
-        ink.setTool(null);
+        inkSetTool(editor, null);
       }
 
       return next;
@@ -3575,13 +3585,13 @@ function DeckPresenterModal({
       const authored = editor.plugin(AuthoredPlugin);
 
       if (!authored.installed) return;
-      const pending = authored.read.changes().items;
+      const pending = authoredChanges(editor).items;
 
       if (pending.length === 0) return;
 
       editor.update((tx) => {
         tx.history.newBatch();
-        tx.plugin(AuthoredPlugin).decide([{ action, changes: [...pending] }]);
+        authoredDecide(tx, [{ action, changes: [...pending] }]);
       });
       setAuthoredPreviewMode('accepted');
     },

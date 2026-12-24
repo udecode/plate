@@ -1,4 +1,5 @@
 import { HistoryReplayPort } from '../../core';
+import { canRedo, canUndo, historyRegister } from '../../core/queries/editor';
 import { type Editor, type EditorEffectType, HistoryPlugin } from '../root';
 import type { DocumentReplayResult } from './document-mutations';
 
@@ -103,9 +104,7 @@ export const attachSyncedEditorHistory = ({
 }>): (() => void) => {
   const hasLiveHistory = () => {
     const history = editor.plugin(HistoryPlugin);
-    return (
-      history.installed && (history.read.hasUndo() || history.read.hasRedo())
-    );
+    return history.installed && (canUndo(editor) || canRedo(editor));
   };
 
   if (
@@ -220,9 +219,9 @@ export const createDocumentHistoryEffectHandler = <TStep>(
       );
     }
 
-    return history.api.register(effect, {
+    return historyRegister(editor, effect, {
       replay: async (step, { editor: replayEditor }) => {
-        if (isReadOnly() || replayEditor.read.view.isReadOnly()) {
+        if (isReadOnly() || replayEditor.state.readOnly) {
           return { reason: 'read-only', status: 'blocked' };
         }
 

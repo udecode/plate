@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { persistedGet } from '../../../core';
 import type { Editor, PersistedDocument, Value } from '../../root';
 import {
   createWorkspaceTransclusionHost,
@@ -104,7 +105,7 @@ export function useWorkspaceTransclusionHost(
         isTransclusionEditorMutable(editor)
       ) {
         current.onUnmountSnapshot(
-          stripTransclusionRoots(editor.read.persisted(), stableConfig)
+          stripTransclusionRoots(persistedGet(editor), stableConfig)
         );
       }
       unbind();

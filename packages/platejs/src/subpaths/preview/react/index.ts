@@ -20,6 +20,7 @@ import {
   pathCompare,
   pathEquals,
   type Point,
+  valueGet,
 } from '../../../core';
 import { readDOMSelectionRange } from '../../../dom';
 import {
@@ -194,7 +195,7 @@ export function EditorPreview<T = unknown>({
     ) {
       return explicitSource as DocumentValue;
     }
-    if (editor) return editor.read.value();
+    if (editor) return valueGet(editor);
     return null;
   })();
 

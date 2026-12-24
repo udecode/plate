@@ -12,10 +12,10 @@ const editor = createEditor({
   plugins: [/* your plugins */],
 });
 
-editor.api.debug.log('This is a log message');
-editor.api.debug.info('This is an info message');
-editor.api.debug.warn('This is a warning');
-editor.api.debug.error('This is an error');
+debugLog(editor, 'This is a log message');
+debugInfo(editor, 'This is an info message');
+debugWarn(editor, 'This is a warning');
+debugError(editor, 'This is an error');
 ```
 
 ### 日志级别
@@ -77,7 +77,7 @@ const editor = createEditor({
 
 ```ts
 try {
-  editor.api.debug.error('An error occurred', 'CUSTOM_ERROR', { details: 'Additional information' });
+  debugError(editor, 'An error occurred', 'CUSTOM_ERROR', { details: 'Additional information' });
 } catch (error) {
   if (error instanceof EditorError) {
     console.debug(error.type); // 'CUSTOM_ERROR'
@@ -168,7 +168,7 @@ React DevTools 对于调试 Plate 组件非常有用：
 
 ## 调试错误类型
 
-`editor.api.debug.error(message, type, details)` 使用传入的类型（`DebugErrorType`：`'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`）作为日志前缀。
+`editor.plugin(DebugPlugin).api.error(message, type, details)` 使用传入的类型（`DebugErrorType`：`'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`）作为日志前缀。
 当 `throwErrors` 为 `true`（默认值）时会抛出 `EditorError`，默认类型为 `DEFAULT`。
 应用可以传入自己的字符串来标记诊断信息。
 

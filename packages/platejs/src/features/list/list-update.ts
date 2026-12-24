@@ -13,6 +13,10 @@ import {
   sameValue,
   type Selection as CoreSelection,
   type Transaction,
+  blocksInsert,
+  nodesBlock,
+  nodesSet,
+  pointsStart,
 } from '../../core';
 import { getSelectionRoot } from '../basic-styles/selection';
 import { HeadingPlugin } from '../basic/heading';
@@ -56,7 +60,7 @@ const assignInsertedListId = (
     normalizeElementListKind(previous) === listType
       ? previous.listId
       : freshListId();
-  if (id !== undefined) tx.setNodeProps(path, { listId: id }, root);
+  if (id !== undefined) nodesSet(tx, { listId: id }, { at: path, root });
 };
 
 export function createListUpdateActions(ctx: Record<string, unknown>) {
@@ -78,8 +82,8 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           if (options?.preserveProps) {
             tx.tags.add('list:preserve-props');
           }
-          tx.setNodeProps(
-            path,
+          nodesSet(
+            tx,
             {
               ...(options?.preserveProps ? {} : { checked: undefined }),
               indent: undefined,
@@ -92,7 +96,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
               listType: undefined,
               ...(el.type === 'list' ? { type: 'paragraph' } : {}),
             },
-            root
+            { at: path, root }
           );
           changed = true;
         }
@@ -133,10 +137,10 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
                 break;
               }
               if (lockedIndentTarget(next)) continue;
-              tx.setNodeProps(
-                [...path.slice(0, -1), j],
+              nodesSet(
+                tx,
                 { listId: prev.listId },
-                root
+                { at: [...path.slice(0, -1), j], root }
               );
               changed = true;
             }
@@ -144,10 +148,10 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           break;
         }
         if (node.listRestart !== undefined || node.listStart !== undefined) {
-          tx.setNodeProps(
-            path,
+          nodesSet(
+            tx,
             { listRestart: undefined, listStart: undefined },
-            root
+            { at: path, root }
           );
           changed = true;
         }
@@ -185,7 +189,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         type: 'paragraph',
       };
       const root = opts?.root ?? getSelectionRoot(tx.selection());
-      const path = tx.blocks.insert(newNode, {
+      const path = blocksInsert(tx, newNode, {
         replaceEmpty: true,
         ...opts,
         reuse: false,
@@ -228,7 +232,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           continue;
         }
         if (node.listRestart !== startVal) {
-          tx.setNodeProps(path, { listRestart: startVal }, root);
+          nodesSet(tx, { listRestart: startVal }, { at: path, root });
           changed = true;
         }
       }
@@ -448,7 +452,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           )
         ) {
           changed = true;
-          tx.setNodeProps(path, patch, root);
+          nodesSet(tx, patch, { at: path, root });
         }
       }
       return changed;
@@ -460,9 +464,8 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
       const sel = tx.selection();
       const root =
         opts?.at && 'kind' in opts.at
-          ? (getSelectionRoot(opts.at) ??
-            (ctx.editor as Editor).read.view.root())
-          : (getSelectionRoot(sel) ?? (ctx.editor as Editor).read.view.root());
+          ? (getSelectionRoot(opts.at) ?? (ctx.editor as Editor).state.root)
+          : (getSelectionRoot(sel) ?? (ctx.editor as Editor).state.root);
       const rawType = opts?.type ?? 'bulleted';
       const listType =
         rawType === 'task' || rawType === 'todo'
@@ -528,8 +531,8 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         }
         const curKind = normalizeElementListKind(node);
         if (curKind === listType) {
-          tx.setNodeProps(
-            path,
+          nodesSet(
+            tx,
             {
               checked: undefined,
               indent: num(node.indent) > 1 ? num(node.indent) - 1 : undefined,
@@ -541,7 +544,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
               listStyleType: undefined,
               listType: undefined,
             },
-            root
+            { at: path, root }
           );
         } else {
           let resolvedListId =
@@ -574,8 +577,8 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
               }
             }
           }
-          tx.setNodeProps(
-            path,
+          nodesSet(
+            tx,
             {
               ...(listType === 'task'
                 ? { checked: Boolean(node.checked) }
@@ -587,7 +590,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
               listId: resolvedListId ?? allocateBatchListId(),
               listType,
             },
-            root
+            { at: path, root }
           );
         }
         converted = true;
@@ -636,7 +639,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         !opts?.before &&
         !opts?.at &&
         (opts?.root === undefined || opts.root === selRoot)
-          ? tx.nodes.block()
+          ? nodesBlock(tx)
           : undefined;
       if (
         currentBlock &&
@@ -644,7 +647,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         normalizeElementListKind(currentBlock[0]) === listType
       ) {
         if (opts?.select) {
-          const point = tx.points.start(currentBlock[1], root);
+          const point = pointsStart(tx, currentBlock[1], root);
           if (point) {
             tx.setSelection({
               anchor: point,
@@ -656,7 +659,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         }
         return true;
       }
-      const inserted = tx.blocks.insert(newNode, {
+      const inserted = blocksInsert(tx, newNode, {
         ...(currentBlock ? { after: currentBlock[1] } : {}),
         replaceEmpty: true,
         ...opts,

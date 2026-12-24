@@ -69,15 +69,16 @@ const editor = createEditor({
 ```tsx showLineNumbers
 import { TabbablePlugin } from 'platejs/tabbable/react';
 import { createEditor } from 'platejs/react';
+import { selectionIsExpanded } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     TabbablePlugin.configure({
       initialState: {
-        query: ({ editor }) => !editor.read.selection.isExpanded(),
+        query: ({ editor }) => !selectionIsExpanded(editor),
         globalEventListener: true,
-        isTabbable: ({ editor, entry }) => editor.read.schema.isVoid(entry.node),
+        isTabbable: ({ editor, entry }) => editor.state.schema.isVoid(entry.node),
       },
     }),
   ],
@@ -107,7 +108,7 @@ Use `initialState.query` to disable Tabbable in a custom context where no shortc
 ```tsx
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }) => !editor.read.selection.isExpanded(),
+    query: ({ editor }) => !selectionIsExpanded(editor),
   },
 });
 ```
@@ -118,8 +119,8 @@ If you keep Indent's shortcuts enabled, restrict Tabbable to selections containi
 TabbablePlugin.configure({
   initialState: {
     query: ({ editor }) =>
-      editor.read.nodes.some({
-        match: (node) => editor.read.schema.isVoid(node),
+      nodesSome(editor, {
+        match: (node) => editor.state.schema.isVoid(node),
       }),
   },
 });
@@ -136,7 +137,7 @@ TabbablePlugin.configure({
   initialState: {
     isTabbable: ({ editor, entry }) =>
       entry.node.type === CUSTOM_ELEMENT ||
-      editor.read.schema.isVoid(entry.node),
+      editor.state.schema.isVoid(entry.node),
   },
 });
 ```
@@ -152,7 +153,7 @@ TabbablePlugin.configure({
   initialState: {
     globalEventListener: true,
     insertTabbableEntries: ({ editor }) => {
-      const selectedEntry = editor.read.nodes.above();
+      const selectedEntry = nodesAbove(editor);
 
       if (!selectedEntry) return [];
 
@@ -180,7 +181,7 @@ Plugin for managing tab order between tabbable elements. Configure all options u
 - `initialState.query` (`(context: TabbableEventContext) => boolean` *(optional)*): Decide whether Tabbable handles an unhandled `Tab` key pressed in editor text. A `Tab` pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order. **Default:** `() => true`.
 - `initialState.globalEventListener` (`boolean` *(optional)*): Listen on the editor's `ownerDocument` for unhandled `Tab` keys pressed on external entries returned by `insertTabbableEntries`. **Default:** `false`.
 - `initialState.insertTabbableEntries` (`(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>` *(optional)*): Add tabbable stops outside the editor. Returned stops bypass `isTabbable`. **Default:** `() => []`.
-- `initialState.isTabbable` (`(context: TabbableEventContext & { entry: TabbableEntry }) => boolean` *(optional)*): Decide whether an in-editor element joins the tab order. **Default:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`.
+- `initialState.isTabbable` (`(context: TabbableEventContext & { entry: TabbableEntry }) => boolean` *(optional)*): Decide whether an in-editor element joins the tab order. **Default:** `({ editor, entry }) => editor.state.schema.isVoid(entry.node)`.
 
 ## Types
 

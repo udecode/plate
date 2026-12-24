@@ -17,15 +17,29 @@ import {
   type NodeKey,
   isElementNode,
   nodeText,
+  nodesById,
+  pointsEnd,
+  pointsStart,
+  textDelete,
+  textInsert,
+  valueReplace,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardFramePlugin,
-  BaseBoardPlugin,
+  AuthoredPlugin,
+  authoredChange,
+  authoredDecide,
+  authoredPropose,
+} from 'platejs/authored';
+import {
   type BoardMemberEntry,
   type BoardPlace,
   type BoardShapeEntry,
+  boardArrowInsert,
+  boardFrameInsert,
+  boardMove,
+  boardResize,
+  boardShape,
+  boardShapes,
 } from 'platejs/board';
 import {
   BoardPlugin,
@@ -169,12 +183,11 @@ const ptOf = (n: BoardShapeEntry, ax = 0.5, ay = 0.5): Pt => ({
   y: n.place.y + n.size.height * ay,
 });
 const d2 = (a: Pt, b: Pt) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-const shapesOf = (ed: PlateEditor, k: NodeKey) =>
-  ed.plugin(BaseBoardPlugin).read.shapes(k);
+const shapesOf = (ed: PlateEditor, k: NodeKey) => boardShapes(ed, k);
 const isNote = (e: BoardMemberEntry | null): e is BoardShapeEntry =>
   e?.kind === 'shape' && e.node.type === 'boardNote';
 const readNote = (ed: PlateEditor, id: string) => {
-  const e = ed.plugin(BaseBoardPlugin).read.shape(id);
+  const e = boardShape(ed, id);
   return isNote(e) ? e : null;
 };
 const isLaunch = (n: BoardShapeEntry) =>
@@ -204,7 +217,7 @@ const anchors = (a: BoardShapeEntry, b: BoardShapeEntry) => {
 };
 
 export const findBoardBlockKey = (ed: PlateEditor) => {
-  const n = ed.read.nodes.byId('fairies-board')?.node;
+  const n = nodesById(ed, 'fairies-board')?.node;
   return n && isElementNode(n) ? ed.key(n) : null;
 };
 export const readBoardNotes = (ed: PlateEditor, k: NodeKey) =>
@@ -306,8 +319,8 @@ export const upsertClusterFrame = (
   );
   let id = cur?.kind === 'frame' ? cur.id : null;
   ed.update({ history: 'merge' }, (tx) => {
-    if (id) tx.plugin(BaseBoardPlugin).resize(id, f);
-    else id = tx.plugin(BaseBoardFramePlugin).insert(f, { board: k });
+    if (id) boardResize(tx, id, f);
+    else id = boardFrameInsert(tx, f, { board: k }) ?? null;
   });
   return id;
 };
@@ -324,17 +337,19 @@ export const commitFairyArrow = (
   const { endAnchor, startAnchor } = anchors(a, b);
   let id: string | null = null;
   ed.update({ history: 'new-batch' }, (tx) => {
-    id = tx.plugin(BaseBoardArrowPlugin).insert(
-      {
-        children: [para(p.label)],
-        end: { anchor: endAnchor, shape: p.endNoteId },
-        start: { anchor: startAnchor, shape: p.startNoteId },
-        strokeColor: p.strokeColor,
-        strokeWidth: 'm',
-        textSize: 's',
-      },
-      { board: k }
-    );
+    id =
+      boardArrowInsert(
+        tx,
+        {
+          children: [para(p.label)],
+          end: { anchor: endAnchor, shape: p.endNoteId },
+          start: { anchor: startAnchor, shape: p.startNoteId },
+          strokeColor: p.strokeColor,
+          strokeWidth: 'm',
+          textSize: 's',
+        },
+        { board: k }
+      ) ?? null;
   });
   return id;
 };
@@ -344,10 +359,10 @@ export const decideFairySummary = (
   action: 'accept' | 'reject'
 ) => {
   const a = ed.plugin(AuthoredPlugin);
-  const c = a.installed ? a.read.change(FAIRY_SUMMARY_CHANGE_ID) : null;
+  const c = a.installed ? authoredChange(ed, FAIRY_SUMMARY_CHANGE_ID) : null;
   if (!c) return false;
   ed.update({ history: 'new-batch' }, (tx) =>
-    tx.plugin(AuthoredPlugin).decide([{ action, changes: [c] }])
+    authoredDecide(tx, [{ action, changes: [c] }])
   );
   return true;
 };
@@ -360,29 +375,28 @@ export const writeSummaryDraft = (
 ) => {
   if (token === null) {
     decideFairySummary(ed, 'reject');
-    const cur = ed.read.nodes.byId(FAIRY_SUMMARY_BLOCK_ID);
-    const a = cur && ed.read.points.start(cur.path);
-    const f = cur && ed.read.points.end(cur.path);
+    const cur = nodesById(ed, FAIRY_SUMMARY_BLOCK_ID);
+    const a = cur && pointsStart(ed, cur.path);
+    const f = cur && pointsEnd(ed, cur.path);
     if (cur && nodeText(cur.node) && a && f) {
       ed.update({ history: 'new-batch' }, (tx) =>
-        tx.text.delete({ at: { anchor: a, focus: f } })
+        textDelete(tx, { at: { anchor: a, focus: f } })
       );
     }
     return Boolean(cur);
   }
-  const entry = ed.read.nodes.byId(FAIRY_SUMMARY_BLOCK_ID);
-  const at =
-    entry && isElementNode(entry.node) && ed.read.points.end(entry.path);
+  const entry = nodesById(ed, FAIRY_SUMMARY_BLOCK_ID);
+  const at = entry && isElementNode(entry.node) && pointsEnd(ed, entry.path);
   if (!at) return false;
   const reason = `Synthesized from ${noteCount} board stickies`;
   createEditorView(ed, { authorId: 'fairy-sera' }).update(
     { history: merge ? 'merge' : 'new-batch' },
     (tx) => {
-      tx.plugin(AuthoredPlugin).propose({
+      authoredPropose(tx, {
         changeId: FAIRY_SUMMARY_CHANGE_ID,
         data: { reason },
       });
-      tx.text.insert(token, { at });
+      textInsert(tx, token, { at });
     }
   );
   return true;
@@ -470,7 +484,7 @@ async function runFlight(
         await fly(to, lane, 220, n);
         const delta = { x: mv.to.x - n.place.x, y: mv.to.y - n.place.y };
         ed.update({ history: merged ? 'merge' : 'new-batch' }, (tx) =>
-          tx.plugin(BaseBoardPlugin).move([n.id], delta)
+          boardMove(tx, [n.id], delta)
         );
         merged = true;
       }
@@ -872,11 +886,11 @@ export default function BoardFairiesDemo() {
       const n = ss.filter(isNote).length;
       const f = ss.filter((s) => s.kind === 'frame').length;
       const a = ss.filter((s) => s.kind === 'arrow').length;
-      const block = cur.read.nodes.byId(FAIRY_SUMMARY_BLOCK_ID)?.node;
+      const block = nodesById(cur, FAIRY_SUMMARY_BLOCK_ID)?.node;
       const text = block ? nodeText(block).trim() : '';
       return {
         stats: `${n} notes${f ? ` · ${f} frames` : ''}${a ? ` · ${a} arrows` : ''}`,
-        status: cur.plugin(AuthoredPlugin).read.change(FAIRY_SUMMARY_CHANGE_ID)
+        status: authoredChange(cur, FAIRY_SUMMARY_CHANGE_ID)
           ? 'Tracked suggestion'
           : !text
             ? 'Dismissed'
@@ -927,7 +941,7 @@ export default function BoardFairiesDemo() {
               onClick={() => {
                 stopFairies(editor, true, true);
                 editor.update({ history: 'new-batch' }, (tx) =>
-                  tx.value.replace(initialDoc())
+                  valueReplace(tx, initialDoc())
                 );
               }}
             >

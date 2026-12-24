@@ -9,6 +9,7 @@ import {
   sameValue,
   type Transaction,
   rangeEdges,
+  nodeGet,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -35,7 +36,7 @@ const streams = new WeakMap<
 >();
 
 export function readStream(editor: Editor, root?: string) {
-  return streamForNodes(getRootNodes(editor, root), editor.read.schema);
+  return streamForNodes(getRootNodes(editor, root), editor.state.schema);
 }
 
 export function storedStream(editor: Editor, root?: string) {
@@ -46,7 +47,7 @@ export function storedStream(editor: Editor, root?: string) {
         ? (value.roots[root] ?? [])
         : []
       : value.children,
-    editor.read.schema
+    editor.state.schema
   );
 }
 
@@ -68,17 +69,17 @@ export function streamForNodes(
 }
 
 const revisions = new WeakMap<
-  Editor['read'],
+  Editor,
   { revision: number; fingerprint: string }
 >();
 
 export function commentRevision(editor: Editor) {
-  const revision = editor.read.revision();
-  const cached = revisions.get(editor.read);
+  const revision = editor.state.version;
+  const cached = revisions.get(editor);
   if (cached?.revision === revision) return cached.fingerprint;
   const { children, roots } = getRawDocumentValue(editor);
   const fingerprint = `doc:${fnv1a64Hex(JSON.stringify({ children, roots }))}`;
-  revisions.set(editor.read, { revision, fingerprint });
+  revisions.set(editor, { revision, fingerprint });
   return fingerprint;
 }
 
@@ -97,7 +98,7 @@ export function commentRangeInView(
     : undefined;
   if (observed) {
     const owner = getRootEditor(editor);
-    const revision = owner.read.revision();
+    const revision = owner.state.version;
     if (observed.revision !== revision || observed.preview !== preview) {
       observed.preview = preview;
       observed.revision = revision;
@@ -326,7 +327,7 @@ export function refreshSharedCommentAnchors({
     let next: CommentAnchor | null = null;
     if (structural) {
       next = recoverCommentQuote(
-        streamForNodes(nodes, editor.read.schema),
+        streamForNodes(nodes, editor.state.schema),
         anchor
       );
     } else if (anchor.start.elementId === anchor.end.elementId) {
@@ -337,7 +338,7 @@ export function refreshSharedCommentAnchors({
         if (toDocRoot(step.root) !== root) continue;
         const top = nodes[step.path[0]];
         if (!isElementNode(top)) continue;
-        const block = streamForNodes([top], editor.read.schema).blocksById.get(
+        const block = streamForNodes([top], editor.state.schema).blocksById.get(
           anchor.start.elementId
         )?.[0];
         const segment = block?.segments.find((item) =>
@@ -385,7 +386,7 @@ export function refreshSharedCommentAnchors({
         (step) => step.removed.length > 0 && toDocRoot(step.root) === root
       )
     ) {
-      const stream = streamForNodes(nodes, editor.read.schema);
+      const stream = streamForNodes(nodes, editor.state.schema);
       next = recoverCommentQuote(stream, anchor);
     }
     if (next && !sameValue(anchor, next)) {
@@ -412,7 +413,7 @@ export function encodeCommentAnchor(
   const editor = editorOrAnchor as Editor;
   const [start, end] = rangeEdges(range);
   const root = toDocRoot(start.root ?? end.root);
-  const scopedRoot = toDocRoot(editor.read.view.root());
+  const scopedRoot = toDocRoot(editor.state.root);
   if (
     EDITOR_INTERNALS.get(editor)?.isDestroyed() ||
     toDocRoot(start.root) !== toDocRoot(end.root) ||
@@ -472,7 +473,7 @@ export function encodeCommentAnchor(
       : null;
   }
   for (const point of [start, end]) {
-    const leaf = owner.read.node(point.path, targetRoot);
+    const leaf = nodeGet(owner, point.path, targetRoot);
     if (
       !isTextNode(leaf) ||
       !Number.isInteger(point.offset) ||

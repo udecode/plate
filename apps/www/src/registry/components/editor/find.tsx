@@ -9,15 +9,33 @@ import {
   rangeIsCollapsed,
   rangeStart,
   selectionRoot,
+  fragmentGet,
+  getEditableElement,
+  revealEditorTarget,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionIsCollapsed,
+  resolveEventRange,
+  focusEditor,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   isComposingKeyEvent,
   isHotkey,
   runtimeDecorators,
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
-import { BaseFindPlugin, type FindOptions } from 'platejs/find';
+import {
+  BaseFindPlugin,
+  type FindOptions,
+  findSelect,
+  findMatchAt,
+  findMove,
+  findReplace,
+  findReplaceAll,
+  findSearch,
+  findSetActiveIndex,
+} from 'platejs/find';
 import {
   type Editor,
   type EditorRootAreas,
@@ -252,10 +270,10 @@ export function closeFind(editor: Editor): boolean {
 }
 
 const isViewNonWritable = (view: Editor): boolean => {
-  if (view.read.view.isReadOnly()) return true;
+  if (view.state.readOnly) return true;
   const authored = view.plugin(AuthoredPlugin);
 
-  return authored.installed && 'preview' in authored.read.view();
+  return authored.installed && 'preview' in authoredView(view);
 };
 
 type FindBarState = {
@@ -265,7 +283,7 @@ type FindBarState = {
 };
 
 const revealMatchInDetails = (view: Editor | null | undefined, range: Range) =>
-  Boolean(view?.api.dom?.reveal(range));
+  Boolean(view ? revealEditorTarget(view, range) : undefined);
 
 const scrollMatchIntoView = ({
   areas,
@@ -291,8 +309,7 @@ const scrollMatchIntoView = ({
     ? editor
     : (Array.from(presentation?.views.keys() ?? []).find(
         (view) =>
-          (view.read.view.root() ?? 'main') === matchRoot &&
-          view.api.dom.editable()
+          (view.state.root ?? 'main') === matchRoot && getEditableElement(view)
       ) ??
       areas.nestedView(matchRoot) ??
       editor);
@@ -302,7 +319,7 @@ const scrollMatchIntoView = ({
   const revealedInNested =
     target !== editor && revealMatchInDetails(target, location);
   const scrollToMatch = () =>
-    target.api.dom.scrollIntoView(location, {
+    scrollEditorIntoView(target, location, {
       block: 'nearest',
       inline: 'nearest',
       ...(scrollMarginTop !== undefined
@@ -331,12 +348,11 @@ const scrollMatchIntoView = ({
 };
 
 const getSelectedText = (editor: Editor) => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
-  if (!selection || editor.read.selection.isCollapsed()) return undefined;
+  if (!selection || selectionIsCollapsed(editor)) return undefined;
 
-  return editor.read
-    .fragment(selection)
+  return fragmentGet(editor, selection)
     .map((node) => nodeText(node))
     .join('\n');
 };
@@ -874,7 +890,7 @@ function FindRoot({
       if (
         nested &&
         typeof nested.plugin === 'function' &&
-        nested.api.dom.editable() === rootElement
+        getEditableElement(nested) === rootElement
       ) {
         return { element: rootElement, view: nested };
       }
@@ -974,7 +990,7 @@ function FindRoot({
         let focusTarget =
           origin &&
           origin.element.isConnected &&
-          origin.view.api.dom.editable() === origin.element
+          getEditableElement(origin.view) === origin.element
             ? origin.view
             : editor;
 
@@ -985,7 +1001,7 @@ function FindRoot({
           const localRootAttr =
             editableRef.current?.getAttribute('data-editor-root') ?? 'main';
           if (targetRootAttr === localRootAttr) {
-            matchView = editor.api.dom.editable() ? editor : null;
+            matchView = getEditableElement(editor) ? editor : null;
             focusElement = editableRef.current?.isConnected
               ? editableRef.current
               : null;
@@ -994,7 +1010,7 @@ function FindRoot({
             if (
               nested &&
               typeof nested.plugin === 'function' &&
-              nested.api.dom.editable()
+              getEditableElement(nested)
             ) {
               matchView = nested;
               focusElement = null;
@@ -1006,8 +1022,8 @@ function FindRoot({
               const expectedRoot = matchRoot ?? 'main';
               if (views) {
                 for (const view of views.keys()) {
-                  const viewRoot = view.read.view.root() ?? 'main';
-                  if (viewRoot === expectedRoot && view.api.dom.editable()) {
+                  const viewRoot = view.state.root ?? 'main';
+                  if (viewRoot === expectedRoot && getEditableElement(view)) {
                     matchView = view;
                     focusElement = null;
                     break;
@@ -1064,14 +1080,14 @@ function FindRoot({
             : null);
         if (resolvedFocusElement) {
           resolvedFocusElement.focus();
-        } else if (focusTarget.api.dom.editable()) {
-          focusTarget.api.dom.focus();
+        } else if (getEditableElement(focusTarget)) {
+          focusEditor(focusTarget);
         }
         // Focusing a sibling editable can restore its previous native selection.
         if (matchView && !isViewNonWritable(matchView)) {
-          matchView.plugin(BaseFindPlugin).update.select();
+          findSelect(matchView);
         }
-        find.api.search('', { caseSensitive, regexp, wholeWord });
+        findSearch(editor, '', { caseSensitive, regexp, wholeWord });
       },
       open: (options?: string | FindOpenOptions) => {
         const active = getDeepActiveElement(editableRef.current?.ownerDocument);
@@ -1197,7 +1213,7 @@ function FindRoot({
       if (find.store.get('query') === '') return;
 
       event.preventDefault();
-      find.api.move(shortcut === 'next' ? 1 : -1);
+      findMove(editor, shortcut === 'next' ? 1 : -1);
       if (isOpen) {
         barEditor.plugin(FindBarPlugin).viewStore.set((current) => ({
           scrollToken: current.scrollToken + 1,
@@ -1211,7 +1227,7 @@ function FindRoot({
               barEditor,
               editor,
               range: activeMatch.range,
-              viewRoot: editor.read.view.root(),
+              viewRoot: editor.state.root,
             })
           : undefined;
       }
@@ -1271,7 +1287,7 @@ function FindRoot({
       if (find.store.get('query') === '') return;
 
       event.preventDefault();
-      find.api.move(shortcut === 'next' ? 1 : -1);
+      findMove(editor, shortcut === 'next' ? 1 : -1);
       if (isOpen) {
         barEditor.plugin(FindBarPlugin).viewStore.set((current) => ({
           scrollToken: current.scrollToken + 1,
@@ -1285,7 +1301,7 @@ function FindRoot({
               barEditor,
               editor,
               range: activeMatch.range,
-              viewRoot: editor.read.view.root(),
+              viewRoot: editor.state.root,
             })
           : undefined;
       }
@@ -1318,8 +1334,8 @@ function FindRoot({
       return;
     }
 
-    const range = origin.view.api.dom.resolveEventRange(event.nativeEvent);
-    const selection = origin.view.read.selection();
+    const range = resolveEventRange(origin.view, event.nativeEvent);
+    const selection = selectionGet(origin.view);
     let point: Point | null = null;
 
     if (range) {
@@ -1329,12 +1345,13 @@ function FindRoot({
     }
     if (!point) return;
 
-    const root = origin.view.read.view.root();
-    const hit = find.api.matchAt(
+    const { root } = origin.view.state;
+    const hit = findMatchAt(
+      editor,
       point.root === undefined && root ? { ...point, root } : point
     );
 
-    if (hit) find.api.setActiveIndex(hit.index);
+    if (hit) findSetActiveIndex(editor, hit.index);
   };
 
   const portaledOverlay =
@@ -1553,19 +1570,18 @@ function FindBar({
   const editor = useEditor();
   const presentation = React.useContext(FindPresentationContext);
   const barEditor = presentation?.editor ?? editor;
-  const viewRoot = useEditorSelector((current) => current.read.view.root());
+  const viewRoot = useEditorSelector((current) => current.state.root);
   const areas = useEditorRootAreas(editor);
   const isPreview = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
 
-      return authored.installed && 'preview' in authored.read.view();
+      return authored.installed && 'preview' in authoredView(current);
     },
     { dependsOn: 'authored' }
   );
   const readOnly = useEditorReadOnly() || isPreview;
   const find = editor.plugin(BaseFindPlugin);
-  const { api } = find;
   const { close } = useFind();
   const query = usePluginStore(BaseFindPlugin, 'query');
   const count = usePluginStore(BaseFindPlugin, 'count');
@@ -1654,7 +1670,7 @@ function FindBar({
     if (!deferredDraft || deferredDraft !== draft) return;
 
     const findState = find.store.get();
-    api.search(deferredDraft.query, {
+    findSearch(editor, deferredDraft.query, {
       caseSensitive: findState.caseSensitive,
       regexp: findState.regexp,
       wholeWord: findState.wholeWord,
@@ -1662,7 +1678,7 @@ function FindBar({
     setState((current) =>
       current?.draft === deferredDraft ? { ...current, draft: null } : current
     );
-  }, [api, deferredDraft, draft, find, setState]);
+  }, [deferredDraft, draft, editor, find, setState]);
 
   React.useEffect(() => {
     const requestedScroll = scrollToken !== lastScrollTokenRef.current;
@@ -1694,7 +1710,7 @@ function FindBar({
     if (!draft && !nextOptions) return;
 
     const resolvedOptions = nextOptions ?? options;
-    api.search(inputQuery, resolvedOptions);
+    findSearch(editor, inputQuery, resolvedOptions);
     setState((current) => current && { ...current, draft: null });
     if (nextOptions) {
       setStatus('');
@@ -1705,7 +1721,7 @@ function FindBar({
   const move = (delta: -1 | 1) => {
     flush();
     setStatus('');
-    api.move(delta);
+    findMove(editor, delta);
     requestScroll();
   };
 
@@ -1713,7 +1729,7 @@ function FindBar({
     flush();
     const beforeIndex = find.store.get('activeIndex');
     const hadMatch = find.store.get('activeMatch') !== null;
-    const replaced = find.update.replace(replacement, replaceOptions);
+    const replaced = findReplace(editor, replacement, replaceOptions);
     setStatus(!replaced && hadMatch ? 'Skipped (locked or unchanged)' : '');
     if (replaced || find.store.get('activeIndex') !== beforeIndex) {
       requestScroll();
@@ -1724,7 +1740,7 @@ function FindBar({
   const replaceAll = () => {
     flush();
     const beforeCount = find.store.get('count');
-    const replaced = find.update.replaceAll(replacement, replaceOptions) ?? 0;
+    const replaced = findReplaceAll(editor, replacement, replaceOptions) ?? 0;
     let nextStatus = '';
     if (replaced < beforeCount) {
       nextStatus =

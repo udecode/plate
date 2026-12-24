@@ -1,6 +1,8 @@
 import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
+  footnoteAnchor,
+  footnoteLabel,
 } from 'platejs/footnote';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
@@ -8,14 +10,13 @@ export function FootnoteReferenceElementStatic(
   props: EditorElementProps<typeof BaseFootnotePlugin>
 ) {
   const { element } = props;
-  const footnote = props.editor.plugin(BaseFootnotePlugin).read;
-  const root = props.editor.read.view.root?.();
-  const anchor = footnote.anchor({
+  const root = props.editor?.state.root;
+  const anchor = footnoteAnchor(props.editor, {
     path: props.path,
     ...(root && root !== 'main' ? { root } : {}),
   });
   const ref = element.ref ?? '';
-  const label = footnote.label({ ref }) ?? ref;
+  const label = footnoteLabel(props.editor, { ref }) ?? ref;
 
   return (
     <EditorElement
@@ -39,14 +40,13 @@ export function FootnoteDefinitionElementStatic(
   props: EditorElementProps<typeof BaseFootnoteDefinitionPlugin>
 ) {
   const { element } = props;
-  const footnote = props.editor.plugin(BaseFootnotePlugin).read;
-  const root = props.editor.read.view.root?.();
-  const anchor = footnote.anchor({
+  const root = props.editor?.state.root;
+  const anchor = footnoteAnchor(props.editor, {
     path: props.path,
     ...(root && root !== 'main' ? { root } : {}),
   });
   const ref = element.ref ?? '';
-  const label = footnote.label({ ref }) ?? ref;
+  const label = footnoteLabel(props.editor, { ref }) ?? ref;
 
   return (
     <EditorElement

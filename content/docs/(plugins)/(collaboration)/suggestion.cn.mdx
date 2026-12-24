@@ -105,15 +105,14 @@ export function SuggestionEditor() {
 交互式模式控件请通过 `AuthoredPlugin` 设置和读取已挂载 editor view 的 intent：
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredView, authoredSetView } from 'platejs/authored';
 import { useEditor, useEditorSelector } from 'platejs/react';
 
 export function SuggestionModeButton() {
   const editor = useEditor();
-  const authored = editor.plugin(AuthoredPlugin);
   const isSuggesting = useEditorSelector(
     (current) => {
-      const view = current.plugin(AuthoredPlugin).read.view();
+      const view = authoredView(current);
 
       return 'intent' in view && view.intent === 'propose';
     },
@@ -123,7 +122,7 @@ export function SuggestionModeButton() {
   return (
     <button
       onClick={() =>
-        authored.api.setView({ intent: isSuggesting ? 'edit' : 'propose' })
+        authoredSetView(editor, { intent: isSuggesting ? 'edit' : 'propose' })
       }
     >
       {isSuggesting ? '停止建议' : '建议修改'}
@@ -141,14 +140,11 @@ export function SuggestionModeButton() {
 要以所有待处理 change 都已接受或已拒绝的状态阅读文档，请把 view 切换为 preview：
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
-
-const authored = editor.plugin(AuthoredPlugin);
-
-authored.api.setView({ preview: 'proposed' });
+import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
+authoredSetView(editor, { preview: 'proposed' });
 ```
 
-Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更；`read.view()` 返回该 preview，例如 `{ preview: 'proposed' }`，它没有 intent。切换到 preview 不会接受或拒绝 change。不同 view 的坐标可能不同，因此请通过产生 selection 的 view 读取 selection 并应用编辑。用 `setView` 设置一个 intent 即可离开 preview。
+Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更；`authoredView(editor)` 返回该 preview，例如 `{ preview: 'proposed' }`，它没有 intent。切换到 preview 不会接受或拒绝 change。不同 view 的坐标可能不同，因此请通过产生 selection 的 view 读取 selection 并应用编辑。用 `authoredSetView` 设置一个 intent 即可离开 preview。
 
 在 preview 下，每个区块读取它所显示的存储内容上的卡片和 change，包括 preview 隐藏在其中的内容，以及 preview 去掉的外层元素上的卡片和 change，例如 preview 应用了待处理解除包裹的 quote。Preview 只按 node 的 key 或 path 读取它们，`useAuthoredGroups` 就是这样读取的；传入 point 或 range 会抛出 `platejs/authored` 导出的 `AuthoredPlaceError`。被 preview 隐藏的顶层区块，其卡片不会显示在任何区块上；要查看并决定这些卡片，请切换到编辑模式。例外是被合并的行，它会显示其两半之间被隐藏区块的卡片。Preview 为补全文档而添加的顶层区块，例如某个建议删除了唯一区块时 preview 显示的空段落，不显示任何卡片。它在容器内添加的区块，例如某个建议删除了 quote 中唯一的段落时，可能显示它所替代的隐藏段落的卡片。在 preview 下，复制的 discussion 会把建议或 change 讨论的弹出层锚定在最后按下触发按钮的段落上，并且只在该段落显示该讨论时才打开它。
 
@@ -166,7 +162,7 @@ const cards = useAuthoredGroups(blockKey);
 const { activeId, setActiveId } = useActiveAuthored();
 ```
 
-`useAuthoredGroups(blockKey)` 以 `read.groups` 摘要的形式，返回该 key 对应区块的审阅卡片。嵌套区块的 key 读取该区块自己的卡片。调用它的组件重新渲染时，以及审阅 delta 指名该区块或其当前任一卡片时，它会重新读取。delta 只指名顶层区块，因此对嵌套区块的 key，它只在该组件重新渲染或当前卡片变化时重新读取。控件需要某张卡片 ID 的最新摘要时，请读取 `editor.plugin(AuthoredPlugin).read.groupOf(card.id)`。用 `read.changes({ group: card.id })` 逐页读取卡片中的 change，或用 `read.groupDetails(card.id, { limit })` 读取审阅卡片显示的 change 及其 part。
+`useAuthoredGroups(blockKey)` 以 `authoredGroups` 摘要的形式，返回该 key 对应区块的审阅卡片。嵌套区块的 key 读取该区块自己的卡片。调用它的组件重新渲染时，以及审阅 delta 指名该区块或其当前任一卡片时，它会重新读取。delta 只指名顶层区块，因此对嵌套区块的 key，它只在该组件重新渲染或当前卡片变化时重新读取。控件需要某张卡片 ID 的最新摘要时，请读取 `authoredGroupOf(editor, card.id)`。用 `authoredChanges(editor, { group: card.id })` 逐页读取卡片中的 change，或用 `authoredGroupDetails(editor, card.id, { limit })` 读取审阅卡片显示的 change 及其 part。
 
 点击带标记的元素会在当前 view 中激活其 `data-editor-authored-groups` 属性列出的第一张卡片。点击未标记的编辑器内容会清除活动项。在 Safari 中使用 WeType 等输入法时，轻点不会产生自己的 click，因此由轻点的按下来激活或清除。拖动时，一旦指针下的卡片与拖动起点处的不同，或指针离开编辑器，就会清除活动卡片。卸载 view、把它切换到其他 intent 或 preview，或决定该卡片时，也会清除失效的活动状态。自定义卡片或控件可调用 `setActiveId` 直接激活卡片。
 
@@ -214,14 +210,14 @@ Snapshot 仅保存在内存中，页面重新加载后会消失。**Reload snaps
 
 ## 创建和决定 change
 
-建议模式会把普通输入和编辑器命令转换为原生 proposal。无 UI 或显式 transaction 可以通过 `tx.authored.propose()` 开始 proposal：
+建议模式会把普通输入和编辑器命令转换为原生 proposal。无 UI 或显式 transaction 可以通过 `authoredPropose(tx)` 开始 proposal：
 
 ```tsx
 let changeId = '';
 
 editor.update((tx) => {
-  changeId = tx.authored.propose();
-  tx.text.insert(' proposed', {
+  changeId = authoredPropose(tx);
+  textInsert(tx, ' proposed', {
     at: { offset: 4, path: [0, 0] },
   });
 });
@@ -232,13 +228,11 @@ editor.update((tx) => {
 Authored 管理审阅决定和结构化结果。先读取 change，再决定读到的记录：
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
-
-const authored = editor.plugin(AuthoredPlugin);
-const change = authored.read.change(changeId);
+import { AuthoredPlugin, authoredChange, authoredDecide } from 'platejs/authored';
+const change = authoredChange(editor, changeId);
 
 if (change) {
-  const result = authored.update.decide({
+  const result = authoredDecide(editor, {
     action: 'accept',
     changes: [change],
   });
@@ -252,9 +246,9 @@ if (change) {
 要一次性接受或拒绝全部待处理建议，请传入 `all: true`（可选通过 `authorId` 限定单作者）：
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredDecide } from 'platejs/authored';
 
-const result = editor.plugin(AuthoredPlugin).update.decide({
+const result = authoredDecide(editor, {
   action: 'accept',
   all: true,
 });
@@ -266,17 +260,17 @@ const result = editor.plugin(AuthoredPlugin).update.decide({
 
 ### 决定表格
 
-接受被划掉的表格、行或列，或拒绝建议添加的表格、行或列，会移除它及其中的每个待处理 change，包括其他作者的文本。若表格此后未发生变化，一次撤销会恢复该表格、行或列，其中的 change 仍待处理。完全位于被移除表格、行或列内的 change 会在没有裁决的情况下离开审阅，因此它的卡片消失，`authored.read.outcome(id)` 对它返回 `null`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。划掉或添加该表格、行或列的 change 保留自己的裁决。
+接受被划掉的表格、行或列，或拒绝建议添加的表格、行或列，会移除它及其中的每个待处理 change，包括其他作者的文本。若表格此后未发生变化，一次撤销会恢复该表格、行或列，其中的 change 仍待处理。完全位于被移除表格、行或列内的 change 会在没有裁决的情况下离开审阅，因此它的卡片消失，`authoredOutcome(editor, id)` 对它返回 `null`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。划掉或添加该表格、行或列的 change 保留自己的裁决。
 
-待处理的列删除在等待期间保留各可见列的宽度，并在复制时保留这些显示宽度。当表格持有待处理的行、列或格式建议，或作为待处理删除等待时，调整尺寸手柄保持隐藏；两种模式都会拒绝在被划掉的表格、行或列内或跨越它们的编辑、跨越被划掉表格合并段落的 Backspace 或 Delete，以及编辑模式下对该表格的结构或属性修改（移除整行或整个表格除外）。`authored.api.subscribeRefusals` 以 code `unrepresentable` 和原因 `grid` 报告每次拒绝，`SuggestionKit` 会显示 toast。
+待处理的列删除在等待期间保留各可见列的宽度，并在复制时保留这些显示宽度。当表格持有待处理的行、列或格式建议，或作为待处理删除等待时，调整尺寸手柄保持隐藏；两种模式都会拒绝在被划掉的表格、行或列内或跨越它们的编辑、跨越被划掉表格合并段落的 Backspace 或 Delete，以及编辑模式下对该表格的结构或属性修改（移除整行或整个表格除外）。`authoredSubscribeRefusals` 以 code `unrepresentable` 和原因 `grid` 报告每次拒绝，`SuggestionKit` 会显示 toast。
 
 ## 保存和重新加载
 
-保存 `editor.read.value()` 返回的完整值。待处理审阅 mark 位于每个 node 的 `authored` 属性中，审阅记录位于文档的 `records` 中；两者都交由编辑器管理。
+保存 `valueGet(editor)` 返回的完整值。待处理审阅 mark 位于每个 node 的 `authored` 属性中，审阅记录位于文档的 `records` 中；两者都交由编辑器管理。
 
 ```tsx
-const savedDocument = editor.read.value();
-const savedAnchors = editor.plugin(CommentsPlugin).api.anchors();
+const savedDocument = valueGet(editor);
+const savedAnchors = commentsAnchors(editor);
 ```
 
 按同一个应用版本原子保存文档与评论锚点，线程行保存在应用的表中。加载前验证关联，并使用相同的内容插件。只保存 `children` 会丢失审阅记录。
@@ -291,7 +285,7 @@ const savedAnchors = editor.plugin(CommentsPlugin).api.anchors();
 
 ```tsx title="suggestion-editor.ts" showLineNumbers
 import { BaseParagraphPlugin, createEditor } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, AuthoredPlugin],
@@ -301,7 +295,7 @@ const editor = createEditor({
   userId: 'alice',
 });
 
-editor.plugin(AuthoredPlugin).api.setView({ intent: 'propose' });
+authoredSetView(editor, { intent: 'propose' });
 ```
 
 带标记的文本和元素提供 `data-editor-authored-change`、`data-editor-authored-kind`、`data-editor-authored-author`、`data-editor-authored-groups` 和 `data-editor-authored-color`。除 `color` 外，每个属性都是以空格分隔的列表；`color` 是该元素所绘制修改的作者的调色板槽位，取值 0 到 6：当前编辑器用户自己的修改固定为槽位 0，其他作者映射到槽位 1 到 6，因此每位作者无论修改在哪张卡片上都只用一种颜色。待处理删除的 `kind` 包含 `delete`。通过 plugin 的 `render.contentAttributes` 为这些属性配置样式。静态 preset 可以为 `AuthoredPlugin` 配置服务端安全的属性对象；`SuggestionKit` 提供交互编辑器的默认样式。
@@ -314,9 +308,9 @@ editor.plugin(AuthoredPlugin).api.setView({ intent: 'propose' });
 
 ```tsx
 import { CommentsPlugin } from 'platejs/comments/react';
+import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-const result = await comments.createThread({
+const result = await commentsCreateThread(editor, {
   body: [
     { type: 'paragraph', children: [{ text: 'Can we explain this edit?' }] },
   ],
@@ -324,7 +318,7 @@ const result = await comments.createThread({
 });
 
 if (result.status === 'applied') {
-  comments.setActive([result.value]);
+  commentsSetActive(editor, [result.value]);
 }
 ```
 

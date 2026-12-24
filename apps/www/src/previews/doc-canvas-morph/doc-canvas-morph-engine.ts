@@ -6,10 +6,30 @@ import {
   isElementNode,
   nodeText,
   nodeTexts,
+  nodesById,
+  nodesInsert,
+  nodesMove,
+  nodesSet,
+  recordGet,
+  rootsReplace,
+  textDelete,
+  textInsert,
+  valueGet,
 } from 'platejs';
 import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseBoardPlugin, type BoardMemberEntry } from 'platejs/board';
+import {
+  AuthoredPlugin,
+  authoredChanges,
+  authoredDecide,
+  authoredPropose,
+  authoredReviewOf,
+} from 'platejs/authored';
+import {
+  type BoardMemberEntry,
+  boardShapes,
+  boardMove,
+  boardResize,
+} from 'platejs/board';
 import {
   getLiveBlockStateByPath as getPath,
   LIVE_BLOCK_COMPUTED_FUNCTIONS as FNS,
@@ -559,7 +579,8 @@ export const createSeededDocCanvasMorphValue = (): EditorDocumentValue => ({
 const isDel = (ed: Editor, n: unknown) => {
   const a = ed.plugin(AuthoredPlugin);
   return (
-    a.installed && a.read.reviewOf(n).marks.some((m) => m.kind === 'delete')
+    a.installed &&
+    authoredReviewOf(ed, n).marks.some((m) => m.kind === 'delete')
   );
 };
 const visText = (ed: Editor, n: ElementNode) =>
@@ -578,7 +599,7 @@ const titleOf = (ed: Editor, n: ElementNode) => {
 export const readSpecModel = (editor: Editor) => {
   const items: Array<{ id: string; laneId: MorphLaneId; title: string }> = [];
   let laneId: MorphLaneId | null = null;
-  for (const n of editor.read.value().children) {
+  for (const n of valueGet(editor).children) {
     if (!isElementNode(n)) continue;
     if (typeof n.id === 'string' && n.id in LANE_META) {
       laneId = n.id as MorphLaneId;
@@ -601,9 +622,10 @@ export const baselineFromDoc = (editor: Editor) => ({
 });
 
 export const readDocQuote = (editor: Editor): LaunchQuoteState => {
-  const live = elOf(editor.read.nodes.byId(MORPH_LIVE_BLOCK_ID));
+  const live = elOf(nodesById(editor, MORPH_LIVE_BLOCK_ID));
   if (live && !isDel(editor, live)) {
-    const rec = editor.read.records.get(
+    const rec = recordGet(
+      editor,
       liveBlockDocStateSet.name,
       MORPH_LIVE_BLOCK_ID
     );
@@ -624,7 +646,7 @@ export const readDocQuote = (editor: Editor): LaunchQuoteState => {
       });
     }
   }
-  const intro = elOf(editor.read.nodes.byId('spec-intro'));
+  const intro = elOf(nodesById(editor, 'spec-intro'));
   const m =
     intro &&
     QUOTE_RE.exec(
@@ -643,7 +665,7 @@ export const readDocQuote = (editor: Editor): LaunchQuoteState => {
 };
 
 export const findMorphBoardKey = (editor: Editor) => {
-  const node = elOf(editor.read.nodes.byId(MORPH_BOARD_ID));
+  const node = elOf(nodesById(editor, MORPH_BOARD_ID));
   return node ? editor.key(node) : null;
 };
 
@@ -652,7 +674,7 @@ const readBoard = (editor: Editor) => {
   const frames: FrameBox[] = [];
   const notes: Array<Extract<BoardMemberEntry, { kind: 'shape' }>> = [];
   const laneByShape: Record<string, MorphLaneId> = {};
-  for (const e of key ? editor.plugin(BaseBoardPlugin).read.shapes(key) : []) {
+  for (const e of key ? boardShapes(editor, key) : []) {
     if (e.kind === 'frame') {
       const laneId = LANE_BY_FRAME.get(e.id);
       if (laneId) {
@@ -673,7 +695,7 @@ export const captureBaseline = (editor: Editor) => {
   for (const e of notes) {
     const id = itemIdForShape(e.id);
     const laneId =
-      e.id.startsWith('card-') || editor.read.nodes.byId(id)
+      e.id.startsWith('card-') || nodesById(editor, id)
         ? laneByShape[e.id]
         : undefined;
     if (laneId) {
@@ -696,7 +718,7 @@ export const projectDocToBoard = (editor: Editor): BoardMorphBaseline => {
   ) {
     editor.update((tx) => {
       tx.history.newBatch();
-      tx.roots.replace(MORPH_BOARD_ROOT, shapes);
+      rootsReplace(tx, MORPH_BOARD_ROOT, shapes);
     });
   }
   return baseline;
@@ -761,9 +783,10 @@ export const promoteItemToShipNow = (editor: Editor, itemId: string) => {
   const h = frameH(occ + 1);
   editor.update((tx) => {
     tx.history.newBatch();
-    const b = tx.plugin(BaseBoardPlugin);
-    if (h > ship.box.height) b.resize(ship.frameId, { ...ship.box, height: h });
-    b.move([shapeId], {
+    if (h > ship.box.height) {
+      boardResize(tx, ship.frameId, { ...ship.box, height: h });
+    }
+    boardMove(tx, [shapeId], {
       x: ship.box.x + 16 - card.place.x,
       y: ship.box.y + 16 + occ * 150 - card.place.y,
     });
@@ -795,7 +818,7 @@ export const foldSpatialEditsIntoDoc = (
 ): { changed: boolean; liveBlock: 'inserted' | 'none' | 'updated' } => {
   const embed =
     compiledSpec &&
-    (!editor.read.nodes.byId(MORPH_LIVE_BLOCK_ID) || summary.quoteDelta)
+    (!nodesById(editor, MORPH_LIVE_BLOCK_ID) || summary.quoteDelta)
       ? { ...compiledSpec, state: { ...compiledSpec.state, quote } }
       : null;
   if (summary.totalCount === 0 && !embed) {
@@ -810,11 +833,12 @@ export const foldSpatialEditsIntoDoc = (
   const auth = editor.plugin(AuthoredPlugin);
   const stale = auth.installed
     ? diffs.flatMap(([id]) => {
-        const e = editor.read.nodes.byId(id);
+        const e = nodesById(editor, id);
         return e
-          ? auth.read
-              .changes({ at: e.path, authorId: MORPH_AGENT_ID })
-              .items.filter((c) => c.kind !== 'move' && c.kind !== 'structure')
+          ? authoredChanges(editor, {
+              at: e.path,
+              authorId: MORPH_AGENT_ID,
+            }).items.filter((c) => c.kind !== 'move' && c.kind !== 'structure')
           : [];
       })
     : [];
@@ -822,28 +846,28 @@ export const foldSpatialEditsIntoDoc = (
   createEditorView(editor, { authorId: MORPH_AGENT_ID }).update((tx) => {
     tx.history.newBatch();
     if (stale.length > 0) {
-      tx.plugin(AuthoredPlugin).decide({ action: 'reject', changes: stale });
+      authoredDecide(tx, { action: 'reject', changes: stale });
     }
-    tx.plugin(AuthoredPlugin).propose({
+    authoredPropose(tx, {
       data: { reason: 'Folded from Board + Quote' },
     });
     for (const [id, after] of diffs) {
-      const node = elOf(tx.nodes.byId(id));
+      const node = elOf(nodesById(tx, id));
       if (!node) continue;
       const before =
         id === 'spec-intro' ? nodeText(node) : titleOf(editor, node);
       for (const h of [...spansToHunks(diffWords(before, after))].reverse()) {
-        const e = tx.nodes.byId(id);
+        const e = nodesById(tx, id);
         if (!e) continue;
         if (h.end > h.start) {
           const anchor = pointAtOffset(e.node, e.path, h.start);
           const focus = pointAtOffset(e.node, e.path, h.end);
-          if (anchor && focus) tx.text.delete({ at: { anchor, focus } });
+          if (anchor && focus) textDelete(tx, { at: { anchor, focus } });
         }
         if (h.insertText) {
-          const f = tx.nodes.byId(id);
+          const f = nodesById(tx, id);
           const at = f && pointAtOffset(f.node, f.path, h.start);
-          if (at) tx.text.insert(h.insertText, { at });
+          if (at) textInsert(tx, h.insertText, { at });
         }
       }
     }
@@ -851,23 +875,23 @@ export const foldSpatialEditsIntoDoc = (
       const kids = tx.value().children;
       const [from, end] = [topIdx(kids, m.itemId), laneEnd(kids, m.toLane)];
       if (from !== -1 && end !== -1) {
-        tx.nodes.move({ at: [from], to: [from < end ? end - 1 : end] });
+        nodesMove(tx, { at: [from], to: [from < end ? end - 1 : end] });
       }
     }
     for (const n of summary.addedNotes) {
       const id = `${NOTE_PREFIX}${n.shapeId}`;
-      const end = tx.nodes.byId(id)
+      const end = nodesById(tx, id)
         ? -1
         : laneEnd(tx.value().children, n.laneId);
-      if (end !== -1) tx.nodes.insert(itemPara(id, n.text), { at: [end] });
+      if (end !== -1) nodesInsert(tx, itemPara(id, n.text), { at: [end] });
     }
     if (embed) {
-      const live = tx.nodes.byId(MORPH_LIVE_BLOCK_ID);
+      const live = nodesById(tx, MORPH_LIVE_BLOCK_ID);
       const liveEl = elOf(live);
       if (live && liveEl) {
         const ver =
           typeof liveEl.stateVersion === 'number' ? liveEl.stateVersion : 1;
-        tx.nodes.set({ spec: embed, stateVersion: ver + 1 }, { at: live.path });
+        nodesSet(tx, { spec: embed, stateVersion: ver + 1 }, { at: live.path });
         liveBlock = 'updated';
       } else {
         const kids = tx.value().children;
@@ -875,7 +899,8 @@ export const foldSpatialEditsIntoDoc = (
           topIdx(kids, 'spec-intro') + 1 ||
           topIdx(kids, 'spec-title') + 1 ||
           Math.max(0, topIdx(kids, MORPH_BOARD_ID));
-        tx.nodes.insert(
+        nodesInsert(
+          tx,
           {
             children: [{ text: '' }],
             id: MORPH_LIVE_BLOCK_ID,
@@ -898,12 +923,12 @@ export const foldSpatialEditsIntoDoc = (
 const decideAll = (ed: Editor, action: 'accept' | 'reject') =>
   ed.update((tx) => {
     tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).decide({ action, all: true });
+    authoredDecide(tx, { action, all: true });
   });
 export const acceptAllTrackedDiffs = (ed: Editor) => decideAll(ed, 'accept');
 export const rejectAllTrackedDiffs = (ed: Editor) => decideAll(ed, 'reject');
 export const countTrackedDiffs = (ed: Editor) =>
-  ed.plugin(AuthoredPlugin).read.changes().items.length;
+  authoredChanges(ed).items.length;
 
 /** Single-pass board and spec snapshot powering the morph UI in one selector. */
 export const readMorphSnapshot = (
@@ -915,15 +940,17 @@ export const readMorphSnapshot = (
   const board = readBoard(editor);
   const auth = editor.plugin(AuthoredPlugin);
   const hasChange = (id: string) => {
-    const e = auth.installed ? editor.read.nodes.byId(id) : null;
-    return Boolean(e && auth.read.changes({ at: e.path }).items.length > 0);
+    const e = auth.installed ? nodesById(editor, id) : null;
+    return Boolean(
+      e && authoredChanges(editor, { at: e.path }).items.length > 0
+    );
   };
   const specItems = readSpecModel(editor).items;
   const lanes = new Set(Object.values(board.laneByShape));
   const promoLane = board.laneByShape[shapeIdForItem(promoteItemId)];
   return {
     canPromote: Boolean(promoLane && promoLane !== 'lane-ship'),
-    docHasLiveBlock: Boolean(editor.read.nodes.byId(MORPH_LIVE_BLOCK_ID)),
+    docHasLiveBlock: Boolean(nodesById(editor, MORPH_LIVE_BLOCK_ID)),
     emptyFrames: LANE_IDS.filter((l) => !lanes.has(l))
       .map((l) => LANE_META[l].frameId)
       .join(' '),

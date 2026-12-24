@@ -19,11 +19,19 @@ import {
   schema,
   target,
   type Descendant,
+  type Editor,
+  type Transaction,
+  rootGet,
+  selectionSet,
+  textInsert,
+  valueGet,
 } from 'platejs';
 import {
   authored,
   type AuthoredPage,
   type AuthoredQuery,
+  authoredChanges,
+  authoredSetView,
 } from 'platejs/authored';
 import {
   BaseBoardArrowPlugin,
@@ -1046,18 +1054,7 @@ export const plateBoardPlugins = (
 
 export type TextTarget = Readonly<{ path: readonly number[]; root?: string }>;
 
-export type BoardEditor = Readonly<{
-  api: {
-    authored: { setView: (view: { intent: 'propose' }) => void };
-  };
-  install: (plugin: never) => () => void;
-  read: {
-    authored: { changes: AuthoredChanges };
-    root: (name: string) => readonly Descendant[];
-    value: () => unknown;
-  };
-  update: (run: (tx: never) => void) => void;
-}>;
+export type BoardEditor = Editor;
 
 export type BoardDriver = Readonly<{
   editor: BoardEditor;
@@ -1107,23 +1104,19 @@ export const collapsedAt = (at: TextTarget, offset = 0) => {
 };
 
 const driverOf = (editor: BoardEditor): BoardDriver => {
-  type Tx = {
-    selection: { set: (range: ReturnType<typeof collapsedAt>) => void };
-    text: { insert: (text: string) => void };
-  };
-  const update = editor.update as (run: (tx: Tx) => void) => void;
+  const update = editor.update as (run: (tx: Transaction) => void) => void;
   const stored = (): StoredValue =>
-    toStubLayout(JSON.parse(JSON.stringify(editor.read.value())));
+    toStubLayout(JSON.parse(JSON.stringify(valueGet(editor))));
 
   return {
     editor,
     pendingShapes: () =>
-      pendingShapesOf(stored(), (query) => editor.read.authored.changes(query)),
-    rootChildren: (root) => editor.read.root(root),
+      pendingShapesOf(stored(), (query) => authoredChanges(editor, query)),
+    rootChildren: (root) => rootGet(editor, root),
     select: (at, offset) =>
-      update((tx) => tx.selection.set(collapsedAt(at, offset))),
+      update((tx) => selectionSet(tx, collapsedAt(at, offset))),
     stored,
-    type: (input) => update((tx) => tx.text.insert(input)),
+    type: (input) => update((tx) => textInsert(tx, input)),
   };
 };
 
@@ -1143,7 +1136,7 @@ export const createBoardDriver = (
       })) as unknown as BoardEditor;
 
   if (intent === 'suggesting') {
-    editor.api.authored.setView({ intent: 'propose' });
+    authoredSetView(editor, { intent: 'propose' });
   }
 
   return driverOf(editor);

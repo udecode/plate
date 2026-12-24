@@ -7,6 +7,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
+import { nodeKey, selectionGet } from '../../../core';
 import type { PageLayoutSnapshot } from '../../../pagination';
 import { createPortal } from '../../../react/pagination-bridge';
 import { useEditableRef, useOptionalEditor } from '../../react';
@@ -49,11 +50,15 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
   const explicitPageIndex =
     typeof pageTarget === 'number' ? pageTarget : undefined;
   const selection =
-    enabled && pageTarget === 'active' ? editor?.read.selection() : null;
+    enabled && pageTarget === 'active'
+      ? editor
+        ? selectionGet(editor)
+        : undefined
+      : null;
   const topIndex = selection?.focus?.path?.[0];
   const activeBlockKey =
     typeof topIndex === 'number' && editor
-      ? (editor.read.key([topIndex]) ?? null)
+      ? (nodeKey(editor, [topIndex]) ?? null)
       : null;
   const activeLocation = usePageOfBlock(
     enabled && pageTarget === 'active' ? activeBlockKey : null,

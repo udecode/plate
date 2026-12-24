@@ -90,8 +90,10 @@ The brush lives in each editor view. Read `armed` from the view store to show it
 import { FormatPainterPlugin } from "platejs/react";
 import { useEditor, useViewStore } from "platejs/react";
 
+import { formatPainterArm, formatPainterDisarm } from 'platejs';
+
 export function PainterButton() {
-  const painter = useEditor().plugin(FormatPainterPlugin);
+  const editor = useEditor();
   const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
 
   return (
@@ -99,7 +101,9 @@ export function PainterButton() {
       aria-pressed={armed !== "off"}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() =>
-        armed === "off" ? painter.api.arm() : painter.api.disarm()
+        armed === "off"
+          ? formatPainterArm(editor)
+          : formatPainterDisarm(editor)
       }
       type="button"
     >
@@ -142,10 +146,10 @@ Only paragraphs and headings change type, so a paint never adds or removes a lis
 Headless code uses the capture and apply methods of `BaseFormattingPlugin`. `capture` takes the look at the start of a range, and `apply` clears the target and gives it that look in one undo step. The captured format is opaque, so pass it back to `apply` and never read it.
 
 ```tsx
-const format = editor.read.formatting.capture({ at: source });
+const format = formatPainterCapture(editor, { at: source });
 
 if (format) {
-  editor.update.formatting.apply(format, { at: target });
+  formattingApply(editor, format, { at: target });
 }
 ```
 
@@ -200,12 +204,12 @@ export const SelectionLogPlugin = definePlugin("selectionLog", {
 | API | Package | Use |
 | --- | --- | --- |
 | `FormatPainterPlugin` | `platejs/react` | React format painter plugin. |
-| `editor.api.formatPainter.arm(options?)` | `platejs/react` | Copies the look of the selection and arms the brush. Returns `false` when it does nothing. |
-| `editor.api.formatPainter.disarm()` | `platejs/react` | Puts an armed brush down. Returns `false` when the brush is down. |
-| `editor.api.formatPainter.copy()` | `platejs/react` | Copies the look of the selection without arming. Returns `false` when the selection has no text. |
-| `editor.api.formatPainter.paste()` | `platejs/react` | Applies the copied look to the selection. Returns `false` when nothing is copied or the selection is collapsed. |
-| `editor.read.formatting.capture(options?)` | `platejs` | Returns the look at the start of the selection or `options.at`. |
-| `editor.update.formatting.apply(format, options?)` | `platejs` | Clears the selection or `options.at` and applies `format` in one undo step. |
+| `formatPainterArm(editor, options?)` | `platejs/react` | Copies the look of the selection and arms the brush. Returns `false` when it does nothing. |
+| `formatPainterDisarm(editor)` | `platejs/react` | Puts an armed brush down. Returns `false` when the brush is down. |
+| `formatPainterCopy(editor)` | `platejs/react` | Copies the look of the selection without arming. Returns `false` when the selection has no text. |
+| `formatPainterPaste(editor)` | `platejs/react` | Applies the copied look to the selection. Returns `false` when nothing is copied or the selection is collapsed. |
+| `formattingCapture(editor, options?)` | `platejs` | Returns the look at the start of the selection or `options.at`. |
+| `formattingApply(tx, format, options?)` | `platejs` | Clears the selection or `options.at` and applies `format` in one undo step. |
 | `tx.formatting.apply(format, options?)` | `platejs` | Transaction form for a larger atomic update. |
 | `on.pointerSelectionEnd` | `platejs/react` | Plugin handler that runs once per finished pointer selection. |
 

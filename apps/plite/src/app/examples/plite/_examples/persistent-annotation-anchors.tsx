@@ -8,6 +8,11 @@ import {
   type Value,
   isElementNode,
   rangeEquals,
+  childrenGet,
+  Delete,
+  InsertText,
+  selectionSet,
+  sliceReplace,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -74,7 +79,7 @@ const getLeafPathByText = (
   editor: ReturnType<typeof createEditor>,
   match: (text: string) => boolean
 ) => {
-  const value = editor.read.children();
+  const value = childrenGet(editor);
 
   for (const [blockIndex, node] of value.entries()) {
     if (!('children' in node)) {
@@ -95,7 +100,7 @@ const getPointBeforeText = (
   editor: ReturnType<typeof createEditor>,
   textToFind: string
 ): Point => {
-  const value = editor.read.children();
+  const value = childrenGet(editor);
 
   for (const [blockIndex, node] of value.entries()) {
     if (!('children' in node)) {
@@ -124,7 +129,7 @@ const getRangeInsideText = (
   startOffset: number,
   endOffset: number
 ): Range => {
-  const value = editor.read.children();
+  const value = childrenGet(editor);
 
   for (const [blockIndex, node] of value.entries()) {
     if (!('children' in node)) {
@@ -218,7 +223,7 @@ const ProjectionRow = ({
 
 const Outline = () => {
   const outline = useEditorSelector((editor) =>
-    getOutline(editor.read.children())
+    getOutline(childrenGet(editor))
   );
 
   return (
@@ -260,9 +265,7 @@ const AnnotationSidebar = ({
 }: {
   entry: ResolvedAnchorEntry | null;
 }) => {
-  const rows = useEditorSelector((editor) =>
-    getBlockRows(editor.read.children())
-  );
+  const rows = useEditorSelector((editor) => getBlockRows(childrenGet(editor)));
 
   return (
     <div className="editor-persistent-annotation-anchors-row">
@@ -297,7 +300,7 @@ const AnchoredProjectionContent = ({
 }) => {
   const alphaRow = useEditorSelector(
     (innerEditor) =>
-      getBlockRowByText(innerEditor.read.children(), (text) =>
+      getBlockRowByText(childrenGet(innerEditor), (text) =>
         text.includes('alpha')
       ) ?? null,
     {
@@ -310,10 +313,8 @@ const AnchoredProjectionContent = ({
   );
   const betaRow = useEditorSelector(
     (innerEditor2) =>
-      getBlockRowByText(
-        innerEditor2.read.children(),
-        (text) => text === 'beta'
-      ) ?? null,
+      getBlockRowByText(childrenGet(innerEditor2), (text) => text === 'beta') ??
+      null,
     {
       equalityFn: (left, right) =>
         left != null &&
@@ -359,11 +360,12 @@ const AnchoredProjectionContent = ({
             const at = { path, offset: 0 };
 
             editor.update((tx) => {
-              tx.selection.set({
+              selectionSet(tx, {
                 anchor: at,
                 focus: at,
               });
-              tx.slice.replace(
+              sliceReplace(
+                tx,
                 ContentSlice.closed([
                   {
                     type: 'paragraph',
@@ -388,8 +390,8 @@ const AnchoredProjectionContent = ({
           onClick={() => {
             const at = getPointBeforeText(editor, 'alpha');
 
-            editor.update.text.insert('>', {
-              at,
+            editor.update((tx) => {
+              tx.run(InsertText, { at, text: '>' });
             });
           }}
           type="button"
@@ -407,7 +409,9 @@ const AnchoredProjectionContent = ({
               return;
             }
 
-            editor.update.text.delete({ at: range });
+            editor.update((tx) => {
+              tx.run(Delete, { at: range });
+            });
           }}
           type="button"
           variant="outline"

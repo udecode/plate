@@ -21,6 +21,9 @@
   "include": ["../src/device/**/*"],
   "references": [
     {
+      "path": "../../platejs/tsconfig.entrypoints/testing.json"
+    },
+    {
       "path": "./playwright.json"
     }
   ]

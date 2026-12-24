@@ -19,18 +19,29 @@ import {
   createEditor,
   type EditorDocumentValue,
   type PluginReference,
+  nodesAbove,
+  nodesBlock,
+  nodesSet,
+  nodesUnset,
+  valueGet,
 } from 'platejs';
 import {
   applyFieldValues,
-  BaseFieldPlugin,
   type FieldRefusal,
   type FieldSubmission,
   type FieldValue,
   readFieldAnswers,
   readFields,
+  fieldInsert,
 } from 'platejs/field';
-import { BaseLockPlugin } from 'platejs/lock';
-import { LockPlugin, useIsOwnLocked } from 'platejs/lock/react';
+import {
+  BaseLockPlugin,
+  lockNodes,
+  toggleLock,
+  unlockNodes,
+  isOwnLocked,
+} from 'platejs/lock';
+import { useIsOwnLocked } from 'platejs/lock/react';
 import { toReactPlugin, useEditor, useModelEditor } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import {
@@ -223,16 +234,16 @@ export function TemplateToolbarButton() {
   const applyRuleToCurrentBlock = (rule: TemplateClauseRule | undefined) => {
     const ancestorEntry =
       rule === undefined
-        ? editor.read.nodes.above({
+        ? nodesAbove(editor, {
             match: (n) =>
               (n as Record<string, unknown>).templateRule !== undefined,
           })
         : rule.repeat
-          ? editor.read.nodes.above({
+          ? nodesAbove(editor, {
               match: (n) => (n as Record<string, unknown>).type === 'tableRow',
             })
           : undefined;
-    const blockEntry = ancestorEntry ?? editor.read.nodes.block();
+    const blockEntry = ancestorEntry ?? nodesBlock(editor);
     if (!blockEntry) return;
     const [blockNode, blockPath] = blockEntry;
     const blockType =
@@ -246,33 +257,31 @@ export function TemplateToolbarButton() {
     ) {
       return;
     }
-
-    const lockRead = editor.plugin(LockPlugin).read;
     const lockedPaths: number[][] = [];
     for (let depth = 1; depth <= blockPath.length; depth += 1) {
       const ancestorPath = blockPath.slice(0, depth);
-      if (lockRead.isOwnLocked(ancestorPath)) {
+      if (isOwnLocked(editor, ancestorPath)) {
         lockedPaths.push(ancestorPath);
       }
     }
     if (lockedPaths.length > 0) {
       editor.update((tx) => {
         for (const p of lockedPaths) {
-          tx.plugin(BaseLockPlugin).unlock({ at: p });
+          unlockNodes(tx, { at: p });
         }
       });
     }
     editor.update((tx) => {
       if (rule === undefined) {
-        tx.nodes.unset('templateRule', { at: blockPath });
+        nodesUnset(tx, 'templateRule', { at: blockPath });
       } else {
-        tx.nodes.set({ templateRule: rule }, { at: blockPath });
+        nodesSet(tx, { templateRule: rule }, { at: blockPath });
       }
     });
     if (lockedPaths.length > 0) {
       editor.update((tx) => {
         for (let i = lockedPaths.length - 1; i >= 0; i -= 1) {
-          tx.plugin(BaseLockPlugin).lock({ at: lockedPaths[i] });
+          lockNodes(tx, { at: lockedPaths[i] });
         }
       });
     }
@@ -285,7 +294,7 @@ export function TemplateToolbarButton() {
     name: string
   ) => {
     modelEditor.update((tx) => {
-      tx.plugin(BaseFieldPlugin).insert({
+      fieldInsert(tx, {
         kind,
         label,
         name,
@@ -376,7 +385,7 @@ export function TemplateToolbarButton() {
       <ToolbarButton
         onClick={() => {
           editor.update((tx) => {
-            tx.plugin(BaseLockPlugin).toggle();
+            toggleLock(tx);
           });
         }}
         pressed={isLocked}
@@ -1728,7 +1737,7 @@ export function TemplateIntakeView({
     if (!previewResult) return;
     const doc = previewResult.applied.ok
       ? previewResult.applied.document
-      : previewResult.editor.read.value();
+      : valueGet(previewResult.editor);
     const { renderToStaticMarkup } = await loadReactServer();
     const res = await renderStaticHtml(doc, {
       plugins: [...plugins],

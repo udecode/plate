@@ -1,4 +1,4 @@
-import { defineEditorSchema, schema } from 'platejs';
+import { defineEditorSchema, schema, textString } from 'platejs';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
@@ -63,10 +63,9 @@ const ForcedLayoutExample = () => {
 const Title = ({ attributes, children }: RenderElementProps<TitleElement>) => {
   const composing = useEditorComposing();
   const selected = useElementSelected();
-  const empty = useEditorSelector(
-    (editor) => editor.read.text.string([0]) === '',
-    { dependsOn: ['text', 'structure'] }
-  );
+  const empty = useEditorSelector((editor) => textString(editor, [0]) === '', {
+    dependsOn: ['text', 'structure'],
+  });
 
   return (
     <h2

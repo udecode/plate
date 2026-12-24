@@ -1,7 +1,13 @@
 'use client';
 
 import { cn } from 'cn';
-import { getEditorRuntimeOwner } from 'platejs';
+import {
+  getEditorRuntimeOwner,
+  focusEditor,
+  getEditableElement,
+  isEditorFocused as plateIsEditorFocused,
+  resolveWindow,
+} from 'platejs';
 import {
   type Editor,
   EditorProvider,
@@ -90,8 +96,10 @@ export function useOverlayPortalContainer(
     container ??
     resolveNodeOverlayContainer(node) ??
     resolveNodeOverlayContainer(fallbackNode) ??
-    resolveNodeOverlayContainer(editor?.api.dom.editable()) ??
-    editor?.api.dom.resolveWindow()?.document.body ??
+    resolveNodeOverlayContainer(
+      editor ? getEditableElement(editor) : undefined
+    ) ??
+    (editor ? resolveWindow(editor) : undefined)?.document.body ??
     clientBody
   );
 }
@@ -373,7 +381,8 @@ export function useFloatingToolbarVisibility<
   const barRef = React.useRef<T | null>(null);
   const eligible = active && (allowReadOnly || !readOnly);
   const barFocused = useFocusWithin(barRef, {
-    doc: editor?.api.dom.editable()?.ownerDocument ?? null,
+    doc:
+      (editor ? getEditableElement(editor) : undefined)?.ownerDocument ?? null,
     enabled: eligible,
   });
   const editorFocused =
@@ -1295,7 +1304,7 @@ export function useToolbarKeyboardShortcut(
         !event.shiftKey
       ) {
         if (getPreferredToolbar(editor) !== element) return;
-        if (!editor.api.dom.isFocused()) return;
+        if (!plateIsEditorFocused(editor)) return;
 
         const target = findFirstFocusableToolbarControl(element);
 
@@ -1319,7 +1328,7 @@ export function useToolbarKeyboardShortcut(
 
         event.preventDefault();
         onEscapeRef.current?.();
-        editor.api.dom.focus();
+        focusEditor(editor);
       }
     };
 

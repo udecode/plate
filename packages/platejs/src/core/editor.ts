@@ -5,6 +5,7 @@ import {
   AUTHORED_CAPABILITY_ID,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
+  SURFACE_RUNTIMES,
   type EditorInternalControls,
   type EditorSurfaceRuntime,
   getBranchSourceMeta,
@@ -2189,6 +2190,7 @@ export function createEditor(
     subscribeViewState: makeSub(viewStateListeners),
   };
   EDITOR_INTERNALS.set(editor, controls);
+  SURFACE_RUNTIMES.set(editor, surface);
 
   const applyKitChange = (
     nextKit: CompiledKit,

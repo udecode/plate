@@ -12,6 +12,21 @@ import {
   pathIsAncestor,
   pathStartsWith,
   type Selection,
+  blockCount,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  nodesPath,
+  transferCheck,
+  transferCopy,
+  transferMove,
+  transferNodes,
+  blockAt,
+  nodesInsert,
+  nodesMove,
+  nodesSet,
+  nodesReplaceChildren,
 } from '../../../core';
 import { getRawSession } from '../../../core/commit-pipeline';
 import {
@@ -154,13 +169,13 @@ const elAt = (
   path: Path,
   root?: string
 ): ElementNode | null => {
-  const n = editor.read.node(path, root);
+  const n = nodeGet(editor, path, root);
   return n && isElementNode(n) ? n : null;
 };
 const siblingsAt = (editor: Editor, parentPath: Path, root?: string) =>
   parentPath.length
     ? (elAt(editor, parentPath, root)?.children ?? [])
-    : editor.read.children(root);
+    : childrenGet(editor, root);
 const isSameOrInside = (path: Path, entries: readonly ResolvedNodeEntry[]) =>
   entries.some((e) => pathEquals(path, e.path) || pathStartsWith(path, e.path));
 const blockNodeSel = (paths: readonly Path[], root?: string): Selection => ({
@@ -312,7 +327,7 @@ function syncDroppedListIds(
   editor.tx(
     (tx) => {
       for (const u of updates) {
-        tx.setNodeProps(u.path, { listId: u.listId }, root);
+        nodesSet(tx, { listId: u.listId }, { at: u.path, root });
       }
     },
     { merge: true, origin: 'dom:drag-drop' }
@@ -375,9 +390,9 @@ function resolveColumnGroupType(
   }
   if (
     has('columnGroup') ||
-    editor.read
-      .children(root)
-      .some((c) => isElementNode(c) && c.type === 'columnGroup')
+    childrenGet(editor, root).some(
+      (c) => isElementNode(c) && c.type === 'columnGroup'
+    )
   ) {
     return 'columnGroup';
   }
@@ -418,7 +433,7 @@ function isClosedDetails(
   const btn = host.querySelector<HTMLElement>('button[aria-expanded]');
   if (btn) return btn.getAttribute('aria-expanded') === 'false';
   if (node.children.length > 1) {
-    const bodyKey = editor.read.key(node.children[1]);
+    const bodyKey = nodeKey(editor, node.children[1]);
     if (bodyKey !== null) {
       const esc = escapeAttrValue(String(bodyKey));
       return !host.querySelector(
@@ -510,7 +525,7 @@ function findBlockPathByKey(
     for (let i = 0; i < nodes.length; i += 1) {
       const child = nodes[i];
       const path = [...prefix, i];
-      const childKey = editor.read.key(child, root);
+      const childKey = nodeKey(editor, child, root);
       if (childKey !== null && String(childKey) === keyStr) return path;
       if (isElementNode(child) && child.children.length) {
         const hit = walk(child.children, path);
@@ -519,7 +534,7 @@ function findBlockPathByKey(
     }
     return null;
   };
-  return walk(editor.read.children(root), []);
+  return walk(childrenGet(editor, root), []);
 }
 
 function findNodeEntryByKey(
@@ -527,10 +542,10 @@ function findNodeEntryByKey(
   rawKey: NodeKey | string,
   root: string | undefined
 ): ResolvedNodeEntry | null {
-  const direct = editor.read.nodes.get(rawKey as NodeKey, root);
+  const direct = nodesGet(editor, rawKey as NodeKey, root);
   if (direct && isElementNode(direct[0])) {
     return {
-      key: editor.read.key(direct[0], root) ?? rawKey,
+      key: nodeKey(editor, direct[0], root) ?? rawKey,
       node: direct[0],
       path: direct[1],
     };
@@ -538,7 +553,7 @@ function findNodeEntryByKey(
   const path = findBlockPathByKey(editor, rawKey, root);
   const node = path ? elAt(editor, path, root) : null;
   return path && node
-    ? { key: editor.read.key(node, root) ?? rawKey, node, path }
+    ? { key: nodeKey(editor, node, root) ?? rawKey, node, path }
     : null;
 }
 
@@ -757,10 +772,10 @@ function resolveBlockEntryFromHost(
   }
   if (hostEl.parentNode === view.editable) {
     const top = resolveTopLevelBlock(view.editable, hostEl);
-    const block = top ? view.editor.read.blockAt(top.idx, view.root) : null;
+    const block = top ? blockAt(view.editor, top.idx, view.root) : null;
     const key =
       block && isBlockElement(view.editor, block)
-        ? view.editor.read.key(block, view.root)
+        ? nodeKey(view.editor, block, view.root)
         : null;
     if (top && block && isBlockElement(view.editor, block) && key !== null) {
       return { host: top.el, key, node: block, path: [top.idx] };
@@ -912,7 +927,7 @@ function axisOf(view: MountedViewEntry, candidate: Candidate): 'x' | 'y' {
       resolveHostForNode(
         view,
         siblingPath,
-        view.editor.read.key(sibling, view.root)
+        nodeKey(view.editor, sibling, view.root)
       )
     );
     if (!sr) continue;
@@ -948,13 +963,13 @@ function anchorAt(
   }
   const children = level.node
     ? level.node.children
-    : view.editor.read.children(view.root);
+    : childrenGet(view.editor, view.root);
   const mounted: Array<{ candidate: Candidate; rect: DOMRect }> = [];
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
     if (!isBlockElement(view.editor, child)) continue;
     const path = [...level.path, i];
-    const key = view.editor.read.key(child, view.root);
+    const key = nodeKey(view.editor, child, view.root);
     const host = key !== null ? resolveHostForNode(view, path, key) : null;
     const rect = rectOf(host);
     if (key !== null && host && rect) {
@@ -977,10 +992,10 @@ function blocksAt(view: MountedViewEntry, path: Path): Candidate[] {
   const out: Candidate[] = [];
   for (let len = path.length; len > 0; len -= 1) {
     const p = path.slice(0, len);
-    const node = view.editor.read.node(p, view.root);
+    const node = nodeGet(view.editor, p, view.root);
     const key =
       node && isBlockElement(view.editor, node)
-        ? view.editor.read.key(node, view.root)
+        ? nodeKey(view.editor, node, view.root)
         : null;
     if (node && isBlockElement(view.editor, node) && key !== null) {
       out.push({ host: resolveHostForNode(view, p, key), key, node, path: p });
@@ -1143,7 +1158,7 @@ function computeIndicatorLine(
           resolveHostForNode(
             view,
             nPath,
-            view.editor.read.key(neighbor, view.root)
+            nodeKey(view.editor, neighbor, view.root)
           )
         )
       : null;
@@ -1424,7 +1439,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
     if (
       !targetView ||
       targetView.isReadOnly() ||
-      targetView.editor.read.blockCount(targetView.root) === 0
+      blockCount(targetView.editor, targetView.root) === 0
     ) {
       return null;
     }
@@ -1487,7 +1502,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
         }
       }
       if (destParentNode?.type === 'details') {
-        const dk = targetEditor.read.key(destParentNode, targetRoot);
+        const dk = nodeKey(targetEditor, destParentNode, targetRoot);
         if (
           insertIdx === 0 ||
           isClosedDetails(
@@ -1503,12 +1518,9 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       if (!allowsPayloadInParent(targetEditor, destParentNode, payloadNodes)) {
         return { admitted: false, reason: 'schema' };
       }
-      if (
-        sameDoc &&
-        draggedEntries.length &&
-        typeof targetEditor.read.transfer?.check === 'function'
-      ) {
-        const check = targetEditor.read.transfer.check(
+      if (sameDoc && draggedEntries.length) {
+        const check = transferCheck(
+          targetEditor,
           {
             nodes: draggedEntries.map((e) => e.key),
             ...(targetRoot !== undefined && { root: targetRoot }),
@@ -1719,20 +1731,20 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       let node: Descendant | null = null;
       if (Array.isArray(item)) {
         path = item as Path;
-        node = editor.read.node(path, root);
+        node = nodeGet(editor, path, root);
       } else if (typeof item === 'string' || typeof item === 'number') {
         const entry = findNodeEntryByKey(editor, item, root);
         if (entry) ({ node, path } = entry);
       } else if (item && typeof item === 'object') {
         node = item as Descendant;
-        path = editor.read.nodes.path(node, root);
+        path = nodesPath(editor, node, root);
         if (!path) {
-          const k = editor.read.key(node, root);
+          const k = nodeKey(editor, node, root);
           const entry = k !== null ? findNodeEntryByKey(editor, k, root) : null;
           if (entry) ({ node, path } = entry);
         }
       }
-      const key = path && node ? editor.read.key(node, root) : null;
+      const key = path && node ? nodeKey(editor, node, root) : null;
       if (!path || !node || key === null || seenKeys.has(String(key))) return;
       seenKeys.add(String(key));
       resolvedNodes.push({
@@ -1746,7 +1758,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
     if (opts?.nodes?.length) {
       for (const n of opts.nodes) addItem(n);
     } else if (opts?.node) {
-      const transferKeys = editor.read.transfer?.nodes?.({
+      const transferKeys = transferNodes(editor, {
         node: opts.node,
         ...(root !== undefined && { root }),
       });
@@ -1954,32 +1966,44 @@ function repairEmptiedContainer(
               ? sib.children.map((ch) => cloneNodeClean(ch))
               : [cloneNodeClean(sib)]
         );
-        tx.removeNodes(groupParentPath, groupIdx, 1, root);
+        nodesReplaceChildren(tx, [], {
+          at: groupParentPath,
+          count: 1,
+          index: groupIdx,
+          root,
+        });
         shiftPaths(trackedPaths, groupPath, -1);
         if (remaining.length) {
-          tx.insertNodes(groupParentPath, groupIdx, remaining, root);
+          nodesInsert(tx, remaining, {
+            at: [...groupParentPath, groupIdx],
+            root,
+          });
           for (let k = 0; k < remaining.length; k += 1) {
             shiftPaths(trackedPaths, [...groupParentPath, groupIdx + k], 1);
           }
         }
         return;
       }
-      tx.removeNodes(groupPath, colIdx, 1, root);
+      nodesReplaceChildren(tx, [], {
+        at: groupPath,
+        count: 1,
+        index: colIdx,
+        root,
+      });
       shiftPaths(trackedPaths, parentPath, -1);
       return;
     }
   }
 
-  const defaultChild = editor.read.schema.createDefaultChild?.(currentParent);
-  tx.insertNodes(
-    parentPath,
-    0,
+  const defaultChild = editor.state.schema.createDefaultChild?.(currentParent);
+  nodesInsert(
+    tx,
     [
       isElementNode(defaultChild)
         ? defaultChild
         : { children: [{ text: '' }], type: 'paragraph' },
     ],
-    root
+    { at: [...parentPath, 0], root }
   );
 }
 
@@ -2004,7 +2028,12 @@ function executeSideDrop(
       const parentPath = entry.path.slice(0, -1);
       const idx = entry.path.at(-1);
       if (idx === undefined) continue;
-      tx.removeNodes(parentPath, idx, 1, sourceRoot);
+      nodesReplaceChildren(tx, [], {
+        at: parentPath,
+        count: 1,
+        index: idx,
+        root: sourceRoot,
+      });
       shiftPaths(tracked, entry.path, -1);
       repairEmptiedContainer(tx, targetEditor, parentPath, sourceRoot, tracked);
     }
@@ -2037,13 +2066,16 @@ function executeSideDrop(
       const tracked = [target.targetPath.slice()];
       removeSources(tx, tracked);
       const destIdx = tracked[0][0] ?? 0;
-      tx.removeNodes([], destIdx, 1, targetRoot);
-      tx.insertNodes(
-        [],
-        destIdx,
-        [{ children: cols, type: groupType }],
-        targetRoot
-      );
+      nodesReplaceChildren(tx, [], {
+        at: [],
+        count: 1,
+        index: destIdx,
+        root: targetRoot,
+      });
+      nodesInsert(tx, [{ children: cols, type: groupType }], {
+        at: [destIdx],
+        root: targetRoot,
+      });
       return payloadClones.map((_, i) => [destIdx, payloadColIdx, i]);
     });
   }
@@ -2069,9 +2101,8 @@ function executeSideDrop(
       0,
       Math.min(tracked[1].at(-1) ?? currentCols, currentCols)
     );
-    tx.insertNodes(
-      adjGroupPath,
-      adjIdx,
+    nodesInsert(
+      tx,
       [
         {
           children: payloadClones,
@@ -2079,7 +2110,7 @@ function executeSideDrop(
           width: Math.round((100 / (currentCols + 1)) * 100) / 100,
         },
       ],
-      targetRoot
+      { at: [...adjGroupPath, adjIdx], root: targetRoot }
     );
     return payloadClones.map((_, i) => [...adjGroupPath, adjIdx, i]);
   });
@@ -2331,21 +2362,17 @@ export function attachDragRuntime(
       target.targetView.syncSelectionToDOM();
     };
     const invokeTransfer = (op: 'copy' | 'move'): string | null => {
-      const api = (
-        targetEditor.api as unknown as {
-          readonly transfer?: Record<
-            string,
-            ((input: unknown) => unknown) | undefined
-          >;
-        }
-      )?.transfer?.[op];
-      if (typeof api !== 'function') return null;
-      const res = api({
+      const payload = {
         from: sourceEditor,
         nodes: topSources.map((e) => e.key),
         ...(targetRoot !== undefined && { root: targetRoot }),
         to: { edge: logicalEdge, key: target.key, path: target.targetPath },
-      }) as { readonly status?: unknown } | null | undefined;
+      };
+      const res = (
+        op === 'copy'
+          ? transferCopy(targetEditor, payload)
+          : transferMove(targetEditor, payload)
+      ) as { readonly status?: unknown } | null | undefined;
       return res && typeof res === 'object' && 'status' in res
         ? typeof res.status === 'string'
           ? res.status
@@ -2367,7 +2394,7 @@ export function attachDragRuntime(
     const destSiblings = siblingsAt(targetEditor, destParentPath, targetRoot);
     const destSiblingsCount = destParentPath.length
       ? destSiblings.length
-      : targetEditor.read.blockCount(targetRoot);
+      : blockCount(targetEditor, targetRoot);
     const rawInsertIdx =
       logicalEdge === 'inside'
         ? destSiblingsCount
@@ -2388,7 +2415,10 @@ export function attachDragRuntime(
       );
       targetEditor.tx(
         (tx) => {
-          tx.insertNodes(destParentPath, insertIdx, clonedNodes, targetRoot);
+          nodesInsert(tx, clonedNodes, {
+            at: [...destParentPath, insertIdx],
+            root: targetRoot,
+          });
           const lastNode = clonedNodes.at(-1);
           if (lastNode) {
             tx.setSelection(
@@ -2441,7 +2471,7 @@ export function attachDragRuntime(
           syncDroppedListIds(targetEditor, landedPaths, targetRoot);
           const lastPath = landedPaths.at(-1);
           const lastNode =
-            (lastPath ? targetEditor.read.node(lastPath, targetRoot) : null) ??
+            (lastPath ? nodeGet(targetEditor, lastPath, targetRoot) : null) ??
             topSources.at(-1)?.node;
           if (lastNode) {
             targetEditor.tx(
@@ -2486,7 +2516,12 @@ export function attachDragRuntime(
         const landed: Path[] = [];
         const trackedParents = sourceParents.map((p) => p.slice());
         for (const step of moves) {
-          tx.moveNode(step.from, step.to, sourceRoot, targetRoot);
+          nodesMove(tx, {
+            at: step.from,
+            fromRoot: sourceRoot,
+            to: step.to,
+            toRoot: targetRoot,
+          });
           if (sameDoc) {
             remapMovedPaths(landed, step.from, step.to);
             remapMovedPaths(trackedParents, step.from, step.to);

@@ -85,6 +85,18 @@ const findHeavySelectorCall = (node, visited = new Set()) => {
   if (visited.has(node)) return null;
   visited.add(node);
 
+  if (node.type === 'CallExpression' && node.callee?.type === 'Identifier') {
+    if (node.callee.name === 'valueGet') {
+      return { kind: 'value', node };
+    }
+    if (
+      node.callee.name === 'authoredChanges' ||
+      node.callee.name === 'authoredChange'
+    ) {
+      return { kind: 'authored', node };
+    }
+  }
+
   if (
     node.type === 'CallExpression' &&
     node.callee?.type === 'MemberExpression'

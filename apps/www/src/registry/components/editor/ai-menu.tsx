@@ -38,13 +38,33 @@ import {
   nodeText,
   rangeEdges,
   rangeIsExpanded,
+  focusEditor,
+  getEditableElement,
+  nodesBlock,
+  nodesGet,
+  resolveDOMNode,
+  rootsGet,
+  scrollEditor,
+  selectionGet,
+  selectionNodeEntries,
 } from 'platejs';
 import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
-import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
+import {
+  type AIDraftActionResult,
+  AIPlugin,
+  aiAccept,
+  aiApply,
+  aiReject,
+  aiSetError,
+  aiStop,
+  aiSuggest,
+  aiToggleShowChanges,
+  aiHide,
+} from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownParseSlice } from 'platejs/markdown';
 import {
   type Editor,
   useEditor,
@@ -54,7 +74,7 @@ import {
   usePluginStore,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
-import { BaseTablePlugin } from 'platejs/table';
+import { BaseTablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -124,7 +144,7 @@ const resolveAiScrollElement = (
   editor: Editor,
   draft: HTMLElement
 ): HTMLElement | null => {
-  const candidate = editor.api.dom.scroll();
+  const candidate = scrollEditor(editor);
   if (candidate && isScrollableOverflowY(candidate)) return candidate;
 
   let node = draft.parentElement;
@@ -404,9 +424,9 @@ const resolveAnchorElement = (
 ): HTMLElement | null => {
   const nodeKey = anchorNode ? editor.key(anchorNode) : null;
   const resolved =
-    (anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null) ??
-    (nodeKey ? editor.api.dom.resolveDOMNode(nodeKey) : null) ??
-    (anchorKey ? editor.api.dom.resolveDOMNode(anchorKey) : null);
+    (anchorNode ? resolveDOMNode(editor, anchorNode) : null) ??
+    (nodeKey ? resolveDOMNode(editor, nodeKey) : null) ??
+    (anchorKey ? resolveDOMNode(editor, anchorKey) : null);
 
   return toAnchorElement(resolved);
 };
@@ -643,14 +663,14 @@ export function AIMenu() {
   const busy = status === 'streaming' || isChatBusy(chat);
   const hasSuggestion = mode === 'suggestion' && changeId !== null;
   const isSelecting = useEditorSelector((current) => {
-    const selection = current.read.selection();
+    const selection = selectionGet(current);
     const table = current.plugin(BaseTablePlugin);
     const hasTableCells =
-      table.installed && (table.read.selection()?.cells?.length ?? 0) > 0;
+      table.installed && (tableSelection(current)?.cells?.length ?? 0) > 0;
 
     return (
       (!!selection && rangeIsExpanded(selection)) ||
-      current.read.selection.nodes().length > 0 ||
+      selectionNodeEntries(current).length > 0 ||
       hasTableCells
     );
   });
@@ -665,14 +685,14 @@ export function AIMenu() {
 
     const table = current.plugin(BaseTablePlugin);
     const lastTableCell = table.installed
-      ? (table.read.selection()?.cells?.at(-1)?.[0] ?? null)
+      ? (tableSelection(current)?.cells?.at(-1)?.[0] ?? null)
       : null;
 
-    const selection = current.read.selection();
+    const selection = selectionGet(current);
     const selectionRoot = selection?.root;
 
     if (anchorKey) {
-      let byKey = current.read.nodes.get(anchorKey, {
+      let byKey = nodesGet(current, anchorKey, {
         match: isElementNode,
         ...(selectionRoot ? { root: selectionRoot } : {}),
       });
@@ -680,10 +700,10 @@ export function AIMenu() {
       if (!byKey) {
         const searchedRoot = selectionRoot ?? 'main';
 
-        for (const entry of current.read.roots()) {
+        for (const entry of rootsGet(current)) {
           if (entry.root === searchedRoot) continue;
 
-          byKey = current.read.nodes.get(anchorKey, {
+          byKey = nodesGet(current, anchorKey, {
             match: isElementNode,
             root: entry.root,
           });
@@ -705,7 +725,7 @@ export function AIMenu() {
       }
     }
 
-    const selectedNodes = current.read.selection.nodes();
+    const selectedNodes = selectionNodeEntries(current);
     const lastSelected = selectedNodes.at(-1);
 
     if (lastSelected) return lastSelected[0];
@@ -714,7 +734,7 @@ export function AIMenu() {
 
     if (selection) {
       const [, end] = rangeEdges(selection);
-      const endBlock = current.read.nodes.block({
+      const endBlock = nodesBlock(current, {
         at: end,
         mode: 'lowest',
         ...(selectionRoot ? { root: selectionRoot } : {}),
@@ -728,7 +748,8 @@ export function AIMenu() {
     if (anchor.open && anchor.node) return anchor.node;
 
     return (
-      current.read.nodes.block(
+      nodesBlock(
+        current,
         selectionRoot ? { mode: 'lowest', root: selectionRoot } : undefined
       )?.[0] ?? null
     );
@@ -931,7 +952,7 @@ export function AIMenu() {
 
       const doc = promptInput.ownerDocument;
       const active = doc.activeElement;
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
 
       if (
         active !== promptInput &&
@@ -959,7 +980,7 @@ export function AIMenu() {
   const close = () => {
     const ai = editor.plugin(AIPlugin);
 
-    ai.api.hide();
+    aiHide(editor);
     if (ai.store.get('open')) return false;
 
     allowPresetHighlightRef.current = true;
@@ -972,7 +993,7 @@ export function AIMenu() {
   const dismiss = () => {
     if (busy) chat?.stop();
     else if (close()) {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
   };
   const closeRef = React.useRef(close);
@@ -1042,7 +1063,7 @@ export function AIMenu() {
         return;
       }
 
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
       const clickedEditable =
         editable !== null &&
         event.target instanceof Node &&
@@ -1059,7 +1080,7 @@ export function AIMenu() {
       const finishClose = () => {
         clearDeferred();
 
-        const currentEditable = editor.api.dom.editable();
+        const currentEditable = getEditableElement(editor);
         const domSel = ownerDocument.getSelection();
         const hasClickedEditableSelection = Boolean(
           currentEditable &&
@@ -1223,7 +1244,7 @@ export function AIMenu() {
           )}
           <Button
             aria-label="Dismiss error"
-            onClick={() => editor.plugin(AIPlugin).api.setError(null)}
+            onClick={() => aiSetError(editor, null)}
             size="icon-sm"
             variant="ghost"
           >
@@ -1251,7 +1272,7 @@ export function AIMenu() {
               : undefined
           }
           onDismiss={() => {
-            if (close()) editor.api.dom.focus();
+            if (close()) focusEditor(editor);
           }}
           onInsert={(suggest) => chat.insertAsk({ suggest })}
         />
@@ -1349,7 +1370,7 @@ export function AIMenu() {
                 } else if (ask) {
                   chat.endAsk();
                 } else if (close()) {
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }
               }
               if (isHotkey('enter', event) && !event.shiftKey && !value) {
@@ -1515,7 +1536,9 @@ function AIAskAnswer({
 
     if (!markdown.installed || !answer) return null;
 
-    const parsed = markdown.api.parseSlice(answer, { lossPolicy: 'allow' });
+    const parsed = markdownParseSlice(currentEditor, answer, {
+      lossPolicy: 'allow',
+    });
 
     return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
@@ -1676,18 +1699,17 @@ type AIMenuGroup = Readonly<{ heading: string; items: readonly AIMenuItem[] }>;
 
 const landed = (editor: Editor, result: AIDraftActionResult) => {
   if (result.status === 'applied') {
-    editor.api.dom.focus();
+    focusEditor(editor);
 
     return;
   }
 
-  editor
-    .plugin(AIPlugin)
-    .api.setError(
-      result.status === 'stale'
-        ? 'The document changed since the AI wrote this. Try again.'
-        : 'Could not apply the AI output.'
-    );
+  aiSetError(
+    editor,
+    result.status === 'stale'
+      ? 'The document changed since the AI wrote this. Try again.'
+      : 'Could not apply the AI output.'
+  );
 };
 
 const commentItem: AIMenuItem = {
@@ -1929,8 +1951,8 @@ const discardDraftItem: AIMenuItem = {
   run: ({ editor }) => {
     const ai = editor.plugin(AIPlugin);
 
-    ai.api.hide();
-    if (!ai.store.get('open')) editor.api.dom.focus();
+    aiHide(editor);
+    if (!ai.store.get('open')) focusEditor(editor);
   },
   value: 'discard',
 };
@@ -1939,7 +1961,7 @@ const insertBelowItem: AIMenuItem = {
   icon: <ListEnd />,
   label: 'Insert below',
   run: ({ editor }) =>
-    landed(editor, editor.plugin(AIPlugin).api.apply({ mode: 'insert-below' })),
+    landed(editor, aiApply(editor, { mode: 'insert-below' })),
   value: 'insertBelow',
 };
 
@@ -1947,13 +1969,13 @@ const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
   {
     icon: <Check />,
     label: 'Accept',
-    run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.accept()),
+    run: ({ editor }) => landed(editor, aiAccept(editor)),
     value: 'accept',
   },
   {
     icon: <X />,
     label: 'Discard',
-    run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.reject()),
+    run: ({ editor }) => landed(editor, aiReject(editor)),
     value: 'discard',
   },
   tryAgainItem,
@@ -1979,17 +2001,13 @@ const draftReviewItems = ({
     icon: <Check />,
     label: 'Accept',
     run: ({ editor }) =>
-      landed(
-        editor,
-        editor.plugin(AIPlugin).api.apply(replaces ? { mode } : undefined)
-      ),
+      landed(editor, aiApply(editor, replaces ? { mode } : undefined)),
     value: 'accept',
   };
   const suggest: AIMenuItem = {
     icon: <PencilLine />,
     label: 'Suggest',
-    run: ({ editor }) =>
-      landed(editor, editor.plugin(AIPlugin).api.suggest({ mode })),
+    run: ({ editor }) => landed(editor, aiSuggest(editor, { mode })),
     value: 'suggest',
   };
 
@@ -2154,7 +2172,7 @@ export function AILoadingBar() {
     if (chat) {
       chat.stop();
     } else {
-      editor.plugin(AIPlugin).api.stop();
+      aiStop(editor);
     }
   };
 
@@ -2188,7 +2206,7 @@ export function AILoadingBar() {
           )}
           data-slot="ai-loading-show-changes"
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => editor.plugin(AIPlugin).api.toggleShowChanges()}
+          onClick={() => aiToggleShowChanges(editor)}
         >
           {showChanges ? 'Hide changes' : 'Show changes'}
         </Button>

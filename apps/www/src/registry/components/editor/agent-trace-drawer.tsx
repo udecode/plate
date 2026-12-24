@@ -10,6 +10,12 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { Editor } from 'platejs';
+import {
+  nodesById,
+  pointsStart,
+  revealEditorTarget,
+  scrollEditorIntoView,
+} from 'platejs';
 import type { EditorAgentTraceEvent } from 'platejs/ai';
 import { useOptionalEditor } from 'platejs/react';
 import { useSyncApi } from 'platejs/sync/react';
@@ -309,22 +315,22 @@ export function AgentTraceDrawer({
     (blockId: string) => {
       if (!editor) return;
 
-      const target = editor.read.nodes.byId(blockId);
+      const target = nodesById(editor, blockId);
 
       if (!target) return;
 
       const scrollTarget =
-        editor.read.points.start(target.key) ??
+        pointsStart(editor, target.key) ??
         (target.root && target.root !== 'main' ? null : target.path);
       const scroll = () => {
         if (!scrollTarget) return;
-        editor.api.dom?.scrollIntoView(scrollTarget, {
+        scrollEditorIntoView(editor, scrollTarget, {
           scrollMode: 'if-needed',
         });
       };
 
       if (
-        editor.api.dom?.reveal(target.key) &&
+        revealEditorTarget(editor, target.key) &&
         typeof requestAnimationFrame === 'function'
       ) {
         requestAnimationFrame(scroll);

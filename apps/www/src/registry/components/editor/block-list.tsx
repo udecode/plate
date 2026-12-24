@@ -2,8 +2,8 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { nodeText } from 'platejs';
-import { ListPlugin, type RenderNodeWrapperProps } from 'platejs/react';
+import { listMarker, nodesSet, nodeText } from 'platejs';
+import type { ListPlugin, RenderNodeWrapperProps } from 'platejs/react';
 
 type ListWrapperProps = RenderNodeWrapperProps<typeof ListPlugin>;
 
@@ -27,8 +27,7 @@ export const BlockList = Object.assign(
     if (!listType || listType === 'bulleted') return undefined;
 
     return function BlockListWrapper(innerProps: ListWrapperProps) {
-      const list = innerProps.editor.plugin(ListPlugin);
-      const marker = list.read.marker(innerProps.element);
+      const marker = listMarker(innerProps.editor, innerProps.element);
 
       if (listType === 'task') {
         return <TaskListItem {...innerProps} />;
@@ -79,9 +78,7 @@ export const BlockList = Object.assign(
 
       if (!listType || listType === 'bulleted') return [];
       if (listType === 'task') return null;
-
-      const list = editor.plugin(ListPlugin);
-      const marker = list.read.marker(element);
+      const marker = listMarker(editor, element);
       const listStart = marker?.ordinal;
       const markerStyle =
         listStart === undefined
@@ -167,11 +164,11 @@ function TodoMarker(props: ListWrapperProps) {
         data-state={checked ? 'checked' : 'unchecked'}
         className="group/checkbox peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none in-[[data-editor=true][contenteditable=false]]:pointer-events-none pointer-coarse:size-12 pointer-coarse:touch-manipulation"
         onClick={() => {
-          if (props.editor.read.view.isReadOnly()) return;
+          if (props.editor.state.readOnly) return;
 
-          props.editor
-            .update({ history: 'new-batch' })
-            .nodes.set({ checked: !checked }, { at: props.element });
+          props.editor.update({ history: 'new-batch' }, (tx) => {
+            nodesSet(tx, { checked: !checked }, { at: props.element });
+          });
         }}
         onMouseDown={(event) => {
           event.preventDefault();

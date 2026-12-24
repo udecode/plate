@@ -1,7 +1,20 @@
 'use client';
 
 import { WrapText } from 'lucide-react';
-import { BaseLineHeightPlugin, BasePageFlowPlugin } from 'platejs';
+import {
+  BaseLineHeightPlugin,
+  BasePageFlowPlugin,
+  focusEditor,
+  lineHeightClear,
+  lineHeightClearSpacing,
+  lineHeightSet,
+  lineHeightSetSpacing,
+  nodesBlocks,
+  pageFlowSetKeepWithNext,
+  pointsEnd,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
 import {
   type Editor,
   useEditor,
@@ -48,17 +61,21 @@ const parsePtInputToPx = (raw: string): number | null | undefined => {
 };
 
 const getTargetBlocks = (editor: Editor) =>
-  editor.read.selection()
-    ? editor.read.nodes.blocks({ mode: 'lowest' })
-    : editor.read.nodes.blocks({ at: [0], mode: 'lowest' }).slice(0, 1);
+  selectionGet(editor)
+    ? nodesBlocks(editor, { mode: 'lowest' })
+    : nodesBlocks(editor, { at: [0], mode: 'lowest' }).slice(0, 1);
 
 const ensureSelection = (editor: Editor) => {
-  if (editor.read.selection()) return;
+  if (selectionGet(editor)) return;
 
   const block = getTargetBlocks(editor)[0];
-  const point = block && editor.read.points.end(block[1]);
+  const point = block && pointsEnd(editor, block[1]);
 
-  if (point) editor.update.selection.set(point);
+  if (point && !editor.state.readOnly) {
+    editor.update((tx) => {
+      selectionSet(tx, point);
+    });
+  }
 };
 
 export function LineHeightToolbarButton({
@@ -123,7 +140,7 @@ export function LineHeightToolbarButton({
     setOpen(nextOpen);
     if (nextOpen) {
       ensureSelection(editor);
-      editor.api.dom.focus({ preventScroll: true });
+      focusEditor(editor, { preventScroll: true });
       setDraftBefore(pxToPtDisplay(spaceBefore));
       setDraftAfter(pxToPtDisplay(spaceAfter));
     }
@@ -131,7 +148,7 @@ export function LineHeightToolbarButton({
 
   const handleApplySpacing = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
     const before = parsePtInputToPx(draftBefore);
     const after = parsePtInputToPx(draftAfter);
@@ -139,20 +156,20 @@ export function LineHeightToolbarButton({
     if (before === undefined || after === undefined) return;
 
     ensureSelection(editor);
-    editor.plugin(BaseLineHeightPlugin).update.setSpacing({ after, before });
+    lineHeightSetSpacing(editor, { after, before });
     setOpen(false);
-    editor.api.dom.focus({ preventScroll: true });
+    focusEditor(editor, { preventScroll: true });
   };
 
   const handleResetSpacing = () => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
     ensureSelection(editor);
-    editor.plugin(BaseLineHeightPlugin).update.clearSpacing();
+    lineHeightClearSpacing(editor);
     setDraftBefore('');
     setDraftAfter('');
     setOpen(false);
-    editor.api.dom.focus({ preventScroll: true });
+    focusEditor(editor, { preventScroll: true });
   };
 
   return (
@@ -188,21 +205,18 @@ export function LineHeightToolbarButton({
         sideOffset={6}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus({ preventScroll: true });
+          focusEditor(editor, { preventScroll: true });
         }}
       >
         <DropdownMenuRadioGroup
           aria-label="Line height"
           value={lineHeight === undefined ? '' : String(lineHeight)}
           onValueChange={(newValue) => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
             ensureSelection(editor);
-
-            const { update } = editor.plugin(BaseLineHeightPlugin);
-
-            if (newValue === 'default') update.clear();
-            else update.set(Number(newValue));
+            if (newValue === 'default') lineHeightClear(editor);
+            else lineHeightSet(editor, Number(newValue));
           }}
         >
           <DropdownMenuLabel
@@ -231,10 +245,10 @@ export function LineHeightToolbarButton({
           className="py-1"
           inset
           onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
             ensureSelection(editor);
-            editor.plugin(BaseLineHeightPlugin).update.setSpacing({
+            lineHeightSetSpacing(editor, {
               before: hasSpaceBefore ? null : DEFAULT_PARAGRAPH_SPACING_PX,
             });
           }}
@@ -247,10 +261,10 @@ export function LineHeightToolbarButton({
           className="py-1"
           inset
           onSelect={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
             ensureSelection(editor);
-            editor.plugin(BaseLineHeightPlugin).update.setSpacing({
+            lineHeightSetSpacing(editor, {
               after: hasSpaceAfter ? null : DEFAULT_PARAGRAPH_SPACING_PX,
             });
           }}
@@ -267,12 +281,10 @@ export function LineHeightToolbarButton({
               checked={keepWithNext}
               className="py-1"
               onCheckedChange={(checked) => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
                 ensureSelection(editor);
-                editor
-                  .plugin(BasePageFlowPlugin)
-                  .update.setKeepWithNext(checked ? true : null);
+                pageFlowSetKeepWithNext(editor, checked ? true : null);
               }}
             >
               Keep with next

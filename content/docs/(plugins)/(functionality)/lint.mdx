@@ -103,7 +103,7 @@ store's `error` holds the failure.
 Set the rules through `initialState`, or pass new rules to `api.run`:
 
 ```ts
-editor.plugin(BaseLintPlugin).api.run([commaSpacing, fillerWords]);
+lintRun(editor, [commaSpacing, fillerWords]);
 ```
 
 ## Server rules
@@ -144,43 +144,47 @@ the store's `error`.
 the store's `version` moves. Subscribe to the store to read it in React:
 
 ```tsx
-import { BaseLintPlugin } from 'platejs/lint';
+import { BaseLintPlugin, lintFindings } from 'platejs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 export function useLintFindings() {
-  const lint = useEditor().plugin(BaseLintPlugin);
+  const editor = useEditor();
+  const lint = editor.plugin(BaseLintPlugin);
+  const getFindings = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
     lint.store.subscribe,
-    lint.api.findings,
-    lint.api.findings
+    getFindings,
+    getFindings
   );
 }
 ```
 
 A finding holds its `id`, `ruleId`, `severity`, `message`, matched `text` and
 normalized `fixes` (`readonly LintFix[]`), with no offsets. Pass its `id` to
-`select`, `fix`, `dismiss` or `range`:
+`lintSelect`, `lintFix`, `lintDismiss` or `lintRange`:
 
 ```tsx
+import { lintDismiss, lintFix, lintSelect } from 'platejs/lint';
+
 function LintList() {
-  const lint = useEditor().plugin(BaseLintPlugin);
+  const editor = useEditor();
   const findings = useLintFindings();
 
   return (
     <ol>
       {findings.slice(0, 50).map((finding) => (
         <li key={finding.id}>
-          <button onClick={() => lint.update.select(finding.id)} type="button">
+          <button onClick={() => lintSelect(editor, finding.id)} type="button">
             {finding.message}
           </button>
           {finding.fixes.length > 0 && (
-            <button onClick={() => lint.update.fix(finding.id)} type="button">
+            <button onClick={() => lintFix(editor, finding.id)} type="button">
               Fix
             </button>
           )}
-          <button onClick={() => lint.api.dismiss(finding.id)} type="button">
+          <button onClick={() => lintDismiss(editor, finding.id)} type="button">
             Dismiss
           </button>
         </li>
@@ -212,6 +216,8 @@ changes and commits, so a server reply that lands under a still caret opens
 `LintPopover`:
 
 ```tsx
+import { BaseLintPlugin, lintAt } from 'platejs/lint';
+
 export function useLintFindingsAt() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
@@ -227,8 +233,9 @@ export function useLintFindingsAt() {
     },
     [editor, lint]
   );
+  const getAt = React.useCallback(() => lintAt(editor), [editor]);
 
-  return React.useSyncExternalStore(subscribe, lint.api.at, lint.api.at);
+  return React.useSyncExternalStore(subscribe, getAt, getAt);
 }
 ```
 
@@ -266,7 +273,7 @@ Use the headless plugin without the copied UI:
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseLintPlugin } from 'platejs/lint';
+import { BaseLintPlugin, lintFindings, lintFix } from 'platejs/lint';
 
 const editor = createEditor({
   initialValue,
@@ -274,11 +281,9 @@ const editor = createEditor({
     BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
   ],
 });
-const lint = editor.plugin(BaseLintPlugin);
+const [first] = lintFindings(editor);
 
-const [first] = lint.api.findings();
-
-if (first) lint.update.fix(first.id);
+if (first) lintFix(editor, first.id);
 ```
 
 In React, lift it with `toReactPlugin` and style its decorations through

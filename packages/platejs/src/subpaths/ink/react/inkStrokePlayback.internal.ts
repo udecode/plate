@@ -1,3 +1,4 @@
+import { getEditableElement, indexGet } from '../../../core';
 import {
   assertValidInkStrokePayload,
   decodeInkStrokePayload,
@@ -225,7 +226,7 @@ const resolveStrokeViewTarget = (
   editor: Editor
 ): Readonly<{ editable: HTMLElement | null; targetEditor: Editor }> => {
   const own = runtime.views.get(editor);
-  const ownEditable = own?.editable ?? editor.api.dom.editable();
+  const ownEditable = own?.editable ?? getEditableElement(editor);
 
   if (ownEditable?.isConnected) {
     return { editable: ownEditable, targetEditor: own?.editor ?? editor };
@@ -578,7 +579,7 @@ export const resolveInkStrokeTipAnchor = (
   timeMs?: number,
   container?: HTMLElement | null
 ): InkStrokeTipAnchor | null => {
-  const binding = editor.read.index(inkStrokeTextBindingIndex, blockId);
+  const binding = indexGet(editor, inkStrokeTextBindingIndex, blockId);
 
   if (!binding) return null;
 

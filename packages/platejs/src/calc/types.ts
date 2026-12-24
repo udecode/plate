@@ -1,3 +1,5 @@
+import type { Reader } from '../core';
+
 /** 2D spreadsheet/grid cell address inside a `CalcGraph`. */
 export type CalcCellRef = Readonly<{
   col: number;
@@ -241,35 +243,25 @@ export type CalcGraph<TValue, TLabel = unknown> = Readonly<{
 }>;
 
 /** Structural editor contract accepted by `connectEditorCalc` (satisfied by `Editor`). */
-export type CalcEditorSource = Readonly<{
-  read: Readonly<{
-    records: Readonly<{
-      entries: (
-        set: string
-      ) => ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]>;
-      get: (
-        set: string,
-        id: string
-      ) => Readonly<Record<string, unknown>> | undefined;
-    }>;
+export type CalcEditorSource = Reader &
+  Readonly<{
+    subscribeCommit: (
+      listener: (
+        commit: Readonly<{
+          changed: Readonly<{
+            records: (set?: string) => ReadonlyArray<
+              Readonly<{
+                action: 'drop' | 'patch' | 'put';
+                changedFields: readonly string[];
+                id: string;
+                recordSet: string;
+              }>
+            >;
+          }>;
+        }>
+      ) => void
+    ) => () => void;
   }>;
-  subscribeCommit: (
-    listener: (
-      commit: Readonly<{
-        changed: Readonly<{
-          records: (set?: string) => ReadonlyArray<
-            Readonly<{
-              action: 'drop' | 'patch' | 'put';
-              changedFields: readonly string[];
-              id: string;
-              recordSet: string;
-            }>
-          >;
-        }>;
-      }>
-    ) => void
-  ) => () => void;
-}>;
 
 /** Options for `connectEditorCalc`. */
 export type ConnectEditorCalcOptions<TValue> = Readonly<{

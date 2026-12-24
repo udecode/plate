@@ -242,16 +242,16 @@ fillsField({ kind: 'checkbox' }, false); // false
 `insert` 接收字段的设置并返回新字段的 `fieldId`。第二个参数接收节点插入选项，例如 `at` 和 `select`。
 
 ```tsx
-import { BaseFieldPlugin } from 'platejs/field';
+import { BaseFieldPlugin, fieldInsert } from 'platejs/field';
 
-const fieldId = editor.plugin(BaseFieldPlugin).update.insert({
+const fieldId = fieldInsert(editor, {
   kind: 'text',
   label: 'Tenant name',
   name: 'tenant_name',
   required: true,
   role: 'tenant',
 });
-const utilitiesId = editor.plugin(BaseFieldPlugin).update.insert({
+const utilitiesId = fieldInsert(editor, {
   kind: 'multiple',
   label: 'Utilities',
   max: 2,
@@ -272,7 +272,7 @@ const utilitiesId = editor.plugin(BaseFieldPlugin).update.insert({
 
 ```tsx
 editor.update((tx) => {
-  tx.plugin(BaseFieldPlugin).update(fieldId, { value: 'Ada Lovelace' });
+  fieldUpdate(tx, fieldId, { value: 'Ada Lovelace' });
 });
 ```
 
@@ -297,7 +297,7 @@ editor.update((tx) => {
 
 ```tsx
 editor.update((tx) => {
-  tx.plugin(BaseFieldPlugin).update(petNameId, {
+  fieldUpdate(tx, petNameId, {
     condition: {
       all: [
         { ref: petsId, test: 'equals', value: 'yes' },
@@ -333,14 +333,11 @@ editor.update((tx) => {
 `read.conditionTargets(fieldId)` 按文档顺序返回所有没有条件路径指回 `fieldId` 的其他字段，以及该条件已经指向的每个字段（若测试指向自身，也包含该字段本身）。id 不指向任何字段时返回空列表。
 
 ```tsx
-import { BaseFieldPlugin } from 'platejs/field';
-
-const fields = editor.plugin(BaseFieldPlugin).read;
-
-const tenant = fields.field(tenantId);
-const broken = fields.fields().filter((field) => field.problems.length > 0);
-const skipped = fields.fields().filter((field) => field.applies === false);
-const targets = fields.conditionTargets(petNameId);
+import { BaseFieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
+const tenant = fieldRead(editor, tenantId);
+const broken = fieldList(editor).filter((field) => field.problems.length > 0);
+const skipped = fieldList(editor).filter((field) => field.applies === false);
+const targets = fieldConditionTargets(editor, petNameId);
 ```
 
 | 问题 | 何时出现 |
@@ -431,8 +428,9 @@ editor.plugin(FieldPlugin).store.set({ fillRole: null });
 
 ```tsx
 import { FieldPlugin } from 'platejs/field/react';
+import { fieldGetSubmission } from 'platejs/field';
 
-const submission = editor.plugin(FieldPlugin).read.submission('tenant');
+const submission = fieldGetSubmission(editor, 'tenant');
 // { role: 'tenant', values: { tenant: 'Grace Hopper', 'pet-name': 'Milo', rules: true } }
 ```
 
@@ -500,7 +498,7 @@ applyFieldValues(template, [
 
 ### 打印填写后的文档 [#print-the-filled-document]
 
-通过 `platejs/static` 用 `BaseFieldKit` 渲染填写后的文档，并用这份输出生成 PDF。静态输出把没有已填答案的非复选框字段显示为一条空白线，而 `editor.api.html.serialize()` 为没有答案的字段写入方括号中的标签。
+通过 `platejs/static` 用 `BaseFieldKit` 渲染填写后的文档，并用这份输出生成 PDF。静态输出把没有已填答案的非复选框字段显示为一条空白线，而 `htmlSerialize(editor)` 为没有答案的字段写入方括号中的标签。
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -533,8 +531,7 @@ import {
   BaseFieldPlugin,
   fieldSubmission,
   readFieldAnswers,
-  startFieldValues,
-} from 'platejs/field';
+  startFieldValues, fieldGetSubmission } from 'platejs/field';
 
 const record = {
   address: '1 Main St',
@@ -554,7 +551,7 @@ const start = startFieldValues(
 if (!start.ok) throw new Error(start.refusals[0].code);
 
 // 租客在 fillRole 为 'tenant' 的编辑器中填写 start.document。
-const tenant = editor.plugin(BaseFieldPlugin).read.submission('tenant');
+const tenant = fieldGetSubmission(editor, 'tenant');
 
 // 服务器应用每个角色的答案。
 const result = applyFieldValues(template, [app, tenant]);
@@ -628,7 +625,7 @@ if (rent && !('problem' in rent) && rent.kind === 'number') {
 
 ## HTML
 
-`editor.api.html.serialize()` 把每个字段写成一个 `span`，每个属性对应一个 `data-editor-html-field-*` 属性（`multiple` 字段包含 `data-editor-html-field-min` 和 `data-editor-html-field-max`）。span 的文本是答案：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。id、kind、label、name 和 role 属性保存纯文本，其他属性保存 JSON：
+`htmlSerialize(editor)` 把每个字段写成一个 `span`，每个属性对应一个 `data-editor-html-field-*` 属性（`multiple` 字段包含 `data-editor-html-field-min` 和 `data-editor-html-field-max`）。span 的文本是答案：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。id、kind、label、name 和 role 属性保存纯文本，其他属性保存 JSON：
 
 ```html
 <p>Pets allowed? <span data-editor-html-field-id="pets" data-editor-html-field-kind="choice" data-editor-html-field-label="Pets allowed" data-editor-html-field-name="pets_allowed" data-editor-html-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-editor-html-field-required="true" data-editor-html-field-role="landlord" data-editor-html-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-editor-html-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-editor-html-field-id="pet-name" data-editor-html-field-kind="text" data-editor-html-field-label="Pet name" data-editor-html-field-name="pet_name" data-editor-html-field-required="true" data-editor-html-field-role="tenant">[Pet name]</span></p>

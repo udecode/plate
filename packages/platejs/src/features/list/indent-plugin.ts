@@ -7,9 +7,17 @@ import {
   type Path,
   pathEquals,
   type Transaction,
+  nodeGet,
+  nodesBlocks,
+  nodesGet,
+  nodesUnwrap,
+  pointsStart,
+  selectionGet,
+  nodesSet,
 } from '../../core';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getSelectionRoot } from '../basic-styles/selection';
+import { getIndentStoreOptions, registerIndentStoreGetter } from './api';
 import {
   createIndentTxActions,
   indentSchemaTargets,
@@ -119,10 +127,22 @@ export const BaseIndentPlugin =
         };
       },
     },
-    activate: ({ editor }) => {
+    activate: ({ editor, state, store }) => {
       const ed = editor as Editor;
-      if (ed.kit.pluginsByKey.has('list')) return undefined;
-      return activateListHtmlIfPresent(ed, readListMarker);
+      const resolvedStore = (store ?? state) as
+        | { readonly get: () => unknown }
+        | undefined;
+      const unregStore = resolvedStore
+        ? registerIndentStoreGetter(ed, () => resolvedStore.get())
+        : undefined;
+      const htmlCleanup = ed.kit.pluginsByKey.has('list')
+        ? undefined
+        : activateListHtmlIfPresent(ed, readListMarker);
+      if (!unregStore) return htmlCleanup;
+      return () => {
+        unregStore();
+        htmlCleanup?.();
+      };
     },
     key: 'indent',
     initialState: { indentMax: null, offset: 24, unit: 'px' },
@@ -181,7 +201,11 @@ export const BaseIndentPlugin =
           }
           const name = typeof root === 'string' ? root : undefined;
           if (!inListFamily(tx, node, path, name)) {
-            tx.setNodeProps(path, { indent: indentMax || undefined }, name);
+            nodesSet(
+              tx,
+              { indent: indentMax || undefined },
+              { at: path, root: name }
+            );
           }
         },
       },
@@ -198,8 +222,9 @@ export const BaseIndentPlugin =
   }).extend(() => ({
     commands: ({ around }) => [
       around('delete', ({ editor, input, next }) => {
-        const sel = editor.read.selection();
+        const sel = selectionGet(editor);
         if (
+          input?.at !== undefined ||
           input?.direction === 'forward' ||
           sel?.kind !== 'text' ||
           sel.anchor.offset ||
@@ -209,14 +234,14 @@ export const BaseIndentPlugin =
           return next();
         }
         const path = sel.anchor.path.slice(0, -1);
-        const block = editor.read.node(path, sel.root);
+        const block = nodeGet(editor, path, sel.root);
         if (
           !block ||
           !isElementNode(block) ||
           isIndentListBlock(block) ||
           (!block.indent && !block.indentStart) ||
           !pathEquals(
-            editor.read.points.start(path, sel.root)?.path ?? [],
+            pointsStart(editor, path, sel.root)?.path ?? [],
             sel.anchor.path
           )
         ) {
@@ -233,10 +258,10 @@ export const BaseIndentPlugin =
   }));
 
 export const handleIndentKey = (editor: Editor, backwards: boolean) => {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (!sel || sel.kind !== 'text') return false;
   const root = getSelectionRoot(sel);
-  const blocks = editor.read.nodes.blocks({ at: sel, mode: 'lowest', root });
+  const blocks = nodesBlocks(editor, { at: sel, mode: 'lowest', root });
   if (
     blocks.some(([node]) => isElementNode(node) && node.type === 'codeBlock')
   ) {
@@ -262,10 +287,7 @@ export const handleIndentKey = (editor: Editor, backwards: boolean) => {
   );
   if (!selected.length) return false;
   editor.tx((tx) => {
-    const actions = createIndentTxActions(
-      tx,
-      editor.plugin(BaseIndentPlugin).store.get()
-    );
+    const actions = createIndentTxActions(tx, getIndentStoreOptions(editor));
     const lifted = new Map<string, Path>();
     const visited = new Set<string>();
     for (const [block, path] of selected) {
@@ -274,7 +296,7 @@ export const handleIndentKey = (editor: Editor, backwards: boolean) => {
       const depth = Math.max(1, num(block.indent));
       const parentPath = path.slice(0, -1);
       const parent = parentPath.length
-        ? tx.nodes.get(parentPath, root)?.[0]
+        ? nodesGet(tx, parentPath, root)?.[0]
         : undefined;
       const lift =
         backwards &&
@@ -297,7 +319,7 @@ export const handleIndentKey = (editor: Editor, backwards: boolean) => {
       else actions.increase({ at: path, root });
     }
     for (const at of [...lifted.values()].reverse()) {
-      tx.nodes.unwrap({ at, root });
+      nodesUnwrap(tx, { at, root });
     }
   });
   return true;

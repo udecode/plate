@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { Loader2Icon } from 'lucide-react';
+import { valueReplace } from 'platejs';
 import { EditorRoot, useCreateEditor, useDocumentStats } from 'platejs/react';
 import * as React from 'react';
 
@@ -49,7 +50,7 @@ export default function ControlledDemo() {
 
     const timer = setTimeout(() => {
       editor.update((tx) => {
-        tx.value.replace({ children: publishedValue });
+        valueReplace(tx, { children: publishedValue });
       });
       setPublished(true);
       setEdited(false);
@@ -61,7 +62,7 @@ export default function ControlledDemo() {
 
   const reset = () => {
     editor.update((tx) => {
-      tx.value.replace({ children: draftValue });
+      valueReplace(tx, { children: draftValue });
     });
     setPublished(false);
     setEdited(false);

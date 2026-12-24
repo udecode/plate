@@ -5,6 +5,8 @@ import {
   pathIsAncestor,
   pathNext,
   pathPrevious,
+  nodesById,
+  valueGet,
 } from '../../../core';
 import {
   getInternalEditorRuntimeOwner,
@@ -191,7 +193,7 @@ const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
   try {
     const encoded = encodeMark(input, working.mark.author, (blockId, text) => {
       if (text.length > 0 && !text.includes(INK_VOID)) return undefined;
-      const holder = tx.nodes.byId(blockId);
+      const holder = nodesById(tx, blockId);
       const now = holder ? inkText(tx.schema, holder.node) : undefined;
 
       return now?.text === text ? now.voids : undefined;
@@ -225,17 +227,17 @@ export const reconcileRemoteInk = (
   queueMicrotask(() => {
     if (
       !pendingSplits.has(editor) ||
-      editor.read.view.isReadOnly() ||
+      editor.state.readOnly ||
       readEditorSyncAccess(editor) === 'read'
     ) {
       return;
     }
     pendingSplits.delete(editor);
-    const doc = editor.read.value();
+    const doc = valueGet(editor);
     const marks = doc.records?.[MARKS];
     const copies = doc.records?.[COPIES];
     if (!marks || !copies) return;
-    const blocks = collectBlocksById(doc.children, editor.read.schema);
+    const blocks = collectBlocksById(doc.children, editor.state.schema);
     const updates: WorkingMark[] = [];
     for (const [id, record] of Object.entries(marks)) {
       if (
@@ -547,7 +549,7 @@ export const reconcileVnextInkLifecycle = (
   if (markIds.length === 0) return;
 
   const schema = tx.schema as InkSchemaLike;
-  const beforeDoc = editor.read.value();
+  const beforeDoc = valueGet(editor);
   const beforeBlocks = collectBlocksById(beforeDoc.children, schema);
   const afterBlocks = collectBlocksById(afterDoc.children, schema);
 

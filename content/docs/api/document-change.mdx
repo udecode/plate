@@ -8,7 +8,7 @@ immutable before value to an immutable after value across the primary document
 and any named roots.
 
 ```javascript
-const commit = editor.read.lastCommit();
+const commit = lastCommitGet(editor);
 const nextValue = commit.changes.apply(previousValue);
 ```
 
@@ -164,11 +164,11 @@ whole commit added or removed.
 ## Fit external content
 
 Parsing, paste, and import boundaries carry open content as an
-immutable `ContentSlice`. Use `editor.update.slice.replace` to run installed
+immutable `ContentSlice`. Use `tx.run(ReplaceSlice, ...)` to run installed
 paste policy and schema fitting before one canonical change is published.
 
 ```typescript
-import { ContentSlice } from "platejs";
+import { ContentSlice, ReplaceSlice } from "platejs";
 
 const slice = ContentSlice.fromJSON({
   content: parsedContent,
@@ -176,7 +176,7 @@ const slice = ContentSlice.fromJSON({
   openStart: 1,
 });
 
-editor.update.slice.replace(slice);
+editor.update((tx) => { tx.run(ReplaceSlice, { slice }); });
 ```
 
 Use `ContentSlice.closed(content)` when a transport explicitly needs a closed
@@ -188,18 +188,16 @@ For ordinary closed application content, wrap the nodes with
 `ContentSlice.closed(...)`.
 
 ```ts
-editor.update.slice.replace(
-  ContentSlice.closed([
+editor.update((tx) => { tx.run(ReplaceSlice, { slice: ContentSlice.closed([
     { type: "paragraph", children: [{ text: "Closed content" }] },
-  ])
-);
+  ]) }); });
 ```
 
 `state.slice.fit(slice, options?)` previews canonical fitting without running
 replacement command handlers or the paste landing read. Editor-level code can
-call `editor.read.slice.fit(...)`; it returns `false` or a frozen
+call `sliceFit(editor, ...)`; it returns `false` or a frozen
 `TransactionSpec` without publishing. Callback `tx.slice.replace` also bypasses
-command policy. Use the one-shot `editor.update.slice.replace` method when
+command policy. Use the one-shot `tx.run(ReplaceSlice, ...)` method when
 installed paste policy must run.
 
 Detached structures use the same compiled grammar without pretending to be in
@@ -210,7 +208,7 @@ const tableCell = {
   type: "tableCell",
   children: [{ type: "paragraph", children: [{ text: "" }] }],
 };
-const fittedChildren = editor.read.slice.fitContent(slice, {
+const fittedChildren = sliceFitContent(editor, slice, {
   parent: tableCell,
 });
 

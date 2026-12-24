@@ -18,12 +18,25 @@ import {
   type Range,
   type RootScope,
   selectionRoot,
+  childrenGet,
+  nodeKey as plateNodeKey,
+  nodesGet,
+  resolveDOMNode,
+  revealEditorTarget,
+  scrollEditorIntoView,
 } from '../../../core';
-import { BaseDetailsPlugin } from '../../../features/details';
+import { detailsReveal } from '../../../features/details';
 import {
   BaseTocPlugin,
   type Heading,
   type HeadingLevel,
+  tocFoldController,
+  tocFoldSnapshot,
+  tocHeadings,
+  tocHoistController,
+  tocHoistState,
+  tocPageOfHeading,
+  tocUnhoist,
 } from '../../../features/toc';
 import { outlineOwners } from '../../../features/toc/outline-owners';
 import type {
@@ -36,6 +49,7 @@ import type {
   LayoutIntrospector,
   PageBlockLocation,
 } from '../../../pagination';
+import { navigationFeedbackFlashTarget } from '../../navigation/react/feedback';
 import {
   EditorRoot,
   NavigationFeedbackPlugin,
@@ -103,7 +117,7 @@ function collectTocHeadings(
       if (rawLevel !== null) {
         const level = clampHeadingLevel(rawLevel);
         const idx = headings.length;
-        const nodeKey = editor.read.key(path, rootName);
+        const nodeKey = plateNodeKey(editor, path, rootName);
         const key = nodeKey !== null ? String(nodeKey) : `heading-${idx}`;
         headings.push({
           depth: level,
@@ -139,7 +153,7 @@ function resolveHoistSectionBounds(
       startIdx = i;
       break;
     }
-    const key = editor.read.key([i]);
+    const key = plateNodeKey(editor, [i]);
     if (key !== null && String(key) === targetId) {
       startIdx = i;
       break;
@@ -271,7 +285,7 @@ function SharedOutline({
 const ReactTocBase = BaseTocPlugin.extend({
   api: ({ editor }) => {
     const getHeadings = (): readonly Heading[] =>
-      collectTocHeadings(editor, editor.read.children());
+      collectTocHeadings(editor, childrenGet(editor));
     return {
       getHeadings,
       headings: getHeadings,
@@ -286,9 +300,8 @@ const ReactTocBase = BaseTocPlugin.extend({
       readonly editor: Editor;
       readonly refresh: (opts?: unknown) => void;
     }) => {
-      const toc = editor.plugin(BaseTocPlugin);
-      if (!toc.installed) return () => {};
-      const foldCtrl = toc.api.foldController();
+      if (!editor.kit.pluginsByKey.has('toc')) return () => {};
+      const foldCtrl = tocFoldController(editor);
 
       const unsubFold = foldCtrl.subscribe(() => {
         refresh({ nodeKeys: 'all' });
@@ -324,11 +337,11 @@ const ReactTocBase = BaseTocPlugin.extend({
             const matchRoot = selectionRoot(match.range);
             if (matchRoot && matchRoot !== 'main') return;
             foldCtrl.revealRange(match.range);
-            const hoistSnap = toc.api.hoistController().snapshot();
+            const hoistSnap = tocHoistController(editor).snapshot();
             if (hoistSnap.status === 'active' && hoistSnap.targetId) {
               const bounds = resolveHoistSectionBounds(
                 editor,
-                editor.read.children(),
+                childrenGet(editor),
                 hoistSnap.targetId
               );
               const idx = match.range.anchor.path[0];
@@ -337,7 +350,7 @@ const ReactTocBase = BaseTocPlugin.extend({
                 typeof idx === 'number' &&
                 (idx < bounds[0] || idx > bounds[1])
               ) {
-                toc.api.unhoist();
+                tocUnhoist(editor);
               }
             }
           };
@@ -362,14 +375,13 @@ const ReactTocBase = BaseTocPlugin.extend({
     }) => {
       if (entry[1].length !== 1) return EMPTY_DECORATIONS;
 
-      const toc = editor.plugin(BaseTocPlugin);
-      if (!toc.installed) return EMPTY_DECORATIONS;
-      const snap = toc.api.foldSnapshot();
+      if (!editor.kit.pluginsByKey.has('toc')) return EMPTY_DECORATIONS;
+      const snap = tocFoldSnapshot(editor);
       if (!snap || snap.collapsedIntervals.length === 0) {
         return EMPTY_DECORATIONS;
       }
       const offset = outlineOwners.has(editor)
-        ? (toc.api.hoistState().breadcrumbs.at(-1)?.path[0] ?? 0)
+        ? (tocHoistState(editor).breadcrumbs.at(-1)?.path[0] ?? 0)
         : 0;
       const blockIdx = entry[1][0];
       const interval = snap.collapsedIntervals.find(
@@ -377,7 +389,7 @@ const ReactTocBase = BaseTocPlugin.extend({
       );
       if (!interval) return EMPTY_DECORATIONS;
 
-      const foldCtrl = toc.api.foldController();
+      const foldCtrl = tocFoldController(editor);
       const hiding = snap.regions.findHidingRegions(interval.startIndex);
       let ownerRegionIdx = -1;
       for (const rIdx of hiding) {
@@ -416,7 +428,7 @@ const ReactTocBase = BaseTocPlugin.extend({
   },
   read: ({ editor }) => {
     const getHeadings = (): readonly Heading[] =>
-      collectTocHeadings(editor, editor.read.children());
+      collectTocHeadings(editor, childrenGet(editor));
     return {
       getHeadings,
       headings: getHeadings,
@@ -460,17 +472,16 @@ export function navigateToTocHeading(
     typeof target === 'object' && target !== null ? target.key : target;
 
   let revealed = false;
-  const toc = editor.plugin(BaseTocPlugin);
-  if (toc.installed) {
-    if (toc.api.foldController().reveal(key)) {
+  if (editor.kit.pluginsByKey.has('toc')) {
+    if (tocFoldController(editor).reveal(key)) {
       revealed = true;
     }
-    const hoistSnap = toc.api.hoistController().snapshot();
+    const hoistSnap = tocHoistController(editor).snapshot();
     if (hoistSnap.status === 'active' && hoistSnap.targetId) {
-      const targetEntry = editor.read.nodes.get(key);
+      const targetEntry = nodesGet(editor, key);
       const bounds = resolveHoistSectionBounds(
         editor,
-        editor.read.children(),
+        childrenGet(editor),
         hoistSnap.targetId
       );
       if (
@@ -478,34 +489,30 @@ export function navigateToTocHeading(
         bounds &&
         (targetEntry[1][0] < bounds[0] || targetEntry[1][0] > bounds[1])
       ) {
-        toc.api.unhoist();
+        tocUnhoist(editor);
         revealed = true;
       }
     }
   }
 
-  const entry = editor.read.nodes.get(key);
+  const entry = nodesGet(editor, key);
   if (!entry) return false;
 
-  const details = editor.plugin(BaseDetailsPlugin);
-  if (details.installed && details.api.reveal(entry[1])) {
-    revealed = true;
-  }
-
   if (
-    typeof editor.api.dom?.reveal === 'function' &&
-    editor.api.dom.reveal(entry[1], { scroll: false })
+    editor.kit.pluginsByKey.has('details') &&
+    detailsReveal(editor, entry[1])
   ) {
     revealed = true;
   }
 
+  if (revealEditorTarget(editor, entry[1], { scroll: false })) {
+    revealed = true;
+  }
+
   const performNavigate = () => {
-    const liveEntry = editor.read.nodes.get(key);
+    const liveEntry = nodesGet(editor, key);
     if (!liveEntry) return;
-    if (
-      options?.scroll !== false &&
-      typeof editor.api.dom?.scrollIntoView === 'function'
-    ) {
+    if (options?.scroll !== false) {
       const requestedBehavior = options?.behavior ?? 'smooth';
       const prefersReducedMotion =
         typeof window !== 'undefined' &&
@@ -515,7 +522,7 @@ export function navigateToTocHeading(
         requestedBehavior === 'smooth' && prefersReducedMotion
           ? 'instant'
           : requestedBehavior;
-      editor.api.dom.scrollIntoView(liveEntry[1], {
+      scrollEditorIntoView(editor, liveEntry[1], {
         behavior,
         block: 'start',
         scrollMargin: { top: options?.topOffset ?? 80 },
@@ -524,8 +531,8 @@ export function navigateToTocHeading(
     }
     if (options?.flashAttributes !== null) {
       const nav = editor.plugin(NavigationFeedbackPlugin);
-      if (nav.installed && typeof nav.api?.flashTarget === 'function') {
-        nav.api.flashTarget({
+      if (nav.installed) {
+        navigationFeedbackFlashTarget(editor, {
           ...(options?.flashAttributes !== undefined
             ? {
                 attributes: options.flashAttributes,
@@ -557,17 +564,18 @@ export function useTocHeadings(
   const selector = useCallback(
     (ed: Editor): readonly Heading[] => {
       const target = resolvedEditor ?? ed;
-      const blocks = rootScope ? rootScope.children() : target.read.children();
+      const blocks = rootScope ? rootScope.children() : childrenGet(target);
       const all = collectTocHeadings(target, blocks, rootScope?.name);
       const toc = target.plugin(BaseTocPlugin);
       if (!toc.installed || rootScope) return all;
       const byKey = new Map(all.map((h) => [h.key, h]));
-      return toc.read
-        .headings()
-        .flatMap((h: Pick<Heading, 'key' | 'level' | 'title'>) => {
+      const customHeadings = tocHeadings(target);
+      return customHeadings.flatMap(
+        (h: Pick<Heading, 'key' | 'level' | 'title'>) => {
           const heading = byKey.get(h.key);
           return heading ? [{ ...heading, ...h }] : [];
-        });
+        }
+      );
     },
     [resolvedEditor, rootScope]
   );
@@ -603,8 +611,8 @@ export function useTocActiveHeading(
       const limit = (host?.getBoundingClientRect().top ?? 0) + offset;
       let active = null;
       for (const { key } of list) {
-        const node = resolvedEditor.read.nodes.get(key)?.[0];
-        const element = node && resolvedEditor.api.dom.resolveDOMNode(node);
+        const node = nodesGet(resolvedEditor, key)?.[0];
+        const element = node && resolveDOMNode(resolvedEditor, node);
         if (!element || element.closest('[hidden]')) continue;
         const rect = element.getBoundingClientRect();
         if (!rect.height) continue;
@@ -656,23 +664,20 @@ export function useTocActiveHeading(
 /** Subscribes to the current heading fold state snapshot. */
 export function useTocFoldSnapshot(): FoldSnapshot | null {
   const editor = useEditor();
-  const toc = editor.plugin(BaseTocPlugin);
-  const { installed } = toc;
+  const installed = editor.kit.pluginsByKey.has('toc');
 
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
-      installed && typeof toc.api.foldController === 'function'
-        ? toc.api.foldController().subscribe(onStoreChange)
+      installed
+        ? tocFoldController(editor).subscribe(onStoreChange)
         : NOOP_SUBSCRIBE(),
-    [installed, toc]
+    [editor, installed]
   );
 
   const getSnapshot = useCallback(
     (): FoldSnapshot | null =>
-      installed && typeof toc.api.foldController === 'function'
-        ? toc.api.foldController().snapshot()
-        : null,
-    [installed, toc]
+      installed ? tocFoldController(editor).snapshot() : null,
+    [editor, installed]
   );
 
   return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
@@ -689,21 +694,20 @@ export function useTocHeadingPage(
   const introspector = usePaginationLayoutIntrospector(editableRef);
   const fromPagination = usePaginationBlockLocation(key, editableRef);
   if (!key) return null;
-  const toc = editor.plugin(BaseTocPlugin);
-  if (toc.installed && typeof toc.api.pageOfHeading === 'function') {
+  if (editor.kit.pluginsByKey.has('toc')) {
     const resolved = introspector
-      ? toc.api.pageOfHeading(key, introspector)
-      : toc.api.pageOfHeading(key);
+      ? tocPageOfHeading(editor, key, introspector)
+      : tocPageOfHeading(editor, key);
     if (resolved) return resolved;
   }
   if (fromPagination) return fromPagination;
   if (introspector) {
     const direct = introspector.getPageOfBlock(String(key));
     if (direct) return direct;
-    const entry = editor.read.nodes.get(key);
+    const entry = nodesGet(editor, key);
     const topIdx = entry?.[1][0];
     if (topIdx !== undefined) {
-      const topKey = editor.read.key([topIdx]);
+      const topKey = plateNodeKey(editor, [topIdx]);
       if (topKey !== null) {
         return introspector.getPageOfBlock(String(topKey));
       }
@@ -715,23 +719,20 @@ export function useTocHeadingPage(
 /** Subscribes to the active section hoist state. */
 export function useTocHoistState(): HoistState | null {
   const editor = useEditor();
-  const toc = editor.plugin(BaseTocPlugin);
-  const { installed } = toc;
+  const installed = editor.kit.pluginsByKey.has('toc');
 
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
-      installed && typeof toc.api.hoistController === 'function'
-        ? toc.api.hoistController().subscribe(onStoreChange)
+      installed
+        ? tocHoistController(editor).subscribe(onStoreChange)
         : NOOP_SUBSCRIBE(),
-    [installed, toc]
+    [editor, installed]
   );
 
   const getSnapshot = useCallback(
     (): HoistState | null =>
-      installed && typeof toc.api.hoistController === 'function'
-        ? toc.api.hoistController().snapshot()
-        : null,
-    [installed, toc]
+      installed ? tocHoistController(editor).snapshot() : null,
+    [editor, installed]
   );
 
   return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);

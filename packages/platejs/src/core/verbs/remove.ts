@@ -43,6 +43,7 @@ export const removeSelectedPaths = (
   }
 };
 
+/** Merges the targeted node into its previous sibling in a transaction. */
 export const nodesMerge = (
   tx: Transaction,
   opts?: { readonly at?: Path; readonly root?: string }
@@ -91,9 +92,11 @@ export const nodesMerge = (
   if (at?.length && (at.at(-1) ?? 0) > 0) rawTx.joinNodes(at, targetRoot);
 };
 
+/** Moves targeted nodes to a destination path in a transaction. */
 export const nodesMove = (
   tx: Transaction,
   opts?: {
+    readonly adjusted?: boolean;
     readonly at?: Path;
     readonly fromRoot?: string;
     readonly root?: string;
@@ -143,12 +146,17 @@ export const nodesMove = (
   if (
     !getNode(draft, rawFrom, fromRoot) ||
     (toRoot !== undefined && !readRootSafe(draft.curValue.roots, toRoot)) ||
-    (fromRoot === toRoot && pathStartsWith(rawTo, rawFrom))
+    (!opts?.adjusted && fromRoot === toRoot && pathStartsWith(rawTo, rawFrom))
   ) {
     return;
   }
   let adjustedTo: RawPath = rawTo;
-  if (fromRoot === toRoot && rawFrom.length && rawTo.length > rawFrom.length) {
+  if (
+    !opts?.adjusted &&
+    fromRoot === toRoot &&
+    rawFrom.length &&
+    rawTo.length > rawFrom.length
+  ) {
     const [fromParent, fromIdx] = rawParentAndIndex(rawFrom);
     if (
       pathStartsWith(rawTo, fromParent) &&
@@ -166,9 +174,16 @@ export const nodesMove = (
   moveNode(draft, rawFrom, adjustedTo, fromRoot, toRoot);
 };
 
+/** Removes matching or targeted nodes in a transaction. */
 export const nodesRemove = (
   tx: Transaction,
-  opts?: { readonly at?: any; readonly root?: string }
+  opts?: {
+    readonly at?: any;
+    readonly match?: (node: any, path: Path) => boolean;
+    readonly root?: string;
+    readonly type?: unknown;
+    readonly voids?: boolean;
+  }
 ) => {
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);

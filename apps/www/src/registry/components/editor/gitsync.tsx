@@ -26,6 +26,9 @@ import {
   nodeTexts,
   type Path,
   TrailingBlockPlugin,
+  valueGet,
+  valueReplace,
+  childrenGet,
 } from 'platejs';
 import {
   type CommentThread,
@@ -590,7 +593,7 @@ const BranchEditsPlugin = definePlugin('gitsyncBranchEdits', {
 
       const baseTexts = store.get('baseTexts');
       if (!baseTexts) return ranges;
-      const children = editor.read.children();
+      const children = childrenGet(editor);
       let counterparts = blockCounterparts.get(children);
       if (!counterparts) {
         counterparts = pairEntries(baseTexts, children.map(nodeText));
@@ -715,7 +718,7 @@ function EditableMarkdownUnitEditor({
       `${currentValue}${referenceDefSuffix}\n`,
       unit.id,
       {
-        doc: editor.read.value(),
+        doc: valueGet(editor),
         ...(baseRef.current ? { spans: baseRef.current.spans } : {}),
       }
     );
@@ -723,7 +726,7 @@ function EditableMarkdownUnitEditor({
       hydratingRef.current = true;
       try {
         editor.update((tx) => {
-          tx.value.replace(next.doc);
+          valueReplace(tx, next.doc);
         });
       } finally {
         hydratingRef.current = false;
@@ -741,7 +744,7 @@ function EditableMarkdownUnitEditor({
       baseDoc: base.doc,
       baseSpans: base.spans,
       baseText: base.text,
-      nextDoc: editor.read.value(),
+      nextDoc: valueGet(editor),
       options: {
         lossPolicy: 'allow',
         plugins: GITSYNC_UNIT_PLUGINS,

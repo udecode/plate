@@ -113,7 +113,7 @@ Set `role: 'metadata'` on a property placement when the value is bookkeeping tha
 
 ## Read-only elements
 
-Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.read.schema.isReadOnly(element)`.
+Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.state.schema.isReadOnly(element)`.
 
 - **Full-ancestor refusal:** Text input, line and block breaks (including `tx.break.exit`), slice edits, `tx.blocks.*`, and `NodeSelection` deletions refuse writes inside a `readOnly` element, any of its descendants, or any `contentRoots` owned by a `readOnly` element. Sibling inserts, duplicates, and exits beside a `readOnly` block inside a writable parent remain allowed, as does whole-block deletion from outside.
 - **Marks:** Expanded mark commands (`tx.marks.{add,remove,toggle}`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes (`tx.marks.{add,remove,toggle,set}`) refuse inside `readOnly` subtrees.
@@ -124,21 +124,21 @@ Schema `readOnly` is an editing refusal (no-op or leaf skip) rather than an auth
 ## Validate a document
 
 ```ts
-editor.read.schema.assertDocument(document);
-editor.read.schema.assertFragment(children);
+editor.state.schema.assertDocument(document);
+editor.state.schema.assertFragment(children);
 ```
 
 Validation checks the complete document or closed children against the compiled schema. It does not publish content. A top-level field other than `children`, `roots`, `meta` and `records`, unknown vocabulary, invalid property values, illegal root ownership, and grammar violations cannot become a partially accepted document.
 
 When a document contains an unregistered element type, validation throws `EditorSchemaValidationError` with `code: 'unknown-element'`. Default paragraph nodes must use `type: 'paragraph'` (for example, `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`). If an editor rejects `'p'` or `'paragraph'`, replace `'p'` with `'paragraph'`, confirm `ParagraphPlugin` (or `BaseParagraphPlugin`) is registered, or run `migrateV54` from `platejs/migrations` on legacy v53 documents.
 
-Use `editor.read.schema.create(...)` to construct valid nodes and `isMarkableVoid`, `isInline`, `isVoid`, `isIsolating`, and `isObject` for behavior queries. The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
+Use `editor.state.schema.create(...)` to construct valid nodes and `isMarkableVoid`, `isInline`, `isVoid`, `isIsolating`, and `isObject` for behavior queries. The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
 
 ## Fit external content
 
 | Input | Operation |
 | --- | --- |
-| Complete document snapshot | `tx.value.replace(...)` |
+| Complete document snapshot | `valueReplace(tx, ...)` |
 | Targeted named-root change | `tx.roots.create`, `fork`, `replace`, or `delete` |
 | Closed or open slice content | `ContentSlice` (`ContentSlice.closed(...)`) and `tx.slice.replace(...)` |
 | Detached fitting preview | `state.slice.fitContent(...)` |
@@ -153,7 +153,7 @@ Each slot declares its grammar and `exclusive` or `shared` ownership. The elemen
 
 ## Identity and upgrades
 
-`editor.read.schema.identity()` returns a derived identity or a named identity. Omit both `id` and `version` for derived identity; provide both for an application-owned lineage. The fingerprint includes compiled semantics, including root grammar.
+`editor.state.schema.identity()` returns a derived identity or a named identity. Omit both `id` and `version` for derived identity; provide both for an application-owned lineage. The fingerprint includes compiled semantics, including root grammar.
 
 Change the schema version when stored data needs different semantics. Save `{ document, schema }` and use `defineDocumentMigrations` and `migrateDocument` from `platejs/migrations` to upgrade persisted envelopes before current-schema fitting. Do not use normalizers as historical migration runners.
 

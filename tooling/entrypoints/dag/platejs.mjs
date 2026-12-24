@@ -201,7 +201,7 @@ export const platejsEntrypointDag = {
       )
     ),
     'database/react': client(
-      directory('subpaths/database/react', ['database', 'react'], [], {
+      directory('subpaths/database/react', ['core', 'database', 'react'], [], {
         peerDependencies: ['react'],
         runtimeProof: 'plate-plugin-client',
       })

@@ -422,7 +422,7 @@ export const runPass4 = (
               walk.ancestors,
               'manual',
               'removed-editor-view-focus',
-              `EditorView.${methodName}() was removed; use view.api.dom.${methodName}() for DOM focus or setEditorFocused(view, ${methodName === 'focus' ? 'true' : 'false'}) from platejs/testing in headless tests.`
+              `EditorView.${methodName}() was removed; use ${methodName}Editor(view) for DOM focus or setEditorFocused(view, ${methodName === 'focus' ? 'true' : 'false'}) from platejs/testing in headless tests.`
             );
           }
         }

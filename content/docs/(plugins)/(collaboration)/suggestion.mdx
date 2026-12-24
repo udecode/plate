@@ -107,15 +107,14 @@ Set the starting view with `EditorRoot authored={{ intent: 'propose' }}` as in t
 For an interactive mode control, set and read the intent of the mounted editor view through `AuthoredPlugin`:
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredView, authoredSetView } from 'platejs/authored';
 import { useEditor, useEditorSelector } from 'platejs/react';
 
 export function SuggestionModeButton() {
   const editor = useEditor();
-  const authored = editor.plugin(AuthoredPlugin);
   const isSuggesting = useEditorSelector(
     (current) => {
-      const view = current.plugin(AuthoredPlugin).read.view();
+      const view = authoredView(current);
 
       return 'intent' in view && view.intent === 'propose';
     },
@@ -125,7 +124,7 @@ export function SuggestionModeButton() {
   return (
     <button
       onClick={() =>
-        authored.api.setView({ intent: isSuggesting ? 'edit' : 'propose' })
+        authoredSetView(editor, { intent: isSuggesting ? 'edit' : 'propose' })
       }
     >
       {isSuggesting ? 'Stop suggesting' : 'Suggest edits'}
@@ -143,14 +142,11 @@ Changing the mode affects only subsequent input. It does not accept, reject, del
 To read the document with every pending change accepted or rejected, switch the view to a preview:
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
-
-const authored = editor.plugin(AuthoredPlugin);
-
-authored.api.setView({ preview: 'proposed' });
+import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
+authoredSetView(editor, { preview: 'proposed' });
 ```
 
-A preview throws on a plain edit, but some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. `read.view()` returns the preview, such as `{ preview: 'proposed' }`, which has no intent. Switching to a preview does not accept or reject changes. Coordinates can differ between views, so read selections and apply edits through the view that produced them. Set an intent with `setView` to leave the preview.
+A preview throws on a plain edit, but some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. `authoredView(editor)` returns the preview, such as `{ preview: 'proposed' }`, which has no intent. Switching to a preview does not accept or reject changes. Coordinates can differ between views, so read selections and apply edits through the view that produced them. Set an intent with `authoredSetView` to leave the preview.
 
 Under a preview, each block reads the cards and changes of the stored content it shows, with what the preview hides inside it, and those of an element around it that the preview takes away, such as a quote whose pending unwrap the preview applies. A preview reads them by a node's key or path only, as `useAuthoredGroups({ at: blockKey })` does; a point or a range throws `AuthoredPlaceError`, which `platejs/authored` exports. The cards of a top-level block the preview hides show on no block, so switch to Editing to see and decide them. The exception is a joined line, which shows the cards of a hidden block between its two halves. A top-level block the preview adds to complete the document, such as the empty paragraph it shows when a suggestion deletes the only block, shows no cards. One it adds inside a container, as when a suggestion deletes the only paragraph of a quote, can show the cards of the hidden paragraph it replaces. Under a preview, the copied discussion anchors the popover of a suggestion or a change thread on the paragraph whose trigger was pressed last, and opens it only when that paragraph shows the thread.
 
@@ -170,7 +166,7 @@ const authorCards = useAuthoredGroups({ authorId: 'alice' });
 const { activeId, setActiveId } = useActiveAuthored();
 ```
 
-`useAuthoredGroups(query?)` returns pending review cards in document order as `read.groups` summaries. Omit `query` for the whole document, pass `{ authorId }` to filter by author, or pass `{ at }` for a block key or location. For a top-level block key (`{ at: blockKey }`), it rereads when the calling component renders, when the view changes, or when a review delta names that block or one of its current cards. A delta names top-level blocks only, so for a nested block key it rereads when that component renders or when one of its current cards changes. Document-wide and location queries also reread after document commits so block reorders and path shifts stay current. Read `editor.plugin(AuthoredPlugin).read.groupOf(card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `read.changes({ group: card.id })`, or the changes and parts a review card shows with `read.groupDetails(card.id, { limit })`.
+`useAuthoredGroups(query?)` returns pending review cards in document order as `authoredGroups` summaries. Omit `query` for the whole document, pass `{ authorId }` to filter by author, or pass `{ at }` for a block key or location. For a top-level block key (`{ at: blockKey }`), it rereads when the calling component renders, when the view changes, or when a review delta names that block or one of its current cards. A delta names top-level blocks only, so for a nested block key it rereads when that component renders or when one of its current cards changes. Document-wide and location queries also reread after document commits so block reorders and path shifts stay current. Read `authoredGroupOf(editor, card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `authoredChanges(editor, { group: card.id })`, or the changes and parts a review card shows with `authoredGroupDetails(editor, card.id, { limit })`.
 
 For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, an author filter with an author-scoped Undo button, a `Markup` / `Final` / `Original` preview switcher, and bulk accept/reject with decision-rewind toast Undo), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
 
@@ -220,14 +216,14 @@ The snapshot stays in memory and disappears when the page reloads. **Reload snap
 
 ## Create and decide changes
 
-Suggesting mode turns ordinary input and editor commands into native proposals. A headless or explicit transaction can begin a proposal with `tx.authored.propose()`:
+Suggesting mode turns ordinary input and editor commands into native proposals. A headless or explicit transaction can begin a proposal with `authoredPropose(tx)`:
 
 ```tsx
 let changeId = '';
 
 editor.update((tx) => {
-  changeId = tx.authored.propose();
-  tx.text.insert(' proposed', {
+  changeId = authoredPropose(tx);
+  textInsert(tx, ' proposed', {
     at: { offset: 4, path: [0, 0] },
   });
 });
@@ -238,13 +234,11 @@ Pass `{ changeId }` to add the transaction's writes to the pending change with t
 Authored owns review decisions and their structured results. Read the change, then decide the record you read:
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
-
-const authored = editor.plugin(AuthoredPlugin);
-const change = authored.read.change(changeId);
+import { AuthoredPlugin, authoredChange, authoredDecide } from 'platejs/authored';
+const change = authoredChange(editor, changeId);
 
 if (change) {
-  const result = authored.update.decide({
+  const result = authoredDecide(editor, {
     action: 'accept',
     changes: [change],
   });
@@ -258,9 +252,9 @@ Use `action: 'reject'` to reject the change. Inspect `result.status`: another ed
 To accept or reject every pending suggestion in one call, pass `all: true` (optionally narrowed with `authorId`):
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredDecide } from 'platejs/authored';
 
-const result = editor.plugin(AuthoredPlugin).update.decide({
+const result = authoredDecide(editor, {
   action: 'accept',
   all: true,
 });
@@ -272,16 +266,14 @@ One call decides every change together, so it never returns `blocked`. When it a
 
 ### Rewind a decision and per-author undo
 
-Rewind a single recorded accept or reject decision back to pending across intervening edits, reloads (`History.fromJSON`), and live sync rooms with `authored.read.canRewind(target?)` and `authored.api.rewind(target?)`:
+Rewind a single recorded accept or reject decision back to pending across intervening edits, reloads (`History.fromJSON`), and live sync rooms with `authoredCanRewind(editor, target?)` and `authoredRewind(editor, target?)`:
 
 ```tsx
-import { AuthoredPlugin, type AuthoredRewindTarget } from 'platejs/authored';
-
-const authored = editor.plugin(AuthoredPlugin);
+import { AuthoredPlugin, type AuthoredRewindTarget, authoredCanRewind, authoredRewind } from 'platejs/authored';
 const target: AuthoredRewindTarget = { changeId };
 
-if (authored.read.canRewind(target)) {
-  const result = authored.api.rewind(target);
+if (authoredCanRewind(editor, target)) {
+  const result = authoredRewind(editor, target);
 }
 ```
 
@@ -311,17 +303,17 @@ function UndoAuthorButton({ authorId }: { authorId: string }) {
 
 ### Decide a table
 
-Accepting a struck table, row, or column, or rejecting a suggested one, removes it with every pending change inside it, another author's text included. One undo brings back the table, row, or column with those changes pending when the table has not changed since. A change that lies wholly inside the removed table, row, or column leaves the review with no verdict, so its card disappears and `authored.read.outcome(id)` returns `null` for it, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes. The change that struck or added the table, row, or column keeps its verdict.
+Accepting a struck table, row, or column, or rejecting a suggested one, removes it with every pending change inside it, another author's text included. One undo brings back the table, row, or column with those changes pending when the table has not changed since. A change that lies wholly inside the removed table, row, or column leaves the review with no verdict, so its card disappears and `authoredOutcome(editor, id)` returns `null` for it, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes. The change that struck or added the table, row, or column keeps its verdict.
 
-A pending column deletion keeps each displayed column's width while waiting and preserves those displayed widths on copy. While a table holds a pending row, column, or format suggestion or waits as a pending deletion, resize handles stay hidden and both modes refuse edits inside or across a struck table, row, or column, Backspace or Delete that would join paragraphs across a struck table, and Editing structural or property changes on that table (other than removing whole rows or the whole table). `authored.api.subscribeRefusals` reports each refusal with code `unrepresentable` and reason `grid`, and `SuggestionKit` shows a toast.
+A pending column deletion keeps each displayed column's width while waiting and preserves those displayed widths on copy. While a table holds a pending row, column, or format suggestion or waits as a pending deletion, resize handles stay hidden and both modes refuse edits inside or across a struck table, row, or column, Backspace or Delete that would join paragraphs across a struck table, and Editing structural or property changes on that table (other than removing whole rows or the whole table). `authoredSubscribeRefusals` reports each refusal with code `unrepresentable` and reason `grid`, and `SuggestionKit` shows a toast.
 
 ## Save and reload
 
-Save the complete value returned by `editor.read.value()`. Pending review marks live in each node's `authored` property and review records in the document's `records`; leave both to the editor.
+Save the complete value returned by `valueGet(editor)`. Pending review marks live in each node's `authored` property and review records in the document's `records`; leave both to the editor.
 
 ```tsx
-const savedDocument = editor.read.value();
-const savedAnchors = editor.plugin(CommentsPlugin).api.anchors();
+const savedDocument = valueGet(editor);
+const savedAnchors = commentsAnchors(editor);
 ```
 
 Persist the document and its comment anchors atomically for the same application revision, and keep thread rows in your tables. Verify that association before loading, and use the same content plugins. Saving only `children` discards the review records.
@@ -339,7 +331,7 @@ Use `AuthoredPlugin` for semantic decorations without React, Comments, or copied
 
 ```tsx title="suggestion-editor.ts" showLineNumbers
 import { BaseParagraphPlugin, createEditor } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, AuthoredPlugin],
@@ -349,7 +341,7 @@ const editor = createEditor({
   userId: 'alice',
 });
 
-editor.plugin(AuthoredPlugin).api.setView({ intent: 'propose' });
+authoredSetView(editor, { intent: 'propose' });
 ```
 
 Marked text and elements expose `data-editor-authored-change`, `data-editor-authored-kind`, `data-editor-authored-author`, `data-editor-authored-groups`, and `data-editor-authored-color`. Each holds a space-separated list, except `color`, which holds the palette slot, 0 to 6, of the author whose change the element paints: slot 0 for the current editor user's own changes, and slots 1 to 6 for other authors, so each author paints one color whatever card holds the change. A pending deletion has `delete` in its `kind`. Add application styles against these attributes through the plugin's `render.contentAttributes`. Static presets can configure `AuthoredPlugin` with a server-safe attribute object; `SuggestionKit` supplies the live default styles.
@@ -362,9 +354,9 @@ To attach a conversation programmatically, target the authored change ID:
 
 ```tsx
 import { CommentsPlugin } from 'platejs/comments/react';
+import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-const result = await comments.createThread({
+const result = await commentsCreateThread(editor, {
   body: [
     { type: 'paragraph', children: [{ text: 'Can we explain this edit?' }] },
   ],
@@ -372,11 +364,11 @@ const result = await comments.createThread({
 });
 
 if (result.status === 'applied') {
-  comments.setActive([result.value]);
+  commentsSetActive(editor, [result.value]);
 }
 ```
 
-Preserve input for non-applied results and thrown errors. Comments authorizes durable writes through `initialState.mutate` and publishes only the canonical committed record. Accepting or rejecting a change is a document action that can be undone; it hides the review card without deleting or resolving its discussion. **All comments** then labels the thread with what the review did, such as **Suggestion accepted**; see [Comments](/docs/comment#discover-conversations). Undo restores the pending change with its messages and resolution intact. Manual resolve and reopen transitions join session undo by default (pass `{ history: 'skip' }` for automatic resolution after accepting or rejecting a suggestion). When connected to [Sync](/docs/sync), kept offline edits can also be submitted as suggestions via `editor.api.sync.decide(id, 'suggest')` (returning `{ status: 'suggested', seq }`).
+Preserve input for non-applied results and thrown errors. Comments authorizes durable writes through `initialState.mutate` and publishes only the canonical committed record. Accepting or rejecting a change is a document action that can be undone; it hides the review card without deleting or resolving its discussion. **All comments** then labels the thread with what the review did, such as **Suggestion accepted**; see [Comments](/docs/comment#discover-conversations). Undo restores the pending change with its messages and resolution intact. Manual resolve and reopen transitions join session undo by default (pass `{ history: 'skip' }` for automatic resolution after accepting or rejecting a suggestion). When connected to [Sync](/docs/sync), kept offline edits can also be submitted as suggestions via `syncDecide(editor, id, 'suggest')` (returning `{ status: 'suggested', seq }`).
 
 ## API Reference
 

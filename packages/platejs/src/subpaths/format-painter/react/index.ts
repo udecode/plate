@@ -1,8 +1,16 @@
 import { useEffect, useLayoutEffect } from 'react';
 
 import type { Range } from '../../../core';
+import { selectionGet } from '../../../core';
 import {
   BaseFormatPainterPlugin,
+  formatPainterArm,
+  formatPainterCapture,
+  formatPainterCopy,
+  formatPainterDisarm,
+  formatPainterPaintFromPointer,
+  formatPainterPaste,
+  getFormatPainterViewStore,
   resolveDocumentEdgePoint,
 } from '../../../features/basic-styles/format-painter';
 import { useEditor } from '../../react/controller';
@@ -10,6 +18,15 @@ import type { EditableSiblingProps } from '../../react/elements';
 import { toReactPlugin } from '../../react/plugin';
 import { useEditorReadOnly } from '../../react/selectors';
 import { useViewStore } from '../../store/react/hooks';
+
+export {
+  formatPainterArm,
+  formatPainterCapture,
+  formatPainterCopy,
+  formatPainterDisarm,
+  formatPainterPaintFromPointer,
+  formatPainterPaste,
+};
 
 export type {
   CapturedFormat,
@@ -21,7 +38,9 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const FORMAT_PAINTER_ATTRIBUTE = 'data-editor-format-painter';
-const mountedHosts = new WeakMap<object, number>();
+const mountedHosts =
+  /*#__PURE__*/
+  new WeakMap<object, number>();
 
 function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
   useFormatPainter(BaseFormatPainterPlugin, editableRef);
@@ -37,7 +56,7 @@ function useFormatPainter(
   const readOnly = useEditorReadOnly();
 
   useIsomorphicLayoutEffect(() => {
-    const scopeKey = editor.plugin(plugin).viewStore ?? editor;
+    const scopeKey = getFormatPainterViewStore(editor);
     mountedHosts.set(scopeKey, (mountedHosts.get(scopeKey) ?? 0) + 1);
     return () => {
       const remaining = (mountedHosts.get(scopeKey) ?? 1) - 1;
@@ -45,10 +64,10 @@ function useFormatPainter(
         mountedHosts.set(scopeKey, remaining);
       } else {
         mountedHosts.delete(scopeKey);
-        editor.plugin(plugin).api.disarm();
+        formatPainterDisarm(editor);
       }
     };
-  }, [editor, plugin]);
+  }, [editor]);
 
   useIsomorphicLayoutEffect(() => {
     const host = editableRef.current;
@@ -110,7 +129,7 @@ function useFormatPainter(
             ownerDoc.dispatchEvent(new Event('selectionchange'));
           } else if (anchorInHost && !focusInHost) {
             ownerDoc.dispatchEvent(new Event('selectionchange'));
-            const curSel = editor.read.selection();
+            const curSel = selectionGet(editor);
             if (curSel?.kind === 'text') {
               const pos = host.compareDocumentPosition(domSel.focusNode);
               const edgePt =
@@ -129,10 +148,7 @@ function useFormatPainter(
           }
         }
 
-        const api = editor.plugin(plugin).api as {
-          readonly paintFromPointer?: (target?: Range | null) => boolean;
-        };
-        api.paintFromPointer?.(overrideRange);
+        formatPainterPaintFromPointer(editor, overrideRange);
       }, 0);
     };
 
@@ -188,10 +204,7 @@ function useFormatPainter(
       ) {
         return;
       }
-      const api = editor.plugin(plugin).api as {
-        readonly disarm?: () => boolean;
-      };
-      if (api.disarm?.()) {
+      if (formatPainterDisarm(editor)) {
         // native-override: consume Escape when disarming the active format painter brush
         event.preventDefault();
       }

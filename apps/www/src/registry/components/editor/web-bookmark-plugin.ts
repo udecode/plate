@@ -1,4 +1,11 @@
-import { definePlugin, type ElementOf, property, txLocate } from 'platejs';
+import {
+  definePlugin,
+  type ElementOf,
+  property,
+  txLocate,
+  blocksInsert,
+  nodesBlock,
+} from 'platejs';
 
 export const WEB_BOOKMARK_TYPE = 'web_bookmark';
 
@@ -105,11 +112,12 @@ export const BaseWebBookmarkPlugin = definePlugin('webBookmark', {
         props: WebBookmarkProps = {},
         options: Readonly<{ select?: boolean }> = {}
       ): boolean => {
-        const block = tx.nodes.block();
+        const block = nodesBlock(tx);
 
         if (!block) return false;
 
-        const inserted = tx.blocks.insert(
+        const inserted = blocksInsert(
+          tx,
           {
             ...sanitizeWebBookmarkProps(props),
             children: [{ text: '' }],

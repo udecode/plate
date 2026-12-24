@@ -10,14 +10,33 @@ import {
   Trash2Icon,
   UngroupIcon,
 } from 'lucide-react';
-import { type ElementNode, type NodeKey, type Path, pathParent } from 'platejs';
+import {
+  type ElementNode,
+  type NodeKey,
+  type Path,
+  pathParent,
+  nodesAbove,
+  nodesGet,
+  nodesIsContent,
+  nodesRemove,
+  resolveDOMNode,
+  selectionIsCollapsed,
+  transferCheck,
+  transferMove,
+  RemoveNodes,
+} from 'platejs';
 import {
   BaseColumnGroupPlugin,
   BaseColumnItemPlugin,
   ColumnGroupPlugin,
   ColumnItemPlugin,
+  columnGroupInsertColumn,
+  columnGroupRemoveColumn,
+  columnGroupResizeColumns,
+  columnGroupSetColumns,
+  columnGroupUnwrap,
 } from 'platejs/column';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, containsLocked, isLocked } from 'platejs/lock';
 import {
   toReactPlugin,
   type Editor,
@@ -69,21 +88,19 @@ const splitPair = (total: number, share: number): [number, number] => {
 // A remote replace can re-run a selector on a column that left the document
 // before React unmounts it, so look the node up without `editor.key`.
 const readGroupColumns = (editor: Editor, element: ElementNode) => {
-  const entry = editor.read.nodes.get(element);
+  const entry = nodesGet(editor, element);
 
   if (!entry) return null;
 
   const [, path] = entry;
-  const group = editor.read.nodes.get(pathParent(path), {
+  const group = nodesGet(editor, pathParent(path), {
     type: BaseColumnGroupPlugin,
   })?.[0];
 
   if (!group) return null;
 
   return {
-    columns: group.children.filter((child) =>
-      editor.read.nodes.isContent(child)
-    ),
+    columns: group.children.filter((child) => nodesIsContent(editor, child)),
     index: path.at(-1) ?? 0,
     siblings: group.children,
   };
@@ -94,11 +111,11 @@ const readGroupColumns = (editor: Editor, element: ElementNode) => {
 const readResizePartner = (editor: Editor, element: ElementNode) => {
   const group = readGroupColumns(editor, element);
 
-  if (!group || !editor.read.nodes.isContent(element)) return null;
+  if (!group || !nodesIsContent(editor, element)) return null;
 
   const next = group.siblings
     .slice(group.index + 1)
-    .find((child) => editor.read.nodes.isContent(child));
+    .find((child) => nodesIsContent(editor, child));
 
   if (!next) return null;
 
@@ -107,8 +124,7 @@ const readResizePartner = (editor: Editor, element: ElementNode) => {
 
   if (
     lock.installed &&
-    (lock.read.containsLocked(editor.key(element)) ||
-      lock.read.containsLocked(key))
+    (containsLocked(editor, editor.key(element)) || containsLocked(editor, key))
   ) {
     return null;
   }
@@ -194,10 +210,10 @@ type ColumnDividerDrag = {
 // React owns these variables; restore current document weights so an update
 // that landed during the drag is not overwritten with stale pointer-down weights.
 const restoreDragWeights = (editor: Editor, current: ColumnDividerDrag) => {
-  const liveLeft = editor.read.nodes.get(current.leftKey, {
+  const liveLeft = nodesGet(editor, current.leftKey, {
     type: BaseColumnItemPlugin,
   })?.[0];
-  const liveRight = editor.read.nodes.get(current.rightKey, {
+  const liveRight = nodesGet(editor, current.rightKey, {
     type: BaseColumnItemPlugin,
   })?.[0];
 
@@ -225,7 +241,7 @@ function ColumnDivider({
   const editor = useEditor();
   const [resizing, setResizing] = React.useState(false);
   const partnerWeight = useEditorSelector((current) => {
-    const node = current.read.nodes.get(partner, {
+    const node = nodesGet(current, partner, {
       type: BaseColumnItemPlugin,
     })?.[0];
 
@@ -239,7 +255,7 @@ function ColumnDivider({
     widths: [number, number],
     columns: [NodeKey, NodeKey] = [editor.key(element), partner]
   ) => {
-    editor.plugin(BaseColumnGroupPlugin).update.resizeColumns({
+    columnGroupResizeColumns(editor, {
       columns,
       widths,
     });
@@ -329,9 +345,9 @@ function ColumnDivider({
         const left = event.currentTarget.closest<HTMLElement>(
           '[data-slot="column"]'
         );
-        const right = editor.api.dom
-          .resolveDOMNode(partner)
-          ?.closest<HTMLElement>('[data-slot="column"]');
+        const right = resolveDOMNode(editor, partner)?.closest<HTMLElement>(
+          '[data-slot="column"]'
+        );
 
         if (!left || !right) return;
 
@@ -394,9 +410,8 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
     next: false,
     previous: false,
   });
-  const columns = editor.plugin(BaseColumnGroupPlugin);
   const move = (to: 'next' | 'previous', announce: string) => {
-    editor.api.transfer.move({
+    transferMove(editor, {
       announce,
       nodes: [editor.key(element)],
       to,
@@ -426,20 +441,19 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
               const lock = editor.plugin(BaseLockPlugin);
               const key = editor.key(element);
               // A lock on the column, around it or inside it keeps it in place.
-              const locked = lock.installed && lock.read.containsLocked(key);
+              const locked = lock.installed && containsLocked(editor, key);
               const admits = (to: 'next' | 'previous') =>
-                !locked &&
-                editor.read.transfer.check({ nodes: [key], to }).admitted;
+                !locked && transferCheck(editor, { nodes: [key], to }).admitted;
 
               setActions({
                 canInsert: editor.can((tx) => {
-                  tx.plugin(BaseColumnGroupPlugin).insertColumn({
+                  columnGroupInsertColumn(tx, {
                     at: element,
                     side: 'after',
                   });
                 }),
                 canRemove: editor.can((tx) => {
-                  tx.plugin(BaseColumnGroupPlugin).removeColumn({
+                  columnGroupRemoveColumn(tx, {
                     at: element,
                   });
                 }),
@@ -477,7 +491,7 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
             icon: <BetweenVerticalStartIcon />,
             label: 'Add column left',
             run: () =>
-              columns.update.insertColumn({
+              columnGroupInsertColumn(editor, {
                 at: element,
                 side: rtl ? 'after' : 'before',
               }),
@@ -487,7 +501,7 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
             icon: <BetweenVerticalEndIcon />,
             label: 'Add column right',
             run: () =>
-              columns.update.insertColumn({
+              columnGroupInsertColumn(editor, {
                 at: element,
                 side: rtl ? 'before' : 'after',
               }),
@@ -496,7 +510,7 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
             disabled: !actions.canRemove,
             icon: <Trash2Icon />,
             label: 'Delete column',
-            run: () => columns.update.removeColumn({ at: element }),
+            run: () => columnGroupRemoveColumn(editor, { at: element }),
           },
         ]}
         className="inset-0"
@@ -531,19 +545,17 @@ const sharesOf = (weights: readonly number[]) => {
 
 // The preset whose split the group's content columns match, if any.
 const readActivePreset = (editor: Editor, at: Path) => {
-  const group = editor.read.nodes.get(at, { type: BaseColumnGroupPlugin })?.[0];
+  const group = nodesGet(editor, at, { type: BaseColumnGroupPlugin })?.[0];
 
   if (!group) return null;
 
   const shares = sharesOf(
     group.children.flatMap((child) => {
-      const column = editor.read.nodes.get(editor.key(child), {
+      const column = nodesGet(editor, editor.key(child), {
         type: BaseColumnItemPlugin,
       })?.[0];
 
-      return column && editor.read.nodes.isContent(column)
-        ? [weightOf(column)]
-        : [];
+      return column && nodesIsContent(editor, column) ? [weightOf(column)] : [];
     })
   );
 
@@ -566,9 +578,9 @@ function ColumnFloatingToolbarOverlay() {
   const editor = useEditor();
   const activeGroup = useEditorSelector(
     (current) => {
-      if (!current.read.selection.isCollapsed()) return null;
+      if (!selectionIsCollapsed(current)) return null;
 
-      const entry = current.read.nodes.above({ type: BaseColumnGroupPlugin });
+      const entry = nodesAbove(current, { type: BaseColumnGroupPlugin });
 
       if (!entry) return null;
 
@@ -586,9 +598,7 @@ function ColumnFloatingToolbarOverlay() {
     focusMode: 'focusedLast',
   });
   const anchor =
-    open && activeGroup
-      ? editor.api.dom.resolveDOMNode(activeGroup.element)
-      : null;
+    open && activeGroup ? resolveDOMNode(editor, activeGroup.element) : null;
 
   if (!activeGroup || !anchor) return null;
 
@@ -623,30 +633,30 @@ function ColumnFloatingToolbarControls({
   const editor = useEditor();
   const state = useEditorSelector(
     (current) => {
-      const entry = current.read.nodes.get(element);
+      const entry = nodesGet(current, element);
 
       if (!entry) return REMOVED_GROUP_STATE;
 
       const [group, path] = entry;
       const activePreset = readActivePreset(current, path);
       const liveColumns = group.children.filter((child) =>
-        current.read.nodes.isContent(child)
+        nodesIsContent(current, child)
       );
       const lock = current.plugin(BaseLockPlugin);
       const groupSelfLocked =
-        lock.installed && lock.read.isLocked(current.key(group));
+        lock.installed && isLocked(current, current.key(group));
       const allColumnsLocked =
         liveColumns.length > 0 &&
         liveColumns.every(
           (column) =>
-            lock.installed && lock.read.containsLocked(current.key(column))
+            lock.installed && containsLocked(current, current.key(column))
         );
       const presetDisabled = COLUMN_PRESETS.map(({ label, widths }) => {
         if (groupSelfLocked) return true;
         if (label === activePreset) return allColumnsLocked;
 
         return !current.can((tx) => {
-          tx.plugin(BaseColumnGroupPlugin).setColumns({
+          columnGroupSetColumns(tx, {
             at: element,
             widths,
           });
@@ -656,10 +666,10 @@ function ColumnFloatingToolbarControls({
       return {
         activePreset,
         canRemove: current.can((tx) => {
-          tx.nodes.remove({ at: element });
+          nodesRemove(tx, { at: element });
         }),
         canUnwrap: current.can((tx) => {
-          tx.plugin(BaseColumnGroupPlugin).unwrap({ at: element });
+          columnGroupUnwrap(tx, { at: element });
         }),
         presetDisabled,
       };
@@ -675,8 +685,6 @@ function ColumnFloatingToolbarControls({
         ),
     }
   );
-  const columns = editor.plugin(BaseColumnGroupPlugin);
-
   return (
     <TooltipProvider>
       <div className="box-content flex h-8 items-center">
@@ -687,7 +695,7 @@ function ColumnFloatingToolbarControls({
             disabled={state.presetDisabled[index]}
             label={label}
             onClick={() => {
-              columns.update.setColumns({ at: element, widths });
+              columnGroupSetColumns(editor, { at: element, widths });
             }}
           >
             {icon}
@@ -699,7 +707,7 @@ function ColumnFloatingToolbarControls({
           disabled={!state.canUnwrap}
           label="Unwrap columns"
           onClick={() => {
-            columns.update.unwrap({ at: element });
+            columnGroupUnwrap(editor, { at: element });
           }}
         >
           <UngroupIcon />
@@ -708,7 +716,9 @@ function ColumnFloatingToolbarControls({
           disabled={!state.canRemove}
           label="Delete columns"
           onClick={() => {
-            editor.update.nodes.remove({ at: element });
+            editor.update((tx) => {
+              tx.run(RemoveNodes, { options: { at: element } });
+            });
           }}
         >
           <Trash2Icon />

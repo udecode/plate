@@ -29,8 +29,8 @@ description: Plate 编辑器运行时的 API 参考。
       编辑器实例 id。`createEditor` 会使用传入的 `id`，未传入时生成一个。
     </APIItem>
     <APIItem name="read" type="Editor['read']">
-      通过 `editor.read.children()` 读取当前文档子节点，通过
-      `editor.read.selection()` 读取选区，通过 `editor.read.lastCommit()`
+      通过 `childrenGet(editor)` 读取当前文档子节点，通过
+      `selectionGet(editor)` 读取选区，通过 `lastCommitGet(editor)`
       读取最近发布的 commit。
     </APIItem>
     <APIItem name="api" type="Editor['api']">
@@ -57,37 +57,32 @@ description: Plate 编辑器运行时的 API 参考。
 
 React 和 DOM 运行时状态通过 Plate runtime API 读取。已编译插件注册表属于 Plate 私有实现。
 
-| 状态        | 读取路径                                                           | 设置者                                               |
-| ----------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
-| composition | `editor.api.react.isComposing()`                                   | Plate React composition runtime。                    |
-| focus       | `editor.api.react.isFocused()`                                     | Plate React focus runtime。                          |
-| read-only   | `editor.read.view.isReadOnly()` 或 `editor.api.react.isReadOnly()` | `createEditor`、`<EditorRoot>` 和 `<EditorContent>`。 |
+| 状态        | 读取路径                                           | 设置者                                               |
+| ----------- | -------------------------------------------------- | ---------------------------------------------------- |
+| composition | `isEditorComposing(editor)`                        | Plate React composition runtime。                    |
+| focus       | `isEditorFocused(editor)`                          | Plate React focus runtime。                          |
+| read-only   | `isReadOnly(editor)`                               | `createEditor`、`<EditorRoot>` 和 `<EditorContent>`。 |
 
 ## 插件访问
 
 将已安装的描述符传给 `editor.plugin(Plugin)`。TypeScript 会推断该插件的 API、
 read、update 命令、schema 标识和编辑器内状态。在调用处保留描述符的推断类型。
 
-```ts title="插件 API 和状态"
+```ts title="插件状态与 Store"
 import { createEditor, definePlugin } from 'platejs';
 
 const PanelPlugin = definePlugin('panel', {
   initialState: { open: false },
-  api: ({ store }) => ({
-    isOpen: () => store.get('open'),
-  }),
 });
 
 const editor = createEditor({ plugins: [PanelPlugin] });
 const panel = editor.plugin(PanelPlugin);
 
 const open = panel.store.get('open');
-const sameApi = editor.api.panel === panel.api;
+panel.store.set('open', true);
 ```
 
-`editor.api.panel` 和 `panel.api` 引用同一个不可变 API 对象。在具体编辑器中，
-通过 `editor.read.<name>` 执行插件查询；需要描述符提供精确契约时，使用
-`editor.plugin(Plugin).read`。
+使用 `editor.plugin(Plugin)` 通过插件描述符获取带完整类型推导的 store、不可变 API、读取器和更新命令。
 
 | 访问路径 | 用途 |
 | --- | --- |

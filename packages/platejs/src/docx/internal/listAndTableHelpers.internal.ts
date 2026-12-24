@@ -11,6 +11,9 @@ import {
   isElementNode,
   isTextNode,
   rangeIntersection,
+  nodesBlocks,
+  rangesGet,
+  textString,
 } from '../../core';
 import {
   decideInterchangeUrl,
@@ -565,22 +568,22 @@ const BLOCK_EXCERPT_SEPARATOR = ' · ';
 
 export const readCommentExcerpt = (editor: Editor, range: Range): string =>
   editor.read((state) => {
-    const blocks = state.nodes.blocks({ at: range, mode: 'lowest' });
+    const blocks = nodesBlocks(state, { at: range, mode: 'lowest' });
 
     if (blocks.length <= 1) {
-      return state.text.string(range);
+      return textString(state, range);
     }
 
     const fragments: string[] = [];
 
     for (const [block] of blocks) {
-      const blockRange = state.ranges.get(block);
+      const blockRange = rangesGet(state, block);
       if (!blockRange) continue;
 
       const clipped = rangeIntersection(range, blockRange);
       if (!clipped) continue;
 
-      const fragment = state.text.string(clipped).trim();
+      const fragment = textString(state, clipped).trim();
       if (fragment.length > 0) {
         fragments.push(fragment);
       }
@@ -588,5 +591,5 @@ export const readCommentExcerpt = (editor: Editor, range: Range): string =>
 
     return fragments.length > 0
       ? fragments.join(BLOCK_EXCERPT_SEPARATOR)
-      : state.text.string(range);
+      : textString(state, range);
   });

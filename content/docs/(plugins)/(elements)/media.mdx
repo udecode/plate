@@ -244,12 +244,12 @@ slot as the caption:
 Pass a string or inline children through the construction-only `caption` field:
 
 ```tsx
-editor.plugin(ImagePlugin).update.insert({
+imageInsert(editor, {
   url: 'https://example.com/image.png',
   caption: 'Plain caption',
 });
 
-editor.plugin(ImagePlugin).update.insert({
+imageInsert(editor, {
   url: 'https://example.com/diagram.png',
   caption: [
     { text: 'Rich ' },
@@ -321,9 +321,9 @@ paragraph; the media asset keeps its identity.
 - `crop`: Non-destructive `{ top, right, bottom, left }` inset percentages (`0` to `< 100`, with `top + bottom < 100` and `left + right < 100`). The source `url` stays unchanged, so crops remain reversible across undo/redo and re-editable later.
 
 ```tsx
-import { ImagePlugin } from 'platejs/media';
+import { ImagePlugin, imageInsert } from 'platejs/media';
 
-editor.plugin(ImagePlugin).update.insert({
+imageInsert(editor, {
   crop: { bottom: 15, left: 10, right: 10, top: 5 },
   url: 'https://example.com/photo.png',
   width: 320,
@@ -513,12 +513,15 @@ retaining `url` for retry. The task snapshot reports `UploadProgress` (`loaded`,
 
 ## Transforms
 
-### `editor.plugin(UploadPlugin).update.submit`
+Import upload helpers from `platejs/upload` and media helpers from `platejs/media`.
+
+### `uploadSubmit`
 
 **Parameters**
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `files` | `File[] \| FileList` | The complete batch to validate and upload. |
 | `options` | `UploadSubmitOptions` *(optional)* | Pass `{ slot: NodeKey }` to fill one existing draft. Otherwise pass `BlockInsertOptions` (`at`, `before`, `after`, `replaceEmpty`, `select`) and an optional `kind` (`'audio' \| 'file' \| 'image' \| 'video'`). Slot and insertion options are mutually exclusive. |
 
@@ -528,7 +531,7 @@ whole batch before changing the document. When the drafts do not fit where
 they would land, such as in a parent at its child limit, the batch inserts
 nothing and `onError` gets a `does-not-fit` placement failure.
 
-### `editor.plugin(BaseImagePlugin).update.insert`
+### `imageInsert`
 
 Inserts an image element into the editor.
 
@@ -536,10 +539,11 @@ Inserts an image element into the editor.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `input` | `ImageInsertInput` | Object containing `url` plus optional `alt`, `caption`, `crop`, `naturalHeight`, `naturalWidth`, `textAlign`, `title`, `width`, `wrap`, and `wrapMargin`. |
 | `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
-### `editor.plugin(BaseMediaEmbedPlugin).update.insert`
+### `mediaEmbedInsert`
 
 Transforms and normalizes a URL or `<iframe>` snippet, then inserts a media embed.
 
@@ -547,30 +551,28 @@ Transforms and normalizes a URL or `<iframe>` snippet, then inserts a media embe
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `input` | `ProviderMediaInsertInput` | Object containing `url` plus optional `caption`, `textAlign`, and `width`. |
 | `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
-Every media plugin (`BaseImagePlugin`, `BaseMediaEmbedPlugin`, `BaseAudioPlugin`,
-`BaseVideoPlugin`, and `BaseFilePlugin`) also exposes `update.upsert(input, options)`
-and `update.setUrl({ element, url })`. When `BaseFilePlugin`'s `update.insert`
-omits `name`, it derives a default filename from the URL pathname.
+Every media family (`image`, `mediaEmbed`, `audio`, `video`, and `file`) also
+exports `<family>Set(editor, input, options)` and `<family>SetUrl(editor, { element, url })`
+from `platejs/media`. When `fileInsert` omits `name`, it derives a default
+filename from the URL pathname.
 
-### `api.insertUrl`
+### `imageInsertUrl` (and `*InsertUrl` helpers)
 
-The selected media plugin captures the insertion target and runs a structural
-`editor.can` preflight before calling `getUrl`. If the editor is read-only,
-locked, or refuses a media block at that target, `insertUrl` returns `false`
+Each media family (`imageInsertUrl`, `mediaEmbedInsertUrl`, `audioInsertUrl`,
+`videoInsertUrl`, `fileInsertUrl`) captures the insertion target and runs a
+structural `editor.can` preflight before calling `getUrl`. If the editor is
+read-only, locked, or refuses a media block at that target, it returns `false`
 without opening the prompt. Once `getUrl` resolves, the operation calls the
-installed `update.insert`, including its URL validation and application
-overrides. Image, embed, audio, video and file plugins expose this API. It
-returns `false` for cancelled or invalid input or a removed target. A rejected
+corresponding insert helper, including URL validation and application overrides.
+It returns `false` for cancelled or invalid input or a removed target. A rejected
 resolver promise propagates to the caller.
 
 ```tsx
-const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(
-  getUrlFromDialog,
-  { caption: 'An optional caption', select: true }
-);
+const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An optional caption', select: true });
 ```
 
 `getUrlFromDialog` is an application function returning a URL, `null`, or a promise

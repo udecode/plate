@@ -8,14 +8,24 @@ import {
   PLUGINS,
   isElementNode,
   isTextNode,
+  scrollEditorIntoView,
 } from 'platejs';
 import type {
   AuthoredChangeGroup,
   AuthoredGroupDetails,
   AuthoredGroupPart,
 } from 'platejs/authored';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  authoredGroupDetails,
+  authoredGroupMembers,
+  authoredGroupOf,
+} from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
+import {
+  commentsActiveIds,
+  commentsCreateThread,
+  commentsSetActive,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
@@ -302,11 +312,9 @@ export function SuggestionDiscussionCard({
     []
   );
   const editor = useEditor();
-  const commentsPlugin = editor.plugin(CommentsPlugin);
-  const readOnly = useEditorSelector(
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
-  );
+  const readOnly = useEditorSelector((current) => current.state.readOnly, {
+    dependsOn: 'readOnly',
+  });
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
@@ -330,11 +338,9 @@ export function SuggestionDiscussionCard({
   });
   const shown =
     shownState.groupId === group.id ? shownState.count : DISCUSSION_PAGE_SIZE;
-  const authored = editor.plugin(AuthoredPlugin);
   const readText = React.useCallback(
     (current: RuntimeEditor) => {
-      const { read } = current.plugin(AuthoredPlugin);
-      const details = read.groupDetails(group.id, { limit: shown });
+      const details = authoredGroupDetails(current, group.id, { limit: shown });
 
       return {
         descriptions: describeSuggestion(details),
@@ -557,12 +563,12 @@ export function SuggestionDiscussionCard({
         }}
         onSubmit={(body) => {
           const members =
-            authored.read.groupMembers(group.id)?.map((member) => ({
+            authoredGroupMembers(editor, group.id)?.map((member) => ({
               id: member.id,
               incarnations: [...member.incarnations],
             })) ?? [];
 
-          return commentsPlugin.api.createThread({
+          return commentsCreateThread(editor, {
             body,
             excerpt: descriptions[0] ?? 'Suggestion',
             target: {
@@ -594,10 +600,7 @@ export function DiscussionPanelSuggestion({
   const { activeId, setActiveId } = useActiveAuthored();
   const resolvedActiveGroupId = useEditorSelector(
     (current) =>
-      activeId
-        ? (current.plugin(AuthoredPlugin).read.groupOf(activeId)?.id ??
-          activeId)
-        : null,
+      activeId ? (authoredGroupOf(current, activeId)?.id ?? activeId) : null,
     { dependsOn: 'authored' }
   );
   const active = activeId === group.id || resolvedActiveGroupId === group.id;
@@ -612,12 +615,12 @@ export function DiscussionPanelSuggestion({
   const handleActivate = () => {
     setActiveId(group.id);
     const comments = editor.plugin(CommentsPlugin);
-    if (comments.installed && comments.api.activeIds().length > 0) {
-      comments.api.setActive([]);
+    if (comments.installed && commentsActiveIds(editor).length > 0) {
+      commentsSetActive(editor, []);
     }
     const range = firstSuggestionGroupRange(editor, group.id);
     if (range) {
-      editor.api.dom.scrollIntoView(range, {
+      scrollEditorIntoView(editor, range, {
         block: 'nearest',
         scrollMargin: 72,
         scrollMode: 'if-needed',

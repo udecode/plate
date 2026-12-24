@@ -12,6 +12,7 @@ import {
   isElementNode,
   isTextNode,
   type TextNode,
+  valueGet,
 } from '../../../core';
 import { isStoredInterchangeUrl } from '../../../interchange';
 import {
@@ -1756,7 +1757,7 @@ export const buildMarkdownHostFromEditor = (
     (!pluginsByKey.has('equation') || !pluginsByKey.has('inlineEquation'));
   const propMap = buildKnownPropertyMap(kit);
   const schema = createPluginFormatModelView(
-    editor.read.schema,
+    editor.state.schema,
     propMap,
     kit.schemaConfig,
     useFallbackMath ? { fallbackMath: true } : undefined
@@ -1766,7 +1767,7 @@ export const buildMarkdownHostFromEditor = (
     (k) => resolvePluginElementType(kit, k, pluginsByKey)
   );
   const markdownState = readMarkdownPluginStateFromHost(editor, kit);
-  const readDoc = () => editor.read.value() as EditorDocumentValue;
+  const readDoc = () => valueGet(editor) as EditorDocumentValue;
   const document = readDoc();
   const state: EditorCoreStateView = {
     document,

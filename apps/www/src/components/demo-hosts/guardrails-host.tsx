@@ -12,7 +12,14 @@ import {
   XIcon,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { BaseLintPlugin, type LintRule } from 'platejs/lint';
+import { focusEditor, scrollEditorIntoView } from 'platejs';
+import {
+  type LintRule,
+  lintMove,
+  lintRange,
+  lintRun,
+  lintSelect,
+} from 'platejs/lint';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -132,7 +139,6 @@ const terminology: LintRule = {
 
 function LintBar() {
   const editor = useEditor();
-  const lint = editor.plugin(BaseLintPlugin);
   const findings = useLintFindings();
   const activeFindings = useLintFindingsAt();
   const activeIds = new Set(activeFindings.map((finding) => finding.id));
@@ -198,16 +204,16 @@ function LintBar() {
                     data-severity={finding.severity}
                     type="button"
                     onClick={() => {
-                      const range = lint.api.range(finding.id);
+                      const range = lintRange(editor, finding.id);
 
                       setOpen(false);
-                      lint.update.select(finding.id);
+                      lintSelect(editor, finding.id);
                       if (range) {
-                        editor.api.dom.scrollIntoView(range, {
+                        scrollEditorIntoView(editor, range, {
                           scrollMode: 'if-needed',
                         });
                       }
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }}
                   >
                     <span
@@ -238,8 +244,8 @@ function LintBar() {
           size="sm"
           variant="ghost"
           onClick={() => {
-            lint.update.move(1);
-            editor.api.dom.focus();
+            lintMove(editor, 1);
+            focusEditor(editor);
           }}
           onMouseDown={(event) => event.preventDefault()}
         >
@@ -257,7 +263,7 @@ function LintBar() {
             onClick={() => {
               setOpen(false);
               fixAllLintFindings(editor);
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
             onMouseDown={(event) => event.preventDefault()}
           >
@@ -285,9 +291,7 @@ function WritingLintPanel({ switcher }: { switcher: React.ReactNode }) {
   );
 
   React.useEffect(() => {
-    editor
-      .plugin(BaseLintPlugin)
-      .api.run([fillerWords, commaSpacing, terminology]);
+    lintRun(editor, [fillerWords, commaSpacing, terminology]);
   }, [editor]);
 
   return (

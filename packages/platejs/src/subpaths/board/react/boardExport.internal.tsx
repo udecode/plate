@@ -1,7 +1,7 @@
 import * as React from 'react';
 
-import { createKit, isElementNode } from '../../../core';
-import { BaseBoardPlugin } from '../../../features/board';
+import { childrenGet, createKit, isElementNode } from '../../../core';
+import { boardArrowEnds, boardShape } from '../../../features/board';
 import {
   arrowEndsOf,
   isBoundArrowEnd,
@@ -81,9 +81,9 @@ function PictureShapes({
   root: string;
   shapes: Editor;
 }>) {
-  const ids = shapes.read
-    .children()
-    .map((node) => (isElementNode(node) ? shapeIdOf(node) : ''));
+  const ids = childrenGet(shapes).map((node) =>
+    isElementNode(node) ? shapeIdOf(node) : ''
+  );
 
   return (
     <div
@@ -875,12 +875,11 @@ export const drawBoardPicture = async (
 
     if (cached) return cached;
 
-    const boardRead = picture.plugin(BaseBoardPlugin).read;
-    const entry = boardRead.shape(id);
+    const entry = boardShape(picture, id);
     let box = EMPTY_BOX;
 
     if (entry?.kind === 'arrow') {
-      const ends = boardRead.arrowEnds(id);
+      const ends = boardArrowEnds(picture, id);
 
       if (ends) box = spanOf(ends);
     } else if (entry) {
@@ -948,7 +947,7 @@ export const drawBoardPicture = async (
 
   if (drawings.length === 0) return null;
 
-  for (const node of shapes.read.children()) {
+  for (const node of childrenGet(shapes)) {
     if (!isElementNode(node)) continue;
 
     const id = shapeIdOf(node);

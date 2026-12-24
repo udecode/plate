@@ -1,6 +1,6 @@
 import type * as React from 'react';
 
-import { isElementNode } from '../../../core';
+import { isElementNode, nodesGet, selectionGet, nodesSet } from '../../../core';
 import type {
   BoardPlace,
   BoardRestackDirection,
@@ -924,10 +924,10 @@ export const takeTextTab = (
     edited.kind === 'shape' &&
     core.shapeWritable(edited.key)
   ) {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (sel?.kind === 'text') {
       const selRoot = 'root' in sel ? sel.root : undefined;
-      const shapeEntry = editor.read.nodes.get(edited.key, selRoot);
+      const shapeEntry = nodesGet(editor, edited.key, selRoot);
       if (shapeEntry && isElementNode(shapeEntry[0])) {
         const shapePath = shapeEntry[1];
         const aPath = sel.anchor.path;
@@ -958,7 +958,7 @@ export const takeTextTab = (
             let didChange = false;
             for (let idx = startIdx; idx <= endIdx; idx += 1) {
               const blockPath = [...shapePath, idx];
-              const block = tx.nodes.get(blockPath, selRoot)?.[0];
+              const block = nodesGet(tx, blockPath, selRoot)?.[0];
               if (!block || !isElementNode(block)) continue;
               const cur =
                 typeof (block as { indent?: unknown }).indent === 'number' &&
@@ -967,10 +967,10 @@ export const takeTextTab = (
                   : 0;
               const next = Math.max(0, Math.min(indentMax, cur + delta));
               if (next === cur) continue;
-              tx.setNodeProps(
-                blockPath,
+              nodesSet(
+                tx,
                 { indent: next > 0 ? next : undefined },
-                selRoot
+                { at: blockPath, root: selRoot }
               );
               didChange = true;
             }

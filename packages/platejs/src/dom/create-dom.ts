@@ -6,11 +6,13 @@ import {
   defaultElementSpec,
   type Descendant,
   type DOMElementSpecHint,
+  type Editor,
   type ElementNode,
   INLINE_CONTENT_TAGS,
   isElementNode,
   isTextNode,
   type NodeKey,
+  nodeKey,
   type Path,
   type TextNode,
   sanitizeTag,
@@ -218,8 +220,9 @@ export function createBlockElement(
   const schema = compiledSchema ?? kit?.schema;
   const resolveKey =
     getKey ??
-    (editor as { read?: { key?: (node: Descendant) => NodeKey } } | undefined)
-      ?.read?.key;
+    (editor && typeof editor === 'object' && '~state' in editor
+      ? (node: Descendant) => nodeKey(editor as Editor, node) as NodeKey
+      : undefined);
   const leaf = (
     node: TextNode,
     path: Path,

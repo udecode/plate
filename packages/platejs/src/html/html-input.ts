@@ -1,6 +1,7 @@
 import {
   type Descendant,
   type Editor,
+  EditorHtmlApiPort,
   type ElementNode,
   extractSlice,
   getNodeAtDoc,
@@ -11,6 +12,16 @@ import {
   type Selection,
   type TextSelection,
   type Transaction,
+  marksGet,
+  sliceReplace,
+  textInsertAt,
+  valueGet,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  selectionGet,
+  nodesInsert,
+  nodesSplit,
 } from '../core';
 import { getTransferFormats } from '../core/editor-plugins';
 import { reportTransferError } from '../core/transfer-formats';
@@ -107,7 +118,7 @@ function findLiveVoidDomText(
     .trim();
   if (existing) return existing;
   const readDom = (live: ElementNode): string => {
-    const key = ctx.editor.read.key(live, ctx.root);
+    const key = nodeKey(ctx.editor, live, ctx.root);
     if (key === null) return '';
     const k = String(key);
     const el = ctx.editable.querySelector(
@@ -137,7 +148,7 @@ function findLiveVoidDomText(
     }
     return '';
   };
-  return walk(ctx.editor.read.children(ctx.root));
+  return walk(childrenGet(ctx.editor, ctx.root));
 }
 
 export function enrichVoidNodesForClipboardDisplay(
@@ -189,7 +200,7 @@ export function replaceClipboardSlice(
       const nextSlice = rec && 'slice' in rec ? rec.slice : slice;
       return editor.tx((tx) => {
         if (targetSelection) tx.setSelection(targetSelection);
-        tx.slice.replace(nextSlice, root !== undefined ? { root } : undefined);
+        sliceReplace(tx, nextSlice, root !== undefined ? { root } : undefined);
       }, opts);
     });
   }, opts);
@@ -391,7 +402,7 @@ export function extractCoverageFilteredCopySlice(
     }
   }
   if (!kept.length) return null;
-  const roots = collectReferencedRoots(kept, editor.read.value().roots);
+  const roots = collectReferencedRoots(kept, valueGet(editor).roots);
   return {
     content: kept,
     openEnd: 0,
@@ -438,22 +449,16 @@ function applyParsedHtmlSlice(
   targetSelection?: Selection | null
 ): boolean {
   const { editor, isSchemaInline, syncSelectionToDOM } = ctx;
-  const parseSliceFn = (
-    editor as unknown as {
-      readonly api?: {
-        readonly html?: {
-          readonly parseSlice?: (source: string) => {
-            readonly ok?: boolean;
-            readonly slice?: {
-              readonly content?: readonly Descendant[];
-              readonly openEnd?: number;
-              readonly openStart?: number;
-            };
-          };
+  const parseSliceFn = editor.getPort(EditorHtmlApiPort)?.parseSlice as
+    | ((source: string) => {
+        readonly ok?: boolean;
+        readonly slice?: {
+          readonly content?: readonly Descendant[];
+          readonly openEnd?: number;
+          readonly openStart?: number;
         };
-      };
-    }
-  ).api?.html?.parseSlice;
+      })
+    | undefined;
   if (typeof parseSliceFn !== 'function') return false;
   try {
     const blobMap = new Map<string, string>();
@@ -541,7 +546,7 @@ export const handleRichHtmlPaste: InputHandlers['handleRichHtmlPaste'] = (
   const boundEpoch =
     captured?.boundEpoch ?? (boundSession as { readonly epoch: number }).epoch;
   const boundDocVersion =
-    captured?.boundDocVersion ?? ctx.editor.read.docVersion();
+    captured?.boundDocVersion ?? ctx.editor.state.docVersion;
   const boundSelection =
     captured !== undefined ? captured.boundSelection : ctx.getActiveSelection();
   const fallbackPoint = captured?.fallbackPoint ??
@@ -550,7 +555,7 @@ export const handleRichHtmlPaste: InputHandlers['handleRichHtmlPaste'] = (
     !ctx.isDestroyed() &&
     !ctx.isReadOnly() &&
     ctx.isSessionBound(boundSession, boundEpoch) &&
-    ctx.editor.read.docVersion() === boundDocVersion;
+    ctx.editor.state.docVersion === boundDocVersion;
   if (!canCommit() || applyParsedHtmlSlice(ctx, html, boundSelection)) return;
   const res = applyRichHtmlPasteInPlace({
     boundDocVersion,
@@ -581,7 +586,7 @@ export const commitMultilinePlainTextPasteRich: InputHandlers['commitMultilinePl
       root,
       runTx,
     } = ctx;
-    const storedMarks = editor.read.marks();
+    const storedMarks = marksGet(editor);
     runTx(
       (tx) => {
         let curPt = isRange
@@ -600,14 +605,13 @@ export const commitMultilinePlainTextPasteRich: InputHandlers['commitMultilinePl
               ? parentPath.slice(0, -1)
               : parentPath;
             if (splitInline) {
-              tx.splitNode(
-                blockPath,
-                (parentPath.at(-1) ?? 0) + 1,
-                undefined,
-                root
-              );
+              nodesSplit(tx, {
+                at: blockPath,
+                position: (parentPath.at(-1) ?? 0) + 1,
+                root,
+              });
             } else {
-              tx.splitNode(curPt.path, curPt.offset, undefined, root);
+              nodesSplit(tx, { at: curPt.path, position: curPt.offset, root });
             }
             const nextBlockPath = nextSiblingPath(blockPath);
             const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
@@ -616,7 +620,10 @@ export const commitMultilinePlainTextPasteRich: InputHandlers['commitMultilinePl
               isElementNode(nextBlock) &&
               !nextBlock.children.length
             ) {
-              tx.insertNodes(nextBlockPath, 0, [{ text: '' }], root);
+              nodesInsert(tx, [{ text: '' }], {
+                at: [...nextBlockPath, 0],
+                root,
+              });
             }
             curPt = { offset: 0, path: [...nextBlockPath, 0] };
           }
@@ -625,7 +632,12 @@ export const commitMultilinePlainTextPasteRich: InputHandlers['commitMultilinePl
             if (storedMarks !== null) {
               curPt = insertTextWithStoredMarks(tx, curPt, line, storedMarks);
             } else {
-              tx.insertText(curPt.path, curPt.offset, line, root);
+              textInsertAt(
+                tx,
+                { offset: curPt.offset, path: curPt.path },
+                line,
+                root
+              );
               curPt = { offset: curPt.offset + line.length, path: curPt.path };
             }
           }
@@ -771,7 +783,7 @@ export const isForeignWidgetClipboardTargetRich: InputHandlers['isForeignWidgetC
     ) {
       return true;
     }
-    const rawSel = ctx.editor.read.selection();
+    const rawSel = selectionGet(ctx.editor);
     return !(
       rawSel &&
       (rawSel.kind !== 'text' || !isCollapsedSelection(rawSel))
@@ -780,7 +792,7 @@ export const isForeignWidgetClipboardTargetRich: InputHandlers['isForeignWidgetC
 
 export const extractCollapsedVoidCopySliceRich: InputHandlers['extractCollapsedVoidCopySliceRich'] =
   (ctx, sel, targetRoot) => {
-    const read = (p: Path) => ctx.editor.read.node(p, targetRoot);
+    const read = (p: Path) => nodeGet(ctx.editor, p, targetRoot);
     let voidPath: Path | null = null;
     for (let len = 1; len <= sel.anchor.path.length; len += 1) {
       const prefix = sel.anchor.path.slice(0, len);
@@ -803,7 +815,7 @@ export const extractCollapsedVoidCopySliceRich: InputHandlers['extractCollapsedV
     const content = [stripReviewMarks(wrapped)];
     const roots = collectReferencedRootsRich(
       content,
-      ctx.editor.read.value().roots
+      valueGet(ctx.editor).roots
     );
     return {
       content,

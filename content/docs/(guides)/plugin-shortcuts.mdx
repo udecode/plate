@@ -55,11 +55,12 @@ name.
 
 ```tsx title="plugins/signature-plugin.tsx" showLineNumbers
 import { definePlugin } from 'platejs/react';
+import { textInsert } from 'platejs';
 
 export const SignaturePlugin = definePlugin('signature', {
   update: ({ tx }) => ({
     insertSignature: () => {
-      tx.text.insert(' - EditorRoot');
+      textInsert(tx, ' - EditorRoot');
     },
   }),
 })
@@ -79,15 +80,13 @@ Pressing `Mod+Shift+S` runs `editor.update((tx) => tx.signature.insertSignature(
 When only the matching API method exists, Plate infers the API route.
 
 ```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
-import { DebugPlugin } from 'platejs';
+import { DebugPlugin, textString, debugInfo } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const InspectPlugin = definePlugin('inspect', {
   api: ({ editor }) => ({
     logText: () => {
-      editor
-        .plugin(DebugPlugin)
-        .api.info('Editor text', undefined, editor.read.text.string([]));
+      debugInfo(editor, 'Editor text', undefined, textString(editor, []));
     },
   }),
 })
@@ -116,7 +115,7 @@ or work that should not live as a plugin API or update method. Do not set
 `target` on a handler shortcut.
 
 ```tsx title="plugins/draft-plugin.tsx" showLineNumbers
-import { DebugPlugin } from 'platejs';
+import { DebugPlugin, textString, debugInfo } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const DraftPlugin = definePlugin('draft', {
@@ -124,11 +123,11 @@ export const DraftPlugin = definePlugin('draft', {
     saveDraft: {
       keys: 'mod+s',
       handler: ({ editor }) => {
-        const text = editor.read.text.string([]);
+        const text = textString(editor, []);
 
         if (text.trim().length === 0) return false;
 
-        editor.plugin(DebugPlugin).api.info('Draft text', undefined, text);
+        debugInfo(editor, 'Draft text', undefined, text);
 
         return true;
       },
@@ -158,13 +157,14 @@ places, wrap each plugin's handler with `extend` and return `false` there.
 
 ```tsx title="plugins/indent-plugin.tsx" showLineNumbers
 import { IndentPlugin } from 'platejs/react';
+import { nodesBlock } from 'platejs';
 
 export const AppIndentPlugin = IndentPlugin.extend(({ plugin }) => ({
   shortcuts: {
     tab: {
       keys: 'tab',
       handler: (context) => {
-        const block = context.editor.read.nodes.block();
+        const block = nodesBlock(context.editor);
 
         if (block?.[1][0] === 0) return false;
 
@@ -255,8 +255,7 @@ shortcut to the tooltip after mount:
 import {
   FormattingPlugin,
   useEditor,
-  useEditorReadOnly,
-} from 'platejs/react';
+  useEditorReadOnly, formattingClear } from 'platejs/react';
 
 import { useShortcutProps } from '@/hooks/use-shortcut-props';
 import { ToolbarButton } from '@/components/editor/toolbar';
@@ -277,7 +276,7 @@ export function ClearFormattingButton() {
       {...tooltipProps}
       {...shortcutProps}
       disabled={disabled}
-      onClick={() => formatting.update.clear()}
+      onClick={() => formattingClear(editor)}
     >
       Clear
     </ToolbarButton>
@@ -296,7 +295,7 @@ AltGr-safe matcher that plugin shortcuts use:
 'use client';
 
 import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
-import { BoldPlugin, useEditor } from 'platejs/react';
+import { BoldPlugin, useEditor, boldToggle } from 'platejs/react';
 import * as React from 'react';
 
 export function BoldButton() {
@@ -318,11 +317,11 @@ export function BoldButton() {
       aria-keyshortcuts={shortcuts}
       disabled={!bold.installed}
       title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
-      onClick={() => bold.update.toggle()}
+      onClick={() => boldToggle(editor)}
       onKeyDown={(event) => {
         if (keys && isHotkey(keys, event)) {
           event.preventDefault();
-          bold.update.toggle();
+          boldToggle(editor);
         }
       }}
     >
@@ -345,11 +344,12 @@ A plugin can declare multiple shortcut names. Keep each name aligned with the me
 
 ```tsx title="plugins/review-plugin.tsx" showLineNumbers
 import { definePlugin } from 'platejs/react';
+import { textInsert } from 'platejs';
 
 export const ReviewPlugin = definePlugin('review', {
   update: ({ tx }) => ({
-    accept: () => tx.text.insert('Accepted'),
-    reject: () => tx.text.insert('Rejected'),
+    accept: () => textInsert(tx, 'Accepted'),
+    reject: () => textInsert(tx, 'Rejected'),
   }),
 })
   .extend({
@@ -372,7 +372,7 @@ Shortcut priority defaults to `0`. Set it on a shortcut when two handlers use
 the same key combination and one should win.
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
-import { DebugPlugin } from 'platejs';
+import { DebugPlugin, debugInfo } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const PriorityPlugin = definePlugin('commandMenu', {
@@ -381,7 +381,7 @@ export const PriorityPlugin = definePlugin('commandMenu', {
       keys: 'mod+k',
       priority: 200,
       handler: ({ editor }) => {
-        editor.plugin(DebugPlugin).api.info('Open command menu');
+        debugInfo(editor, 'Open command menu');
 
         return true;
       },
@@ -402,7 +402,7 @@ app that binds both gives the symbol's shortcut a higher `priority`.
 An editor-wide command that belongs to no feature plugin goes in a small app plugin.
 
 ```tsx title="editor.ts" showLineNumbers
-import { DebugPlugin } from 'platejs';
+import { DebugPlugin, textString, debugInfo } from 'platejs';
 import { createEditor, definePlugin } from 'platejs/react';
 
 const WordCountPlugin = definePlugin('wordCount', {
@@ -410,15 +410,12 @@ const WordCountPlugin = definePlugin('wordCount', {
     reportWordCount: {
       keys: 'mod+shift+c',
       handler: ({ editor }) => {
-        const words = editor.read.text
-          .string([])
+        const words = textString(editor, [])
           .trim()
           .split(/\s+/)
           .filter(Boolean);
 
-        editor
-          .plugin(DebugPlugin)
-          .api.info('Word count', undefined, words.length);
+        debugInfo(editor, 'Word count', undefined, words.length);
 
         return true;
       },

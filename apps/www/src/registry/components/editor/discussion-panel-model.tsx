@@ -9,13 +9,33 @@ import {
   nodeText,
   pointCompare,
   rangeStart,
+  scrollEditorIntoView,
 } from 'platejs';
-import { type AuthoredChangeGroup, AuthoredPlugin } from 'platejs/authored';
+import {
+  type AuthoredChangeGroup,
+  AuthoredPlugin,
+  authoredGroupDetails,
+  authoredGroupOf,
+  authoredGroups,
+  authoredOutcome,
+  authoredSubscribeChanges,
+} from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
-import type {
-  CommentAttachment,
-  CommentThread,
-  PendingComment,
+import {
+  type CommentAttachment,
+  type CommentThread,
+  type PendingComment,
+  commentsActiveIds,
+  commentsAttachment,
+  commentsCancel,
+  commentsCreate,
+  commentsGetSnapshot,
+  commentsGetThread,
+  commentsReopen,
+  commentsSetActive,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
+  commentsSubscribeThreads,
 } from 'platejs/comments';
 import {
   CommentsPlugin,
@@ -57,9 +77,7 @@ export const announceCommentThreadAction = (
     action: {
       label: 'Undo',
       onClick: () => {
-        void editor
-          .plugin(CommentsPlugin)
-          .api.reopen(threadId, { history: 'skip' });
+        void commentsReopen(editor, threadId, { history: 'skip' });
       },
     },
   });
@@ -152,7 +170,7 @@ const buildSuggestionSearchText = (
   const authored = editor.plugin(AuthoredPlugin);
   if (!authored.installed) return '';
 
-  const details = authored.read.groupDetails(groupId, { limit: 16 });
+  const details = authoredGroupDetails(editor, groupId, { limit: 16 });
   if (!details) return '';
 
   const chunks: string[] = [];
@@ -237,13 +255,10 @@ export function useDiscussionPanelEntries(options?: {
   isPageComment?: (thread: CommentThread) => boolean;
 }): readonly DiscussionPanelEntry[] {
   const editor = useEditor();
-  const commentsPortal = editor.plugin(CommentsPlugin);
-  const comments = commentsPortal.installed ? commentsPortal.api : null;
-  const authoredPortal = editor.plugin(AuthoredPlugin);
-  const authored =
-    authoredPortal.installed && editor.plugin(AuthoredReactPlugin).installed
-      ? authoredPortal
-      : null;
+  const hasComments = editor.plugin(CommentsPlugin).installed;
+  const hasAuthored =
+    editor.plugin(AuthoredPlugin).installed &&
+    editor.plugin(AuthoredReactPlugin).installed;
   const isPageCommentFn = options?.isPageComment;
   const cacheRef = React.useRef<readonly DiscussionPanelEntry[]>([]);
 
@@ -251,31 +266,31 @@ export function useDiscussionPanelEntries(options?: {
     (listener: () => void) => {
       const stops: Array<() => void> = [];
 
-      if (comments) {
+      if (hasComments) {
         stops.push(
-          comments.subscribeThreads(listener),
-          comments.subscribeSnapshot(listener),
-          comments.subscribeAttachments(listener)
+          commentsSubscribeThreads(editor, listener),
+          commentsSubscribeSnapshot(editor, listener),
+          commentsSubscribeAttachments(editor, listener)
         );
       }
-      if (authored) {
-        stops.push(authored.api.subscribeChanges(listener));
+      if (hasAuthored) {
+        stops.push(authoredSubscribeChanges(editor, listener));
       }
 
       return () => {
         for (const stop of stops) stop();
       };
     },
-    [authored, comments]
+    [editor, hasAuthored, hasComments]
   );
 
   const readEntries = () => {
-    if (!comments && !authored) {
+    if (!hasComments && !hasAuthored) {
       if (cacheRef.current.length > 0) cacheRef.current = [];
       return cacheRef.current;
     }
 
-    const groups = authored ? authored.read.groups() : [];
+    const groups = hasAuthored ? authoredGroups(editor) : [];
     const activeGroupIds = new Set(groups.map((group) => group.id));
     const threadsByGroupId = new Map<string, CommentThread[]>();
     const keyed: Array<{
@@ -284,23 +299,28 @@ export function useDiscussionPanelEntries(options?: {
       isPageComment: boolean;
       start: Point | null;
     }> = [];
+    const authoredRead = {
+      groupOf: (changeId: string) => authoredGroupOf(editor, changeId),
+      outcome: (changeId: string, incarnation?: number | string) =>
+        authoredOutcome(editor, changeId, incarnation),
+    };
 
-    for (const id of comments ? comments.getSnapshot().threadIds : []) {
-      const thread = comments?.getThread(id);
+    for (const id of hasComments ? commentsGetSnapshot(editor).threadIds : []) {
+      const thread = commentsGetThread(editor, id);
       if (!thread) continue;
 
       const createdAt = new Date(thread.createdAt);
 
       if (
-        authored &&
+        hasAuthored &&
         thread.resolution === null &&
         thread.target.type === 'change'
       ) {
-        const attachment = comments?.attachment(id);
+        const attachment = commentsAttachment(editor, id);
         const matchedGroupIds = resolvePendingChangeThreadGroupIds(
           { target: thread.target },
           attachment,
-          authored.read
+          authoredRead
         ).filter((groupId) => activeGroupIds.has(groupId));
 
         if (matchedGroupIds.length > 0) {
@@ -329,8 +349,8 @@ export function useDiscussionPanelEntries(options?: {
           thread,
         },
         isPageComment,
-        start: comments
-          ? commentAttachmentStart(comments.attachment(id))
+        start: hasComments
+          ? commentAttachmentStart(commentsAttachment(editor, id))
           : null,
       });
     }
@@ -500,7 +520,7 @@ export function PendingCommentComposer({
   placeholder?: string;
 }) {
   const editor = useEditor();
-  const viewRoot = useEditorSelector((current) => current.read.view.root(), {
+  const viewRoot = useEditorSelector((current) => current.state.root, {
     dependsOn: 'readOnly',
   });
   const pendingRoot = pendingRange ? rangeStart(pendingRange).root : undefined;
@@ -511,8 +531,7 @@ export function PendingCommentComposer({
         : createEditorView(editor, { root: pendingRoot }),
     [editor, pendingRange, pendingRoot, viewRoot]
   );
-  const commentsPortal = submitEditor.plugin(CommentsPlugin);
-  const comments = commentsPortal.installed ? commentsPortal.api : null;
+  const hasComments = submitEditor.plugin(CommentsPlugin).installed;
   const takeBufferedInput = React.useCallback(
     () => claimPendingCommentFocus(editor, pending.id),
     [editor, pending.id]
@@ -536,7 +555,7 @@ export function PendingCommentComposer({
       onCancel={() => {
         setPendingCommentDraft(editor, pending.id, null);
         onSubmitFailed?.(-1);
-        comments?.cancel();
+        if (hasComments) commentsCancel(submitEditor);
         onCancel?.();
       }}
       onDraftChange={(draft) =>
@@ -544,13 +563,13 @@ export function PendingCommentComposer({
       }
       onInteractionChange={onInteractionChange}
       onSubmit={async (body) => {
-        if (!comments) {
+        if (!hasComments) {
           return { reason: 'no-pending-comment', status: 'invalid' };
         }
 
         const token = onSubmitStart?.() ?? 0;
         try {
-          const result = await comments.create(body);
+          const result = await commentsCreate(submitEditor, body);
 
           if (result.status === 'applied') {
             setPendingCommentDraft(editor, pending.id, null);
@@ -654,13 +673,13 @@ function DiscussionPanelThreadCard({
     const comments = editor.plugin(CommentsPlugin);
     if (!comments.installed) return;
 
-    const activeIds = comments.api.activeIds();
+    const activeIds = commentsActiveIds(editor);
     if (activeIds.length !== 1 || activeIds[0] !== id) {
-      comments.api.setActive([id]);
+      commentsSetActive(editor, [id]);
     }
-    const attachment = comments.api.attachment(id);
+    const attachment = commentsAttachment(editor, id);
     if (attachment?.type === 'range' && attachment.status === 'attached') {
-      editor.api.dom.scrollIntoView(attachment.range, {
+      scrollEditorIntoView(editor, attachment.range, {
         block: 'nearest',
         scrollMargin: 72,
         scrollMode: 'if-needed',

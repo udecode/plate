@@ -1,4 +1,4 @@
-import { BaseListPlugin, PLUGINS } from 'platejs';
+import { BaseListPlugin, PLUGINS, listMarker } from 'platejs';
 import type * as React from 'react';
 
 import {
@@ -19,7 +19,7 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
             !!nodeProps.element && drawsBulletOnRoot(editor, nodeProps.element),
           transformProps: ({ editor, element, path, props }) => {
             const marker = element
-              ? editor.plugin(BaseListPlugin).read.marker(path ?? element)
+              ? listMarker(editor, path ?? element)
               : undefined;
 
             return {

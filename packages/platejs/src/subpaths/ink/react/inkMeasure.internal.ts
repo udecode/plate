@@ -1,4 +1,9 @@
-import { isElementNode, isTextNode } from '../../../core';
+import {
+  isElementNode,
+  isTextNode,
+  nodesBlocks,
+  schemaGet,
+} from '../../../core';
 import type { InkLine } from '../../../features/ink';
 import {
   INK_VOID,
@@ -98,11 +103,10 @@ export const inkTextBlockOf = (
     : undefined;
 
 export const inkTextBlocks = (view: Editor): InkTextBlock[] => {
-  const { schema } = view.read;
+  const schema = schemaGet(view);
 
-  return view.read.nodes
-    .blocks({ at: [], mode: 'lowest' })
-    .flatMap(([node, path]) => {
+  return nodesBlocks(view, { at: [], mode: 'lowest' }).flatMap(
+    ([node, path]) => {
       const block = inkTextBlockOf(schema, node);
 
       if (!block) return [];
@@ -111,7 +115,8 @@ export const inkTextBlocks = (view: Editor): InkTextBlock[] => {
       const element = resolveInkDOMNode(view, key, path);
 
       return element ? [{ element, key, path, ...block }] : [];
-    });
+    }
+  );
 };
 
 export type InkVoidBlock = Readonly<{
@@ -143,11 +148,10 @@ export const inkVoidBlockOf = (
 };
 
 export const inkVoidBlocks = (view: Editor): InkVoidBlock[] => {
-  const { schema } = view.read;
+  const { schema } = view.state;
 
-  return view.read.nodes
-    .blocks({ at: [], mode: 'lowest' })
-    .flatMap(([node, path]) => {
+  return nodesBlocks(view, { at: [], mode: 'lowest' }).flatMap(
+    ([node, path]) => {
       const block = inkVoidBlockOf(schema, node);
 
       if (!block) return [];
@@ -156,7 +160,8 @@ export const inkVoidBlocks = (view: Editor): InkVoidBlock[] => {
       const element = resolveInkDOMNode(view, key, path);
 
       return element ? [{ element, key, path, ...block }] : [];
-    });
+    }
+  );
 };
 
 export const inkVoidBoxOf = (

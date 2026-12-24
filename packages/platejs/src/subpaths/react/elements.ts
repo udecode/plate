@@ -20,6 +20,9 @@ import {
   pathCompare,
   pathEquals,
   type TextNode,
+  nodeKey as plateNodeKey,
+  nodesPath,
+  selectionGet,
 } from '../../core';
 import { ElementContext } from '../../react';
 import {
@@ -148,7 +151,7 @@ function isPathSelectedInEditor(
   fallbackPath: Path,
   root: string | undefined
 ): 'node' | 'text' | undefined {
-  const sel = editor && element ? editor.read?.selection?.() : null;
+  const sel = editor && element ? selectionGet(editor) : null;
   if (!sel) return undefined;
   const normRoot = root === 'main' ? undefined : root;
   const rawSelRoot = (sel as { readonly root?: string }).root;
@@ -158,8 +161,8 @@ function isPathSelectedInEditor(
   const livePath =
     nodeKey != null &&
     editor &&
-    editor.read.key(fallbackPath, normRoot) !== nodeKey
-      ? editor.read.nodes.path(nodeKey, normRoot)
+    plateNodeKey(editor, fallbackPath, normRoot) !== nodeKey
+      ? nodesPath(editor, nodeKey, normRoot)
       : fallbackPath;
   if (!livePath?.length) return undefined;
   if (sel.kind === 'node') {
@@ -210,8 +213,8 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
   const parentCtx = useContext(ElementContext);
   const resolvedPath = path ?? parentCtx?.path ?? DEFAULT_ELEMENT_PATH;
   const nodeKey =
-    element && editor?.read?.key
-      ? editor.read.key(element, parentCtx?.root)
+    element && editor
+      ? plateNodeKey(editor, element, parentCtx?.root)
       : (_nodeKey ?? null);
   const dispatcher = useContext(PortalViewDispatcherContext);
   const subscribeSel = useCallback(

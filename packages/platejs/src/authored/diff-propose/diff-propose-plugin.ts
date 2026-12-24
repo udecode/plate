@@ -4,7 +4,7 @@ import type { AuthoredComparisonImportResult } from '../types';
 import { planComparisonOps, semanticWordDiff } from './compare-ops';
 import { proposeAuthoredComparison } from './propose-comparison';
 
-/** Opt-in plugin exposing comparison diff-propose helpers on `editor.api.authoredDiffPropose`. */
+/** Opt-in plugin exposing comparison diff-propose helpers on `AuthoredDiffProposePlugin`. */
 export const AuthoredDiffProposePlugin =
   /*#__PURE__*/
   definePlugin({

@@ -1,3 +1,4 @@
+import { valueGet } from '../core';
 import { cloneValue, isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
 import type { CompiledKit } from '../core/plugins';
@@ -414,47 +415,45 @@ function getPendingMediaEntryForNode(
   };
 }
 
+type StaticAuthoredReadPort = Readonly<{
+  readonly reviewOf?: (node: unknown) => {
+    readonly marks?: ReadonlyArray<Record<string, unknown>>;
+  };
+}>;
+
+const getStaticAuthoredRead = (
+  editor: Editor
+): StaticAuthoredReadPort | undefined => {
+  const entry = editor.kit?.pluginsByKey?.get('authored');
+  const portal = entry && editor.plugin(entry.handle);
+  if (!portal?.installed) return undefined;
+  const pluginRead = Reflect.get(portal, 'read') as
+    | StaticAuthoredReadPort
+    | undefined;
+  if (pluginRead?.reviewOf) return pluginRead;
+  const pluginApi = Reflect.get(portal, 'api') as
+    | StaticAuthoredReadPort
+    | undefined;
+  return pluginApi?.reviewOf ? pluginApi : undefined;
+};
+
 export function collectStaticPendingMedia(
   sourceEditor: Editor | undefined,
   sourceDoc: DocumentValue,
   kit: CompiledKit | undefined
 ): StaticPendingMediaMap | null {
   let tempEditor: Editor | undefined;
-  let authoredRead:
-    | {
-        readonly reviewOf?: (node: unknown) => {
-          readonly marks?: ReadonlyArray<Record<string, unknown>>;
-        };
-      }
-    | undefined;
+  let authoredRead: StaticAuthoredReadPort | undefined;
   const canUseSource =
     sourceEditor &&
-    sourceEditor.read.value() === sourceDoc &&
+    valueGet(sourceEditor) === sourceDoc &&
     typeof sourceEditor.plugin === 'function';
   if (canUseSource) {
-    const portal = sourceEditor.plugin('authored' as any) as
-      | {
-          readonly api?: typeof authoredRead;
-          readonly installed?: boolean;
-          readonly read?: typeof authoredRead;
-        }
-      | undefined;
-    if (portal?.installed) {
-      authoredRead = portal.read?.reviewOf ? portal.read : portal.api;
-    }
+    authoredRead = getStaticAuthoredRead(sourceEditor);
   } else if (kit) {
     try {
       tempEditor = createStaticReadEditor(sourceDoc, kit);
-      const portal = tempEditor.plugin('authored' as any) as
-        | {
-            readonly api?: typeof authoredRead;
-            readonly installed?: boolean;
-            readonly read?: typeof authoredRead;
-          }
-        | undefined;
-      if (portal?.installed) {
-        authoredRead = portal.read?.reviewOf ? portal.read : portal.api;
-      }
+      authoredRead = getStaticAuthoredRead(tempEditor);
     } catch {
       tempEditor = undefined;
     }

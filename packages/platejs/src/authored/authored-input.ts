@@ -5,6 +5,10 @@ import {
   type Transaction,
   rangeEquals,
   rangeIsExpanded,
+  textDelete,
+  textDeleteBackward,
+  textDeleteForward,
+  textInsert,
 } from '../core';
 import { getEditorViewAuthored } from '../core/view-authored-state';
 import type { AuthoredApi } from './contracts';
@@ -40,15 +44,15 @@ export function applyAuthoredEdit(
     }
     // The authored transaction places replacements after struck text and
     // creates a paragraph when the root has no live text block.
-    tx.text.insert(text, { root });
+    textInsert(tx, text, { root });
     return true;
   }
   if (sel?.kind === 'text' && rangeIsExpanded(sel)) {
-    tx.text.delete({ at: sel, reverse: !origin.endsWith('Forward'), root });
+    textDelete(tx, { at: sel, reverse: !origin.endsWith('Forward'), root });
     return true;
   }
   if (!sel || !origin.startsWith('input:delete')) return false;
-  if (origin.endsWith('Forward')) tx.text.deleteForward({ root });
-  else tx.text.deleteBackward({ root });
+  if (origin.endsWith('Forward')) textDeleteForward(tx, { root });
+  else textDeleteBackward(tx, { root });
   return true;
 }

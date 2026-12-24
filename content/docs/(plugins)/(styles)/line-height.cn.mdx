@@ -148,33 +148,39 @@ npx shadcn@latest add @plate/line-height-toolbar-button
 
 ## 转换器
 
-### `editor.update.lineHeight.set`
+### `lineHeightSet`
 
 为编辑器中选中的节点设置行高。
 
-<API name="editor.update.lineHeight.set">
+<API name="lineHeightSet">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="value" type="number">
       行高值，必须为正数
     </APIItem>
     <APIItem name="options" type="object" optional>
-      传给 `editor.update.lineHeight.set` 的节点更新选项
+      传给 `lineHeightSet` 的节点更新选项
     </APIItem>
   </APIParameters>
 </API>
 
-### `editor.update.lineHeight.clear`
+### `lineHeightClear`
 
 移除匹配块上的行高，使其跟随主题。
 
 ```tsx
-editor.update.lineHeight.clear({ at: [] });
+lineHeightClear(editor, { at: [] });
 ```
 
-<API name="editor.update.lineHeight.clear">
+<API name="lineHeightClear">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="options" type="object" optional>
-      传给 `editor.update.lineHeight.clear` 的节点更新选项
+      传给 `lineHeightClear` 的节点更新选项
     </APIItem>
   </APIParameters>
 </API>

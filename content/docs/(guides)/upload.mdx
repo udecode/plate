@@ -154,13 +154,13 @@ the active `documentId`, as in the configuration above.
 ## Submit, retry, and observe files
 
 ```tsx
-editor.plugin(UploadPlugin).update.submit(files, { after: blockKey });
-editor.plugin(UploadPlugin).update.submit(files, { kind: 'image' });
-editor.plugin(UploadPlugin).update.submit(files, { slot: draftKey });
-editor.plugin(UploadPlugin).update.retry(draftKey);
-editor.plugin(UploadPlugin).api.cancel(draftKey);
+uploadSubmit(editor, files, { after: blockKey });
+uploadSubmit(editor, files, { kind: 'image' });
+uploadSubmit(editor, files, { slot: draftKey });
+uploadRetry(editor, draftKey);
+uploadCancel(editor, draftKey);
 editor.plugin(UploadPlugin).store.get('accept', 'image');
-editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
+uploadFitsAfter(editor, draftKey);
 ```
 
 `submit` accepts `File[]` or `FileList`. It validates the whole batch before
@@ -212,17 +212,15 @@ update, check the batch with `admit`, insert the drafts it returns, then name
 each file's draft with `fill`:
 
 ```ts
-import { BaseUploadPlugin } from 'platejs/upload';
+import { BaseUploadPlugin, uploadAdmit } from 'platejs/upload';
+import { blocksInsert } from 'platejs';
 
 editor.update((tx) => {
-  const batch = tx.plugin(BaseUploadPlugin).admit(files, { kind: 'image' });
+  const batch = uploadAdmit(tx, files, { kind: 'image' });
 
   if (!batch || 'failure' in batch) return;
 
-  tx.blocks.insert(
-    batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
-    { at: [0] }
-  );
+  blocksInsert(tx, batch.drafts.map((draft) => ({ children: [draft], type: 'card' })), { at: [0] });
   batch.fill(
     batch.drafts.flatMap((_draft, index) => tx.key([index, 0]) ?? [])
   );

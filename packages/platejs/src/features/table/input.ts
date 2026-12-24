@@ -9,6 +9,10 @@ import {
   pathEquals,
   type Point,
   type Transaction,
+  textDeleteAt,
+  blockCount,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
 import { inputStages } from '../../core/input-stages';
 import type { FeatureStage } from '../../dom/input/features';
@@ -70,28 +74,42 @@ function clearCellContents(
     (c) => isElementNode(c) && !isInlineTypeName(c.type, isInline)
   );
   if (hasBlockChildren) {
-    tx.removeNodes(cellPath, 0, cellNode.children.length, root);
+    nodesReplaceChildren(tx, [], {
+      at: cellPath,
+      count: cellNode.children.length,
+      index: 0,
+      root,
+    });
     const afterCell = getNodeAtDoc(tx.getValue(), cellPath, root);
     const insertAt =
       afterCell && isElementNode(afterCell) ? afterCell.children.length : 0;
-    tx.insertNodes(
-      cellPath,
-      insertAt,
+    nodesInsert(
+      tx,
       [{ children: [{ text: '' }], type: defaultParagraphType }],
-      root
+      { at: [...cellPath, insertAt], root }
     );
     return;
   }
   if (cellNode.children.length > 1) {
-    tx.removeNodes(cellPath, 1, cellNode.children.length - 1, root);
+    nodesReplaceChildren(tx, [], {
+      at: cellPath,
+      count: cellNode.children.length - 1,
+      index: 1,
+      root,
+    });
   }
   const firstLeafPath = [...cellPath, 0];
   const firstLeaf = getNodeAtDoc(tx.getValue(), firstLeafPath, root);
   if (firstLeaf && isTextNode(firstLeaf) && firstLeaf.text.length > 0) {
-    tx.deleteText(firstLeafPath, 0, firstLeaf.text.length, root);
+    textDeleteAt(
+      tx,
+      { offset: 0, path: firstLeafPath },
+      firstLeaf.text.length,
+      root
+    );
   } else if (firstLeaf && isElementNode(firstLeaf)) {
-    tx.removeNodes(cellPath, 0, 1, root);
-    tx.insertNodes(cellPath, 0, [{ text: '' }], root);
+    nodesReplaceChildren(tx, [], { at: cellPath, count: 1, index: 0, root });
+    nodesInsert(tx, [{ text: '' }], { at: [...cellPath, 0], root });
   }
 }
 
@@ -430,7 +448,7 @@ function handleTableKeyDown(
       if (
         tablePath &&
         tablePath.length === 1 &&
-        tablePath[0] === ctx.editor.read.blockCount(ctx.root) - 1
+        tablePath[0] === blockCount(ctx.editor, ctx.root) - 1
       ) {
         const tableNode = ctx.readNode(tablePath);
         const cellPath = cellAt(sel.anchor.path);

@@ -3,45 +3,41 @@ title: 选区 API
 description: 活动范围、精确节点成员和语义选区写入。
 ---
 
-`editor.read.selection()` 返回包含 `anchor` 和 `focus` 的范围，或 `null`。
+`selectionGet(editor)` 返回活动选区（或 `null`）。
 完整的可序列化选区是 `TextSelection` 或 `NodeSelection`，可直接从
-`platejs` 导入扁平选区辅助函数（`isSelection`、`isTextSelection`、
+`platejs` 导入扁平选区辅助函数（`selectionGet`、`selectionRange`、`selectionRanges`、`selectionNodeEntries`、`selectionIsValid`、`selectionSet`、`selectionSetNodes`、`isSelection`、`isTextSelection`、
 `isNodeSelection`、`selectionRoot`、`selectionNodes`、`selectionEquals` 等）。
 
 ## 读取选区
 
-#### `editor.read.selection()`
+#### `selectionRange(editor)`
 
-读取活动范围。读取和更新回调中分别使用 `state.selection()` 和
-`tx.selection()`。返回值不含选区种类或插件数据。
+读取活动范围（仅含 `anchor` 和 `focus`）。在读取或更新回调中可直接传入 `editor` 或 `tx`。返回值不含选区种类或插件数据。
 
 节点选区的单一范围连接其 anchor 和 focus 节点。用
-`selection.nodes()` 读取精确成员，避免把这个代表范围当作连续选择。
+`selectionNodeEntries(editor)` 读取精确成员，避免把这个代表范围当作连续选择。
 
-#### `editor.read.selection.value()`
+#### `selectionGet(editor)`
 
 读取完整的可序列化选区（`TextSelection | NodeSelection | null`）。在模型编辑器上，
 返回任意根中的活动选区，保留具名根和完整的 `NodeSelection` 字段；在单根视图编辑器上，
-返回该视图根的选区或 `null`。回调中同样可以使用 `state.selection.value()` 和
-`tx.selection.value()`。
+返回该视图根的选区或 `null`。在更新回调中同样可传入 `tx`。
 
-#### `editor.read.selection.ranges()`
+#### `selectionRanges(editor)`
 
 文本选区返回一个范围，节点选区为每个成员返回一个范围。没有选区时返回
-空数组。回调中同样可以使用 `state.selection.ranges()` 和
-`tx.selection.ranges()`。
+空数组。在更新回调中同样可传入 `tx`。
 
 ## 写入选区
 
-#### `editor.update.selection.setNodes(targets, options?)`
+#### `selectionSetNodes(tx, targets, options?)`
 
 按 `Path`、`NodeKey` 或活动节点选择同一根中的节点。编辑器会排序、去重，
 并移除已选祖先的后代。空集合清空选区；不存在或属于其他编辑器的目标会
 拒绝整个更新。
 
 `options` 中的 `anchor` 和 `focus` 用于保留方向，两者都必须属于选中成员。
-省略时按文档顺序确定端点。若同一事务前面的写入创建或移动了目标，使用
-`tx.selection.setNodes(targets)`。
+省略时按文档顺序确定端点。在 `editor.update((tx) => { selectionSetNodes(tx, targets, options); })` 中调用。
 
 ## 静态辅助函数
 
@@ -73,18 +69,17 @@ description: 活动范围、精确节点成员和语义选区写入。
 
 创建独立的节点选区。路径列表不能为空。路径会排序、去重，并移除已选祖先
 的后代。`anchorPath` 和 `focusPath` 必须是精确成员，用于保留方向。
-修改活动选区时使用 `selection.setNodes(...)`。
+修改活动选区时使用 `selectionSetNodes(tx, ...)`。
 
 ## 验证选区
 
-#### `state.selection.isValid(value)`
+#### `selectionIsValid(editor, value)`
 
-按当前文档验证选区。直接读取形式是 `editor.read.selection.isValid(value)`。
-它接受 `null`，拒绝未知选区种类，并验证对应根中的位置或精确节点路径。
+按当前文档验证选区。它接受 `null`，拒绝未知选区种类，并验证对应根中的位置或精确节点路径。
 
 ```ts
-if (editor.read.selection.isValid(input)) {
-  editor.update.selection.set(input);
+if (selectionIsValid(editor, input)) {
+  editor.update((tx) => { selectionSet(tx, input); });
 }
 ```
 

@@ -49,10 +49,10 @@ Set `level` from `1` to `6` on a Summary to render it as a heading. Omit `level`
 With `HeadingPlugin` installed, choose a heading in the formatting or slash menu, use the heading keyboard shortcuts, or type a Markdown heading prefix in the title. `SlashKit` includes `Toggle heading 1` through `Toggle heading 4` insert and `Turn into` commands whenever `DetailsPlugin` and `HeadingPlugin` enable those levels (see the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo)). Text in the same menus removes the level. The headless equivalent is:
 
 ```tsx
-import { BaseHeadingPlugin } from 'platejs';
+import { BaseHeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
 
-editor.plugin(BaseHeadingPlugin).update.setLevel(2);
-editor.update.blocks.reset({ unset: ['level'] });
+headingSetLevel(editor, 2);
+editor.update((tx) => blocksReset(tx, { unset: ['level'] }));
 ```
 
 `setLevel` gives every selected block the level: a Summary keeps its type and other blocks become headings. It returns `false` and changes nothing when the schema refuses any of them. `reset` with `unset: ['level']` turns each selected block into its parent's default, so a title stays a title without its level. `toggle({ level })` removes the level when a selected block already has it and sets it otherwise. Use these operations instead of changing a Summary's `type` directly.
@@ -146,7 +146,9 @@ const editor = createEditor({
 
 ## Transforms
 
-### `editor.plugin(BaseDetailsPlugin).update.insert`
+Import standalone details helpers from `platejs/details`.
+
+### `detailsInsert`
 
 Insert a Details node with an empty Summary and body paragraph after the
 current block. The new node is open in the view that inserts it and closed in
@@ -155,31 +157,31 @@ every other view. Pass `select: true` to place the selection in the Summary and
 An explicit `at` keeps node-insertion placement; `after` identifies the source block.
 
 ```tsx
-editor.plugin(BaseDetailsPlugin).update.insert({}, { select: true });
+detailsInsert(editor, {}, { select: true });
 ```
 
-### `editor.plugin(BaseDetailsPlugin).update.wrap`
+### `detailsWrap`
 
 Wrap selected sibling blocks and return `true` when applied, or `false` with no mutation when the schema or a lock refuses the wrap (such as targeting a Summary). The first text block becomes the Summary; structural first blocks get an empty Summary before them. The new Details is open in the view that wraps it.
 
 ```tsx
-editor.plugin(BaseDetailsPlugin).update.wrap();
+detailsWrap(editor);
 ```
 
-### `editor.plugin(BaseDetailsPlugin).update.unwrap`
+### `detailsUnwrap`
 
 Unwrap the selected Details nodes and return `true` when applied, or `false` with no mutation when refused. A heading Summary becomes a Heading of the same level when the Heading plugin is installed. Other summaries become Paragraphs before the body blocks.
 
 ```tsx
-editor.plugin(BaseDetailsPlugin).update.unwrap();
+detailsUnwrap(editor);
 ```
 
-### `editor.plugin(BaseDetailsPlugin).update.toggle`
+### `detailsToggle`
 
 Unwrap when every selected block is inside a Details node; otherwise wrap the selected blocks in a Details node. Returns `true` when applied and `false` otherwise.
 
 ```tsx
-editor.plugin(BaseDetailsPlugin).update.toggle();
+detailsToggle(editor);
 ```
 
 ## Open state
@@ -191,30 +193,28 @@ Every `EditorRoot` is one view. The `EditorContent` areas inside one `EditorRoot
 Read and update the open state through the view editor that `useEditor()` returns:
 
 ```tsx
-const details = editor.plugin(BaseDetailsPlugin);
 const key = editor.key(detailsElement);
 
 if (key !== undefined) {
-  details.api.setOpen(key, true);
-  const open = details.api.isOpen(key);
+  detailsSetOpen(editor, key, true);
+  const open = detailsIsOpen(editor, key);
 }
 
 // Open every closed ancestor Details holding a target location or NodeKey in this view.
-const revealed = details.api.reveal(target);
+const revealed = detailsReveal(editor, target);
 ```
 
-`api.reveal(target)` opens every closed ancestor Details whose body holds `target` (`Location | NodeKey`) in the calling view only, following named-root owners (such as a footnote or nested root inside a closed Details). It leaves a Summary's own Details closed, works in read-only views, and returns `true` only when at least one Details opened. `TocKit` and `FindKit` call `api.reveal` before scrolling to headings or search matches inside closed sections.
+`detailsReveal(editor, target)` opens every closed ancestor Details whose body holds `target` (`Location | NodeKey`) in the calling view only, following named-root owners (such as a footnote or nested root inside a closed Details). It leaves a Summary's own Details closed, works in read-only views, and returns `true` only when at least one Details opened. `TocKit` and `FindKit` call `detailsReveal` before scrolling to headings or search matches inside closed sections.
 
 A component subscribes to its own view's open state with [`useViewStore`](/docs/api/core#useviewstore):
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { BaseDetailsPlugin, type DetailsElement } from 'platejs/details';
+import { BaseDetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
 import { useEditor, useViewStore } from 'platejs/react';
 
 export function DetailsToggle({ element }: { element: DetailsElement }) {
   const editor = useEditor();
   const detailsKey = editor.key(element);
-  const { api } = editor.plugin(BaseDetailsPlugin);
   const open = useViewStore(
     BaseDetailsPlugin,
     (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
@@ -225,7 +225,7 @@ export function DetailsToggle({ element }: { element: DetailsElement }) {
       aria-expanded={open}
       type="button"
       onClick={() => {
-        if (detailsKey !== undefined) api.setOpen(detailsKey, !open);
+        if (detailsKey !== undefined) detailsSetOpen(editor, detailsKey, !open);
       }}
     >
       {open ? 'Collapse' : 'Expand'}

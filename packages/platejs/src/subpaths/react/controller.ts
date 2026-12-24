@@ -263,9 +263,7 @@ export function useCaretView(root?: string | null) {
       ? presentation.resolveView(
           editor,
           root ??
-            (follow === 'root'
-              ? (editor.read.view.root() ?? 'main')
-              : undefined)
+            (follow === 'root' ? (editor.state.root ?? 'main') : undefined)
         )
       : editor
   );

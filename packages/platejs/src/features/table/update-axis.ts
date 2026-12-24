@@ -5,7 +5,17 @@ import {
   isElementNode,
   LockPolicyPort,
   type Path,
+  blocksInsert,
+  nodesBlock,
+  pointsEnd,
+  pointsStart,
+  selectionGet,
+  selectionSet,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
+import { getEditorViewAuthored } from '../../core/scope';
 import { buildTableSlotGrid, type TableSlotCell } from './grid-layout.internal';
 import {
   applySlotDuplicateColumnInTx,
@@ -48,7 +58,7 @@ export function removeTx(
     candidatePath = resolvePathOrNode(ed, atTarget, root);
   }
   if (!candidatePath) {
-    const sel = tx.selection() ?? ed.read.selection();
+    const sel = tx.selection() ?? selectionGet(ed);
     if (sel?.kind === 'grid') {
       candidatePath = sel.tablePath;
     } else if (sel?.kind === 'text') {
@@ -72,7 +82,7 @@ export function removeTx(
   const parentPath = tablePath.slice(0, -1);
   const idx = tablePath.at(-1);
   if (idx === undefined) return false;
-  const prevSel = tx.selection() ?? ed.read.selection();
+  const prevSel = tx.selection() ?? selectionGet(ed);
   const isPathInTable = (p: Path): boolean =>
     p.length >= tablePath.length && tablePath.every((seg, i) => p[i] === seg);
   const prevSelInTable =
@@ -96,22 +106,20 @@ export function removeTx(
       : 0;
   };
   const beforeLen = readParentChildrenCount(docVal);
-  tx.removeNodes(parentPath, idx, 1, root);
+  nodesReplaceChildren(tx, [], { at: parentPath, count: 1, index: idx, root });
   if (parentPath.length === 0 && readParentChildrenCount(tx.getValue()) === 0) {
-    tx.insertNodes(
-      [],
-      0,
-      [{ type: 'paragraph', children: [{ text: '' }] }],
-      root
-    );
+    nodesInsert(tx, [{ type: 'paragraph', children: [{ text: '' }] }], {
+      at: [0],
+      root,
+    });
   }
   const afterLen = readParentChildrenCount(tx.getValue());
   if (afterLen < beforeLen && (prevSelInTable || tx.selection() === null)) {
     const nextPt =
       idx < afterLen
-        ? tx.points.start([...parentPath, idx], root)
+        ? pointsStart(tx, [...parentPath, idx], root)
         : idx > 0
-          ? tx.points.end([...parentPath, idx - 1], root)
+          ? pointsEnd(tx, [...parentPath, idx - 1], root)
           : null;
     if (nextPt) {
       tx.setSelection({
@@ -215,10 +223,10 @@ export function deleteColumnTx(
         removeTableCellInTx(tx, rowPath, cell.cellIdx, root);
       } else {
         const nextColSpan = cell.cs - overlap;
-        tx.setNodeProps(
-          [...rowPath, cell.cellIdx],
+        nodesSet(
+          tx,
           { colSpan: nextColSpan > 1 ? nextColSpan : undefined },
-          root
+          { at: [...rowPath, cell.cellIdx], root }
         );
       }
     }
@@ -239,10 +247,10 @@ export function deleteColumnTx(
     const nextWidths = (rawWidths as number[]).filter(
       (_, c) => c < c0 || c >= c1
     );
-    tx.setNodeProps(
-      tablePath,
+    nodesSet(
+      tx,
       { colSizes: nextWidths, columnWidths: nextWidths },
-      root
+      { at: tablePath, root }
     );
   }
   if (
@@ -263,12 +271,12 @@ export function deleteColumnTx(
         if (!cell) return null;
         const target = [...tablePath, cell.rowIdx, cell.cellIdx];
         return c0 >= remaining.w
-          ? tx.points.end(target, root)
-          : tx.points.start(target, root);
+          ? pointsEnd(tx, target, root)
+          : pointsStart(tx, target, root);
       };
       const anchor = endpoint(selection.anchor.path);
       const focus = endpoint(selection.focus.path);
-      if (anchor && focus) tx.selection.set({ anchor, focus });
+      if (anchor && focus) selectionSet(tx, { anchor, focus });
     }
   }
   return true;
@@ -320,7 +328,12 @@ export function deleteRowTx(
     ) {
       // Keep the targeted rows visible to the review guard before the
       // whole-table shortcut can turn the range into a table removal.
-      tx.removeNodes(tablePath, r0, r1 - r0, root);
+      nodesReplaceChildren(tx, [], {
+        at: tablePath,
+        count: r1 - r0,
+        index: r0,
+        root,
+      });
       return true;
     }
   } else if (anchorCell) {
@@ -348,9 +361,9 @@ export function deleteRowTx(
   if (removed && collapse && r1 - r0 < grid.h) {
     const point =
       r1 === grid.h
-        ? tx.points.end([...tablePath, r0 - 1], root)
-        : tx.points.start([...tablePath, r0], root);
-    if (point) tx.selection.set(point);
+        ? pointsEnd(tx, [...tablePath, r0 - 1], root)
+        : pointsStart(tx, [...tablePath, r0], root);
+    if (point) selectionSet(tx, point);
   }
   return removed;
 }
@@ -382,11 +395,12 @@ export function insertColumnTx(
     config
   );
   if (inserted && (opts?.select || (anchorCell && !tx.selection()))) {
-    const point = tx.points.start(
+    const point = pointsStart(
+      tx,
       [...tablePath, anchorCell?.rowIdx ?? 0, targetCol],
       root
     );
-    if (point) tx.selection.set(point);
+    if (point) selectionSet(tx, point);
   }
   return inserted;
 }
@@ -424,8 +438,8 @@ export function insertRowTx(
     root
   );
   if (inserted && (opts?.select || (anchorCell && !tx.selection()))) {
-    const point = tx.points.start([...tablePath, targetRow, 0], root);
-    if (point) tx.selection.set(point);
+    const point = pointsStart(tx, [...tablePath, targetRow, 0], root);
+    if (point) selectionSet(tx, point);
   }
   return inserted;
 }
@@ -456,11 +470,12 @@ export function duplicateRowTx(
     root
   );
   if (inserted && opts?.select) {
-    const point = tx.points.start(
+    const point = pointsStart(
+      tx,
       [...tablePath, anchor.r + anchor.rs, 0],
       root
     );
-    if (point) tx.selection.set(point);
+    if (point) selectionSet(tx, point);
   }
   return inserted;
 }
@@ -501,12 +516,20 @@ export function moveAxis(
     throw new TypeError('Invalid table move index or direction.');
   }
   const context = resolveTxGridContext(u, options);
+  const viewAuthored = getEditorViewAuthored(ed);
+  const authoredPort = ed.getPort(AuthoredPolicyPort) as
+    | { readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw' }
+    | undefined;
+  const authoredViewMode = authoredPort?.getViewMode?.() ?? 'raw';
+  const inAuthoredPreview = Boolean(
+    (viewAuthored && 'preview' in viewAuthored && viewAuthored.preview) ||
+    (!viewAuthored &&
+      (authoredViewMode === 'accepted' || authoredViewMode === 'proposed'))
+  );
   if (
     !context ||
-    ed.read.view.isReadOnly() ||
-    (
-      ed.api.authored as { view?: () => { preview?: string } } | undefined
-    )?.view?.()?.preview ||
+    ed.state.readOnly ||
+    inAuthoredPreview ||
     isTableGridLocked(context.table as TableElement)
   ) {
     return false;
@@ -540,6 +563,7 @@ export function moveAxis(
   return move(tx, table, tablePath, from, to, root);
 }
 
+/** Dimensions and header options when inserting a new table block. */
 export type InsertTableInput = {
   readonly colCount?: number;
   readonly cols?: number;
@@ -550,6 +574,7 @@ export type InsertTableInput = {
   readonly [key: string]: unknown;
 };
 
+/** Placement options when inserting or upserting a table block. */
 export type InsertTableOptions = {
   readonly after?: Path;
   readonly at?: Path;
@@ -589,17 +614,17 @@ export function insertTableTx(
   };
   const currentBlock =
     !opts?.after && !opts?.before && !opts?.at
-      ? (resolveTablePathForTx(u)?.path ?? tx.nodes.block()?.[1])
+      ? (resolveTablePathForTx(u)?.path ?? nodesBlock(tx)?.[1])
       : undefined;
-  const inserted = tx.blocks.insert(tableNode, {
+  const inserted = blocksInsert(tx, tableNode, {
     ...(currentBlock ? { after: currentBlock } : {}),
     replaceEmpty: true,
     ...opts,
   });
   if (inserted === false || inserted === undefined) return false;
   if (opts?.select && Array.isArray(inserted)) {
-    const pt = tx.points.start([...(inserted as Path), 0, 0, 0], opts.root);
-    if (pt) tx.selection.set(pt);
+    const pt = pointsStart(tx, [...(inserted as Path), 0, 0, 0], opts.root);
+    if (pt) selectionSet(tx, pt);
   }
   return true;
 }

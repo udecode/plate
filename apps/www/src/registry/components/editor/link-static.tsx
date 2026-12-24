@@ -1,4 +1,4 @@
-import { BaseLinkPlugin } from 'platejs';
+import { BaseLinkPlugin, linkGetAttributes } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function LinkElementStatic(
@@ -11,7 +11,7 @@ export function LinkElementStatic(
       className="font-medium text-foreground underline decoration-foreground/40 underline-offset-4 transition-colors hover:decoration-foreground"
       attributes={{
         ...props.attributes,
-        ...props.editor.plugin(BaseLinkPlugin).api.getAttributes(props.element),
+        ...linkGetAttributes(props.editor, props.element),
       }}
     >
       {props.children}

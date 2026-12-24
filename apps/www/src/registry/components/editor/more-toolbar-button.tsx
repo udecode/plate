@@ -8,6 +8,7 @@ import {
   SubscriptIcon,
   SuperscriptIcon,
 } from 'lucide-react';
+import { focusEditor, selectionCollapse } from 'platejs';
 import {
   KbdPlugin,
   ScriptPlugin,
@@ -15,6 +16,10 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
+  kbdToggle,
+  scriptToggle,
+  kbdIsActive,
+  scriptIsActive,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -74,7 +79,7 @@ function MountedMoreToolbarButton({
     (innerEditor) => {
       const kbd = innerEditor.plugin(KbdPlugin);
 
-      return kbd.installed && kbd.read.isActive();
+      return kbd.installed && kbdIsActive(innerEditor);
     },
     { dependsOn: ['document', 'selection', 'marks'] }
   );
@@ -84,9 +89,9 @@ function MountedMoreToolbarButton({
 
       if (!innerScript.installed) return null;
 
-      return innerScript.read.isActive('sup')
+      return scriptIsActive(innerEditor, 'sup')
         ? 'sup'
-        : innerScript.read.isActive('sub')
+        : scriptIsActive(innerEditor, 'sub')
           ? 'sub'
           : null;
     },
@@ -102,13 +107,13 @@ function MountedMoreToolbarButton({
           pressed={kbdActive}
           tooltip="Keyboard input"
           onClick={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
             editor.update((tx) => {
-              tx.plugin(KbdPlugin).toggle();
-              tx.selection.collapse({ edge: 'end' });
+              kbdToggle(tx);
+              selectionCollapse(tx, { edge: 'end' });
             });
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           <KeyboardIcon />
@@ -123,10 +128,10 @@ function MountedMoreToolbarButton({
             superscript ? `Superscript (${superscript.label})` : 'Superscript'
           }
           onClick={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
-            editor.plugin(ScriptPlugin).update.toggle('sup');
-            editor.api.dom.focus();
+            scriptToggle(editor, 'sup');
+            focusEditor(editor);
           }}
         >
           <SuperscriptIcon />
@@ -139,10 +144,10 @@ function MountedMoreToolbarButton({
           pressed={scriptActive === 'sub'}
           tooltip={subscript ? `Subscript (${subscript.label})` : 'Subscript'}
           onClick={() => {
-            if (editor.read.view.isReadOnly()) return;
+            if (editor.state.readOnly) return;
 
-            editor.plugin(ScriptPlugin).update.toggle('sub');
-            editor.api.dom.focus();
+            scriptToggle(editor, 'sub');
+            focusEditor(editor);
           }}
         >
           <SubscriptIcon />
@@ -172,18 +177,18 @@ function MountedMoreToolbarButton({
         align="start"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <DropdownMenuGroup>
           <DropdownMenuItem
             disabled={!kbdEnabled}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
               editor.update((tx) => {
-                tx.plugin(KbdPlugin).toggle();
-                tx.selection.collapse({ edge: 'end' });
+                kbdToggle(tx);
+                selectionCollapse(tx, { edge: 'end' });
               });
             }}
           >
@@ -196,9 +201,9 @@ function MountedMoreToolbarButton({
             aria-keyshortcuts={superscript?.ariaKeyShortcuts}
             disabled={!scriptEnabled}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ScriptPlugin).update.toggle('sup');
+              scriptToggle(editor, 'sup');
             }}
           >
             <SuperscriptIcon />
@@ -218,9 +223,9 @@ function MountedMoreToolbarButton({
             aria-keyshortcuts={subscript?.ariaKeyShortcuts}
             disabled={!scriptEnabled}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ScriptPlugin).update.toggle('sub');
+              scriptToggle(editor, 'sub');
             }}
           >
             <SubscriptIcon />

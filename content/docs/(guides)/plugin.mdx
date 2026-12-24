@@ -90,10 +90,10 @@ const RowPlugin = definePlugin('row', {
 Read the compiled classification through the schema API:
 
 ```ts
-editor.read.schema.isBlockContent(element);
+editor.state.schema.isBlockContent(element);
 ```
 
-This classification is independent of `editor.read.nodes.isSelectable(element)`. Content containers use `plugins.blockContent(...)` when they declare which normal-flow blocks they accept.
+This classification is independent of `nodesIsSelectable(editor, element)`. Content containers use `plugins.blockContent(...)` when they declare which normal-flow blocks they accept.
 
 ### Inline, void, and text properties
 
@@ -174,7 +174,7 @@ Return `true` from `on.keyDown` when a plugin handles the key and must prevent P
 Inject a class name or CSS property onto any node carrying a declared property. This example applies `textAlign` styling and bidirectional HTML serialization to paragraphs:
 
 ```ts showLineNumbers
-import { PLUGINS, property, schema, target, txLocate } from 'platejs';
+import { PLUGINS, property, schema, target, txLocate, nodesSet } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 const TextAlignPlugin = definePlugin('textAlign', {
@@ -209,7 +209,7 @@ const TextAlignPlugin = definePlugin('textAlign', {
   targetPlugins: [PLUGINS.paragraph],
   update: ({ tx }) => ({
     set: txLocate(false, (value: string) =>
-      tx.nodes.set({ textAlign: value })
+      nodesSet(tx, { textAlign: value })
     ),
   }),
 });
@@ -231,44 +231,45 @@ const paragraph = {
 };
 ```
 
-### Add APIs and transaction commands
+### Add plugin helpers and transactions
 
-Put state-bound queries under `read`, immutable services under `api`, and document mutations under `update`. Constructor callbacks receive plugin context.
+Pair plugin state with standalone helper functions that read `editor.plugin(Plugin).store` and run document mutations inside `editor.update(...)`.
 
 Every top-level `initialState` field is required and must exclude `undefined`. Use a concrete default or `null` for an empty value. This also applies to state returned by a factory or added through `.extend()`. Nested objects may have optional properties, and `.configure({ initialState })` can override a subset of the defaults.
 
 ```ts showLineNumbers
+import { type Editor, textInsert } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export type CustomPluginState = {
   prefix: string;
 };
 
-const CustomPlugin = definePlugin('custom', {
-  api: ({ store }) => ({
-    getPrefix: () => store.get('prefix'),
-  }),
+export const CustomPlugin = definePlugin('custom', {
   initialState: {
     prefix: 'Note: ',
   } satisfies CustomPluginState,
-  update: ({ store, tx }) => ({
-    insertPrefix: () => {
-      tx.text.insert(store.get('prefix'));
-    },
-  }),
 });
+
+export function getCustomPrefix(editor: Editor): string {
+  return editor.plugin(CustomPlugin).store.get('prefix');
+}
+
+export function insertCustomPrefix(editor: Editor): void {
+  const prefix = getCustomPrefix(editor);
+
+  editor.update((tx) => {
+    textInsert(tx, prefix);
+  });
+}
 ```
 
-After the plugin resolves, concrete editors infer its services on the root API and expose one-shot writes on the name-scoped update helper:
+Call those standalone helpers anywhere you have an `editor` instance (in React controls, get the mounted editor from `useEditor()`):
 
 ```ts
-editor.api.custom.getPrefix();
-editor.update.custom.insertPrefix();
+getCustomPrefix(editor);
+insertCustomPrefix(editor);
 ```
-
-An `api` factory receives the exact editor or mounted view that exposes its methods. Capture `editor` inside that factory for focus, scrolling, or other view work. Outer descriptor-construction callbacks and plugin stores keep their shared model lifetime. In React controls, call the API through the mounted editor returned by `useEditor()`.
-
-Generic package code reaches the same immutable API object through `editor.plugin(CustomPlugin).api.getPrefix()`.
 
 ### Editor capabilities
 
@@ -451,7 +452,7 @@ An element-property HTML mapping that also stands for a block sets `createsEleme
 The inferred definition carries the plugin name, state, API, reads, and updates:
 
 ```ts showLineNumbers
-import { property, schema } from 'platejs';
+import { type Editor, nodesInsert, property, schema } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export type SnippetPluginState = {
@@ -461,10 +462,6 @@ export type SnippetPluginState = {
 };
 
 export const SnippetPlugin = definePlugin('snippet', {
-  api: ({ store }) => ({
-    getLanguage: () => store.get('language'),
-    getSyntaxState: () => store.get('syntax'),
-  }),
   initialState: {
     language: 'typescript',
     syntax: true,
@@ -475,21 +472,32 @@ export const SnippetPlugin = definePlugin('snippet', {
       properties: { language: property.string() },
     }),
   },
-  update: ({ schema: { type }, store, tx }) => ({
-    insertCurrentLanguage: () => {
-      tx.nodes.insert({
-        type,
-        language: store.get('language'),
-        children: [{ text: '' }],
-      });
-    },
-  }),
 });
+
+export function getSnippetLanguage(editor: Editor): string {
+  return editor.plugin(SnippetPlugin).store.get('language');
+}
+
+export function getSnippetSyntaxState(editor: Editor): boolean {
+  return editor.plugin(SnippetPlugin).store.get('syntax');
+}
+
+export function insertCurrentSnippetLanguage(editor: Editor): void {
+  const { schema: pluginSchema, store } = editor.plugin(SnippetPlugin);
+
+  editor.update((tx) => {
+    nodesInsert(tx, {
+      type: pluginSchema.type,
+      language: store.get('language'),
+      children: [{ text: '' }],
+    });
+  });
+}
 ```
 
 ### Using typed plugins
 
-Typed plugins provide full type checking and autocompletion across store access, root APIs, and updates:
+Typed plugins provide full type checking and autocompletion across store access and standalone helpers:
 
 ```ts showLineNumbers
 import { createEditor } from 'platejs/react';
@@ -503,10 +511,9 @@ state.language;
 state.syntax;
 state.syntaxPopularFirst;
 
-editor.api.snippet.getSyntaxState();
-editor.api.snippet.getLanguage();
-
-editor.update.snippet.insertCurrentLanguage();
+getSnippetSyntaxState(editor);
+getSnippetLanguage(editor);
+insertCurrentSnippetLanguage(editor);
 ```
 
 ### Parameterized plugin factories

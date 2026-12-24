@@ -8,6 +8,12 @@ import {
   rangeEdges,
   rangeEquals,
   rangeIntersection,
+  InsertText,
+  nodesEntries,
+  nodesInsert,
+  selectionGet,
+  selectionSet,
+  textString,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -77,7 +83,7 @@ const textNodeKeysInRange = (
 ): readonly NodeKey[] => {
   if (!range) return [];
   const keys = new Set<NodeKey>();
-  for (const [node] of editor.read.nodes.entries({
+  for (const [node] of nodesEntries(editor, {
     at: range,
     match: isTextNode,
   })) {
@@ -222,7 +228,7 @@ const initialValue: Value = [
 ];
 
 const findSeedCommentRange = (editor: CommentEditor): Range | null => {
-  for (const [node, path] of editor.read.nodes.entries({
+  for (const [node, path] of nodesEntries(editor, {
     at: [],
     match: isTextNode,
   })) {
@@ -380,10 +386,9 @@ const WriterPane = ({
   editor: CommentEditor;
   store: CommentViewStore;
 }) => {
-  const modelSelection = useEditorSelector(
-    (current) => current.read.selection(),
-    { dependsOn: ['selection', 'document'] }
-  );
+  const modelSelection = useEditorSelector((current) => selectionGet(current), {
+    dependsOn: ['selection', 'document'],
+  });
   const selection = useEditorFocused() ? modelSelection : null;
   const resolvedComments = useSyncExternalStore(
     store.subscribe,
@@ -399,11 +404,14 @@ const WriterPane = ({
 
     const { path } = firstComment.range.anchor;
 
-    editor.update.text.insert('>', {
-      at: {
-        offset: 0,
-        path,
-      },
+    editor.update((tx) => {
+      tx.run(InsertText, {
+        at: {
+          offset: 0,
+          path,
+        },
+        text: '>',
+      });
     });
   };
 
@@ -418,11 +426,12 @@ const WriterPane = ({
     };
 
     editor.update((tx) => {
-      tx.selection.set({
+      selectionSet(tx, {
         anchor: at,
         focus: at,
       });
-      tx.nodes.insert(
+      nodesInsert(
+        tx,
         [
           {
             type: 'paragraph',
@@ -486,10 +495,9 @@ const CommentModePane = ({
   const nextCommentId = useRef(1);
   const paneRef = useRef<HTMLDivElement>(null);
   const [ownsSelection, setOwnsSelection] = useState(false);
-  const modelSelection = useEditorSelector(
-    (current) => current.read.selection(),
-    { dependsOn: ['selection', 'document'] }
-  );
+  const modelSelection = useEditorSelector((current) => selectionGet(current), {
+    dependsOn: ['selection', 'document'],
+  });
   const selection = ownsSelection ? modelSelection : null;
   const canSeedComment = useEditorSelector(
     (current) => findSeedCommentRange(current) !== null,
@@ -526,7 +534,7 @@ const CommentModePane = ({
     const tone: CommentTone =
       nextCommentId.current % 2 === 0 ? 'question' : 'review';
     const snippet =
-      editor.read.text.string(range).replace(/\s+/g, ' ').trim() || 'selection';
+      textString(editor, range).replace(/\s+/g, ' ').trim() || 'selection';
     const anchor = editor.anchor(range, commentAnchorOptions);
 
     nextCommentId.current += 1;

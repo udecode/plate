@@ -7,6 +7,7 @@ import {
   type Point,
   type TextSelection,
   type Transaction,
+  sliceReplace,
 } from '../core';
 
 const WORD_FRAGMENT_RE = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i;
@@ -50,7 +51,7 @@ export function applyRichHtmlPasteInPlace(params: {
     isCancelled() ||
     cur !== boundSession ||
     cur.epoch !== boundEpoch ||
-    editor.read.docVersion() !== boundDocVersion
+    editor.state.docVersion !== boundDocVersion
   ) {
     return { applied: false, cancelled: true, vetoed: false };
   }
@@ -80,7 +81,8 @@ export function applyRichHtmlPasteInPlace(params: {
         kind: 'text',
         ...(root !== undefined ? { root } : {}),
       });
-      tx.slice.replace(
+      sliceReplace(
+        tx,
         { content: blocks, openEnd: open, openStart: open },
         root !== undefined ? { root } : undefined
       );

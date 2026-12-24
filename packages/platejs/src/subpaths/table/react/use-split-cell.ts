@@ -1,13 +1,8 @@
 import { useCallback, useState } from 'react';
 
-import {
-  BaseTablePlugin,
-  getColSpan,
-  getRowSpan,
-} from '../../../features/table';
+import { focusEditor } from '../../../core';
+import { tableSplit } from '../../../features/table';
 import { useOptionalEditor } from '../../react';
-import { resolveTableLocation } from './dom-utils';
-import { TablePlugin } from './plugin';
 import type { TableSplitCellOptions, TableSplitCellResult } from './types';
 
 /** Manages row and column counts and executes cell split commands. */
@@ -33,36 +28,11 @@ export function useTableSplitCell(
       if (columnsLocked && nextColumns > 1) return false;
 
       if (editor) {
-        const pluginUpdate = editor.plugin(TablePlugin).update as {
-          readonly split?: (
-            options?: Readonly<Record<string, unknown>>
-          ) => boolean;
-        };
-        if (typeof pluginUpdate?.split === 'function') {
-          pluginUpdate.split({
-            columns: nextColumns,
-            rows: nextRows,
-          });
-        } else {
-          const loc = resolveTableLocation(editor);
-          if (loc) {
-            const tableCmds = editor.use(BaseTablePlugin).do;
-            const cell = loc.cellElement;
-            const isSpanned =
-              cell !== null && (getColSpan(cell) > 1 || getRowSpan(cell) > 1);
-            if (isSpanned) {
-              tableCmds.splitCell(loc.tablePath, loc.rowIndex, loc.colIndex);
-            } else {
-              for (let c = 1; c < nextColumns; c += 1) {
-                tableCmds.insertColumn(loc.tablePath, loc.colIndex + c);
-              }
-              for (let r = 1; r < nextRows; r += 1) {
-                tableCmds.insertRow(loc.tablePath, loc.rowIndex + r);
-              }
-            }
-          }
-        }
-        editor.api?.dom?.focus?.();
+        tableSplit(editor, {
+          columns: nextColumns,
+          rows: nextRows,
+        });
+        focusEditor(editor);
       }
 
       onSplit?.();

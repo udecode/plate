@@ -1,8 +1,9 @@
 'use client';
 
 import { FileTextIcon, ShieldCheckIcon } from 'lucide-react';
+import { valueGet } from 'platejs';
 import { useAuthoredGroups } from 'platejs/authored/react';
-import { BaseDetailsPlugin } from 'platejs/details';
+import { detailsSetOpen } from 'platejs/details';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -80,16 +81,16 @@ function OpenFirstDetails() {
   const editor = useEditor();
 
   React.useLayoutEffect(() => {
-    const detailsIndex = editor.read
-      .value()
-      .children.findIndex((node) => 'type' in node && node.type === 'details');
+    const detailsIndex = valueGet(editor).children.findIndex(
+      (node) => 'type' in node && node.type === 'details'
+    );
 
     if (detailsIndex === -1) return;
 
     const detailsKey = editor.key([detailsIndex]);
 
     if (detailsKey !== undefined) {
-      editor.plugin(BaseDetailsPlugin).api.setOpen(detailsKey, true);
+      detailsSetOpen(editor, detailsKey, true);
     }
   }, [editor]);
 

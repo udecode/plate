@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { selectionNodeEntries } from '../../../core';
 import type { BoardStrokePath } from '../../../features/board';
 import { shapeIdOf } from '../../../features/board/boardCopy.internal';
 import {
@@ -69,7 +70,7 @@ function Handles({ id }: { id: string }) {
 
 function AloneHandles({ id }: { id: string }) {
   const alone = useEditorSelector(
-    (editor) => editor.read.selection.nodes().length === 1
+    (editor) => selectionNodeEntries(editor).length === 1
   );
 
   return alone && <Handles id={id} />;

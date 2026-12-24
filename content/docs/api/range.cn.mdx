@@ -26,8 +26,8 @@ const [start, end] = rangeEdges(range);
 
 ## 编辑器读取
 
-`editor.read.ranges.isEmpty(range)` 判断范围是否不覆盖读者可见的内容：其中没有字母，也没有完整位于其中的 void 元素，例如提及。折叠的范围为空，只跨过文本叶子或容器边缘的范围也为空。它只读取范围自身的节点。
+`rangesIsEmpty(editor, range)` 判断范围是否不覆盖读者可见的内容：其中没有字母，也没有完整位于其中的 void 元素，例如提及。折叠的范围为空，只跨过文本叶子或容器边缘的范围也为空。它只读取范围自身的节点。
 
 ```ts
-const covers = !editor.read.ranges.isEmpty(range);
+const covers = !rangeIsCollapsed(range) && textString(editor, range).length > 0;
 ```

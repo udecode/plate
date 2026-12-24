@@ -467,7 +467,7 @@ import {
   BaseListPlugin,
   defineInputRule,
   matchBlockStart,
-  type InsertTextInputRuleReadContext, pathParent } from 'platejs';
+  type InsertTextInputRuleReadContext, pathParent, textDelete } from 'platejs';
 
 export const BulletedListRules = {
   markdown: ({
@@ -487,7 +487,7 @@ export const BulletedListRules = {
       resolve: (context) => matchBlockStart(context, { match: variant }),
       apply: ({ decline, tx }, match) => {
         const blockPath = pathParent(match.range.anchor.path);
-        tx.text.delete({ at: match.range });
+        textDelete(tx, { at: match.range });
         if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();
       },
     }),
@@ -596,18 +596,18 @@ export const LiteralPlugin = definePlugin('literal', {
 `insertData` 规则可以声明 `followUp` 来替代 `apply`。后续规则不会干预粘贴本身，而是在粘贴之后作为独立的撤销步骤运行。撤销一次会撤回后续操作并保留粘贴内容；当两次操作之间历史记录未保存其他内容时，再次撤销会撤回粘贴。`platejs/media` 中的 `MediaEmbedRules.autoEmbed` 就是这样一条规则；请参阅[媒体](/cn/docs/media#mediaembedrulesautoembed)。
 
 ```ts
-import { defineInputRule, nodeText } from 'platejs';
+import { defineInputRule, nodeText, nodesBlock, pointsEnd, textInsert } from 'platejs';
 
 const spaceAfterPastedLink = defineInputRule({
   target: 'insertData',
   resolve: ({ text }) =>
     text && /^https?:\/\/\S+$/.test(text) ? text : undefined,
   followUp: ({ tx }, link) => {
-    const block = tx.nodes.block();
+    const block = nodesBlock(tx);
 
     if (!block || !nodeText(block[0]).endsWith(link)) return;
 
-    tx.text.insert(' ', { at: tx.points.end(block[1]) });
+    textInsert(tx, ' ', { at: pointsEnd(tx, block[1]) });
   },
 });
 ```
@@ -640,7 +640,7 @@ defineInputRule(owner, rule);
 ```
 
 ```ts
-import { defineInputRule } from 'platejs';
+import { defineInputRule, textDelete, textInsert } from 'platejs';
 
 const copyrightRule = defineInputRule({
   target: 'insertText',
@@ -652,8 +652,8 @@ const copyrightRule = defineInputRule({
     return { replacement: '©' };
   },
   apply: ({ tx }, match) => {
-    tx.text.delete({ distance: 2, reverse: true, unit: 'character' });
-    tx.text.insert(match.replacement);
+    textDelete(tx, { distance: 2, reverse: true, unit: 'character' });
+    textInsert(tx, match.replacement);
   },
 });
 ```
@@ -714,7 +714,7 @@ function createBlockFenceInputRule<TMatch>(config: {
 ```
 
 ```ts
-import { BaseCodeBlockPlugin } from 'platejs';
+import { BaseCodeBlockPlugin, nodesReplace } from 'platejs';
 import { createBlockFenceInputRule } from 'platejs';
 
 createBlockFenceInputRule({
@@ -722,13 +722,10 @@ createBlockFenceInputRule({
   on: 'match',
   enabled: ({ editor }) => editor.plugin(BaseCodeBlockPlugin).installed,
   apply: ({ decline, editor, tx }, match) => {
-    if (!tx.nodes.replace(
-      {
+    if (!nodesReplace(tx, {
         type: editor.plugin(BaseCodeBlockPlugin).schema.type,
         children: [{ text: '' }],
-      },
-      { at: match.path }
-    )) return decline();
+      }, { at: match.path })) return decline();
   },
 });
 ```

@@ -3,20 +3,40 @@ import { collectNodeText } from '../node-query';
 import { type Reader, readStateOf } from '../reader';
 import { explicitRootOf, trySelectionRoot } from '../selection-root';
 import { isRangeLike, orderRangePoints } from '../tx-delete';
-import { isElementNode, isTextNode, type Path, type Selection } from '../types';
+import {
+  isElementNode,
+  isTextNode,
+  type Path,
+  type Point,
+  type Selection,
+} from '../types';
 import { childrenGet, nodeGet, nodesEntries } from './nodes';
 
 /** Returns the visible plain text at `at` (path, range/selection, or whole root) from `reader`. */
 export function textString(
   reader: Reader,
-  at?: Path | Selection,
-  root?: string
+  at?:
+    | Path
+    | Selection
+    | {
+        readonly anchor: Point;
+        readonly focus: Point;
+        readonly root?: string;
+      }
+    | null,
+  root?: string | { readonly content?: boolean; readonly root?: string } | null
 ): string {
+  const normRoot =
+    typeof root === 'string'
+      ? root
+      : root && typeof root === 'object'
+        ? root.root
+        : undefined;
   const state = readStateOf(reader);
   if (state.destroyed) return '';
   if (Array.isArray(at)) {
     if (!at.length) {
-      return childrenGet(reader, root)
+      return childrenGet(reader, normRoot)
         .filter(
           (n) =>
             !isElementNode(n) || !(n.childRoots && state.schema.isVoid(n.type))
@@ -24,11 +44,11 @@ export function textString(
         .map(collectNodeText)
         .join('');
     }
-    const n = nodeGet(reader, at, root);
+    const n = nodeGet(reader, at, normRoot);
     return n ? collectNodeText(n) : '';
   }
   if (isRangeLike(at)) {
-    const r = root ?? explicitRootOf(at) ?? trySelectionRoot(at);
+    const r = normRoot ?? explicitRootOf(at) ?? trySelectionRoot(at);
     const [start, end] = orderRangePoints(at.anchor, at.focus);
     if (pathCompare(start.path, end.path) === 0) {
       const leaf = nodeGet(reader, start.path, r);
@@ -48,5 +68,5 @@ export function textString(
     }
     return out;
   }
-  return childrenGet(reader, root).map(collectNodeText).join('\n');
+  return childrenGet(reader, normRoot).map(collectNodeText).join('\n');
 }

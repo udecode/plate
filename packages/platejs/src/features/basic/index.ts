@@ -1,19 +1,78 @@
-export { BlockquotePlugin } from './blockquote';
-export { CodeBlockPlugin } from './code-block';
+export {
+  blockquoteInsert,
+  BlockquotePlugin,
+  blockquoteToggle,
+  blockquoteUntab,
+  blockquoteUpsert,
+  blockquoteWrap,
+} from './blockquote';
+export {
+  codeBlockInsert,
+  CodeBlockPlugin,
+  codeBlockSelectAll,
+  codeBlockSet,
+  codeBlockTab,
+  codeBlockToggle,
+  codeBlockUntab,
+  codeBlockUpsert,
+} from './code-block';
 export {
   BaseCodeHighlightPlugin,
   type CodeHighlightLowlight,
   type CodeHighlightPluginState,
 } from './code-highlight';
-export { HeadingPlugin } from './heading';
-export { HorizontalRulePlugin } from './horizontal-rule';
-export { type LinkElement, LinkPlugin } from './link';
 export {
+  headingCanSetLevel,
+  headingInsert,
+  type HeadingInsertProps,
+  headingIsActive,
+  headingLevel,
+  HeadingPlugin,
+  headingSetLevel,
+  headingToggle,
+  headingUpsert,
+} from './heading';
+export {
+  horizontalRuleInsert,
+  HorizontalRulePlugin,
+  horizontalRuleUpsert,
+} from './horizontal-rule';
+export {
+  type LinkElement,
+  linkGetAttributes,
+  linkParseDraft,
+  LinkPlugin,
+  linkUnwrap,
+  type LinkUnwrapOptions,
+  linkUpsert,
+  type LinkUpsertOptions,
+} from './link';
+export {
+  boldIsActive,
   BoldPlugin,
+  boldToggle,
+  codeIsActive,
   CodePlugin,
+  codeToggle,
+  highlightIsActive,
   HighlightPlugin,
+  highlightToggle,
+  isBasicMarkActive,
+  italicIsActive,
   ItalicPlugin,
+  italicToggle,
+  strikethroughIsActive,
   StrikethroughPlugin,
+  strikethroughToggle,
+  toggleBasicMark,
+  underlineIsActive,
   UnderlinePlugin,
+  underlineToggle,
 } from './marks';
-export { ParagraphPlugin } from './paragraph';
+export {
+  ParagraphPlugin,
+  paragraphRemove,
+  type ParagraphRemoveOptions,
+  paragraphToggle,
+  paragraphUpsert,
+} from './paragraph';

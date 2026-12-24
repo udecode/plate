@@ -13,6 +13,7 @@ import type {
   PagelessWidthPreset,
   WatermarkLayout,
 } from 'platejs/pagination';
+import { paginationGetPage } from 'platejs/pagination';
 import { PaginationPlugin } from 'platejs/pagination/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -322,7 +323,7 @@ export function PageSetupDialogContent({
     const pagination = editor.plugin(PaginationPlugin);
     refreshPageChrome(
       editor,
-      pagination.installed ? pagination.api.getPage() : undefined,
+      pagination.installed ? paginationGetPage(editor) : undefined,
       { root }
     );
     onFieldsRefreshed?.();

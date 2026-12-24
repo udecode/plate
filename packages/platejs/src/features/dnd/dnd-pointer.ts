@@ -6,6 +6,11 @@ import {
   type Path,
   type Point,
   type Transaction,
+  nodeKey,
+  selectionGet,
+  sliceReplace,
+  textInsertAt,
+  valueGet,
 } from '../../core';
 import { inputStages } from '../../core/input-stages';
 import {
@@ -217,7 +222,7 @@ function createInputPointerDragController(
     targetKey: string,
     prefix: Path
   ): Path | null => {
-    const k = editor.read.key(node, root);
+    const k = nodeKey(editor, node, root);
     if (k !== null && String(k) === targetKey) return prefix;
     if (isElementNode(node)) {
       for (let i = 0; i < node.children.length; i += 1) {
@@ -434,7 +439,7 @@ function createInputPointerDragController(
     }
     pendingDraggableInlineVoidClick = null;
     ps.pointerDownInEditable = false;
-    // Respect sessions already opened by explicit `editor.api.dom.drag.start(event, { node })`.
+    // Respect sessions already opened by explicit `startEditorDrag(editor, event, { node })`.
     if (readActiveDragSession(doc)) return;
     const event = rawEvent as DragEvent;
     if (hasCustomDragPayload(event.dataTransfer)) return;
@@ -453,7 +458,7 @@ function createInputPointerDragController(
         const content = [stripReviewMarks(node)];
         const roots = ctx.collectReferencedRoots(
           content,
-          editor.read.value().roots
+          valueGet(editor).roots
         );
         const slicePayload = {
           content,
@@ -479,7 +484,7 @@ function createInputPointerDragController(
         } catch {
           // The browser may restrict DataTransfer writes.
         }
-        const key = editor.read.key(node, root);
+        const key = nodeKey(editor, node, root);
         moveCaret(ctx, {
           offset: 0,
           path: findFirstLeafPath(node.children, path),
@@ -505,7 +510,7 @@ function createInputPointerDragController(
       }
     }
     if (isForeignClipboardTarget(rawTarget)) return;
-    const rawSel = editor.read.selection();
+    const rawSel = selectionGet(editor);
     if (
       rawSel?.kind === 'node' &&
       rawSel.paths.length > 0 &&
@@ -641,7 +646,7 @@ function createInputPointerDragController(
     { path, offset }: Point,
     text: string
   ) => {
-    tx.insertText(path, offset, text, root);
+    textInsertAt(tx, { offset, path }, text, root);
     commitCollapsedSelection(tx, { offset: offset + text.length, path });
   };
 
@@ -674,7 +679,8 @@ function createInputPointerDragController(
       editor.tx(
         (tx) => {
           commitCollapsedSelection(tx, dropPt);
-          tx.slice.replace(
+          sliceReplace(
+            tx,
             builtInSlice,
             root !== undefined ? { root } : undefined
           );
@@ -967,7 +973,7 @@ function createInputPointerDragController(
         }
       }
       if (!mouseEv.ctrlKey && downPt) {
-        const curSelNow = editor.read.selection();
+        const curSelNow = selectionGet(editor);
         if (
           (curSelNow?.kind === 'grid' ||
             (curSelNow?.kind === 'node' && ps.pointerDownDragAnchor)) &&
@@ -1021,7 +1027,7 @@ function createInputPointerDragController(
       !dragState.block &&
       !readActiveDragSession(doc) &&
       !editable.hasAttribute('data-editor-has-dragging') &&
-      editor.read.selection()?.kind !== 'grid' &&
+      selectionGet(editor)?.kind !== 'grid' &&
       Math.max(
         Math.abs(mouseEv.clientX - pointerDownX),
         Math.abs(mouseEv.clientY - pointerDownY)

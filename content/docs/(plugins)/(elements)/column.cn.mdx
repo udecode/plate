@@ -100,7 +100,7 @@ const editor = createEditor({
 添加一个直接调用 `BaseColumnGroupPlugin` 的结构化操作。仅在选中一个位于分栏外的符合条件的区块时启用。
 
 ```tsx
-import { BaseColumnGroupPlugin } from 'platejs/column';
+import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
 const turnIntoItem = {
   icon: <Columns3Icon />,
@@ -109,9 +109,9 @@ const turnIntoItem = {
   onSelect: () => {
     const column = editor.plugin(BaseColumnGroupPlugin);
 
-    if (!column.installed || editor.read.view.isReadOnly()) return;
+    if (!column.installed || editor.state.readOnly) return;
 
-    column.update.toggle({ columns: 3 });
+    columnGroupToggle(editor, { columns: 3 });
   },
 };
 ```
@@ -151,21 +151,18 @@ const turnIntoItem = {
 分栏组插件负责组操作，分栏项插件负责项操作：
 
 ```tsx
-const columnGroup = editor.plugin(ColumnGroupPlugin);
-const column = editor.plugin(ColumnItemPlugin);
-
-columnGroup.update.insert({ columns: 3 }, { select: true });
-columnGroup.update.upsert({ columns: 2 }, { select: true });
-columnGroup.update.setColumns({ at: columnGroupPath, widths: [1, 2] });
-columnGroup.update.resizeColumns({
+columnGroupInsert(editor, { columns: 3 }, { select: true });
+columnGroupUpsert(editor, { columns: 2 }, { select: true });
+columnGroupSetColumns(editor, { at: columnGroupPath, widths: [1, 2] });
+columnGroupResizeColumns(editor, {
   columns: [leftColumnKey, rightColumnKey],
   widths: [1.5, 0.5],
 });
-columnGroup.update.insertColumn({ at: columnPath, side: 'after' });
-columnGroup.update.removeColumn({ at: columnPath });
-columnGroup.update.unwrap({ at: columnGroupPath });
-columnGroup.update.toggle({ columns: 2 });
-column.update.selectAll();
+columnGroupInsertColumn(editor, { at: columnPath, side: 'after' });
+columnGroupRemoveColumn(editor, { at: columnPath });
+columnGroupUnwrap(editor, { at: columnGroupPath });
+columnGroupToggle(editor, { columns: 2 });
+columnItemSelectAll(editor);
 ```
 
 组命令也可通过 `editor.update.columnGroup` 使用；项命令通过
@@ -186,4 +183,4 @@ column.update.selectAll();
 当某栏仅包含一个空白普通段落时，在段落开头按 Backspace 会移除该栏（两栏组会自动展开），并让位给标题、列表、缩进段落以及提及等行内内容。
 
 `ColumnGroupPlugin` 还通过 `editorReads.transfer.side` 构建侧边放置，因此
-`editor.api.transfer.move({ nodes, to: { key, side: 'end' } })` 会把区块放到顶层区块旁的新分栏组中，或作为新的一栏放到分栏内区块旁，最多五栏。新加的一栏取分栏组的平均 flex 权重，无需重写其他同级分栏宽度。参见[在区块旁构建](/cn/docs/dnd#在区块旁构建)。
+`transferMove(editor, { nodes, to: { key, side: 'end' } })` 会把区块放到顶层区块旁的新分栏组中，或作为新的一栏放到分栏内区块旁，最多五栏。新加的一栏取分栏组的平均 flex 权重，无需重写其他同级分栏宽度。参见[在区块旁构建](/cn/docs/dnd#在区块旁构建)。

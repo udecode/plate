@@ -12,6 +12,8 @@ import {
   isElementNode,
   type NodeKey,
   type Transaction,
+  nodesInsert,
+  nodesGet,
 } from '../../core';
 import {
   isBoardSchemaObject,
@@ -170,7 +172,11 @@ export const boardShapesRootOf = (
   board: NodeKey | string
 ): string | undefined => {
   const target = String(board);
-  const owner = reader.nodes.get(board)?.[0];
+  const owner = (
+    '~state' in reader
+      ? nodesGet(reader as unknown as import('../../core').Reader, board as any)
+      : reader.nodes.get(board)
+  )?.[0];
   const ownerSlot = owner ? shapesSlotOf(owner, reader.schema) : undefined;
 
   if (owner && ownerSlot) {
@@ -229,7 +235,7 @@ export const appendBoardMember = (
 ) => {
   const index = readTxRootChildren(tx, root).length;
 
-  tx.insertNodes([], index, [node], root);
+  nodesInsert(tx, [node], { at: [index], root });
 };
 
 const BASE_62 = /^[\dA-Za-z]+$/;

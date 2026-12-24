@@ -18,26 +18,26 @@ Plate 将选择保存在编辑器模型中，并由已挂载的编辑器把文�
 
 ## 快速开始
 
-`editor.read.selection()` 返回当前代表性 `Range` 或 `null`。
+`selectionGet(editor)` 返回当前代表性 `Range` 或 `null`。
 需要完整的可序列化 `Selection`（`TextSelection | NodeSelection | null`，保留具名根）时，
-请使用 `editor.read.selection.value()`。对于精确节点
+请使用 `selectionGet(editor)`。对于精确节点
 选择，应使用 `selection.nodes()` 或 `selection.ranges()`，不要把代表范围
 当成精确成员列表。
 
 ```tsx title="selection.ts" showLineNumbers
-const range = editor.read.selection();
-const expanded = editor.read.selection.isExpanded();
-const selectedNodes = editor.read.selection.nodes();
-const exactRanges = editor.read.selection.ranges();
+const range = selectionGet(editor);
+const expanded = selectionIsExpanded(editor);
+const selectedNodes = selectionNodeEntries(editor);
+const exactRanges = selectionRanges(editor);
 
-editor.update.selection.set({
+editor.update((tx) => { selectionSet(tx, {
   anchor: { path: [0, 0], offset: 0 },
   focus: { path: [0, 0], offset: 5 },
-});
+}); });
 
-editor.update.selection.setNodes([[0], [2]]);
-editor.update.selection.collapse({ edge: 'end' });
-editor.update.selection.set(null);
+editor.update((tx) => { selectionSetNodes(tx, [[0], [2]]); });
+editor.update((tx) => { selectionCollapse(tx, { edge: 'end' }); });
+editor.update((tx) => { selectionSet(tx, null); });
 ```
 
 | 模型状态 | `selection()` | 精确成员 | 浏览器显示 |
@@ -53,12 +53,12 @@ editor.update.selection.set(null);
 | `block` | 区块手势：框选、拖拽手柄、Block Menu、区块方向键、拖放，以及不带模式的 `setNodes` | `NodeSelectionHighlight` 绘制每个已选区块 |
 | `object` | 选中对象本身，例如点击图片或用方向键移到图片上 | 对象自己绘制选中状态，例如选中框和工具栏 |
 
-`editor.read.selection.nodeMode()` 返回 `'block'`、`'object'`，没有节点选择时
+`selectionNodeMode(editor)` 返回 `'block'`、`'object'`，没有节点选择时
 返回 `null`。对象选择只包含一个可选中、非 void，且 schema 标为 `object` 或 `atom` 的元素。
 
 ```tsx
-editor.update.selection.setNodes([imagePath], { mode: 'object' });
-editor.read.selection.nodeMode(); // 'object'
+editor.update((tx) => { selectionSetNodes(tx, [imagePath], { mode: 'object' }); });
+selectionNodeMode(editor); // 'object'
 ```
 
 按 `Escape` 退出节点选择。编辑器把它折叠为光标，放在焦点区块末尾；焦点是对象时，
@@ -74,8 +74,8 @@ React 中如何取得编辑器参见[编辑器方法](/docs/editor-methods)，�
 编辑器，请显式设置选择并聚焦已挂载的编辑器：
 
 ```tsx
-editor.update.selection.set(range);
-editor.api.dom.focus();
+editor.update((tx) => { selectionSet(tx, range); });
+focusEditor(editor);
 ```
 
 鼠标、键盘、触摸、输入法和原生输入都可能移动浏览器选择。已挂载的编辑器会

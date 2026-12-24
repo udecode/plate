@@ -1,10 +1,9 @@
-import type { InkPassage } from '../ink';
-import type { EditorInkPassageImage } from './editorAgentTypes.internal';
+import {
+  INK_IMAGE_RENDERER_PORT,
+  type InkImageRenderer,
+} from '../ink/inkImageRendererPort.internal';
 
-export type InkImageRenderer = (
-  passages: readonly InkPassage[],
-  options: Readonly<{ maxSide: number; priorMarkIds?: readonly string[] }>
-) => Promise<ReadonlyArray<EditorInkPassageImage | null>>;
+export { INK_IMAGE_RENDERER_PORT, type InkImageRenderer };
 
 const inkImageRenderers = new WeakMap<object, InkImageRenderer>();
 

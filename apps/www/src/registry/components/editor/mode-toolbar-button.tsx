@@ -9,8 +9,24 @@ import {
   UsersIcon,
   XIcon,
 } from 'lucide-react';
-import { type Location, type NodeKey, setEditorViewing } from 'platejs';
-import { AuthoredPlugin, type AuthoredView } from 'platejs/authored';
+import {
+  type Location,
+  type NodeKey,
+  setEditorViewing,
+  focusEditor,
+  isEditorViewing,
+  selectionGet,
+  selectionNodeEntries,
+  selectionNodeMode,
+  selectionRanges,
+} from 'platejs';
+import {
+  type AuthoredView,
+  authoredChanges,
+  authoredGroups,
+  authoredSetView,
+  authoredView,
+} from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
@@ -76,7 +92,7 @@ export function ModeToolbarButton() {
 function SuggestionModeToolbarButton() {
   const authoredMode = useEditorSelector(
     (current): 'editing' | 'preview' | 'suggestion' => {
-      const view = current.plugin(AuthoredPlugin).read.view();
+      const view = authoredView(current);
 
       if ('preview' in view) return 'preview';
 
@@ -96,14 +112,12 @@ function ModeToolbarButtonContent({
   const editor = useEditor();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const viewing = useEditorSelector(
-    (current) => current.read.view.isViewing(),
-    { dependsOn: 'readOnly' }
-  );
-  const readOnly = useEditorSelector(
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
-  );
+  const viewing = useEditorSelector((current) => isEditorViewing(current), {
+    dependsOn: 'readOnly',
+  });
+  const readOnly = useEditorSelector((current) => current.state.readOnly, {
+    dependsOn: 'readOnly',
+  });
   const [open, setOpen] = React.useState(false);
   const suggestionsInstalled = authoredMode !== null;
   const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
@@ -143,9 +157,9 @@ function ModeToolbarButtonContent({
         align="start"
         className="min-w-[180px]"
         onFinalFocus={(event) => {
-          if (!editor.read.view.isViewing()) {
+          if (!isEditorViewing(editor)) {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }
         }}
       >
@@ -158,10 +172,8 @@ function ModeToolbarButtonContent({
             }
             if (syncReadOnly) return;
             if (newValue === 'suggestion') {
-              const authored = editor.plugin(AuthoredPlugin);
-
-              authored.api.setView({ intent: 'propose' });
-              if (proposes(authored.read.view())) {
+              authoredSetView(editor, { intent: 'propose' });
+              if (proposes(authoredView(editor))) {
                 setEditorViewing(editor, false);
               }
 
@@ -170,7 +182,7 @@ function ModeToolbarButtonContent({
             if (editingDisabled) return;
             setEditorViewing(editor, false);
             if (suggestionsInstalled) {
-              editor.plugin(AuthoredPlugin).api.setView({ intent: 'edit' });
+              authoredSetView(editor, { intent: 'edit' });
             }
           }}
           value={value}
@@ -222,15 +234,15 @@ function ModeToolbarButtonContent({
 }
 
 const selectionPlaces = (editor: Editor): ReadonlyArray<Location | NodeKey> => {
-  if (editor.read.selection.nodeMode() === 'block') {
-    return editor.read.selection.nodes().map(([node]) => editor.key(node));
+  if (selectionNodeMode(editor) === 'block') {
+    return selectionNodeEntries(editor).map(([node]) => editor.key(node));
   }
 
-  const ranges = editor.read.selection.ranges();
+  const ranges = selectionRanges(editor);
 
   if (ranges.length > 0) return ranges;
 
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   return selection ? [selection] : [];
 };
@@ -241,32 +253,20 @@ const sameAuthorIds = (a: readonly string[], b: readonly string[]) =>
 function DecideItems({ readOnly }: { readOnly: boolean }) {
   const editor = useEditor();
   const pending = useEditorSelector(
-    (current) =>
-      current.plugin(AuthoredPlugin).read.changes({ limit: 1 }).items.length >
-      0,
+    (current) => authoredChanges(current, { limit: 1 }).items.length > 0,
     { dependsOn: ['document', 'authored'] }
   );
   const selectionPending = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return (
-        authored.read.view().preview === undefined &&
-        selectionPlaces(current).some(
-          (at) => authored.read.groups({ at }).length > 0
-        )
-      );
-    },
+    (current) =>
+      authoredView(current).preview === undefined &&
+      selectionPlaces(current).some(
+        (at) => authoredGroups(current, { at }).length > 0
+      ),
     { dependsOn: ['document', 'selection', 'authored'] }
   );
   const authorIds = useEditorSelector(
     (current) => [
-      ...new Set(
-        current
-          .plugin(AuthoredPlugin)
-          .read.groups()
-          .map((group) => group.authorId)
-      ),
+      ...new Set(authoredGroups(current).map((group) => group.authorId)),
     ],
     { dependsOn: ['document', 'authored'], equalityFn: sameAuthorIds }
   );
@@ -278,9 +278,8 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
       | { authorId: string; kind: 'author'; name: string }
       | { kind: 'selection' }
   ) => {
-    const authored = editor.plugin(AuthoredPlugin);
     const places =
-      scope.kind === 'selection' && authored.read.view().preview === undefined
+      scope.kind === 'selection' && authoredView(editor).preview === undefined
         ? selectionPlaces(editor)
         : [];
 

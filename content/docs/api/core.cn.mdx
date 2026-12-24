@@ -215,7 +215,7 @@ persisted envelope 始终按自身经验证的 schema 身份迁移；`source: nu
 
 ### `useEditorScrollElementRef`
 
-`useEditorScrollElementRef(editor, options?)` 返回一个 ref 回调，用来指定滚动编辑器的元素。当页面滚动的是 `EditorContainer` 之外的元素时设置它，这样目录跳转、虚拟化编辑区和 `editor.api.dom.scroll()` 都作用于该元素。不设置时，`EditorContainer` 就是滚动容器。传入 `useCreateEditor` 或 `useEditor()` 返回的编辑器都可以，注册对整个文档生效。
+`useEditorScrollElementRef(editor, options?)` 返回一个 ref 回调，用来指定滚动编辑器的元素。当页面滚动的是 `EditorContainer` 之外的元素时设置它，这样目录跳转、虚拟化编辑区和 `scrollEditor(editor)` 都作用于该元素。不设置时，`EditorContainer` 就是滚动容器。传入 `useCreateEditor` 或 `useEditor()` 返回的编辑器都可以，注册对整个文档生效。
 
 ```tsx
 const editor = useCreateEditor({ plugins });
@@ -440,24 +440,25 @@ const generic = useElement();
 
 ```ts
 import { createEditor } from "platejs/react";
+import { childrenGet, nodesById, nodesMove, nodesRemove } from 'platejs';
 
 const editor = createEditor({
   plugins: EditorKit,
 });
 
-const block = editor.read.children()[0];
-const entry = editor.read.nodes.byId(block.id);
+const block = childrenGet(editor)[0];
+const entry = nodesById(editor, block.id);
 
-editor.update.nodes.move({ at: { id: "intro" }, to: [0] });
-editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
+editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
+editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
 ```
 
 每个编辑器都可以通过 ID 查找和定位元素：
 
-- `editor.read.nodes.byId(id)`：持有 `id` 的元素，形如
+- `nodesById(editor, id)`：持有 `id` 的元素，形如
   `{ key, node, path, root? }`；没有元素持有该 ID 时为 `null`。只有元素位于命名根
   时才有 `root`。
-- `tx.nodes.byId(id)`：update 内的同一查找，从该 update 的草稿读取。update 结束
+- `nodesById(tx, id)`：update 内的同一查找，从该 update 的草稿读取。update 结束
   后调用会抛出错误。
 - `{ id }`：节点 target，例如读取时的 `nodes.path({ id })` 或变换时的
   `at: { id }`，指向持有该 ID 的元素。

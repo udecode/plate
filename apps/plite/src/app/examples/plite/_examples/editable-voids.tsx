@@ -1,4 +1,12 @@
-import { HtmlPlugin, definePlugin, schema } from 'platejs';
+import {
+  HtmlPlugin,
+  definePlugin,
+  schema,
+  nodesInsert,
+  rootsCreate,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
@@ -158,9 +166,7 @@ const EditableVoid = ({
 }: RenderVoidProps<EditableVoidElement>) => {
   const bodyRoot = useChildRoot(element, 'body');
   const bodyEditor = useRootEditor(bodyRoot);
-  const [mountedWithCaret] = useState(
-    () => bodyEditor.read.selection() !== null
-  );
+  const [mountedWithCaret] = useState(() => selectionGet(bodyEditor) !== null);
   const id = useId();
   const nameId = `${id}-name`;
   const handedName = `${id}-handedness`;
@@ -220,9 +226,9 @@ const InsertEditableVoidButton = () => {
         const bodyRoot = nextEditableVoidRoot();
 
         editor.update((tx) => {
-          tx.roots.create(bodyRoot, createEmptyEditableVoidBody());
-          tx.nodes.insert(createEditableVoid(bodyRoot), { select: false });
-          tx.selection.set({ offset: 0, path: [0, 0], root: bodyRoot });
+          rootsCreate(tx, bodyRoot, createEmptyEditableVoidBody());
+          nodesInsert(tx, createEditableVoid(bodyRoot), { select: false });
+          selectionSet(tx, { offset: 0, path: [0, 0], root: bodyRoot });
         });
       }}
       onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {

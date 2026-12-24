@@ -2,6 +2,13 @@
 
 import { ArrowUpRightIcon, DatabaseIcon, SearchIcon } from 'lucide-react';
 import {
+  focusEditor,
+  nodesEntries,
+  nodesSet,
+  pointsStart,
+  selectionSet,
+} from 'platejs';
+import {
   type DatabaseSummary,
   type GridCell,
   isDatabaseHistoryEntry,
@@ -250,11 +257,13 @@ export function DatabaseElement(
     }
     if (readOnly) return false;
 
-    const point = path && editor.read.points.start(path);
+    const point = path && pointsStart(editor, path);
 
     if (point) {
-      editor.update.selection.set({ anchor: point, focus: point });
-      editor.api.dom.focus();
+      editor.update((tx) => {
+        selectionSet(tx, { anchor: point, focus: point });
+      });
+      focusEditor(editor);
     }
 
     return true;
@@ -264,16 +273,14 @@ export function DatabaseElement(
   const isPendingLink = props.element.databaseId === '';
   const isSecondaryEmbed = (() => {
     if (isPendingLink || !path) return false;
-    const first = editor.read.nodes
-      .entries({
-        match: (candidate) =>
-          'type' in candidate &&
-          candidate.type === props.element.type &&
-          'databaseId' in candidate &&
-          candidate.databaseId === props.element.databaseId,
-        voids: true,
-      })
-      .next().value;
+    const first = nodesEntries(editor, {
+      match: (candidate) =>
+        'type' in candidate &&
+        candidate.type === props.element.type &&
+        'databaseId' in candidate &&
+        candidate.databaseId === props.element.databaseId,
+      voids: true,
+    }).next().value;
 
     return first ? first[0] !== props.element : false;
   })();
@@ -283,7 +290,8 @@ export function DatabaseElement(
     if (!path) return;
 
     editor.update((tx) =>
-      tx.nodes.set(
+      nodesSet(
+        tx,
         { databaseId: database.id, viewId: database.views[0]?.id },
         { at: path }
       )

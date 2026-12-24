@@ -34,6 +34,8 @@ import type {
   SpeculativeLane,
   SpeculativeLaneSnapshot,
 } from './public-types';
+import { childrenGet, nodeGet, valueGet } from './queries/roots';
+import { selectionGet } from './queries/selection';
 import { validateRecordSets } from './schema';
 import { createDocumentSession, type InternalSession } from './session';
 import { StandardSurfacesPlugin } from './standard-surfaces';
@@ -45,6 +47,7 @@ import {
   isTextNode,
   type Point,
 } from './types';
+import { textInsertAt } from './verbs/text-at';
 
 let branchCounter = 0;
 
@@ -127,7 +130,7 @@ export function createCoreBranch(
     const initialVal = cloneDocument(
       explicit ??
         (isProjectedView || !rawSession
-          ? editorOrId.read.value()
+          ? valueGet(editorOrId)
           : rawSession.valueRef)
     );
 
@@ -175,7 +178,7 @@ export function createCoreBranch(
       branchSession.docVersion = rawSession.docVersion;
       branchSession.version = rawSession.version;
       branchSession.selection = cloneValue(
-        isProjectedView ? editorOrId.read.selection() : rawSession.selection
+        isProjectedView ? selectionGet(editorOrId) : rawSession.selection
       );
       branchSession.storedMarks = cloneValue(rawSession.storedMarks);
       for (const [field, val] of rawSession.stateFields) {
@@ -231,7 +234,7 @@ export function createCoreBranch(
       for (const check of checks) branchControls.admissionChecks.add(check);
     }
     if (
-      editorOrId.read.readOnly() ||
+      editorOrId.state.readOnly ||
       srcLenses.some((l) => l.readOnly) ||
       opts?.readOnly === true
     ) {
@@ -261,7 +264,7 @@ export function createCoreBranch(
         get: (): DocumentValue =>
           destroyed
             ? { children: [] }
-            : (branchEditor.read.value() as DocumentValue),
+            : (valueGet(branchEditor) as DocumentValue),
       },
     }
   ) as unknown as Editor & {
@@ -283,9 +286,9 @@ export const createBranch = (
   ) as EditorBranch;
 
 function resolveDefaultTextPoint(editor: Editor): Point {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (sel?.kind === 'text') return sel.focus;
-  const children = editor.read.children();
+  const children = childrenGet(editor);
   const blockIdx = Math.max(0, children.length - 1);
   const block = children[blockIdx];
   if (isElementNode(block) && block.children.length) {
@@ -333,12 +336,12 @@ export function openSpeculativeLane(
       hypothesisTail = '';
       if (tail) {
         const pt = resolveDefaultTextPoint(editor);
-        const leaf = editor.read.node(pt.path, pt.root);
+        const leaf = nodeGet(editor, pt.path, pt.root);
         if (isTextNode(leaf)) {
           const offset = clampLeafOffset(pt.offset, leaf);
           const rp = optRoot(pt.root);
           editor.tx((tx) => {
-            tx.insertText(pt.path, offset, tail, pt.root);
+            textInsertAt(tx, { offset, path: pt.path }, tail, pt.root);
             const after: Point = {
               offset: offset + tail.length,
               path: pt.path,
@@ -371,7 +374,7 @@ export function openSpeculativeLane(
       hypothesisTail,
       id,
       status: active ? 'active' : 'closed',
-      value: editor.read.value(),
+      value: valueGet(editor),
     }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);

@@ -455,7 +455,7 @@ function mapAnchorsForStructuralCommit(
 
     if (!wasCollapsed && !collapsedInCommit) {
       const next = encodeCommentAnchorFromStream(
-        streamForNodes(afterNodes, ctx.rootEd.read.schema),
+        streamForNodes(afterNodes, ctx.rootEd.state.schema),
         { anchor: startPt, focus: endPt },
         { revision: commentRevision(ctx.rootEd), root }
       );
@@ -575,7 +575,7 @@ function mapAnchorsForSpliceTextCommit(
     let prev: ReturnType<typeof streamForNodes> | null = null;
     if (!endpointTouched) {
       if (anchor.start.elementId === anchor.end.elementId) continue;
-      prev = streamForNodes(before, ctx.rootEd.read.schema);
+      prev = streamForNodes(before, ctx.rootEd.state.schema);
       const startBlock = prev.blocksById.get(anchor.start.elementId)?.[0];
       const endBlock = prev.blocksById.get(anchor.end.elementId)?.[0];
       if (!startBlock || !endBlock) continue;
@@ -594,7 +594,7 @@ function mapAnchorsForSpliceTextCommit(
     }
     countWork('comments.resolve');
     if (root) countWork('comments.resolveNamed');
-    prev ??= streamForNodes(before, ctx.rootEd.read.schema);
+    prev ??= streamForNodes(before, ctx.rootEd.state.schema);
     const prior = resolveCommentAnchor(prev, anchor, {
       allowTier3: false,
       currentRevision: anchor.revision,

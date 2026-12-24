@@ -1,4 +1,5 @@
 import type { Editor } from '../../../core';
+import { historyRecord } from '../../../core';
 import type {
   EditorEffectHistoryReplayContext as Ctx,
   EditorEffectHistoryReplayResult as Res,
@@ -417,7 +418,7 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
             : { status: 'applied', value: { ...rec, unanswered: true } };
         }
       );
-      input.editor.api.history.record(databaseWriteEffect, rec, { firstWrite });
+      historyRecord(input.editor, databaseWriteEffect, rec, { firstWrite });
     },
     replayWrite,
     subscribe: (fn: () => void) => {

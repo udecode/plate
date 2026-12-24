@@ -10,12 +10,13 @@ installed. Use `useCreateEditor` to retain an editor in a React component.
 
 ```typescript
 import { createEditor } from "platejs/react";
+import { focusEditor } from 'platejs';
 
 const editor = createEditor();
 
 // Once <EditorRoot editor={editor}> shows an EditorContent, this focuses the
 // view that holds the caret, or the only view.
-editor.api.dom.focus();
+focusEditor(editor);
 ```
 
 ## Framework-free DOM mount
@@ -85,8 +86,8 @@ if (host) {
 ## Views
 
 A view is one mounted `EditorContent`, so an `EditorRoot` that shows a header,
-a body and a footer holds three views. Every `editor.api.dom` call runs in one
-view, picked by the editor you call it on:
+a body and a footer holds three views. Every DOM helper imported from `platejs` runs in one
+view, picked by the editor you pass:
 
 - A view's own editor runs every call in that view, even one given another
   view's DOM node, DOM range, or event, so pass it only its own view's DOM. A
@@ -101,8 +102,7 @@ view, picked by the editor you call it on:
   its commands reach the same view, even after focus moves to a button. While
   no `EditorContent` in its `EditorRoot` shows `root`, it finds no
   `EditorContent`, even when one in another `EditorRoot` holds the caret, so
-  `editable()`, `resolveNode`, `resolvePoint`, and `resolveRange` return `null`
-  and `hasDOMNode` returns `false`.
+  `getEditableElement`, `resolveNode`, `resolvePoint`, and `resolveRange` return `null`.
 - The editor `createEditor` returns runs in a view that shows the root the
   call is about: its target's root, else the caret's root, else the primary
   document. When the caret was placed in that root from an `EditorRoot`,
@@ -116,16 +116,16 @@ view, picked by the editor you call it on:
   that view belongs to the editor, and reject DOM owned by another view or
   editor with `null`. A DOM range spanning two views also returns `null`.
 - On the editor `createEditor` returns and on an editor from `useRootEditor`,
-  a block or files drop that `drag.resolveTarget` finds from coordinates alone,
-  and `drag.autoScroll`, hit-test the pointer in the document of the view
+  a block or files drop that `resolveEditorDragTarget` finds from coordinates alone,
+  and `autoScrollEditorDrag`, hit-test the pointer in the document of the view
   picked as above. They run in the editor's view found there, else in the
   picked view. The hit test enters shadow roots but not iframes, so a pointer
   over an iframe finds the view that holds the iframe, if any.
 
-When no view is picked, a lookup of DOM, such as `root()`, `editable()`,
-`resolveWindow()`, or `resolveDOMNode`, returns `null`, `focus()` does nothing
-and `drag.autoScroll` returns 0. Calls that need no view still answer:
-`visibleRect` reads what you pass, and `scroll()` returns a scroll container
+When no view is picked, a lookup of DOM, such as `getEditorRootElement`, `getEditableElement`,
+`resolveWindow`, or `resolveDOMNode`, returns `null`, `focusEditor` does nothing
+and `autoScrollEditorDrag` returns 0. Calls that need no view still answer:
+`visibleRect` reads what you pass, and `scrollEditor` returns a scroll container
 registered for the editor you call. While the `EditorRoot` that placed the
 caret shows no view of the caret's root, for example while React hides it
 with `Activity`, the editor `createEditor` returns picks no view of that root.
@@ -134,11 +134,12 @@ To act on one of several views, call the DOM API on that view's editor:
 
 ```tsx
 import { EditorContent, EditorRoot, useEditor } from "platejs/react";
+import { focusEditor } from 'platejs';
 
 function FocusThisView() {
   const view = useEditor();
 
-  return <button onClick={() => view.api.dom.focus()}>Focus</button>;
+  return <button onClick={() => focusEditor(view)}>Focus</button>;
 }
 
 <>
@@ -155,45 +156,31 @@ function FocusThisView() {
 
 ## Checks
 
-#### `editor.api.react.isComposing(): boolean`
+#### `isEditorComposing(editor): boolean`
 
 Check if the user is currently composing inside the editor.
 
-#### `editor.api.react.isFocused(): boolean`
+#### `isEditorFocused(editor): boolean`
 
 Check if the editor is focused.
 
-#### `editor.api.react.isReadOnly(): boolean`
+#### `editor.state.readOnly: boolean`
 
 Check if the editor is in read-only mode.
 
-#### `editor.api.dom.isComposing(): boolean`
-
-Check if the user is currently composing inside the editor from the DOM bridge.
-
-#### `editor.api.dom.isFocused(): boolean`
-
-Check if the DOM editor is focused.
-
-#### `editor.api.dom.isAutoScrolling(): boolean`
-
-Check whether the editor is currently running inside `DOMPlugin`'s `autoScroll`
-update wrapper.
-
-#### `editor.api.react.settleInput(): boolean`
+#### `settleInput(editor): void`
 
 Commit pending native input to the model, including an active Android keyboard
-draft. Returns `false` while a non-Android composition is active or when the
-mounted `EditorContent` unmounts during the flush.
+draft.
 
 ## Focus and selection
 
-#### `editor.api.dom.blur(): void`
+#### `blurEditor(editor): void`
 
 Blur the editor, and take focus from the root's `nodeSelectionFocus` element
 while it holds it. An unmounted editor only clears its focused state.
 
-#### `editor.api.dom.focus(options?: { retries?: number }): void`
+#### `focusEditor(editor, options?: { retries?: number }): boolean`
 
 Focus the editor's [view](#views). Does nothing when no view is picked. The
 root's `nodeSelectionFocus` element takes focus while no range is shown into
@@ -202,14 +189,14 @@ top-level blocks, including one the root kept while the caret was in another
 root. A range shown into the root stays shown. Inside an open update or read,
 such a root's editable takes focus instead.
 
-#### `editor.api.dom.deselect(): void`
+#### `deselectEditor(editor): void`
 
 Clear the native DOM selection and the editor selection. An unmounted editor
 clears only the editor selection.
 
 ## Typed text
 
-#### `editor.api.react.subscribeTypedText(listener: (typed: TypedText) => void): () => void`
+#### `subscribeTypedText(editor, listener: (typed: TypedText) => void): () => void`
 
 Call `listener` with the text each mounted editable types: an `insertText`
 input or IME composition commit whose one change is an insertion ending at a
@@ -226,22 +213,22 @@ nothing.
 
 ## DOM scope
 
-#### `editor.api.dom.root(): HTMLElement | null`
+#### `getEditorRootElement(editor): HTMLElement | null`
 
 Return the root element of the editor's [view](#views).
 
-#### `editor.api.dom.editable(root?: RootKey): HTMLElement | null`
+#### `getEditableElement(editor, root?: RootKey): HTMLElement | null`
 
 Return the editable element of the editor's [view](#views), or of its view of
 `root` when given.
 
-#### `editor.api.dom.scroll(): HTMLElement | null`
+#### `scrollEditor(editor): HTMLElement | null`
 
 Return the editor's scroll container. That is the element registered with
 `useEditorScrollElementRef(editor)`, else a `fallback` registration such as
 `EditorContainer`, else the editor root.
 
-#### `editor.api.dom.visibleRect(element: Element): ViewportRect | null`
+#### `visibleRect(editor, element: Element): ViewportRect | null`
 
 Return the part of an element the user can see, in client coordinates: its box
 cut to the viewport and to every ancestor that clips it. A fixed box is always
@@ -254,63 +241,33 @@ scrollbars. Returns `null` when none of the element is visible.
 
 ## DOM translation
 
-#### `editor.api.dom.hasDOMNode(target: DOMNode, options?: { editable?: boolean }): boolean`
-
-Check if a DOM node is within the editor.
-
-#### `editor.api.dom.hasEditableTarget(target: EventTarget | null): target is DOMNode`
-
-Check if the target is editable and in the editor.
-
-#### `editor.api.dom.hasSelectableTarget(target: EventTarget | null): boolean`
-
-Check if the target can be selected by the editor.
-
-#### `editor.api.dom.hasTarget(target: EventTarget | null): target is DOMNode`
-
-Check if the target is in the editor.
-
-#### `editor.api.dom.resolveDOMNode(nodeOrKey: Node | NodeKey): HTMLElement | null`
+#### `resolveDOMNode(editor, nodeOrKey: Node | NodeKey): HTMLElement | null`
 
 Resolve the native DOM element for an editor node or its live `NodeKey`. Returns
 `null` when the node is not mounted or the key is removed or belongs to another
 editor.
 
-#### `editor.api.dom.resolveDOMPoint(point: Point): DOMPoint | null`
+#### `resolveDOMPoint(editor, point: Point): DOMPoint | null`
 
 Resolve a native DOM selection point from an editor point. Returns `null` when the
 editor point is not currently mappable. It also returns `null` while the page's
 text differs from the editor's, such as right after an update or during IME
 composition, so resolve again after the page paints.
 
-#### `editor.api.dom.resolveDOMRange(range: Range): DOMRange | null`
+#### `resolveDOMRange(editor, range: Range): DOMRange | null`
 
 Resolve a native DOM range from an editor range. Returns `null` when the editor
 range is not currently mappable. It also returns `null` while the page's
 text differs from the editor's, such as right after an update or during IME
 composition, so resolve again after the page paints.
 
-#### `editor.api.dom.resolveRangeRect(range: Range): DOMRect | null`
+#### `resolveRangeRect(editor, range: Range): DOMRect | null`
 
 Resolve the bounding rect for an editor range. Returns `null` when the range is
 not currently mappable to mounted DOM or while the page's text differs from the
 editor's, such as right after an update or during IME composition.
 
-#### `editor.api.dom.textToCaret(from: Point): string | null`
-
-Read the DOM text from `from` to the native caret, including IME preedit text
-the editor has not received yet. Non-editable, retained and nested-editor DOM
-is left out. Returns `null` when the editor root or `from` is not mounted, when
-`from` is in another root, or when the caret is outside this editor or before
-`from`.
-
-#### `editor.api.dom.resolveVisualPoint(point: Point, options: { affinity?: SelectionAssociation; direction: 'left' | 'right'; unit: 'character' | 'word' }): DOMVisualPoint | null`
-
-Resolve one physical horizontal caret step through the mounted browser layout.
-The result carries both the next model point and its affinity. Returns `null`
-when the point is not mounted or the browser cannot resolve the step.
-
-#### `editor.api.dom.scrollIntoView(target: Path | Point | Range | DOMRange, options?: ScrollIntoViewOptions): () => void`
+#### `scrollEditorIntoView(editor, target: Path | Point | Range | DOMRange, options?: ScrollIntoViewOptions): () => void`
 
 Schedule scrolling to an editor path, point, range, or native DOM range in the
 mounted view. Range targets use their bounding rectangle, so caret scrolling
@@ -320,66 +277,55 @@ room around the revealed target alongside any CSS `scroll-margin`. The returned
 function cancels pending work for this request; return it from an effect to
 cancel scrolling when its target changes or the component unmounts.
 
-#### `editor.api.dom.resolveEventRange(event: unknown): Range | null`
+#### `resolveEventRange(editor, event: unknown): Range | null`
 
 Resolve the target range from a DOM event. Returns `null` when the event target
 cannot be mapped into the editor.
 
-#### `editor.api.dom.resolveNode(domNode: DOMNode): Node | null`
+#### `resolveNode(editor, domNode: DOMNode): Node | null`
 
 Resolve an editor node from a native DOM node. Returns `null` when the DOM node is
 not owned by the editor.
 
-#### `editor.api.dom.resolvePoint(domPoint: DOMPoint, options: { exactMatch: boolean; searchDirection?: 'backward' | 'forward' }): Point | null`
+#### `resolvePoint(editor, domPoint: DOMPoint, options?: { exactMatch?: boolean; searchDirection?: 'backward' | 'forward' }): Point | null`
 
 Resolve an editor point from a DOM point. Returns `null` when the DOM point is not
 currently mappable.
 
-#### `editor.api.dom.resolveRange(domRange: DOMRange | DOMStaticRange | DOMSelection, options: { exactMatch: boolean }): Range | null`
+#### `resolveRange(editor, domRange: DOMRange | DOMStaticRange | DOMSelection, options?: { exactMatch?: boolean }): Range | null`
 
 Resolve an editor range from a DOM range or selection. Returns `null` when the DOM
 range is not currently mappable.
 
 ## DOM environment
 
-#### `editor.api.dom.resolveDocumentOrShadowRoot(): Document | ShadowRoot | null`
-
-Resolve the document or shadow root that holds the editor's
-[view](#views). Returns `null` when no view is picked.
-
-#### `editor.api.dom.resolveWindow(): Window | null`
+#### `resolveWindow(editor): Window | null`
 
 Resolve the host window of the mounted editable of the editor's [view](#views).
 Returns `null` when no view is mounted.
 
-#### `editor.api.dom.isTargetInsideNonReadonlyVoid(target: EventTarget | null): boolean`
-
-Check whether a DOM event target is inside a non-read-only void element.
-
 ## Drag and drop
-
-#### `editor.api.dom.drag`
 
 Native block dragging for drag handles and custom drivers. A block drag moves
 inside one document and copies between editors; every drop runs
-`editor.api.transfer`.
+`transferMove` or `transferCopy`.
 
-#### `editor.api.dom.drag.start(event: DragEvent, options: { node: EditorElement }): { origin: { x: number; y: number }; previews: HTMLElement[] } | null`
+#### `startEditorDrag(editor, event: DragEvent, options: { node: EditorElement }): { origin: { x: number; y: number }; previews: HTMLElement[] } | null`
 
 Start a block drag from a handle's `dragstart`. On a writable view, this makes
-a block selection of the blocks `editor.read.transfer.nodes({ node })` returns,
+a block selection of the blocks `transferNodes(editor, { node })` returns,
 such as the selected blocks around `node` or a list item's family, marks their
 hosts with `data-editor-dragging`, and returns inert previews plus the pointer's
 offset for `event.dataTransfer.setDragImage`. A read-only view starts a
 copy-only drag that writes range data without modifying the selection. Returns
 `null` when nothing can be dragged.
 
-#### `editor.api.dom.drag.indicate(target: DOMDropTarget | null): void`
+#### `indicateEditorDrag(editor, target: DOMDropTarget | null): void`
 
-Publish this view's drop indicator for a target from `drag.resolveTarget`, or
+Publish this view's drop indicator for a target from `resolveEditorDragTarget`, or
 clear it. `useDropIndicator` reads it.
 
-#### `editor.api.dom.drag.autoScroll(point: { x: number; y: number }): number`
+#### `autoScrollEditorDrag(editor, point: { x: number; y: number }): number`
 
 Scroll one step for a pointer drag at `point`, in client coordinates of the
 window that holds the editor's view, and return the pixels scrolled, or 0. On
@@ -394,7 +340,7 @@ the maximum step of 28px per call.
 Call it once per animation frame while a custom drag lasts, and call again on
 the next frame while it returns a value other than 0.
 
-#### `editor.api.dom.drag.resolveTarget(input: { clientX: number; clientY: number; target?: EventTarget | null; dataTransfer?: DataTransfer | null }, options?: { copy?: boolean; files?: Element; from?: Editor; nodes?: NodeKey[]; range?: Range }): { key: NodeKey; edge: 'after' | 'before'; axis: 'x' | 'y' } | { key: NodeKey; side: 'end' | 'start' } | { point: Point } | null`
+#### `resolveEditorDragTarget(editor, input: { clientX: number; clientY: number; target?: EventTarget | null; dataTransfer?: DataTransfer | null }, options?: { copy?: boolean; files?: Element; from?: Editor; nodes?: NodeKey[]; range?: Range }): { key: NodeKey; edge: 'after' | 'before'; axis: 'x' | 'y' } | { key: NodeKey; side: 'end' | 'start' } | { point: Point } | null`
 
 Resolve where a drop under a pointer lands: an edge the schema, the landing
 redirects and the vetoes admit, or a text point for a text drag. Within 8px of a
@@ -424,11 +370,11 @@ resolves to `{ key, side: 'end' }`. The strip is the outer 24px of the block's
 box, at most a quarter of its width, in the middle half of its height; a
 container's band wins where they overlap. A copy, a file drop or a drag from
 another editor never resolves to a side. Pass the target to
-`editor.api.transfer.move` as `to`, or narrow with `'edge' in target`.
+`transferMove(editor, ...)` as `to`, or narrow with `'edge' in target`.
 
 ## DataTransfer
 
-#### `editor.api.dom.clipboard.cut(options?: { at?: EditorSelection | Range | readonly NodeKey[] }): Promise<boolean>`
+#### `cutClipboard(editor, options?: { at?: EditorSelection | Range | readonly NodeKey[] }): Promise<boolean>`
 
 Write the current selection (or `options.at`) to the system clipboard with a
 cut marker, then remove the target in one transaction and arm moved anchors so
@@ -439,12 +385,11 @@ nothing; also returns `false` without mutating when there is nothing to write,
 the async Clipboard API is unavailable, the clipboard write fails, or the
 document changes while waiting for the clipboard.
 
-#### `editor.api.dom.clipboard.insertData(data: DataTransfer): boolean | undefined`
+#### `insertClipboardData(editor, data: DataTransfer): boolean`
 
 Insert data from a `DataTransfer` into the editor. Returns `true` when Plate or
-a plugin inserts content, `false` when no format applies, and `undefined` when
-the editor refuses the update, as Suggesting does for a write it cannot record.
-The DOM adapter dispatches `domCommands.insertData`; typed plugin command
+a plugin inserts content, `false` when no format applies.
+The DOM adapter dispatches `InsertData`; typed plugin command
 interceptors can claim the payload, transform it, or return `next()` to
 continue. The accepted command spec commits through one transaction.
 
@@ -453,16 +398,16 @@ DataTransfer formats, then plain text. A format that returns `null`, or whose
 slice does not fit, lets the next format try. An empty slice ends the paste
 with nothing inserted.
 
-#### `editor.api.dom.clipboard.readSlice(data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardSliceRead`
+#### `readClipboardSlice(editor, data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardReadResult`
 
 Read one exact editor slice. The result distinguishes absent data, invalid MIME
 or HTML data, and a valid `ContentSlice`.
 
-#### `editor.api.dom.clipboard.writeSelection(data: Pick<DataTransfer, 'getData' | 'setData'>): void`
+#### `writeClipboardSelection(editor, data: Pick<DataTransfer, 'getData' | 'setData'>): ContentSlice`
 
 Write the current selection to a `DataTransfer`.
 
-#### `editor.api.dom.clipboard.writeSlice(data: Pick<DataTransfer, 'getData' | 'setData'>, payload: ClipboardSliceWrite): void`
+#### `writeClipboardSlice(editor, data: Pick<DataTransfer, 'getData' | 'setData'>, payload: WriteClipboardSliceOptions): void`
 
 Write one exact `ContentSlice` plus optional browser MIME representations.
 

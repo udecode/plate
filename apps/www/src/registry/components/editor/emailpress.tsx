@@ -14,6 +14,14 @@ import {
   SmartphoneIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, NodeTarget } from 'platejs';
+import {
+  nodesGet,
+  nodesInsert,
+  nodesSet,
+  nodesUnset,
+  selectionGet,
+  valueGet,
+} from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type BentoCardStyle,
@@ -217,10 +225,10 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
 
   const updateField = (patch: Record<string, string>) => {
     if (readOnly) return;
-    const entry = editor.read.nodes.get(props.element);
+    const entry = nodesGet(editor, props.element);
     if (!entry) return;
     editor.update((tx) => {
-      tx.nodes.set(patch, { at: entry[1] });
+      nodesSet(tx, patch, { at: entry[1] });
     });
   };
 
@@ -408,10 +416,10 @@ function CtaButtonElement(
 
   const updateField = (patch: Record<string, string>) => {
     if (readOnly) return;
-    const entry = editor.read.nodes.get(props.element);
+    const entry = nodesGet(editor, props.element);
     if (!entry) return;
     editor.update((tx) => {
-      tx.nodes.set(patch, { at: entry[1] });
+      nodesSet(tx, patch, { at: entry[1] });
     });
   };
 
@@ -587,43 +595,43 @@ export function EmailPressToolbar() {
             }));
 
     editor.update((tx) => {
-      tx.nodes.insert({ children: columns, type: 'columnGroup' });
+      nodesInsert(tx, { children: columns, type: 'columnGroup' });
     });
   };
 
   const setSelectedAudience = (
     patch: { channels?: EmailPressAudienceChannels; minTier?: string } | null
   ) => {
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
     if (!selection) return;
     const blockIndex = selection.anchor.path[0] ?? 0;
     const blockPath = [blockIndex];
-    const currentBlock = editor.read.value().children[blockIndex] as
+    const currentBlock = valueGet(editor).children[blockIndex] as
       | { audience?: EmailPressAudience; type?: string }
       | undefined;
     if (currentBlock?.type === PAYWALL_TYPE) return;
     editor.update((tx) => {
       if (patch === null) {
-        tx.nodes.unset('audience', { at: blockPath });
+        nodesUnset(tx, 'audience', { at: blockPath });
       } else {
         const merged: EmailPressAudience = {
           ...currentBlock?.audience,
           ...patch,
         };
-        tx.nodes.set({ audience: merged }, { at: blockPath });
+        nodesSet(tx, { audience: merged }, { at: blockPath });
       }
     });
   };
 
   const insertPaywall = () => {
     editor.update((tx) => {
-      tx.nodes.insert(createPaywallNode());
+      nodesInsert(tx, createPaywallNode());
     });
   };
 
   const insertCta = () => {
     editor.update((tx) => {
-      tx.nodes.insert(createCtaButtonNode());
+      nodesInsert(tx, createCtaButtonNode());
     });
   };
 

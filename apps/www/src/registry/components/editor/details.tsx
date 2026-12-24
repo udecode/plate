@@ -6,6 +6,7 @@ import {
   BaseDetailsPlugin,
   DetailsPlugin,
   DetailsSummaryPlugin,
+  detailsSetOpen,
 } from 'platejs/details';
 import {
   toReactPlugin,
@@ -26,7 +27,6 @@ export function DetailsElement(
   const { element, slots } = props;
   const editor = useEditor();
   const detailsKey = editor.key(element);
-  const { api } = editor.plugin(BaseDetailsPlugin);
   const open = useViewStore(
     BaseDetailsPlugin,
     (state) =>
@@ -60,7 +60,9 @@ export function DetailsElement(
               onClick={(event) => {
                 event.preventDefault();
 
-                if (detailsKey !== undefined) api.setOpen(detailsKey, !open);
+                if (detailsKey !== undefined) {
+                  detailsSetOpen(editor, detailsKey, !open);
+                }
               }}
               onMouseDown={(event) => {
                 event.preventDefault();
@@ -85,7 +87,9 @@ export function DetailsElement(
                 copyPolicy: 'model',
                 mounted: open,
                 onMaterialize: () => {
-                  if (detailsKey !== undefined) api.setOpen(detailsKey, true);
+                  if (detailsKey !== undefined) {
+                    detailsSetOpen(editor, detailsKey, true);
+                  }
                 },
                 reason: 'app-collapse',
                 renderPlaceholder: () => null,

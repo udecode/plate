@@ -14,14 +14,24 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
+import { valueGet } from 'platejs';
 import {
   type InkBox,
   type InkBrush,
   type InkPoint,
   type InkStroke,
+  inkCopy,
+  inkRemove,
+  inkShownMarks,
   strokeToSvgPath,
 } from 'platejs/ink';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import {
+  InkContent,
+  InkPlugin,
+  inkMeasureAnchor,
+  inkSetTool,
+  inkSetFingerDraws,
+} from 'platejs/ink/react';
 import {
   EditorElement,
   type EditorElementProps,
@@ -416,7 +426,7 @@ function ProgramCard({
         <Btn
           aria-label="Dismiss card"
           className={MINI}
-          onClick={() => editor.plugin(InkPlugin).update.remove(card.markIds)}
+          onClick={() => inkRemove(editor, card.markIds)}
         >
           <XIcon className="size-3" />
         </Btn>
@@ -631,7 +641,7 @@ function ProgramTargets({
       setOutlines(
         targets.map(({ blockId, id, text }) => ({
           boxes:
-            editor.plugin(InkPlugin).api.measureAnchor({
+            inkMeasureAnchor(editor, {
               blockId,
               kind: 'text',
               occurrence: 0,
@@ -832,9 +842,8 @@ function SpaceInkDock({
       ? (M.classifyProgramHighlight(tool.brush) ?? 'pen')
       : null;
   const setBrush = (brush: InkBrush | null) => {
-    const ink = editor.plugin(InkPlugin);
-    if (brush) ink.api.setFingerDraws(true);
-    ink.api.setTool(brush ? { brush, type: 'draw' } : null);
+    if (brush) inkSetFingerDraws(editor, true);
+    inkSetTool(editor, brush ? { brush, type: 'draw' } : null);
   };
   return (
     <div
@@ -955,8 +964,8 @@ function SpaceInkSurface({ onReset }: { onReset: () => void }) {
   const { pockets, shownMarks } = useEditorSelector(
     editor,
     (ed) => ({
-      pockets: M.collectSpaceInkPockets(ed.read.value()),
-      shownMarks: ed.plugin(InkPlugin).read.shownMarks(),
+      pockets: M.collectSpaceInkPockets(valueGet(ed)),
+      shownMarks: inkShownMarks(ed),
     }),
     {
       equalityFn: (a, b) =>
@@ -1004,9 +1013,8 @@ function SpaceInkSurface({ onReset }: { onReset: () => void }) {
 
   const cards = React.useMemo(
     () =>
-      M.resolveSpaceInkProgramCards(
-        shownMarks,
-        editor.plugin(InkPlugin).read.copy
+      M.resolveSpaceInkProgramCards(shownMarks, (id: string) =>
+        inkCopy(editor, id)
       ),
     [editor, shownMarks]
   );
@@ -1202,7 +1210,7 @@ function SpaceInkSurface({ onReset }: { onReset: () => void }) {
               )}
               data-slot="spaceink-clean-toggle"
               onClick={() => {
-                if (kind) editor.plugin(InkPlugin).api.setTool(null);
+                if (kind) inkSetTool(editor, null);
                 setClean((v) => !v);
               }}
             >

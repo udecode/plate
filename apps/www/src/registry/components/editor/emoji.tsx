@@ -1,6 +1,11 @@
 'use client';
 
-import { defineInputRule, matchDelimitedInline } from 'platejs';
+import {
+  defineInputRule,
+  matchDelimitedInline,
+  textDelete,
+  textInsert,
+} from 'platejs';
 import { type EditableSiblingProps, definePlugin } from 'platejs/react';
 
 import {
@@ -42,8 +47,8 @@ const emojiShortcodeRule = defineInputRule({
     return emoji ? { deleteRange: match.deleteRange, emoji } : undefined;
   },
   apply: ({ tx }, match) => {
-    tx.text.delete({ at: match.deleteRange });
-    tx.text.insert(match.emoji.emoji);
+    textDelete(tx, { at: match.deleteRange });
+    textInsert(tx, match.emoji.emoji);
     recordFrequentEmoji(match.emoji);
 
     return undefined;
@@ -103,7 +108,7 @@ function EmojiComboboxContent({
               });
             }}
             onSelect={(tx) => {
-              tx.text.insert(emoji.emoji);
+              textInsert(tx, emoji.emoji);
             }}
           >
             <span className="shrink-0">{emoji.emoji}</span>

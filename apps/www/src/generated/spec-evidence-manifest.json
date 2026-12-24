@@ -974,15 +974,6 @@
         {
           "items": [
             {
-              "id": "EDIT-LIST-START-MD-401",
-              "text": "Writes a list from 1 and reports it when its last number passes nine digits"
-            }
-          ],
-          "title": "Editor.api.markdown.serialize list membership"
-        },
-        {
-          "items": [
-            {
               "id": "EDIT-LIST-MOVE-001",
               "text": "Moves an item with its continuation blocks"
             },
@@ -1009,6 +1000,15 @@
             }
           ],
           "title": "ListPlugin keys without Indent keys"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Writes a list from 1 and reports it when its last number passes nine digits"
+            }
+          ],
+          "title": "MarkdownSerialize list membership"
         },
         {
           "items": [

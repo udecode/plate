@@ -5,6 +5,9 @@ import {
   type ElementNode,
   isElementNode,
   nodeText,
+  nodesGet,
+  selectionSet,
+  writeClipboardSelection,
 } from 'platejs';
 import type {
   DOMCoverageCopyPolicy,
@@ -244,14 +247,14 @@ const HiddenContentBlocksContent = () => {
   const selectAndCopy = useCallback(
     (path: number[]) => {
       editor.update((tx) => {
-        const entry = tx.nodes.get(path);
+        const entry = nodesGet(tx, path);
 
         if (!entry) return;
 
         const [node] = entry;
         const text = nodeText(node);
 
-        tx.selection.set({
+        selectionSet(tx, {
           anchor: { offset: 0, path },
           focus: { offset: text.length, path },
         });
@@ -259,7 +262,7 @@ const HiddenContentBlocksContent = () => {
 
       const data = new DataTransfer();
 
-      editor.api.dom.clipboard.writeSelection(data);
+      writeClipboardSelection(editor, data);
       setCopyPreview(data.getData('text/plain'));
     },
     [editor]

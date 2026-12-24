@@ -1,4 +1,5 @@
 import { cn } from 'cn';
+import { childrenGet, nodesAbove, nodeGet } from 'platejs';
 import {
   type ChartProjection,
   type DocumentWorkbookExtraction,
@@ -26,6 +27,7 @@ import {
   BaseTableCellPlugin,
   BaseTablePlugin,
   BaseTableRowPlugin,
+  tableCell,
 } from 'platejs/table';
 import * as React from 'react';
 
@@ -94,10 +96,10 @@ export function LedgerTableStatic(
   props: EditorElementProps<typeof BaseTablePlugin>
 ) {
   const canonicalTable =
-    (props.path ? props.editor.read.node(props.path) : undefined) ??
+    (props.path ? nodeGet(props.editor, props.path) : undefined) ??
     props.element;
   const { evaluation, sheetName } = readStaticLedger(
-    props.editor.read.children(),
+    childrenGet(props.editor),
     canonicalTable
   );
   const hasSummaries =
@@ -142,15 +144,13 @@ export function LedgerTableCellStatic(
   props: EditorElementProps<typeof BaseTableCellPlugin>
 ) {
   const { editor, path } = props;
-  const info =
-    editor.plugin(BaseTablePlugin).read.cell({ at: path }) ??
-    editor.plugin(BaseTablePlugin).read.cell(path);
-  const tableEntry = editor.read.nodes.above({
+  const info = tableCell(editor, { at: path }) ?? tableCell(editor, path);
+  const tableEntry = nodesAbove(editor, {
     at: path,
     type: BaseTablePlugin,
   });
   const evaluation = tableEntry
-    ? readStaticLedger(editor.read.children(), tableEntry[0]).evaluation
+    ? readStaticLedger(childrenGet(editor), tableEntry[0]).evaluation
     : null;
   const cellResult =
     evaluation && info

@@ -11,9 +11,11 @@ import {
 } from 'react';
 
 import type { DocumentValue } from '../../../core';
+import { valueGet, valueReplace } from '../../../core';
 import {
   createMarkdownSpanSession,
   MarkdownPlugin,
+  markdownSerialize,
   type MarkdownSpanSessionOptions,
   serializeMarkdown,
 } from '../../../markdown';
@@ -216,14 +218,12 @@ export function useMarkdownSpanSession(
 
     if (typeof edWithUpdate.update === 'function') {
       edWithUpdate.update({ tags: MARKDOWN_SYNC_TAG }, (tx) => {
-        tx.value?.replace?.(nextBase.doc);
+        valueReplace(tx as any, nextBase.doc);
       });
     } else if (typeof edWithUpdate.tx === 'function') {
       edWithUpdate.tx(
         (tx) => {
-          const curLen = tx.children().length;
-          if (curLen > 0) tx.removeNodes([], 0, curLen);
-          tx.insertNodes([], 0, nextBase.doc.children);
+          valueReplace(tx as any, nextBase.doc);
         },
         { origin: MARKDOWN_SYNC_TAG, save: false, tags: [MARKDOWN_SYNC_TAG] }
       );
@@ -261,29 +261,25 @@ export function useMarkdownSpanSession(
         return;
       }
 
-      const nextDoc = editor.read.value();
+      const nextDoc = valueGet(editor);
       const spanResult = session.serialize(nextDoc);
 
       let nextMarkdown: string;
       if (spanResult.ok) {
         nextMarkdown = spanResult.text;
       } else {
-        const markdownPortal = (
-          editor as unknown as {
-            readonly plugin?: (p: unknown) => {
-              readonly api?: {
-                readonly serialize?: (opts?: Record<string, unknown>) => {
-                  readonly data?: string;
-                  readonly ok: boolean;
-                };
+        const hasMarkdownPlugin = Boolean(
+          (
+            editor as unknown as {
+              readonly plugin?: (p: unknown) => {
+                readonly installed?: boolean;
               };
-              readonly installed?: boolean;
-            };
-          }
-        ).plugin?.(MarkdownPlugin);
+            }
+          ).plugin?.(MarkdownPlugin)?.installed
+        );
 
-        const fallback = markdownPortal?.installed
-          ? markdownPortal.api?.serialize?.({
+        const fallback = hasMarkdownPlugin
+          ? markdownSerialize(editor, {
               lossPolicy: 'allow',
               ...serializeOptionsRef.current,
             })

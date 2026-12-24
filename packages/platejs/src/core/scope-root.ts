@@ -17,6 +17,7 @@ import { getTxDraft } from './tx-internal';
 import type { RecordCollectionRef, Transaction } from './tx-types';
 import { optRoot, readRecordSafe, resolveCollectionKey } from './tx-utils';
 import type { Path, Selection } from './types';
+import { textInsertAt } from './verbs/text-at';
 
 type OptRec = Record<string, unknown>;
 
@@ -127,7 +128,12 @@ export function wrapRootScopedTransaction(
             a,
             mapOpts(isRec(b) ? b : undefined)
           )
-        : rawTx.insertText(a, b as number, c as string, resolveRoot(r)),
+        : textInsertAt(
+            rawTx,
+            { offset: b as number, path: a },
+            c as string,
+            resolveRoot(r)
+          ),
     moveNode: (from: Path, to: Path, fr?: string, tr?: string) =>
       rawTx.moveNode(from, to, resolveRoot(fr), resolveRoot(tr)),
     setSelection: (sel: Selection | null) => {

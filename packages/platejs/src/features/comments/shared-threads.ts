@@ -1,4 +1,9 @@
-import { type Editor, sameValue, type Transaction } from '../../core';
+import {
+  type Editor,
+  sameValue,
+  type Transaction,
+  recordsGet,
+} from '../../core';
 import {
   getCommentBodyText,
   isAdmissibleInitialThread,
@@ -103,7 +108,7 @@ export function readSharedThread(
   ) {
     return undefined;
   }
-  const records = editor.read.records();
+  const records = recordsGet(editor);
   let index = sharedComments.get(records);
   if (!index) {
     const messages = new Map<string, MessageRow[]>();

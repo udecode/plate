@@ -145,7 +145,7 @@ function Layout() {
 ## Custom heading list
 
 The copied `TocElement`, the static `TocElementStatic` and Word export all
-render the plugin's [`read.headings()`](#editorplugintocpluginreadheadings). To
+render [`tocHeadings(editor)`](#tocheadings). To
 change which headings they list, extend the plugin's read and filter
 [`readTocHeadings`](#readtocheadings), the plugin's own heading finder. One app
 plugin then serves the live kit, the static kit and Word export. Keep it in a
@@ -193,11 +193,10 @@ same read.
 
 ### `TocPlugin`
 
-Plugin for the table of contents element. Its
-[`read.headings()`](#editorplugintocpluginreadheadings) lists the headings (a
-[read override](#custom-heading-list) changes them), and its view-local outline
-API backs heading-section folding, section hoisting (`TocHoistLensView`), and
-automatic unfold on `editor.api.dom.reveal(...)`.
+Plugin for the table of contents element. [`tocHeadings(editor)`](#tocheadings)
+lists the headings (a [read override](#custom-heading-list) changes them), and
+its view-local outline API backs heading-section folding, section hoisting
+(`TocHoistLensView`), and automatic unfold on `revealEditorTarget(editor, ...)`.
 
 **Options**
 
@@ -227,12 +226,14 @@ Scroll options belong to the copied view. The heading list belongs to `TocPlugin
 
 ## API Reference
 
-### `editor.plugin(TocPlugin).read.headings`
+Import standalone TOC helpers from `platejs/toc`.
+
+### `tocHeadings`
 
 Lists the document's headings in document order. The copied TOC renders this
 list, and the static TOC and Word export read it through `BaseTocPlugin`.
 
-### `editor.plugin(BaseTocPlugin).read.pageOfHeading`
+### `tocPageOfHeading`
 
 Resolves the 1-based `PageBlockLocation` for a heading key (including headings nested inside containers such as `details` or `blockquote`) using an explicit `LayoutIntrospector` or `layoutIntrospector` store state.
 
@@ -242,10 +243,10 @@ Resolves the 1-based `PageBlockLocation` for a heading key (including headings n
 `HoistController` instances per mounted view and root without mutating the
 document or static exports:
 
-- `api.fold(target)` / `api.unfold(target)` / `api.toggleFold(target)` / `api.foldAll(options?)` / `api.unfoldAll()`: Collapse or expand heading sections by `NodeKey`, block `id`, `Path`, or `FoldAnchor`.
-- `api.isFolded(target)` / `api.foldRegion(target)` / `api.foldSnapshot()` / `api.foldController()`: Inspect collapsed state and subscribe from custom UI.
-- `api.hoist(target)` / `api.unhoist()` / `api.zoomOut()` / `api.hoistState()` / `api.hoistController()`: Zoom the current view into a heading section and navigate live ancestor breadcrumbs.
-- `useTocHeadings(editor?)` (`platejs/toc/react`): Subscribe reactively to the document's headings (respecting `BaseTocPlugin.read.headings()` overrides and falling back to `readTocHeadings` when only `BaseHeadingPlugin` is installed).
+- `tocFold(editor, target)` / `tocUnfold(editor, target)` / `tocToggleFold(editor, target)` / `tocCollapseAll(editor, options?)` / `tocUnfoldAll(editor)`: Collapse or expand heading sections by `NodeKey`, block `id`, `Path`, or `FoldAnchor`.
+- `tocIsFolded(editor, target)` / `tocFoldRegion(editor, target)` / `tocFoldSnapshot(editor)` / `tocFoldController(editor)`: Inspect collapsed state and subscribe from custom UI.
+- `tocHoist(editor, target)` / `tocUnhoist(editor)` / `tocZoomOut(editor)` / `tocHoistState(editor)` / `tocHoistController(editor)`: Zoom the current view into a heading section and navigate live ancestor breadcrumbs.
+- `useTocHeadings(editor?)` (`platejs/toc/react`): Subscribe reactively to the document's headings (respecting `BaseTocPlugin` heading overrides and falling back to `readTocHeadings` when only `BaseHeadingPlugin` is installed).
 - `useTocActiveHeading(headings, options?)` (`platejs/toc/react`): Track the active visible heading via rAF scroll-spy, returning `{ activeKey, navigate }` with click-pinning that clears on manual scroll or input.
 - `navigateToTocHeading(editor, key, options?)` (`platejs/toc/react`): Reveal collapsed Details, folded sections, or out-of-section hoists, scroll with `scrollMargin` and reduced-motion support, and flash the target via `NavigationFeedbackPlugin`.
 - `useTocHeadingPage(key, editableRef?)` (`platejs/toc/react`): Subscribe reactively to a heading's live or configured `PageBlockLocation`.
@@ -284,20 +285,21 @@ One table of contents entry.
 
 ## Transforms
 
-### `editor.plugin(BaseTocPlugin).update.insert`
+### `tocInsert`
 
 Insert table of contents element.
 
 ```ts
-import { BaseTocPlugin } from 'platejs/toc';
+import { tocInsert } from 'platejs/toc';
 
-editor.plugin(BaseTocPlugin).update.insert();
+tocInsert(editor);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `props` | `NodeProps<ElementOf<typeof BaseTocPlugin>>` *(optional)* | Initial table-of-contents element properties. |
 | `options` | `NodeInsertNodesOptions` *(optional)* | Standard node insertion options such as `at` and `select`. |
 
@@ -305,8 +307,7 @@ editor.plugin(BaseTocPlugin).update.insert();
 
 The copied [`toc`](#components) component owns scrolling and
 navigation feedback. Keep those product-facing interaction choices beside the
-renderer; the package plugin owns heading discovery through
-`editor.plugin(TocPlugin).read.headings()`.
+renderer; the package plugin owns heading discovery through `tocHeadings(editor)`.
 
 For multi-root documents organized into up to three levels of nested tabs and
 subtabs with per-tab heading outlines, `?tab=` deep links, independent Pageless

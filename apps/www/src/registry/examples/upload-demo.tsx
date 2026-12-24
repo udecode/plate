@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowUpToLine, SlidersHorizontalIcon } from 'lucide-react';
-import { type Value, isElementNode } from 'platejs';
+import { type Value, isElementNode, childrenGet } from 'platejs';
 import {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -9,7 +9,7 @@ import {
   BaseVideoPlugin,
 } from 'platejs/media';
 import { createEditor, EditorRoot } from 'platejs/react';
-import { type UploadHandler, UploadPlugin } from 'platejs/upload';
+import { type UploadHandler, UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -256,7 +256,7 @@ export default function UploadDemo({
         'Press deck',
         Math.round(4.2 * 1024 * 1024)
       );
-      uploads.update.submit([failOnceRef.current], { slot });
+      uploadSubmit(session.editor, [failOnceRef.current], { slot });
     }
 
     return () => uploads.store.set({ onError, upload });
@@ -269,7 +269,7 @@ export default function UploadDemo({
     const { editor } = session;
     const uploads = editor.plugin(UploadPlugin);
     const tasks = uploads.store.get('tasks');
-    const children = editor.read.children();
+    const children = childrenGet(editor);
     const slot = children
       .map((node, index) =>
         isUploadSlot(node, 'image') ? editor.key([index]) : undefined
@@ -279,7 +279,7 @@ export default function UploadDemo({
     if (slot) {
       const image = await createSampleImage();
 
-      uploads.update.submit([image], { slot });
+      uploadSubmit(editor, [image], { slot });
       return;
     }
 
@@ -289,7 +289,7 @@ export default function UploadDemo({
       'Story specs',
       Math.round(1.8 * 1024 * 1024)
     );
-    uploads.update.submit([pdf], last ? { after: last } : {});
+    uploadSubmit(editor, [pdf], last ? { after: last } : {});
   };
 
   return (

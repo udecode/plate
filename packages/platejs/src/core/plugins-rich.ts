@@ -67,6 +67,7 @@ import {
   type Path,
   type Step,
 } from './types';
+import { syncProp } from './verbs/slice-hooks';
 
 const parentOf = (h: AnyPluginHandle): AnyPluginHandle | undefined => {
   const p = HANDLE_META.get(h)?.parent;
@@ -1025,15 +1026,6 @@ export function applyKitInjectsToSpecRich(
       }
     : spec;
 }
-
-const syncProp = (
-  dst: Record<string, unknown>,
-  src: Record<string, unknown>,
-  k: string
-) => {
-  if (src[k] !== undefined) dst[k] = src[k];
-  else delete dst[k];
-};
 
 export function getListKindRich(
   el: ElementNode

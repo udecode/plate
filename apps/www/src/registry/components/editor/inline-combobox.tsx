@@ -12,7 +12,12 @@ import {
 } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { selectionRoot } from 'platejs';
+import {
+  selectionRoot,
+  focusEditor as plateFocusEditor,
+  getEditableElement,
+  resolveRangeRect,
+} from 'platejs';
 import {
   type ComboboxCompletion,
   type ComboboxMatch,
@@ -317,7 +322,7 @@ const useComboboxAnchorCache = ({
         if (!currentMatch || !key) return null;
 
         const start = currentMatch.range.anchor;
-        const liveRect = editor.api.dom.resolveRangeRect({
+        const liveRect = resolveRangeRect(editor, {
           anchor: start,
           focus: start,
         });
@@ -1206,7 +1211,7 @@ const InlineComboboxContent = ({
     noopPortalSubscribe,
     () =>
       resolveOverlayPortalContainer(
-        editableRef.current ?? editor.api.dom.editable()
+        editableRef.current ?? getEditableElement(editor)
       ),
     getServerPortalRoot
   );
@@ -1364,7 +1369,7 @@ const InlineComboboxItem = ({
       onClick={(event) => {
         if (complete) {
           if (!box.complete(match, (tx) => onSelect?.(tx))) return;
-          if (focusEditor) editor.api.dom.focus();
+          if (focusEditor) plateFocusEditor(editor);
         }
         onClick?.(event);
       }}

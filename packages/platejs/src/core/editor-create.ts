@@ -374,7 +374,7 @@ export function createEditor(
         ?.defaultHistoryPlugin;
     if (o?.history !== false && !has('history') && defaultHistoryPlugin) {
       finalPlugins.push(
-        typeof o?.history === 'object' &&
+        isObj(o?.history) &&
           'configure' in defaultHistoryPlugin &&
           typeof defaultHistoryPlugin.configure === 'function'
           ? defaultHistoryPlugin.configure(o.history)
@@ -413,10 +413,10 @@ export function createEditor(
       ? { overrides: [StandardSurfacesPlugin.configure({})] }
       : {}),
     id: o?.id || undefined,
-    lifecycleErrorSink: o?.lifecycleErrorSink || undefined,
+    lifecycleErrorSink: o?.lifecycleErrorSink,
     maxLength: o?.maxLength,
-    schema: isKit ? o?.schema || undefined : undefined,
-    unknownRecords: o?.unknownRecords || undefined,
+    schema: isKit ? o?.schema : undefined,
+    unknownRecords: o?.unknownRecords,
     userId: o?.userId || undefined,
   });
   const controls = EDITOR_INTERNALS.get(editor);

@@ -39,6 +39,7 @@ import {
 } from './resolve';
 import { nodesReplace } from './set';
 
+/** Exits the current block container by inserting a sibling block in a transaction. */
 export const breakExit = (
   tx: Transaction,
   opts?: {
@@ -133,6 +134,7 @@ export const breakExit = (
   return true;
 };
 
+/** Inserts a block break (splits the current block) in a transaction. */
 export const breakInsert = (
   tx: Transaction,
   opts?: {

@@ -103,7 +103,7 @@ FootnotePlugin.configure({ slots: { afterEditable: FootnoteCombobox } });
 在当前选区调用 `tx.footnote.insert`。它会插入引用、在文档末尾创建对应的定义，并将光标移动到定义正文中以便用户直接开始编写：
 
 ```tsx
-editor.update((tx) => tx.footnote.insert());
+editor.update((tx) => footnoteInsert(tx));
 ```
 
 当选区处于展开状态时，选中的片段会作为新定义正文的初始内容，让你可以在一次操作中选中文本并将其「转为脚注」。
@@ -111,7 +111,7 @@ editor.update((tx) => tx.footnote.insert());
 如果希望光标停留在行内引用后（例如在较大的模板中），可以传入 `focusDefinition: false`：
 
 ```tsx
-editor.update((tx) => tx.footnote.insert({ focusDefinition: false }));
+editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
 ```
 
 传入 `ref` 可复用已有 ref；当对应的定义已存在时，该转换会跳过创建重复定义。
@@ -121,30 +121,30 @@ editor.update((tx) => tx.footnote.insert({ focusDefinition: false }));
 当引用指向一个没有定义的 ref 时（例如从其他地方粘贴而来），可以使用 `tx.footnote.createDefinition` 仅创建定义，而不插入新的引用：
 
 ```tsx
-editor.update((tx) => tx.footnote.createDefinition({ ref: '3' }));
+editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
 ```
 
 如果希望光标保持在原位，传入 `focus: false`：
 
 ```tsx
 editor.update((tx) =>
-  tx.footnote.createDefinition({ focus: false, ref: '3' })
+  footnoteCreateDefinition(tx, { focus: false, ref: '3' })
 );
 ```
 
 ### 在引用与定义之间导航
 
-`editor.api.footnote.focusDefinition` 和 `editor.api.footnote.focusReference` 会将目标滚动到视图中，并通过 [导航反馈](/docs/navigation-feedback) 使其闪烁高亮。在可编辑视图中，它们还会将选区移动到目标位置并聚焦视图；在只读视图中，选区和焦点会保持原位。请从 `useEditor()` 返回的已挂载编辑器上调用它们：
+`editor.plugin(FootnotePlugin).api.focusDefinition` 和 `editor.plugin(FootnotePlugin).api.focusReference` 会将目标滚动到视图中，并通过 [导航反馈](/docs/navigation-feedback) 使其闪烁高亮。在可编辑视图中，它们还会将选区移动到目标位置并聚焦视图；在只读视图中，选区和焦点会保持原位。请从 `useEditor()` 返回的已挂载编辑器上调用它们：
 
 ```tsx
-editor.api.footnote.focusDefinition({ ref: '3' });
-editor.api.footnote.focusReference({ ref: '3' });
+footnoteFocusDefinition(editor, { ref: '3' });
+footnoteFocusReference(editor, { ref: '3' });
 ```
 
 当多个引用共享同一个定义时，传入 `index` 可按文档顺序选择指定引用：
 
 ```tsx
-editor.api.footnote.focusReference({ ref: '3', index: 1 });
+footnoteFocusReference(editor, { ref: '3', index: 1 });
 ```
 
 两个命令在导航成功后均返回 `true`，当目标未解析或编辑器未挂载时返回 `false`。如果仅需在事务中变更选区，请使用 `tx.footnote.selectDefinition` 或 `tx.footnote.selectReference`；移动选区成功返回 `true`，未解析时返回 `false`。
@@ -161,7 +161,7 @@ editor.api.footnote.focusReference({ ref: '3', index: 1 });
 
 ```tsx
 editor.update((tx) =>
-  tx.footnote.normalizeDuplicateDefinition({
+  footnoteNormalizeDuplicateDefinition(tx, {
     path: duplicatePath,
   })
 );
@@ -197,7 +197,7 @@ editor.update((tx) =>
 
 ### 静态、Word 与纯文本输出
 
-`BaseFootnoteKit` 的静态组件会将每个引用绘制为指向其注释的链接，并为每个规范注释提供指回其首个引用的返回链接，所用 ID 与 `editor.read.footnote.anchor` 返回值一致。在主根和命名根中，未解析的引用和未被引用的定义都会省略 `target` 和 `href`。`EditorStatic` 会跟踪每个脚注的锚点键，使未变更的脚注块在重渲染时得以复用；如果自定义静态脚注组件需要读取 `read.anchor` 之外的信息（例如定义文本或引用计数），请为其配置 `render: { readsDocument: true }`。Word 导出会写入原生的 `w:footnoteReference` run 和 `word/footnotes.xml` 部件，Word 导入会将 `word/footnotes.xml` 解码回 `footnoteReference` 和 `footnoteDefinition` 节点。纯文本序列化会将引用写为 `[<ref>]`，将定义写为 `[<ref>]: <text>`。
+`BaseFootnoteKit` 的静态组件会将每个引用绘制为指向其注释的链接，并为每个规范注释提供指回其首个引用的返回链接，所用 ID 与 `footnoteAnchor` 返回值一致。在主根和命名根中，未解析的引用和未被引用的定义都会省略 `target` 和 `href`。`EditorStatic` 会跟踪每个脚注的锚点键，使未变更的脚注块在重渲染时得以复用；如果自定义静态脚注组件需要读取 `read.anchor` 之外的信息（例如定义文本或引用计数），请为其配置 `render: { readsDocument: true }`。Word 导出会写入原生的 `w:footnoteReference` run 和 `word/footnotes.xml` 部件，Word 导入会将 `word/footnotes.xml` 解码回 `footnoteReference` 和 `footnoteDefinition` 节点。纯文本序列化会将引用写为 `[<ref>]`，将定义写为 `[<ref>]: <text>`。
 
 ### 自定义渲染
 
@@ -231,9 +231,9 @@ const editor = createEditor({
 
 ## 读取
 
-所有读取方法都挂载在 `editor.read.footnote` 下，并直接基于当前活动快照求值。
+从 `platejs/footnote` 导入独立脚注读取辅助函数。每个函数接受 `editor`、`ReadState` 或 `EditorTransaction` 作为第一个参数，并直接基于当前活动快照求值。
 
-### `editor.read.footnote.definition`
+### `footnoteDefinition`
 
 按文档顺序获取指定 ref 的第一个定义条目。
 
@@ -241,6 +241,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
 | `ref` | `string` | 脚注 ref。 |
 
 **返回值**
@@ -249,7 +250,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `NodeEntry<ElementNode> \| undefined` | 规范定义条目，若无匹配项则返回 `undefined`。 |
 
-### `editor.read.footnote.definitions`
+### `footnoteDefinitions`
 
 按文档顺序获取定义条目。传入 `ref` 可筛选单个 ref；省略 `ref`（或选项对象）则返回当前活动根中的所有定义。当存在多个共享同一 ref 的重复定义时，第一个条目为规范定义，后续条目为重复定义。
 
@@ -257,6 +258,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
 | `ref` | `string` *(可选)* | 用于筛选的脚注 ref。省略则返回所有定义。 |
 
 **返回值**
@@ -265,7 +267,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `NodeEntry<ElementNode>[]` | 按文档顺序排列的定义条目。 |
 
-### `editor.read.footnote.references`
+### `footnoteReferences`
 
 按文档顺序获取指向指定 ref 的所有引用条目。
 
@@ -273,6 +275,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
 | `ref` | `string` | 脚注 ref。 |
 
 **返回值**
@@ -281,7 +284,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `NodeEntry<ElementNode>[]` | 按文档顺序排列的引用条目。 |
 
-### `editor.read.footnote.refs`
+### `footnoteRefs`
 
 按文档顺序列出所有至少包含一个定义的 ref。
 
@@ -291,9 +294,9 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `string[]` | 已定义的 ref 列表。 |
 
-### `editor.read.footnote.nextRef`
+### `footnoteNextRef`
 
-计算下一个空闲的数字 ref。当调用方未提供 ref 时，`tx.footnote.insert` 会使用该方法。
+计算下一个空闲的数字 ref。当调用方未提供 ref 时，`footnoteInsert` 会使用该方法。
 
 **返回值**
 
@@ -301,7 +304,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `string` | 下一个空闲 ref（例如 `'1'`、`'2'`）。 |
 
-### `editor.read.footnote.anchor`
+### `footnoteAnchor`
 
 获取指定路径处脚注引用或定义的片段 ID，以及它所链接的目标 ID。静态组件与 HTML 编码器使用相同的 ID。
 
@@ -309,6 +312,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
 | `path` | `number[]` | 脚注引用或定义的路径。 |
 
 **返回值**
@@ -317,7 +321,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `{ id: string; target?: string } \| undefined` | `{ id, target? }`，当 `path` 处没有脚注时返回 `undefined`。引用指向其规范定义，规范定义指向其首个引用。在主根和命名根中，未解析的引用、未被引用的定义以及后续重复定义都会省略 `target`。在命名根中，ID 作用域为 `fn@<root>@<ref>` 和 `fnref@<root>@<ref>`。 |
 
-### `editor.read.footnote.isDuplicateDefinition`
+### `footnoteIsDuplicateDefinition`
 
 检查给定定义路径是否为后续重复定义（非规范定义）。
 
@@ -325,6 +329,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
 | `path` | `number[]` | 要检查的定义路径。 |
 
 **返回值**
@@ -335,7 +340,9 @@ const editor = createEditor({
 
 ## 更新
 
-### `editor.update.footnote.insert`
+从 `platejs/footnote` 导入独立脚注更新辅助函数。
+
+### `footnoteInsert`
 
 在当前选区插入脚注引用，如果尚不存在对应定义则创建一个，并将焦点移入定义正文。
 
@@ -345,17 +352,19 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
 | `input` | `object` *(可选)* | 脚注插入选项。 |
-| `input.ref` | `string` *(可选)* | 复用已有 ref。默认为 `editor.read.footnote.nextRef()`。 |
+| `input.ref` | `string` *(可选)* | 复用已有 ref。默认为 `footnoteNextRef(editor)`。 |
 | `input.focusDefinition` | `boolean` *(可选)* | 插入后聚焦定义正文。传入 `false` 可将光标保留在行内引用之后。 |
 | `options` | `NodeInsertOptions` *(可选)* | 标准引用插入选项，例如 `at` 和 `select`。 |
 
-### `editor.update.footnote.createDefinition`
+### `footnoteCreateDefinition`
 
 为已有 ref 创建缺失的定义，而不插入新的引用。返回该定义的路径：若新创建则返回新路径，若该 ref 已解析则返回已有定义的路径。
 
 **参数**
 
+- `editor` (`Editor | EditorTransaction`)：目标编辑器或事务。
 - `ref` (`string`)：要为其创建定义的 ref。
 - `focus` (`boolean` *(可选)*)：
 
@@ -369,16 +378,17 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `number[]` | 已解析定义的路径。 |
 
-### `editor.update.footnote.normalizeDuplicateDefinition`
+### `footnoteNormalizeDuplicateDefinition`
 
-为后续重复定义重新编号，同时保持规范定义不变。传入重复定义的路径；可选择传入目标 `ref`，否则更新方法会自动选择 `editor.read.footnote.nextRef()`。
+为后续重复定义重新编号，同时保持规范定义不变。传入重复定义的路径；可选择传入目标 `ref`，否则更新方法会自动选择 `footnoteNextRef(editor)`。
 
 **参数**
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
 | `path` | `number[]` | 要重新编号的重复定义路径。 |
-| `ref` | `string` *(可选)* | 目标 ref。必须为空闲 ref。默认为 `editor.read.footnote.nextRef()`。 |
+| `ref` | `string` *(可选)* | 目标 ref。必须为空闲 ref。默认为 `footnoteNextRef(editor)`。 |
 
 **返回值**
 
@@ -386,7 +396,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `false \| string` | 成功时返回分配的 ref；当路径不是重复定义或目标 ref 已被占用时返回 `false`。 |
 
-### `editor.update.footnote.selectDefinition`
+### `footnoteSelectDefinition`
 
 在不改变文档内容的情况下，将选区移动到指定 ref 对应规范定义的开头。
 
@@ -394,6 +404,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
 | `ref` | `string` | 脚注 ref。 |
 
 **返回值**
@@ -402,12 +413,13 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `boolean` | 选区移动到定义内部时返回 `true`，定义缺失时返回 `false`。 |
 
-### `editor.update.footnote.selectReference`
+### `footnoteSelectReference`
 
 在不改变文档内容的情况下，将选区移动到匹配引用的旁边。
 
 **参数**
 
+- `editor` (`Editor | EditorTransaction`)：目标编辑器或事务。
 - `ref` (`string`)：脚注 ref。
 - `index` (`number` *(可选)*)：
 
@@ -422,7 +434,9 @@ const editor = createEditor({
 
 ## API 参考
 
-### `editor.api.footnote.focusDefinition`
+从 `platejs/footnote/react` 导入 React 聚焦辅助函数。
+
+### `footnoteFocusDefinition`
 
 将规范定义滚动到视图中，并通过导航反馈使其闪烁高亮。在可编辑视图中，还会将选区移动到定义正文并聚焦视图。
 
@@ -430,6 +444,7 @@ const editor = createEditor({
 
 | 名称 | 类型 | 说明 |
 | --- | --- | --- |
+| `editor` | `Editor` | 已挂载的 React 编辑器视图。 |
 | `ref` | `string` | 脚注 ref。 |
 
 **返回值**
@@ -438,12 +453,13 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `boolean` | 当定义缺失或调用视图未挂载时返回 `false`；在可编辑视图或只读视图中导航完成后返回 `true`。 |
 
-### `editor.api.footnote.focusReference`
+### `footnoteFocusReference`
 
 将匹配的引用滚动到视图中，并通过导航反馈使其闪烁高亮。在可编辑视图中，还会将选区移动到引用旁边并聚焦视图。
 
 **参数**
 
+- `editor` (`Editor`)：已挂载的 React 编辑器视图。
 - `ref` (`string`)：脚注 ref。
 - `index` (`number` *(可选)*)：
 

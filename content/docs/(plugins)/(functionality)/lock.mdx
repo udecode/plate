@@ -97,12 +97,12 @@ const editor = useCreateEditor({
 Call `lock`, `unlock`, or `toggle` inside `editor.update`. Omit `at` to target the current selection, or pass a location or `NodeKey`.
 
 ```tsx
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, lockNodes, toggleLock, unlockNodes } from 'platejs/lock';
 
 editor.update((tx) => {
-  tx.plugin(BaseLockPlugin).lock();
-  tx.plugin(BaseLockPlugin).unlock({ at: [0] });
-  tx.plugin(BaseLockPlugin).toggle({ at: blockKey });
+  lockNodes(tx);
+  unlockNodes(tx, { at: [0] });
+  toggleLock(tx, { at: blockKey });
 });
 ```
 
@@ -113,13 +113,13 @@ Direct property writes such as `tx.nodes.set({ locked: true })` or `tx.nodes.uns
 Use `isLocked` when deciding whether an action can mutate a block (it includes ancestor and parent-root locks). Use `containsLocked` when checking whether removing, moving, or cutting a container or multi-block selection would touch any locked self, ancestor, descendant, or owned content root. Use `isOwnLocked` for toggle buttons and own-lock badges so a child inside a locked container shows **Locked by parent** instead of offering an unlock toggle that cannot clear the parent's flag.
 
 ```tsx
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, containsLocked, isLocked, isOwnLocked } from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
 // Imperative reads
-const effective = editor.plugin(BaseLockPlugin).read.isLocked();
-const subtreeLocked = editor.plugin(BaseLockPlugin).read.containsLocked([0]);
-const own = editor.plugin(BaseLockPlugin).read.isOwnLocked([0]);
+const effective = isLocked(editor);
+const subtreeLocked = containsLocked(editor, [0]);
+const own = isOwnLocked(editor, [0]);
 
 // React hooks (pass a NodeKey to scope re-renders to that block)
 const isSelectionLocked = useIsLocked();
@@ -149,7 +149,7 @@ export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
 
 Pair `LockKit` with `AIKit`, `MarkdownKit`, and `SuggestionKit` to let AI edit unlocked prose and unlocked table cells around locked clauses without touching locked content.
 
-- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, parses placeholders at the Markdown AST stage with `editor.api.markdown.parsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
+- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, parses placeholders at the Markdown AST stage with `markdownParsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
 - **All-locked selections:** `hasEditableAISelection(editor, { lens })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers: true })` without mutating the editor.
 - **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `editor.plugin(AIPlugin).api.start(...)` and revalidate cell writability in `pushTableCell`. If a cell is locked or becomes locked in flight, `pushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
 
@@ -212,7 +212,7 @@ When `SyncServer` evaluates a peer submit, it tags the room editor admission com
 - **Enter at block edges.** Pressing `Enter` inside a locked block is refused. Pressing `Enter` at the exact start or end of a locked block inserts a new unlocked sibling using the parent's default block (a paragraph at the document root).
 - **History and Suggesting mode.** Standalone `.lock()`, `.unlock()`, and `.toggle()` updates skip undo history and commit directly in Suggesting mode without creating a formatting suggestion. Local undo or redo steps that would edit a currently locked block are refused without dropping the undo stack.
 - **Sync server admission (`'sync-admit'`).** When `BaseLockPlugin` is installed on a `SyncServer` room editor, peer candidate writes tagged with `'sync-admit'` obey the same lock guards and return non-abuse `'policy'` receipts with `code: 'block-locked'`, while settled broadcasts without `'sync-admit'` and trusted `server.run` turns apply normally. Locking a block that already holds pending suggestions refuses peer `decide` commits until an authorized `edit` peer unlocks the block.
-- **HTML, Markdown, and DOCX.** Programmatic `editor.api.html.serialize()` and `editor.api.html.parse()` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
+- **HTML, Markdown, and DOCX.** Programmatic `htmlSerialize(editor)` and `htmlParse(editor, html)` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
 
 ## Plugins
 
@@ -226,7 +226,9 @@ React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client edit
 
 ## API Reference
 
-### `tx.plugin(BaseLockPlugin).lock(options?)`
+Import standalone lock helpers from `platejs/lock`.
+
+### `lockNodes(editor, options?)`
 
 Lock the targeted block or current selection.
 
@@ -234,9 +236,10 @@ Lock the targeted block or current selection.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `options` | `LockTargetOptions` *(optional)* | Target block location, `NodeSelection`, or `NodeKey` (`{ at?: Location \| NodeKey \| NodeSelection }`). Defaults to the current selection. |
 
-### `tx.plugin(BaseLockPlugin).unlock(options?)`
+### `unlockNodes(editor, options?)`
 
 Unlock the targeted block or current selection.
 
@@ -244,9 +247,10 @@ Unlock the targeted block or current selection.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `options` | `LockTargetOptions` *(optional)* | Target block location, `NodeSelection`, or `NodeKey` (`{ at?: Location \| NodeKey \| NodeSelection }`). Defaults to the current selection. |
 
-### `tx.plugin(BaseLockPlugin).toggle(options?)`
+### `toggleLock(editor, options?)`
 
 Toggle `locked` on the targeted block or current selection.
 
@@ -254,17 +258,18 @@ Toggle `locked` on the targeted block or current selection.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `options` | `LockTargetOptions` *(optional)* | Target block location, `NodeSelection`, or `NodeKey` (`{ at?: Location \| NodeKey \| NodeSelection }`). Defaults to the current selection. |
 
-### `editor.plugin(BaseLockPlugin).read.isLocked(at?)`
+### `isLocked(editor, at?)`
 
 Return `true` when the block at `at` (or the current selection) owns `locked: true`, sits inside a locked ancestor, or belongs to a locked content root.
 
-### `editor.plugin(BaseLockPlugin).read.containsLocked(at?)`
+### `containsLocked(editor, at?)`
 
 Return `true` when the targeted location, `NodeKey`, `NodeKey[]`, or current selection is locked itself, sits inside a locked ancestor, or contains any locked descendant or owned content root.
 
-### `editor.plugin(BaseLockPlugin).read.isOwnLocked(at?)`
+### `isOwnLocked(editor, at?)`
 
 Return `true` only when the targeted block itself owns `locked: true`.
 
@@ -280,17 +285,17 @@ React hook from `platejs/lock/react` returning the own-lock state for `at` or th
 
 Plugin point from `platejs/lock` accepting `(input: LockWriteExemptionInput) => boolean` predicates that approve validated element-property writes inside locked blocks.
 
-### `editor.plugin(BaseLockPlugin).api.subscribeRefusals(listener)`
+### `subscribeLockRefusals(editor, listener)`
 
-Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly string[]; reason: 'block-locked' }`) emitted after local writes, native Cut/IME/drag denials, structural vetoes, or inherited-lock shortcut refusals are declined. Returns an unsubscribe callback. Server `SyncServer` `'sync-admit'` commits report `'policy'` / `'block-locked'` receipts through `SyncServer`'s `onRefused` callback instead of `subscribeRefusals`.
+Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly string[]; reason: 'block-locked' }`) emitted after local writes, native Cut/IME/drag denials, structural vetoes, or inherited-lock shortcut refusals are declined. Returns an unsubscribe callback. Server `SyncServer` `'sync-admit'` commits report `'policy'` / `'block-locked'` receipts through `SyncServer`'s `onRefused` callback instead of `subscribeLockRefusals`.
 
 ### `isLockRefusal(value)`
 
 Type guard from `platejs/lock` returning `true` when a refusal payload from `editor.update.result()` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
 
-### `editor.api.markdown.parsePlaceholders(source, options)`
+### `markdownParsePlaceholders(editor, source, options)`
 
-Method on `MarkdownApi` (`platejs/markdown`) that parses a Markdown response into flat `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` segments for a call-scoped self-closing block tag (such as `LOCKED_BLOCK_PLACEHOLDER_TAG`) after running full security pre-passes.
+Helper from `platejs/markdown` that parses a Markdown response into flat `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` segments for a call-scoped self-closing block tag (such as `LOCKED_BLOCK_PLACEHOLDER_TAG`) after running full security pre-passes.
 
 ### `hasEditableAISelection(editor, refs?)`
 

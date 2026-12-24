@@ -5,13 +5,22 @@ import {
   type Editor,
   getPlainText,
   isElementNode,
+  getEditableElement,
+  nodeKey,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../../../core';
 import {
-  BaseTablePlugin,
   createEmptyCell,
   createEmptyRow,
   type TableCellElement,
   TableMap,
+  tableInsertColumn,
+  tableInsertRow,
+  tableRemoveColumn,
+  tableRemoveRow,
 } from '../../../../features/table';
 import {
   buildGridSelection,
@@ -87,17 +96,23 @@ function buildTableColumnMenuActions(params: {
             if (!isElementNode(row) || colIdx >= row.children.length) {
               continue;
             }
-            tx.removeNodes([...loc.tablePath, r], colIdx, 1);
-            tx.insertNodes([...loc.tablePath, r], colIdx, [
-              createEmptyCell('', row.type === 'tr' ? 'td' : 'tableCell'),
-            ]);
+            nodesReplaceChildren(tx, [], {
+              at: [...loc.tablePath, r],
+              count: 1,
+              index: colIdx,
+            });
+            nodesInsert(
+              tx,
+              [createEmptyCell('', row.type === 'tr' ? 'td' : 'tableCell')],
+              { at: [...loc.tablePath, r, colIdx] }
+            );
           }
         });
       }),
     deleteColumn: () =>
       withLoc((ed, loc) => {
         if (!isTableColumnSpanFree(loc.element, activeColIndex)) return;
-        ed.use(BaseTablePlugin).do.deleteColumn(loc.tablePath, activeColIndex);
+        tableRemoveColumn(ed, loc.tablePath, activeColIndex);
       }),
     distributeColumns: () =>
       withLoc((ed, loc) => {
@@ -115,10 +130,14 @@ function buildTableColumnMenuActions(params: {
         );
         const widths = Array.from({ length: m.width }, () => evenWidth);
         ed.tx((tx) => {
-          tx.setNodeProps(loc.tablePath, {
-            colSizes: widths,
-            columnWidths: widths,
-          });
+          nodesSet(
+            tx,
+            {
+              colSizes: widths,
+              columnWidths: widths,
+            },
+            { at: loc.tablePath }
+          );
         });
       }),
     duplicate: () =>
@@ -131,22 +150,19 @@ function buildTableColumnMenuActions(params: {
             if (!isElementNode(row) || colIdx >= row.children.length) {
               continue;
             }
-            tx.insertNodes([...loc.tablePath, r], colIdx + 1, [
-              cloneValue(row.children[colIdx]),
-            ]);
+            nodesInsert(tx, [cloneValue(row.children[colIdx])], {
+              at: [...loc.tablePath, r, colIdx + 1],
+            });
           }
         });
       }),
     insertAfter: () =>
       withLoc((ed, loc) => {
-        ed.use(BaseTablePlugin).do.insertColumn(
-          loc.tablePath,
-          activeColIndex + 1
-        );
+        tableInsertColumn(ed, loc.tablePath, activeColIndex + 1);
       }),
     insertBefore: () =>
       withLoc((ed, loc) => {
-        ed.use(BaseTablePlugin).do.insertColumn(loc.tablePath, activeColIndex);
+        tableInsertColumn(ed, loc.tablePath, activeColIndex);
       }),
     move: (direction) => {
       const targetCol =
@@ -168,7 +184,7 @@ function buildTableColumnMenuActions(params: {
             buildGridSelection(loc.tablePath, paths, paths[0], lastPath)
           );
         });
-        clearNativeSelectionPreservingFocus(ed.api?.dom?.editable?.() ?? null);
+        clearNativeSelectionPreservingFocus(getEditableElement(ed) ?? null);
       }),
     setBackground: (color) =>
       withLoc((ed, loc) => {
@@ -178,10 +194,14 @@ function buildTableColumnMenuActions(params: {
             if (!isElementNode(row) || activeColIndex >= row.children.length) {
               continue;
             }
-            tx.setNodeProps([...loc.tablePath, r, activeColIndex], {
-              background: color ?? undefined,
-              backgroundColor: color ?? undefined,
-            });
+            nodesSet(
+              tx,
+              {
+                background: color ?? undefined,
+                backgroundColor: color ?? undefined,
+              },
+              { at: [...loc.tablePath, r, activeColIndex] }
+            );
           }
         });
       }),
@@ -238,11 +258,15 @@ function buildTableColumnMenuActions(params: {
         });
         if (!sorted.some((e, i) => e.order !== i)) return;
         ed.tx((tx) => {
-          tx.removeNodes(loc.tablePath, startIdx, sortable.length);
-          tx.insertNodes(
-            loc.tablePath,
-            startIdx,
-            sorted.map((e) => cloneValue(e.row))
+          nodesReplaceChildren(tx, [], {
+            at: loc.tablePath,
+            count: sortable.length,
+            index: startIdx,
+          });
+          nodesInsert(
+            tx,
+            sorted.map((e) => cloneValue(e.row)),
+            { at: [...loc.tablePath, startIdx] }
           );
         });
       }),
@@ -274,10 +298,14 @@ function buildTableColumnMenuActions(params: {
             const cell = row.children[entry.physCol];
             if (!isElementNode(cell)) continue;
             const isTdOrTh = cell.type === 'td' || cell.type === 'th';
-            tx.setNodeProps(entry.path, {
-              header: nextHeader,
-              ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
-            });
+            nodesSet(
+              tx,
+              {
+                header: nextHeader,
+                ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
+              },
+              { at: entry.path }
+            );
           }
         });
       }),
@@ -311,33 +339,43 @@ function buildTableRowMenuActions(params: {
         const row = loc.element.children[activeRowIndex];
         if (!isElementNode(row)) return;
         ed.tx((tx) => {
-          tx.removeNodes(loc.tablePath, activeRowIndex, 1);
-          tx.insertNodes(loc.tablePath, activeRowIndex, [
-            createEmptyRow(Math.max(1, row.children.length), {
-              rowType: row.type === 'tr' ? 'tr' : 'tableRow',
-            }),
-          ]);
+          nodesReplaceChildren(tx, [], {
+            at: loc.tablePath,
+            count: 1,
+            index: activeRowIndex,
+          });
+          nodesInsert(
+            tx,
+            [
+              createEmptyRow(Math.max(1, row.children.length), {
+                rowType: row.type === 'tr' ? 'tr' : 'tableRow',
+              }),
+            ],
+            { at: [...loc.tablePath, activeRowIndex] }
+          );
         });
       }),
     deleteRow: () =>
       withLoc((ed, loc) => {
-        ed.use(BaseTablePlugin).do.deleteRow(loc.tablePath, activeRowIndex);
+        tableRemoveRow(ed, loc.tablePath, activeRowIndex);
       }),
     duplicate: () =>
       withLoc((ed, loc) => {
         const row = loc.element.children[activeRowIndex];
         if (!isElementNode(row)) return;
         ed.tx((tx) => {
-          tx.insertNodes(loc.tablePath, activeRowIndex + 1, [cloneValue(row)]);
+          nodesInsert(tx, [cloneValue(row)], {
+            at: [...loc.tablePath, activeRowIndex + 1],
+          });
         });
       }),
     insertAfter: () =>
       withLoc((ed, loc) => {
-        ed.use(BaseTablePlugin).do.insertRow(loc.tablePath, activeRowIndex + 1);
+        tableInsertRow(ed, loc.tablePath, activeRowIndex + 1);
       }),
     insertBefore: () =>
       withLoc((ed, loc) => {
-        ed.use(BaseTablePlugin).do.insertRow(loc.tablePath, activeRowIndex);
+        tableInsertRow(ed, loc.tablePath, activeRowIndex);
       }),
     move: (direction) =>
       withLoc((ed, loc) => {
@@ -345,10 +383,10 @@ function buildTableRowMenuActions(params: {
           direction === 'next' ? activeRowIndex + 1 : activeRowIndex - 1;
         if (targetRow < 0 || targetRow >= loc.element.children.length) return;
         ed.tx((tx) => {
-          tx.moveNode(
-            [...loc.tablePath, activeRowIndex],
-            [...loc.tablePath, targetRow]
-          );
+          nodesMove(tx, {
+            at: [...loc.tablePath, activeRowIndex],
+            to: [...loc.tablePath, targetRow],
+          });
         });
         setActiveRowIndex(targetRow);
       }),
@@ -367,7 +405,7 @@ function buildTableRowMenuActions(params: {
             buildGridSelection(loc.tablePath, paths, paths[0], lastPath)
           );
         });
-        clearNativeSelectionPreservingFocus(ed.api?.dom?.editable?.() ?? null);
+        clearNativeSelectionPreservingFocus(getEditableElement(ed) ?? null);
       }),
     setBackground: (color) =>
       withLoc((ed, loc) => {
@@ -375,10 +413,14 @@ function buildTableRowMenuActions(params: {
         if (!isElementNode(row)) return;
         ed.tx((tx) => {
           for (let c = 0; c < row.children.length; c += 1) {
-            tx.setNodeProps([...loc.tablePath, activeRowIndex, c], {
-              background: color ?? undefined,
-              backgroundColor: color ?? undefined,
-            });
+            nodesSet(
+              tx,
+              {
+                background: color ?? undefined,
+                backgroundColor: color ?? undefined,
+              },
+              { at: [...loc.tablePath, activeRowIndex, c] }
+            );
           }
         });
       }),
@@ -398,19 +440,27 @@ function buildTableRowMenuActions(params: {
             const cell = row.children[c];
             if (!isElementNode(cell)) continue;
             const isTdOrTh = cell.type === 'td' || cell.type === 'th';
-            tx.setNodeProps([...loc.tablePath, activeRowIndex, c], {
-              header: nextHeader,
-              ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
-            });
+            nodesSet(
+              tx,
+              {
+                header: nextHeader,
+                ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
+              },
+              { at: [...loc.tablePath, activeRowIndex, c] }
+            );
           }
         });
       }),
     toggleRepeatHeader: () =>
       withLoc((ed, loc) => {
         ed.tx((tx) => {
-          tx.setNodeProps(loc.tablePath, {
-            stickyHeader: !loc.element.stickyHeader,
-          });
+          nodesSet(
+            tx,
+            {
+              stickyHeader: !loc.element.stickyHeader,
+            },
+            { at: loc.tablePath }
+          );
         });
       }),
   };
@@ -464,7 +514,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
           const child = element.children[r];
           if (
             isElementNode(child) &&
-            String(editor.read.key(child)) === String(hoveredRowKey)
+            String(nodeKey(editor, child)) === String(hoveredRowKey)
           ) {
             resolvedRowIndex = r;
             break;
@@ -492,7 +542,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
               );
             });
             clearNativeSelectionPreservingFocus(
-              editor.api?.dom?.editable?.() ?? null
+              getEditableElement(editor) ?? null
             );
           }
         }

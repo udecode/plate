@@ -29,7 +29,12 @@ import {
 import { computeAIDraftDiff, finalizeAIToolActivity } from 'platejs/ai';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import type { WorkspaceContextPage } from 'platejs/ai/workspace';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredSetView,
+  authoredChanges,
+  authoredView,
+} from 'platejs/authored';
 import {
   type Editor,
   useEditorHistory,
@@ -664,7 +669,7 @@ export function AppliedEditLiveSummary({
 
       return (
         authored.installed &&
-        authored.read.changes({ limit: 1 }).items.length > 0
+        authoredChanges(current, { limit: 1 }).items.length > 0
       );
     },
     { dependsOn: 'authored' }
@@ -674,7 +679,7 @@ export function AppliedEditLiveSummary({
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
 
-      return authored.installed ? authored.read.view() : null;
+      return authored.installed ? authoredView(current) : null;
     },
     { dependsOn: 'authored' }
   );
@@ -706,21 +711,18 @@ export function AppliedEditLiveSummary({
       return;
     }
 
-    editor
-      .plugin(AuthoredPlugin)
-      .api.setView(
-        showingChanges
-          ? { preview: 'proposed' }
-          : { intent: lastIntentRef.current }
-      );
+    authoredSetView(
+      editor,
+      showingChanges
+        ? { preview: 'proposed' }
+        : { intent: lastIntentRef.current }
+    );
   };
   const canToggle = liveView || edits.length > 0;
   const showUndo = isLatestForPage && onPage && canUndo;
   const handleUndo = () => {
     if (liveView && !showingChanges) {
-      editor
-        .plugin(AuthoredPlugin)
-        .api.setView({ intent: lastIntentRef.current });
+      authoredSetView(editor, { intent: lastIntentRef.current });
     }
     undo();
   };

@@ -1,4 +1,15 @@
 export {
+  markdownDecodeMdast,
+  markdownDeserialize,
+  markdownEncodeMdast,
+  markdownParse,
+  markdownParseInline,
+  markdownParsePlaceholders,
+  markdownParseSlice,
+  markdownSerialize,
+  markdownStream,
+} from './editor-markdown';
+export {
   createMarkdownBridgeCodec,
   type MarkdownBridgeCodecParseResult,
   type MarkdownBridgeCodecSerializeResult,

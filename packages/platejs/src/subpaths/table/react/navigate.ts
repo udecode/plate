@@ -6,12 +6,25 @@ import {
   pathEquals,
   pointEquals,
   rangeIsCollapsed,
+  getEditableElement,
+  nodeGet,
+  nodeKey,
+  pointsEnd,
+  pointsStart,
+  rangesGet,
+  resolveDOMNode,
+  resolveDOMRange,
+  selectionGet,
+  selectionSet,
+  writeClipboardSelection,
 } from '../../../core';
 import { writeDOMSelectionRange } from '../../../dom';
 import {
-  BaseTablePlugin,
   type TableElement,
   TableMap,
+  tableCell,
+  tableClearCells,
+  tableInsertRow,
 } from '../../../features/table';
 import {
   buildGridSelection,
@@ -36,12 +49,12 @@ function selectTableCells(
       tx.setSelection(buildGridSelection(path, paths, paths[0], last, root)),
     { save: false }
   );
-  clearNativeSelectionPreservingFocus(editor.api.dom.editable(root));
+  clearNativeSelectionPreservingFocus(getEditableElement(editor, root));
   return true;
 }
 
 export function selectAllInTable(editor: Editor): boolean {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (!sel) return false;
   const root =
     'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
@@ -53,7 +66,7 @@ export function selectAllInTable(editor: Editor): boolean {
     let tablePath: Path | null = null;
     for (let depth = anchorPath.length; depth >= 3; depth -= 1) {
       const prefix = anchorPath.slice(0, depth);
-      const node = editor.read.node(prefix, root);
+      const node = nodeGet(editor, prefix, root);
       if (
         node &&
         isElementNode(node) &&
@@ -63,7 +76,7 @@ export function selectAllInTable(editor: Editor): boolean {
           node.type === 'tableHeader')
       ) {
         const parentTablePath = prefix.slice(0, -2);
-        const tableNode = editor.read.node(parentTablePath, root);
+        const tableNode = nodeGet(editor, parentTablePath, root);
         if (
           tableNode &&
           isElementNode(tableNode) &&
@@ -76,7 +89,7 @@ export function selectAllInTable(editor: Editor): boolean {
       }
     }
     if (!cellPath || !tablePath) return false;
-    const tableNode = editor.read.node(tablePath, root);
+    const tableNode = nodeGet(editor, tablePath, root);
     if (!tableNode || !isElementNode(tableNode)) return false;
 
     const sameCell =
@@ -84,8 +97,8 @@ export function selectAllInTable(editor: Editor): boolean {
       cellPath.every((seg, idx) => focusPath[idx] === seg);
 
     if (sameCell) {
-      const cellStart = editor.read.points.start(cellPath, root);
-      const cellEnd = editor.read.points.end(cellPath, root);
+      const cellStart = pointsStart(editor, cellPath, root);
+      const cellEnd = pointsEnd(editor, cellPath, root);
       if (cellStart && cellEnd) {
         const isFullCell =
           (pointEquals(sel.anchor, cellStart) &&
@@ -117,20 +130,24 @@ export function selectAllInTable(editor: Editor): boolean {
   }
   for (let depth = path.length - 1; depth > 0; depth--) {
     const parent = path.slice(0, depth);
-    const node = editor.read.node(parent, root);
+    const node = nodeGet(editor, parent, root);
     if (node && isElementNode(node) && node.type === 'table') {
       return selectTableCells(editor, node as TableElement, parent, root);
     }
   }
-  const anchor = editor.read.points.start([], root);
-  const focus = editor.read.points.end([], root);
+  const anchor = pointsStart(editor, [], root);
+  const focus = pointsEnd(editor, [], root);
   if (!anchor || !focus) return false;
-  editor.update.selection.set({
-    anchor,
-    focus,
-    kind: 'text',
-    ...(root ? { root } : {}),
-  });
+  if (!editor.state.readOnly) {
+    editor.update((tx) => {
+      selectionSet(tx, {
+        anchor,
+        focus,
+        kind: 'text',
+        ...(root ? { root } : {}),
+      });
+    });
+  }
   return true;
 }
 
@@ -145,7 +162,7 @@ export function navigateTable(
   event: Pick<KeyboardEvent, 'shiftKey'>,
   key: string
 ) {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   const view = readActiveTableSelection(editor);
   if (!selection || !view || !view.cells.length) return undefined;
   const [table, path] = view.table;
@@ -157,17 +174,17 @@ export function navigateTable(
     return undefined;
   }
   const anchor =
-    cells.find(([node]) => editor.read.key(node, root) === view.anchor)?.[1] ??
+    cells.find(([node]) => nodeKey(editor, node, root) === view.anchor)?.[1] ??
     cells[0][1];
   const focus =
-    cells.find(([node]) => editor.read.key(node, root) === view.focus)?.[1] ??
+    cells.find(([node]) => nodeKey(editor, node, root) === view.focus)?.[1] ??
     cells.at(-1)?.[1] ??
     anchor;
   const pick = selection.kind === 'grid' || selection.kind === 'node';
   const move = (target: Path, end = false) => {
     const point = end
-      ? editor.read.points.end(target, root)
-      : editor.read.points.start(target, root);
+      ? pointsEnd(editor, target, root)
+      : pointsStart(editor, target, root);
     if (!point) return false;
     editor.tx(
       (tx) =>
@@ -179,13 +196,13 @@ export function navigateTable(
         }),
       { save: false }
     );
-    const editable = editor.api.dom.editable(root);
+    const editable = getEditableElement(editor, root);
     const domSelection = editable?.ownerDocument.defaultView?.getSelection();
     if (
       domSelection?.anchorNode &&
       editable?.contains(domSelection.anchorNode)
     ) {
-      const range = editor.api.dom.resolveDOMRange({
+      const range = resolveDOMRange(editor, {
         anchor: point,
         focus: point,
       });
@@ -213,9 +230,7 @@ export function navigateTable(
         event.shiftKey && isElementNode(next) ? next.children.length - 1 : 0;
     }
     if (event.shiftKey) return move(anchor);
-    editor
-      .plugin(BaseTablePlugin)
-      .update.insertRow({ at: anchor, select: true });
+    tableInsertRow(editor, { at: anchor, select: true });
     return true;
   }
   if (key === 'Enter' && pick) return move(anchor, true);
@@ -233,19 +248,17 @@ export function navigateTable(
     }
     const point = selection.focus;
     const edge = up
-      ? editor.read.points.start(anchor, root)
-      : editor.read.points.end(anchor, root);
+      ? pointsStart(editor, anchor, root)
+      : pointsEnd(editor, anchor, root);
     if (!edge || !pathEquals(point.path.slice(0, -1), edge.path.slice(0, -1))) {
       return undefined;
     }
     const caret = Array.from(
-      editor.api.dom.resolveDOMRange(selection)?.getClientRects?.() ?? []
+      resolveDOMRange(editor, selection)?.getClientRects?.() ?? []
     ).findLast((rect) => rect.height > 0);
-    const block = editor.read.ranges.get(point.path.slice(0, -1));
+    const block = rangesGet(editor, point.path.slice(0, -1));
     const rects = Array.from<DOMRect>(
-      block
-        ? (editor.api.dom.resolveDOMRange(block)?.getClientRects?.() ?? [])
-        : []
+      block ? (resolveDOMRange(editor, block)?.getClientRects?.() ?? []) : []
     ).filter((rect) => rect.height > 0);
     if (caret && rects.length) {
       if (
@@ -258,14 +271,14 @@ export function navigateTable(
     } else if (!pointEquals(point, edge)) return undefined;
     x = caret?.left;
   }
-  const cell = editor.plugin(BaseTablePlugin).api.cell(anchor);
+  const cell = tableCell(editor, anchor);
   if (!cell) return undefined;
   const targetRow = cell.row + (up ? -1 : cell.rowSpan);
   const entries = getRowEntriesFromMap(table, path, targetRow);
   if (!entries.length) {
     const index = (path.at(-1) ?? 0) + (up ? -1 : 1);
     const outside = [...path.slice(0, -1), index];
-    if (index >= 0 && editor.read.node(outside, root)) {
+    if (index >= 0 && nodeGet(editor, outside, root)) {
       return move(outside, up);
     }
     return pick && move(anchor, !up);
@@ -273,10 +286,9 @@ export function navigateTable(
   const hit =
     cell.colSpan > 1 && x !== undefined
       ? entries.find((entry) => {
-          const node = editor.read.node(entry.path, root);
+          const node = nodeGet(editor, entry.path, root);
           const rect =
-            node &&
-            editor.api.dom.resolveDOMNode(node)?.getBoundingClientRect();
+            node && resolveDOMNode(editor, node)?.getBoundingClientRect();
           return rect && x !== undefined && rect.left <= x && rect.right >= x;
         })
       : null;
@@ -294,7 +306,7 @@ export function writeSelectedCells({
   event: ClipboardEvent;
 }) {
   if (event.defaultPrevented || !event.clipboardData) return undefined;
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   if (selection?.kind !== 'grid' && selection?.kind !== 'node') {
     return undefined;
   }
@@ -311,8 +323,7 @@ export function writeSelectedCells({
   if (
     !view.rectangular ||
     (cut &&
-      (editor.read.view.isReadOnly() ||
-        readAuthoredViewState(editor).authoredPreview))
+      (editor.state.readOnly || readAuthoredViewState(editor).authoredPreview))
   ) {
     return true;
   }
@@ -340,8 +351,8 @@ export function writeSelectedCells({
     }
     lines.push(fields.join('\t'));
   }
-  editor.api.dom.clipboard.writeSelection(event.clipboardData);
+  writeClipboardSelection(editor, event.clipboardData);
   event.clipboardData.setData('text/plain', `${lines.join('\n')}\n`);
-  if (cut) editor.plugin(BaseTablePlugin).update.clearCells();
+  if (cut) tableClearCells(editor);
   return true;
 }

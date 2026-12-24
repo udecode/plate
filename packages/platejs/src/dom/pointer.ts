@@ -5,6 +5,8 @@ import {
   isTextNode,
   type Point,
   type TextSelection,
+  blockAt,
+  nodeGet,
 } from '../core';
 import { elOf } from './dom-tree';
 import { collectShadowRoots } from './foreign-surface';
@@ -88,7 +90,7 @@ export function rangeForClick(
   });
   if (detail >= 3) {
     const i = point.path[0] ?? 0;
-    const block = editor.read.blockAt(i, root);
+    const block = blockAt(editor, i, root);
     if (block && isElementNode(block)) {
       return make(
         { offset: 0, path: findFirstLeafPath(block.children, [i]) },
@@ -97,7 +99,7 @@ export function rangeForClick(
     }
   }
   if (detail === 2) {
-    const leaf = editor.read.node(point.path, root);
+    const leaf = nodeGet(editor, point.path, root);
     if (leaf && isTextNode(leaf) && leaf.text.length) {
       const { text } = leaf;
       let s = Math.min(point.offset, text.length);

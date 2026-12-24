@@ -3,6 +3,8 @@ import {
   type EditorDocumentValue,
   type PluginReference,
   type Value,
+  valueGet,
+  valueReplace,
 } from 'platejs';
 import {
   createWorkspace,
@@ -75,7 +77,7 @@ export const normalizeBranchDoc = (
 ): EditorDocumentValue => {
   const editor = createEditor({ initialValue: doc, plugins });
   try {
-    return editor.read.value();
+    return valueGet(editor);
   } finally {
     editor.destroy();
   }
@@ -221,7 +223,9 @@ export function createBranchReviewWorkspace(
   }
   const branch = createWorkspaceBranch(workspace);
   for (const { edits, id, live } of SEEDS) {
-    branch.doc(id).update.value.replace(toBranchDoc(mergeLines(live, edits)));
+    branch.doc(id).update((tx) => {
+      valueReplace(tx, toBranchDoc(mergeLines(live, edits)));
+    });
   }
   branch.create({
     id: NOTES_DOC_ID,
@@ -237,10 +241,10 @@ export function triggerBranchReviewDrift(
   plugins: readonly PluginReference[]
 ) {
   if (decisionId === 'pricing-limits') {
-    workspace
-      .doc(PRICING_DOC_ID)
-      .editor()
-      ?.update.value.replace(
+    const pricingEditor = workspace.doc(PRICING_DOC_ID).editor();
+    pricingEditor?.update((tx) => {
+      valueReplace(
+        tx,
         toBranchDoc(
           mergeLines(SEEDS[0].live, [
             [
@@ -250,11 +254,12 @@ export function triggerBranchReviewDrift(
           ])
         )
       );
+    });
   } else if (decisionId === 'sla-uptime') {
-    workspace
-      .doc(SLA_DOC_ID)
-      .editor()
-      ?.update.value.replace(
+    const slaEditor = workspace.doc(SLA_DOC_ID).editor();
+    slaEditor?.update((tx) => {
+      valueReplace(
+        tx,
         toBranchDoc(
           mergeLines(SEEDS[2].live, [
             [
@@ -264,10 +269,11 @@ export function triggerBranchReviewDrift(
           ])
         )
       );
+    });
   } else {
-    branch
-      .doc(NOTES_DOC_ID)
-      .update.value.replace(
+    branch.doc(NOTES_DOC_ID).update((tx) => {
+      valueReplace(
+        tx,
         normalizeBranchDoc(
           toBranchDoc(
             mergeLines(NOTES_LINES, [['rn-price', announce('January 15')]])
@@ -275,5 +281,6 @@ export function triggerBranchReviewDrift(
           plugins
         )
       );
+    });
   }
 }

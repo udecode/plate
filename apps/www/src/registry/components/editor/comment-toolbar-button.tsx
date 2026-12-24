@@ -16,9 +16,28 @@ import {
   type Value,
   rangeStart,
   selectionRoot,
+  focusEditor,
+  getEditableElement,
+  resolveDOMNode,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionSet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredView,
+  authoredViewBlocks,
+} from 'platejs/authored';
 import type { CommentThread } from 'platejs/comments';
+import {
+  commentsAttachment,
+  commentsBegin,
+  commentsGetSnapshot,
+  commentsGetThread,
+  commentsSetActive,
+  commentsSubscribeAttachments,
+  commentsSubscribeThreads,
+} from 'platejs/comments';
 import {
   CommentsPlugin,
   useCommentThread,
@@ -79,7 +98,7 @@ const TARGET_LABELS: Record<CommentTarget['status'], string> = {
 const isPreviewing = (editor: Editor) => {
   const authored = editor.plugin(AuthoredPlugin);
 
-  return authored.installed && authored.read.view().preview !== undefined;
+  return authored.installed && authoredView(editor).preview !== undefined;
 };
 
 const readCommentTarget = (
@@ -87,8 +106,7 @@ const readCommentTarget = (
   id: string,
   previewing = isPreviewing(editor)
 ): CommentTarget => {
-  const comments = editor.plugin(CommentsPlugin).api;
-  const attachment = comments.attachment(id);
+  const attachment = commentsAttachment(editor, id);
   if (attachment?.type === 'range') {
     return attachment.status === 'attached'
       ? { range: attachment.range, status: 'attached', type: 'range' }
@@ -100,7 +118,8 @@ const readCommentTarget = (
         const authored = editor.plugin(AuthoredPlugin);
 
         if (authored.installed) {
-          const blocks = authored.read.viewBlocks(
+          const blocks = authoredViewBlocks(
+            editor,
             attachment.activeChangeId
               ? { changeId: attachment.activeChangeId }
               : attachment.groupId
@@ -150,7 +169,7 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
         }
       )
     : owner;
-  const attachment = storedView.plugin(CommentsPlugin).api.attachment(id);
+  const attachment = commentsAttachment(storedView, id);
   return attachment?.type === 'range' && attachment.status === 'attached'
     ? attachment.range
     : undefined;
@@ -170,7 +189,7 @@ export function CommentToolbarButton({
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const hasSelection = useEditorSelector(
-    (innerEditor) => innerEditor.read.selection() !== null,
+    (innerEditor) => selectionGet(innerEditor) !== null,
     { dependsOn: 'selection' }
   );
   const syncReadOnly =
@@ -192,7 +211,7 @@ export function CommentToolbarButton({
       disabled={!hasSelection || (syncReadOnly && !guard)}
       onClick={() => {
         if (guard && !guard('comment')) return;
-        if (!syncReadOnly) comments.api.begin();
+        if (!syncReadOnly) commentsBegin(editor);
       }}
       data-editor-prevent-overlay
     >
@@ -211,7 +230,7 @@ export function AllCommentsButton({
 } = {}) {
   const current = useEditor();
   const readsPage = useEditorSelector(
-    (viewed) => viewed.read.view.root() === undefined,
+    (viewed) => viewed.state.root === undefined,
     { dependsOn: 'readOnly' }
   );
   // A nested root's view, such as a board note's, reads the page's threads as
@@ -264,10 +283,10 @@ function AllCommentsButtonImpl({
       requestAnimationFrame(() => {
         const current = readCommentTarget(editor, id);
         if (current.status === 'attached' && current.type === 'preview-block') {
-          editor.api.dom
-            .resolveDOMNode(current.blockKey)
-            ?.scrollIntoView({ block: 'center' });
-          editor.plugin(CommentsPlugin).api.setActive([id]);
+          resolveDOMNode(editor, current.blockKey)?.scrollIntoView({
+            block: 'center',
+          });
+          commentsSetActive(editor, [id]);
           return;
         }
         const range = readStoredRange(editor, id, current);
@@ -286,7 +305,11 @@ function AllCommentsButtonImpl({
         } catch {
           return;
         }
-        model.update.selection.set(range);
+        if (!model.state.readOnly) {
+          model.update((tx) => {
+            selectionSet(tx, range);
+          });
+        }
         const root = selectionRoot(range) ?? rangeStart(range).root;
         setRevealing({
           range,
@@ -355,7 +378,7 @@ function RevealSelection({
   React.useEffect(() => {
     const focusAndSelect = () => {
       if (root) {
-        const editable = editor.api.dom.editable();
+        const editable = getEditableElement(editor);
         const selector = `[data-editor-root="${CSS.escape(root)}"]`;
         const rootEl =
           (editable?.matches(selector) ? editable : null) ??
@@ -363,13 +386,17 @@ function RevealSelection({
           editable?.ownerDocument.querySelector<HTMLElement>(selector);
 
         if (rootEl) rootEl.focus();
-        else editor.api.dom.focus();
+        else focusEditor(editor);
       } else {
-        editor.api.dom.focus();
+        focusEditor(editor);
       }
 
-      editor.update.selection.set(range);
-      editor.api.dom.scrollIntoView(range);
+      if (!editor.state.readOnly) {
+        editor.update((tx) => {
+          selectionSet(tx, range);
+        });
+      }
+      scrollEditorIntoView(editor, range);
     };
 
     focusAndSelect();
@@ -395,7 +422,6 @@ function AllCommentsDialog({
   onBlockedChange: (blocked: boolean) => void;
   onNavigate: (id: string) => void;
 }) {
-  const { api: comments } = editor.plugin(CommentsPlugin);
   const userDirectory = useUserDirectory();
   const [filter, setFilter] = React.useState<CommentFilter>('all');
   const [query, setQuery] = React.useState('');
@@ -407,9 +433,9 @@ function AllCommentsDialog({
   const threadsRef = React.useRef<readonly CommentThread[]>([]);
   const readThreads = React.useCallback(() => {
     const next: CommentThread[] = [];
-    const { threadIds } = comments.getSnapshot();
+    const { threadIds } = commentsGetSnapshot(editor);
     for (let index = threadIds.length - 1; index >= 0; index -= 1) {
-      const thread = comments.getThread(threadIds[index]);
+      const thread = commentsGetThread(editor, threadIds[index]);
       if (thread) next.push(thread);
     }
     const { current } = threadsRef;
@@ -421,9 +447,13 @@ function AllCommentsDialog({
     }
     threadsRef.current = next;
     return next;
-  }, [comments]);
+  }, [editor]);
+  const subscribeThreads = React.useCallback(
+    (listener: () => void) => commentsSubscribeThreads(editor, listener),
+    [editor]
+  );
   const threads = React.useSyncExternalStore(
-    comments.subscribeThreads,
+    subscribeThreads,
     readThreads,
     readThreads
   );
@@ -653,12 +683,11 @@ function AllCommentsRow({
   onInteractionChange: (id: string, blocked: boolean) => void;
   onNavigate: () => void;
 }) {
-  const { api: comments } = editor.plugin(CommentsPlugin);
   const thread = useCommentThread(id);
   const isChangeTarget = thread?.target.type === 'change';
   const subscribe = React.useCallback(
     (listener: () => void) => {
-      const stopAttachments = comments.subscribeAttachments(listener);
+      const stopAttachments = commentsSubscribeAttachments(editor, listener);
       if (!isChangeTarget) return stopAttachments;
       const stopCommit = editor.subscribeCommit(listener);
       return () => {
@@ -666,7 +695,7 @@ function AllCommentsRow({
         stopCommit();
       };
     },
-    [comments, editor, isChangeTarget]
+    [editor, isChangeTarget]
   );
   const previewing = useEditorSelector(editor, isPreviewing, {
     dependsOn: 'authored',

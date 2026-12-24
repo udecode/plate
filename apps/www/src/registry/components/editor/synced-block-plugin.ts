@@ -5,6 +5,7 @@ import {
   definePlugin,
   type Descendant,
   type Editor,
+  type Transaction,
   editorReads,
   type ElementNode,
   PLUGINS,
@@ -16,8 +17,21 @@ import {
   isNodeSelection,
   nodeText,
   selectionRoot,
+  nodesAbove,
+  nodesGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  readClipboardSlice,
+  ReplaceSlice,
+  rootsCreate,
+  rootsGet,
+  rootsReplace,
+  selectionGet,
+  sliceReplace,
+  valueGet,
+  writeClipboardSlice,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { domCommands } from 'platejs/dom';
 import { BaseReferencePlugin } from 'platejs/reference';
 import {
@@ -194,7 +208,7 @@ export function buildSyncedBlockCopySlice(
       ? element.childRoots
       : null;
   const bodyKey = typeof childRoots?.body === 'string' ? childRoots.body : null;
-  const bodyRoot = bodyKey ? editor.read.value().roots?.[bodyKey] : undefined;
+  const bodyRoot = bodyKey ? valueGet(editor).roots?.[bodyKey] : undefined;
   const baseSlice: ContentSlice = {
     content: [element],
     openEnd: 0,
@@ -234,7 +248,7 @@ export function writeSyncedBlockSlice(
           .join('')}</div>`
       : '<span></span>';
 
-  editor.api.dom.clipboard.writeSlice(transfer, {
+  writeClipboardSlice(editor, transfer, {
     formats: { 'text/html': html },
     slice,
   });
@@ -249,7 +263,7 @@ const isTableNode = (node: ElementNode): boolean =>
 export function isEditorProposing(editor: SyncedBlockEditor): boolean {
   const authored = editor.plugin(AuthoredPlugin);
   if (!authored.installed) return false;
-  const view = authored.read.view();
+  const view = authoredView(editor);
   return 'intent' in view && view.intent === 'propose';
 }
 
@@ -270,10 +284,10 @@ const mustUnwrapAtSelection = (
 };
 
 const mustUnwrapInEditor = (editor: Editor): boolean =>
-  mustUnwrapAtSelection(editor, editor.read.selection(), (selection) => {
+  mustUnwrapAtSelection(editor, selectionGet(editor), (selection) => {
     const at = isNodeSelection(selection) ? selection.paths[0] : selection;
     if (!at) return false;
-    return Boolean(editor.read.nodes.above({ at, match: isTableNode }));
+    return Boolean(nodesAbove(editor, { at, match: isTableNode }));
   });
 
 const transformDetachedSyncedBody = (
@@ -774,7 +788,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
   ): void => {
     if (syncedIds.length === 0) return;
     const onPortalAttached = store.get('onPortalAttached');
-    const landedRoots = editor.read.value().roots;
+    const landedRoots = valueGet(editor).roots;
     for (const syncedId of syncedIds) {
       const content = landedRoots?.[toTransclusionRootKey(syncedId)];
       if (!onPortalAttached || content === undefined) continue;
@@ -794,10 +808,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
   };
 
   const applyMixedSyncedSlice = (
-    tx: Readonly<{
-      roots: Readonly<{ create: (root: string, value: Value) => unknown }>;
-      slice: Readonly<{ replace: (slice: ContentSlice) => unknown }>;
-    }>,
+    tx: Transaction,
     slice: ContentSlice,
     existingRoots: ReadonlySet<string>
   ): void => {
@@ -808,7 +819,8 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       for (const [key, rootNodes] of Object.entries(slice.roots)) {
         if (parseTransclusionRootKey(key) !== null) {
           if (!existingRoots.has(key)) {
-            tx.roots.create(
+            rootsCreate(
+              tx,
               key,
               rootNodes.length > 0
                 ? cloneJsonValue([...rootNodes])
@@ -835,7 +847,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
           openStart: slice.openStart,
         };
 
-    tx.slice.replace(sanitizedSlice);
+    sliceReplace(tx, sanitizedSlice);
   };
 
   const resolveCrossPagePaste = async (
@@ -859,7 +871,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       return;
     }
 
-    if (!active || editor.read.view.isReadOnly() || !editor.read.selection()) {
+    if (!active || editor.state.readOnly || !selectionGet(editor)) {
       return;
     }
 
@@ -882,9 +894,11 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       const unwrapped = unwrapSyncedBlocksInSlice(
         withFetchedRoots,
         new Set(sliceIds),
-        (key) => editor.read.value().roots?.[key]
+        (key) => valueGet(editor).roots?.[key]
       );
-      editor.update.slice.replace(unwrapped);
+      editor.update((tx) => {
+        tx.run(ReplaceSlice, { slice: unwrapped });
+      });
       return;
     }
 
@@ -893,7 +907,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       const canonicalContent =
         fetchedRows.get(singleId) ??
         withFetchedRoots.roots?.[toTransclusionRootKey(singleId)];
-      const existingBefore = new Set(editor.read.roots().map((e) => e.root));
+      const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
       const portalMeta = extractPortalMeta(withFetchedRoots.content[0]);
       const attached = attachSyncedBlockPortal(editor, {
         ...portalMeta,
@@ -907,7 +921,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
         const onRowLoaded = store.get('onRowLoaded');
         const snapshot = loadedSnapshots.find((s) => s.id === singleId);
         const landedRoot =
-          editor.read.value().roots?.[toTransclusionRootKey(singleId)];
+          valueGet(editor).roots?.[toTransclusionRootKey(singleId)];
         if (onRowLoaded && snapshot && landedRoot !== undefined) {
           onRowLoaded(snapshot, landedRoot);
         }
@@ -921,11 +935,11 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
         ? unwrapSyncedBlocksInSlice(
             withFetchedRoots,
             nullIds,
-            (key) => editor.read.value().roots?.[key]
+            (key) => valueGet(editor).roots?.[key]
           )
         : withFetchedRoots;
 
-    const existingBefore = new Set(editor.read.roots().map((e) => e.root));
+    const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
     const newlyAttached = loadedSnapshots.filter(
       (snapshot) => !existingBefore.has(toTransclusionRootKey(snapshot.id))
     );
@@ -935,7 +949,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
     });
 
     const onRowLoaded = store.get('onRowLoaded');
-    const landedRoots = editor.read.value().roots;
+    const landedRoots = valueGet(editor).roots;
     for (const snapshot of newlyAttached) {
       const landedRoot = landedRoots?.[toTransclusionRootKey(snapshot.id)];
       if (onRowLoaded && landedRoot !== undefined) {
@@ -960,7 +974,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
     },
     commands: ({ around }) => [
       around(domCommands.insertData, ({ input, next, state }) => {
-        const read = editor.api.dom.clipboard.readSlice(input);
+        const read = readClipboardSlice(editor, input);
         if (read.kind !== 'slice') return next();
 
         const sliceIds = extractTransclusionIdsFromSlice(read.slice);
@@ -978,7 +992,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
               ? selection.paths[0]
               : selection;
             if (!at) return false;
-            return Boolean(state.nodes.above({ at, match: isTableNode }));
+            return Boolean(nodesAbove(editor, { at, match: isTableNode }));
           }
         );
 
@@ -989,7 +1003,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
             readExistingRoot
           );
           return state.transaction((tx) => {
-            tx.slice.replace(unwrapped);
+            sliceReplace(tx, unwrapped);
           });
         }
 
@@ -1007,7 +1021,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
             const rootKey = toTransclusionRootKey(singleId);
             const portalMeta = extractPortalMeta(slice.content[0]);
             return state.transaction((tx) => {
-              tx.nodes.insert({
+              nodesInsert(tx, {
                 ...portalMeta,
                 childRoots: { body: rootKey },
                 children: [{ text: '' }],
@@ -1248,7 +1262,7 @@ export function scanWorkspaceUnlinkedMentions(
     const editor = workspace.doc(summary.id).editor();
     if (!editor) continue;
     documents.push({
-      document: editor.read.value(),
+      document: valueGet(editor),
       documentId: summary.id,
       title: summary.title || summary.id,
     });
@@ -1387,7 +1401,7 @@ export function convertUnlinkedMentionToLink(
   candidate: UnlinkedMentionCandidate,
   options?: ConvertUnlinkedMentionOptions
 ): boolean {
-  if (editor.read.view.isReadOnly() || isEditorProposing(editor)) return false;
+  if (editor.state.readOnly || isEditorProposing(editor)) return false;
 
   const targetDocId = parseDocId(candidate.targetDocId);
   if (!targetDocId) return false;
@@ -1419,7 +1433,7 @@ export function convertUnlinkedMentionToLink(
   };
 
   if (candidate.rootKey) {
-    const rootNodes = editor.read.value().roots?.[candidate.rootKey];
+    const rootNodes = valueGet(editor).roots?.[candidate.rootKey];
     if (!rootNodes || rootNodes.length === 0) return false;
     const clonedRoot = cloneJsonValue([...rootNodes]);
 
@@ -1454,7 +1468,7 @@ export function convertUnlinkedMentionToLink(
     };
     const { rootKey } = candidate;
     editor.update((tx) => {
-      tx.roots.replace(rootKey, clonedRoot);
+      rootsReplace(tx, rootKey, clonedRoot);
     });
     return true;
   }
@@ -1462,7 +1476,7 @@ export function convertUnlinkedMentionToLink(
   let blockPath: readonly number[] | null = null;
   if (candidate.blockId) {
     const byId = findTopLevelBlockById(
-      editor.read.value().children,
+      valueGet(editor).children,
       candidate.blockId
     );
     if (byId) blockPath = [byId.index];
@@ -1473,7 +1487,7 @@ export function convertUnlinkedMentionToLink(
   }
   if (!blockPath) return false;
 
-  const entry = editor.read.nodes.get(blockPath);
+  const entry = nodesGet(editor, blockPath);
   if (!entry || !isElementNode(entry[0])) return false;
 
   const replaced = replacePlainTextSpanInChildren(
@@ -1486,7 +1500,7 @@ export function convertUnlinkedMentionToLink(
 
   const targetPath = [...blockPath];
   editor.update((tx) => {
-    tx.nodes.replaceChildren(replaced.nextChildren, { at: targetPath });
+    nodesReplaceChildren(tx, replaced.nextChildren, { at: targetPath });
   });
   return true;
 }

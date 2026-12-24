@@ -8,6 +8,10 @@ import {
   rangeEdges,
   rangeIsExpanded,
   selectionRoot,
+  focusEditor,
+  getEditableElement,
+  nodesEntries,
+  selectionGet,
 } from 'platejs';
 import {
   type Editor,
@@ -17,6 +21,9 @@ import {
   useEditorSelector,
   useModelEditor,
   useOptionalEditor,
+  fontFamilyClear,
+  fontFamilySet,
+  fontFamilyValue,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -261,10 +268,10 @@ function MountedFontFamilyToolbarButton({
 
       if (!plugin.installed) return { mixed: false, value: '' };
 
-      const selection = current.read.selection();
+      const selection = selectionGet(current);
 
       if (!selection || !rangeIsExpanded(selection)) {
-        return { mixed: false, value: plugin.read.value()?.trim() ?? '' };
+        return { mixed: false, value: fontFamilyValue(current)?.trim() ?? '' };
       }
 
       const [start, end] = rangeEdges(selection);
@@ -272,7 +279,7 @@ function MountedFontFamilyToolbarButton({
       const seen: string[] = [];
       let scanned = 0;
 
-      for (const [text, path] of current.read.nodes.entries({
+      for (const [text, path] of nodesEntries(current, {
         at: selection,
         match: isTextNode,
         root: selectionRoot(selection),
@@ -338,24 +345,21 @@ function MountedFontFamilyToolbarButton({
 
   const applyFont = (value: string | null) => {
     if (
-      editor.read.view.isReadOnly() ||
+      editor.state.readOnly ||
       !editor.plugin(FontFamilyPlugin).installed ||
-      !editor.read.selection()
+      !selectionGet(editor)
     ) {
       return;
     }
-
-    const plugin = editor.plugin(FontFamilyPlugin);
-
     if (value === null || value.trim() === '') {
-      plugin.update.clear();
+      fontFamilyClear(editor);
       setOpen(false);
       return;
     }
 
     const next = value.trim();
 
-    plugin.update.set(next);
+    fontFamilySet(editor, next);
 
     recordRecentFont(modelEditor, next);
     onRecentFontsChange?.(
@@ -391,8 +395,8 @@ function MountedFontFamilyToolbarButton({
         data-slot="font-family-menu"
         onFinalFocus={(event) => {
           event.preventDefault();
-          if (!editor.read.view.isReadOnly() && editor.api.dom.editable()) {
-            editor.api.dom.focus();
+          if (!editor.state.readOnly && getEditableElement(editor)) {
+            focusEditor(editor);
           }
         }}
       >

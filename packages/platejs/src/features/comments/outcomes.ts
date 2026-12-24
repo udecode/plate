@@ -13,6 +13,8 @@ import {
   type TextNode,
   type Transaction,
   rangeEquals,
+  childrenGet,
+  valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import type {
@@ -89,7 +91,7 @@ const readPersistedChangeOutcome = (
         };
       }
     | undefined;
-  const records = rawSession?.value?.records ?? rootEd.read.value().records;
+  const records = rawSession?.value?.records ?? valueGet(rootEd).records;
   if (!records || typeof records !== 'object') return null;
 
   let hasAccepted = false;
@@ -290,7 +292,7 @@ export function getRootNodes(
   editor: Editor,
   root?: string
 ): readonly Descendant[] {
-  return editor.read.children(root ?? 'main');
+  return childrenGet(editor, root ?? 'main');
 }
 
 export function toDocRoot(root?: string): string | undefined {

@@ -66,7 +66,7 @@ export const transformPliteToPlate = ({
 
 export const pliteToPlateCodemod: CodemodDefinition = {
   description:
-    'Migrate a Plite React codebase to Plate (imports, EditorContent, DOMEditor -> editor.api.dom, history/dom/authored plugins, and structured TODOs).',
+    'Migrate a Plite React codebase to Plate (imports, EditorContent, DOMEditor -> platejs DOM helpers, history/dom/authored plugins, and structured TODOs).',
   id: 'plite-to-plate',
   transform: transformPliteToPlate,
   updatesPackageJson: true,

@@ -14,7 +14,6 @@ import {
   type Path,
   type Point,
   type Range,
-  txSelection,
   isElementNode,
   isRange,
   isTextNode,
@@ -25,10 +24,27 @@ import {
   rangeEquals,
   rangeIsCollapsed,
   rangeStart,
+  childrenGet,
+  focusEditor,
+  nodesIsContent,
+  resolveDOMRange,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionSet,
 } from 'platejs';
 import { applyDiagnosticActions } from 'platejs/diagnostics';
-import { BaseLintPlugin, type LintFinding, type LintRule } from 'platejs/lint';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  BaseLintPlugin,
+  type LintFinding,
+  type LintRule,
+  lintMove,
+  lintRange,
+  lintAt,
+  lintDismiss,
+  lintFindings,
+  lintFix,
+} from 'platejs/lint';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   toReactPlugin,
@@ -145,12 +161,11 @@ const restartTimer = (
 
 /** Apply the primary fix for the highest-severity finding at the caret. */
 export function applyPrimaryLintFix(editor: Editor): boolean {
-  const lint = editor.plugin(BaseLintPlugin);
-  const primary = lint.api.at()[0];
+  const primary = lintAt(editor)[0];
 
   if (!primary || primary.fixes.length === 0) return false;
 
-  return Boolean(lint.update.fix(primary.id));
+  return Boolean(lintFix(editor, primary.id));
 }
 
 /** Apply every fixable lint finding in one atomic, single-undo transaction. */
@@ -158,8 +173,7 @@ export function fixAllLintFindings(
   editor: Editor,
   findings?: readonly LintFinding[]
 ): number {
-  const lint = editor.plugin(BaseLintPlugin);
-  const targets = (findings ?? lint.api.findings()).filter(
+  const targets = (findings ?? lintFindings(editor)).filter(
     (finding) => finding.fixes.length > 0
   );
 
@@ -173,12 +187,14 @@ export function fixAllLintFindings(
 
 /** Findings in document order, read again whenever the list changes. */
 export function useLintFindings() {
-  const lint = useEditor().plugin(BaseLintPlugin);
+  const editor = useEditor();
+  const lint = editor.plugin(BaseLintPlugin);
+  const getSnapshot = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
     lint.store.subscribe,
-    lint.api.findings,
-    lint.api.findings
+    getSnapshot,
+    getSnapshot
   );
 }
 
@@ -198,8 +214,9 @@ export function useLintFindingsAt() {
     },
     [editor, lint]
   );
+  const getSnapshot = React.useCallback(() => lintAt(editor), [editor]);
 
-  return React.useSyncExternalStore(subscribe, lint.api.at, lint.api.at);
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function LintPopover({
@@ -259,9 +276,8 @@ export function LintPopover({
 
   const { manualRange, matchesFinding } = useEditorSelector(
     (current) => {
-      const selection = current.read.selection();
-      const currentLint = current.plugin(BaseLintPlugin);
-      const currentFindings = currentLint.api.at();
+      const selection = selectionGet(current);
+      const currentFindings = lintAt(current);
       const expanded =
         selection !== null &&
         isRange(selection) &&
@@ -269,7 +285,7 @@ export function LintPopover({
       const matched =
         expanded &&
         currentFindings.some((item) => {
-          const itemRange = currentLint.api.range(item.id);
+          const itemRange = lintRange(current, item.id);
 
           return itemRange !== null && rangeEquals(selection, itemRange);
         });
@@ -334,10 +350,10 @@ export function LintPopover({
   const locked = useEditorSelector(
     (current) => {
       if (primaryId === undefined) return false;
-      const range = current.plugin(BaseLintPlugin).api.range(primaryId);
+      const range = lintRange(current, primaryId);
       const lock = current.plugin(BaseLockPlugin);
 
-      return Boolean(lock.installed && range && lock.read.isLocked(range));
+      return Boolean(lock.installed && range && isLocked(current, range));
     },
     { equalityFn: Object.is }
   );
@@ -362,9 +378,9 @@ export function LintPopover({
 
       const matched: LintFinding[] = [];
 
-      for (const finding of lint.api.findings()) {
-        const range = lint.api.range(finding.id);
-        const findingDom = range && editor.api.dom.resolveDOMRange(range);
+      for (const finding of lintFindings(editor)) {
+        const range = lintRange(editor, finding.id);
+        const findingDom = range && resolveDOMRange(editor, range);
 
         if (!findingDom) continue;
         if (
@@ -505,12 +521,12 @@ export function LintPopover({
     const offCommit = editor.subscribeCommit((commit) => {
       if (
         commit.changed.has('document') ||
-        (!holdingHoverClick && lint.api.at().length > 0)
+        (!holdingHoverClick && lintAt(editor).length > 0)
       ) {
         resetHover();
         return;
       }
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
       if (
         selection !== null &&
         isRange(selection) &&
@@ -553,13 +569,13 @@ export function LintPopover({
   React.useEffect(() => {
     if (!closed) return undefined;
 
-    const reconcileEdited = (current: ReturnType<typeof lint.api.at>) => {
+    const reconcileEdited = (current: readonly LintFinding[]) => {
       if (current.length === 0) {
         setClosed(null);
         return;
       }
       if (current.some((finding) => finding.id === closed.id)) return;
-      if (lint.api.range(closed.id) === null) {
+      if (lintRange(editor, closed.id) === null) {
         const sameRule = current.find(
           (finding) => finding.ruleId === closed.ruleId
         );
@@ -571,13 +587,13 @@ export function LintPopover({
       }
       setClosed(null);
     };
-    const onStore = () => reconcileEdited(lint.api.at());
+    const onStore = () => reconcileEdited(lintAt(editor));
     const onCommit = (
       commit: Readonly<{
         changed: Readonly<{ has: (kind: 'document') => boolean }>;
       }>
     ) => {
-      const current = lint.api.at();
+      const current = lintAt(editor);
 
       if (current.length === 0) {
         setClosed(null);
@@ -637,8 +653,8 @@ export function LintPopover({
         : () => {
             void layoutTick;
             void version;
-            const range = lint.api.range(primaryId);
-            const domRange = range && editor.api.dom.resolveDOMRange(range);
+            const range = lintRange(editor, primaryId);
+            const domRange = range && resolveDOMRange(editor, range);
 
             if (domRange) {
               const rects = Array.from(domRange.getClientRects()).filter(
@@ -656,15 +672,15 @@ export function LintPopover({
 
             if (liveHoverStateRef.current.isHoverMode) return [];
 
-            const selection = editor.read.selection();
+            const selection = selectionGet(editor);
             const caretUntilPainted =
-              selection && editor.api.dom.resolveDOMRange(selection);
+              selection && resolveDOMRange(editor, selection);
 
             return caretUntilPainted
               ? [caretUntilPainted.getBoundingClientRect()]
               : [];
           },
-    [editor, isOpen, layoutTick, lint, primaryId, version]
+    [editor, isOpen, layoutTick, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
@@ -753,7 +769,7 @@ export function LintPopover({
                     <Button
                       key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
                       onClick={() => {
-                        lint.update.fix(finding.id, index);
+                        lintFix(editor, finding.id, index);
                         if (isHoverMode) closeHover();
                       }}
                       size="sm"
@@ -771,10 +787,10 @@ export function LintPopover({
                 {!locked && finding.fixes.length > 0 && (
                   <Button
                     onClick={() => {
-                      if (lint.update.fix(finding.id)) {
+                      if (lintFix(editor, finding.id)) {
                         if (isHoverMode) closeHover();
-                        lint.update.move(1);
-                        editor.api.dom.focus();
+                        lintMove(editor, 1);
+                        focusEditor(editor);
                       }
                     }}
                     size="sm"
@@ -793,7 +809,7 @@ export function LintPopover({
                 ) : (
                   <Button
                     onClick={() => {
-                      lint.api.dismiss(finding.id);
+                      lintDismiss(editor, finding.id);
                       if (isHoverMode) closeHover();
                     }}
                     size="sm"
@@ -1575,15 +1591,15 @@ type CachedBlockSentences = Readonly<{
 
 const isInlineSubtree = (editor: Editor, node: Descendant): boolean => {
   if (isTextNode(node)) return true;
-  if (!editor.read.schema.isInline(node)) return false;
-  if (editor.read.schema.isVoid(node)) return true;
+  if (!editor.state.schema.isInline(node)) return false;
+  if (editor.state.schema.isVoid(node)) return true;
 
   return node.children.every((child) => isInlineSubtree(editor, child));
 };
 
 const isProseTextElement = (editor: Editor, block: ElementNode): boolean =>
-  !editor.read.schema.isInline(block) &&
-  !editor.read.schema.isVoid(block) &&
+  !editor.state.schema.isInline(block) &&
+  !editor.state.schema.isVoid(block) &&
   block.children.length > 0 &&
   block.children.every((child) => isInlineSubtree(editor, child)) &&
   isSentenceProseBlock(editor, block);
@@ -1602,7 +1618,7 @@ const projectSentenceBlock = (
       const relativePath = [...parent, index];
 
       if (isTextNode(child)) {
-        if (!editor.read.nodes.isContent(child)) continue;
+        if (!nodesIsContent(editor, child)) continue;
 
         const start = offset;
 
@@ -1612,7 +1628,7 @@ const projectSentenceBlock = (
         continue;
       }
 
-      if (editor.read.schema.isVoid(child)) {
+      if (editor.state.schema.isVoid(child)) {
         chunks.push('\uFFFC');
         offset += 1;
         continue;
@@ -1710,6 +1726,116 @@ const sentenceLensInitialState: SentenceLensPluginState = {
   rolePreset: 'editorial',
   version: 0,
 };
+
+type SentenceLensRuntime = Readonly<{
+  at: (view: Editor) => SentenceLensItem | null;
+  lengthReport: () => SentenceLengthReport;
+  mode: () => SentenceLensMode;
+  range: (id: string) => Range | null;
+  rolePreset: () => SentenceRolePresetId;
+  roleSummary: () => readonly SentenceRoleSummaryItem[];
+  select: (view: Editor, id: string) => boolean;
+  sentences: () => readonly SentenceLensItem[];
+  setClassifier: (classifier: SentenceRoleClassifier | null) => void;
+  setMode: (mode: SentenceLensMode) => void;
+  setRolePreset: (rolePreset: SentenceRolePresetId) => void;
+  stepBucket: (view: Editor, bucket: SentenceLengthBucket) => boolean;
+  stepRole: (view: Editor, roleId: SentenceRoleId) => boolean;
+}>;
+
+const sentenceLensRuntimes = new WeakMap<object, SentenceLensRuntime>();
+
+const getSentenceLensRuntime = (editor: Editor): SentenceLensRuntime | null => {
+  const portal = editor.plugin(BaseSentenceLensPlugin);
+
+  return portal.installed
+    ? (sentenceLensRuntimes.get(portal.store) ?? null)
+    : null;
+};
+
+/** Sentence under the caret in the active lens mode, or null. */
+export function sentenceLensAt(editor: Editor): SentenceLensItem | null {
+  return getSentenceLensRuntime(editor)?.at(editor) ?? null;
+}
+
+/** Live 5-bucket sentence-length distribution, histogram, and rebalance suggestions. */
+export function sentenceLensLengthReport(editor: Editor): SentenceLengthReport {
+  return getSentenceLensRuntime(editor)?.lengthReport() ?? EMPTY_LENGTH_REPORT;
+}
+
+/** Active sentence highlight lens mode (`off` | `length` | `roles`). */
+export function sentenceLensMode(editor: Editor): SentenceLensMode {
+  return getSentenceLensRuntime(editor)?.mode() ?? 'off';
+}
+
+/** Document range for a sentence lens item ID, or null. */
+export function sentenceLensRange(editor: Editor, id: string): Range | null {
+  return getSentenceLensRuntime(editor)?.range(id) ?? null;
+}
+
+/** Active semantic sentence role preset (`editorial` | `enterprise`). */
+export function sentenceLensRolePreset(editor: Editor): SentenceRolePresetId {
+  return getSentenceLensRuntime(editor)?.rolePreset() ?? 'editorial';
+}
+
+/** Per-role sentence counts and shares for the active semantic role preset. */
+export function sentenceLensRoleSummary(
+  editor: Editor
+): readonly SentenceRoleSummaryItem[] {
+  return getSentenceLensRuntime(editor)?.roleSummary() ?? NO_ROLE_SUMMARY;
+}
+
+/** Analyzed sentences in document order for the active lens mode. */
+export function sentenceLensSentences(
+  editor: Editor
+): readonly SentenceLensItem[] {
+  return getSentenceLensRuntime(editor)?.sentences() ?? NO_SENTENCE_ITEMS;
+}
+
+/** Set or clear a custom semantic sentence role classifier. */
+export function sentenceLensSetClassifier(
+  editor: Editor,
+  classifier: SentenceRoleClassifier | null
+): void {
+  getSentenceLensRuntime(editor)?.setClassifier(classifier);
+}
+
+/** Switch the active sentence highlight lens mode. */
+export function sentenceLensSetMode(
+  editor: Editor,
+  mode: SentenceLensMode
+): void {
+  getSentenceLensRuntime(editor)?.setMode(mode);
+}
+
+/** Switch the active semantic sentence role preset. */
+export function sentenceLensSetRolePreset(
+  editor: Editor,
+  rolePreset: SentenceRolePresetId
+): void {
+  getSentenceLensRuntime(editor)?.setRolePreset(rolePreset);
+}
+
+/** Select the sentence range for a sentence lens item ID. */
+export function sentenceLensSelect(editor: Editor, id: string): boolean {
+  return getSentenceLensRuntime(editor)?.select(editor, id) ?? false;
+}
+
+/** Step selection to the next sentence matching `bucket`. */
+export function sentenceLensStepBucket(
+  editor: Editor,
+  bucket: SentenceLengthBucket
+): boolean {
+  return getSentenceLensRuntime(editor)?.stepBucket(editor, bucket) ?? false;
+}
+
+/** Step selection to the next sentence matching `roleId`. */
+export function sentenceLensStepRole(
+  editor: Editor,
+  roleId: SentenceRoleId
+): boolean {
+  return getSentenceLensRuntime(editor)?.stepRole(editor, roleId) ?? false;
+}
 
 /**
  * View-local dual-mode sentence highlight lens (`Off | Sentence length | Sentence roles`).
@@ -2002,7 +2128,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
     const mode = pluginStore.get('mode');
     const rolePreset = pluginStore.get('rolePreset');
     const classifier = pluginStore.get('classifier');
-    const children = editor.read.children();
+    const children = childrenGet(editor);
 
     if (mode === 'off') {
       if (indexCache.mode !== 'off') {
@@ -2067,7 +2193,7 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
         }
 
         if (
-          !editor.read.schema.isVoid(element) &&
+          !editor.state.schema.isVoid(element) &&
           element.children.length > 0
         ) {
           walkBlocks(element.children, path);
@@ -2160,97 +2286,149 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
     return nextAfter ?? matches[0];
   };
 
+  const runtime: SentenceLensRuntime = {
+    at: (view: Editor): SentenceLensItem | null => {
+      const mode = pluginStore.get('mode');
+
+      if (mode === 'off') return null;
+
+      const selection = selectionGet(view);
+
+      if (!selection) return null;
+
+      const current = ensureIndex();
+
+      if (
+        atCache.revision === current.revision &&
+        atCache.selection !== null &&
+        rangeEquals(atCache.selection, selection)
+      ) {
+        return atCache.item;
+      }
+
+      const { focus } = selection;
+      let matched: SentenceLensItem | null = null;
+
+      for (const info of current.byId.values()) {
+        const offset = offsetInSentenceProjection(
+          info.projection,
+          info.blockPath,
+          focus
+        );
+
+        if (
+          offset !== null &&
+          offset >= info.entry.start &&
+          offset <= info.entry.end
+        ) {
+          matched = info.entry.item;
+          break;
+        }
+      }
+
+      atCache = {
+        item: matched,
+        revision: current.revision,
+        selection,
+      };
+
+      return matched;
+    },
+    lengthReport: (): SentenceLengthReport => ensureIndex().report,
+    mode: (): SentenceLensMode => pluginStore.get('mode'),
+    range: (id: string): Range | null => resolveRange(id),
+    rolePreset: (): SentenceRolePresetId => pluginStore.get('rolePreset'),
+    roleSummary: (): readonly SentenceRoleSummaryItem[] =>
+      pluginStore.get('mode') === 'roles'
+        ? ensureIndex().roleSummary
+        : NO_ROLE_SUMMARY,
+    select: (view: Editor, id: string): boolean => {
+      if (pluginStore.get('mode') === 'off') return false;
+
+      const range = resolveRange(id);
+
+      if (!range) return false;
+      if (!view.state.readOnly) {
+        view.update((tx) => {
+          selectionSet(tx, range);
+        });
+      }
+
+      return true;
+    },
+    sentences: (): readonly SentenceLensItem[] => ensureIndex().items,
+    setClassifier: (classifier: SentenceRoleClassifier | null) => {
+      abortAllInflight();
+      pluginStore.set({ classifier });
+      if (pluginStore.get('mode') === 'roles') {
+        bumpRevision();
+        ensureIndex();
+      }
+    },
+    setMode: (mode: SentenceLensMode) => {
+      if (pluginStore.get('mode') === mode) return;
+      abortAllInflight();
+      pluginStore.set({ active: mode !== 'off', mode });
+      bumpRevision();
+      if (mode !== 'off') {
+        ensureIndex();
+      }
+    },
+    setRolePreset: (rolePreset: SentenceRolePresetId) => {
+      if (pluginStore.get('rolePreset') === rolePreset) return;
+      abortAllInflight();
+      pluginStore.set({ rolePreset });
+      if (pluginStore.get('mode') === 'roles') {
+        bumpRevision();
+        ensureIndex();
+      }
+    },
+    stepBucket: (view: Editor, bucket: SentenceLengthBucket): boolean => {
+      if (pluginStore.get('mode') === 'off') return false;
+
+      const target = pickNextRange(
+        selectionGet(view),
+        resolveMatchingRanges((item) => item.bucket === bucket)
+      );
+
+      if (!target) return false;
+      if (!view.state.readOnly) {
+        view.update((tx) => {
+          selectionSet(tx, target.range);
+        });
+      }
+
+      return true;
+    },
+    stepRole: (view: Editor, roleId: SentenceRoleId): boolean => {
+      if (pluginStore.get('mode') !== 'roles') return false;
+
+      const target = pickNextRange(
+        selectionGet(view),
+        resolveMatchingRanges((item) => item.primaryRole === roleId)
+      );
+
+      if (!target) return false;
+      if (!view.state.readOnly) {
+        view.update((tx) => {
+          selectionSet(tx, target.range);
+        });
+      }
+
+      return true;
+    },
+  };
+
+  sentenceLensRuntimes.set(pluginStore, runtime);
+
   return {
     activate: ({ onCleanup }) => {
       onCleanup(() => {
         abortAllInflight();
         listeners.clear();
+        sentenceLensRuntimes.delete(pluginStore);
       });
     },
-    api: () => ({
-      at: (): SentenceLensItem | null => {
-        const mode = pluginStore.get('mode');
-
-        if (mode === 'off') return null;
-
-        const selection = editor.read.selection();
-
-        if (!selection) return null;
-
-        const current = ensureIndex();
-
-        if (
-          atCache.revision === current.revision &&
-          atCache.selection !== null &&
-          rangeEquals(atCache.selection, selection)
-        ) {
-          return atCache.item;
-        }
-
-        const { focus } = selection;
-        let matched: SentenceLensItem | null = null;
-
-        for (const info of current.byId.values()) {
-          const offset = offsetInSentenceProjection(
-            info.projection,
-            info.blockPath,
-            focus
-          );
-
-          if (
-            offset !== null &&
-            offset >= info.entry.start &&
-            offset <= info.entry.end
-          ) {
-            matched = info.entry.item;
-            break;
-          }
-        }
-
-        atCache = {
-          item: matched,
-          revision: current.revision,
-          selection,
-        };
-
-        return matched;
-      },
-      lengthReport: (): SentenceLengthReport => ensureIndex().report,
-      mode: (): SentenceLensMode => pluginStore.get('mode'),
-      range: (id: string): Range | null => resolveRange(id),
-      rolePreset: (): SentenceRolePresetId => pluginStore.get('rolePreset'),
-      roleSummary: (): readonly SentenceRoleSummaryItem[] =>
-        pluginStore.get('mode') === 'roles'
-          ? ensureIndex().roleSummary
-          : NO_ROLE_SUMMARY,
-      sentences: (): readonly SentenceLensItem[] => ensureIndex().items,
-      setClassifier: (classifier: SentenceRoleClassifier | null) => {
-        abortAllInflight();
-        pluginStore.set({ classifier });
-        if (pluginStore.get('mode') === 'roles') {
-          bumpRevision();
-          ensureIndex();
-        }
-      },
-      setMode: (mode: SentenceLensMode) => {
-        if (pluginStore.get('mode') === mode) return;
-        abortAllInflight();
-        pluginStore.set({ active: mode !== 'off', mode });
-        bumpRevision();
-        if (mode !== 'off') {
-          ensureIndex();
-        }
-      },
-      setRolePreset: (rolePreset: SentenceRolePresetId) => {
-        if (pluginStore.get('rolePreset') === rolePreset) return;
-        abortAllInflight();
-        pluginStore.set({ rolePreset });
-        if (pluginStore.get('mode') === 'roles') {
-          bumpRevision();
-          ensureIndex();
-        }
-      },
-    }),
     decorate: {
       observe: ({ refresh }) => {
         const trigger = () => {
@@ -2328,44 +2506,6 @@ export const BaseSentenceLensPlugin = definePlugin('sentenceLens', {
         pluginStore.set({ version: revision });
       },
     },
-    update: ({ editor: view, tx }) => ({
-      select: txSelection((id: string): boolean => {
-        if (pluginStore.get('mode') === 'off') return false;
-
-        const range = resolveRange(id);
-
-        if (!range) return false;
-        tx.selection.set(range);
-
-        return true;
-      }),
-      stepBucket: txSelection((bucket: SentenceLengthBucket): boolean => {
-        if (pluginStore.get('mode') === 'off') return false;
-
-        const target = pickNextRange(
-          view.read.selection(),
-          resolveMatchingRanges((item) => item.bucket === bucket)
-        );
-
-        if (!target) return false;
-        tx.selection.set(target.range);
-
-        return true;
-      }),
-      stepRole: txSelection((roleId: SentenceRoleId): boolean => {
-        if (pluginStore.get('mode') !== 'roles') return false;
-
-        const target = pickNextRange(
-          view.read.selection(),
-          resolveMatchingRanges((item) => item.primaryRole === roleId)
-        );
-
-        if (!target) return false;
-        tx.selection.set(target.range);
-
-        return true;
-      }),
-    }),
   };
 });
 
@@ -2381,12 +2521,17 @@ export function useSentenceLensRolePreset(): SentenceRolePresetId {
 
 /** Analyzed sentences in document order for the active lens mode. */
 export function useSentenceLensItems(): readonly SentenceLensItem[] {
-  const lens = useEditor().plugin(BaseSentenceLensPlugin);
+  const editor = useEditor();
+  const lens = editor.plugin(BaseSentenceLensPlugin);
+  const getSnapshot = React.useCallback(
+    () => sentenceLensSentences(editor),
+    [editor]
+  );
 
   return React.useSyncExternalStore(
     lens.store.subscribe,
-    lens.api.sentences,
-    lens.api.sentences
+    getSnapshot,
+    getSnapshot
   );
 }
 
@@ -2406,29 +2551,40 @@ export function useSentenceLensAt(): SentenceLensItem | null {
     },
     [editor, lens]
   );
+  const getSnapshot = React.useCallback(() => sentenceLensAt(editor), [editor]);
 
-  return React.useSyncExternalStore(subscribe, lens.api.at, lens.api.at);
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Live 5-bucket sentence-length distribution, 20-segment histogram, and rebalance suggestions. */
 export function useSentenceLengthReport(): SentenceLengthReport {
-  const lens = useEditor().plugin(BaseSentenceLensPlugin);
+  const editor = useEditor();
+  const lens = editor.plugin(BaseSentenceLensPlugin);
+  const getSnapshot = React.useCallback(
+    () => sentenceLensLengthReport(editor),
+    [editor]
+  );
 
   return React.useSyncExternalStore(
     lens.store.subscribe,
-    lens.api.lengthReport,
-    lens.api.lengthReport
+    getSnapshot,
+    getSnapshot
   );
 }
 
 /** Live per-role sentence counts and shares for the active semantic role preset. */
 export function useSentenceRoleSummary(): readonly SentenceRoleSummaryItem[] {
-  const lens = useEditor().plugin(BaseSentenceLensPlugin);
+  const editor = useEditor();
+  const lens = editor.plugin(BaseSentenceLensPlugin);
+  const getSnapshot = React.useCallback(
+    () => sentenceLensRoleSummary(editor),
+    [editor]
+  );
 
   return React.useSyncExternalStore(
     lens.store.subscribe,
-    lens.api.roleSummary,
-    lens.api.roleSummary
+    getSnapshot,
+    getSnapshot
   );
 }
 
@@ -2445,14 +2601,14 @@ const isCaretInsideDiagnosticSpan = (
 ): boolean => {
   const lint = editor.plugin(BaseLintPlugin);
 
-  if (lint.installed && lint.api.at().length > 0) return true;
+  if (lint.installed && lintAt(editor).length > 0) return true;
   if (!editable) return false;
 
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection) return false;
 
-  const domRange = editor.api.dom.resolveDOMRange(selection);
+  const domRange = resolveDOMRange(editor, selection);
 
   if (!domRange) return false;
 
@@ -2468,7 +2624,6 @@ const isCaretInsideDiagnosticSpan = (
 
 export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
-  const lens = editor.plugin(BaseSentenceLensPlugin);
   const mode = useSentenceLensMode();
   const caretSentence = useSentenceLensAt();
   const allSentences = useSentenceLensItems();
@@ -2524,15 +2679,14 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
         };
       }
 
-      const selection = current.read.selection();
-      const currentLens = current.plugin(BaseSentenceLensPlugin);
-      const activeSentence = currentLens.api.at();
+      const selection = selectionGet(current);
+      const activeSentence = sentenceLensAt(current);
       const expanded =
         selection !== null &&
         isRange(selection) &&
         !rangeIsCollapsed(selection);
       const sentenceRange = activeSentence
-        ? currentLens.api.range(activeSentence.id)
+        ? sentenceLensRange(current, activeSentence.id)
         : null;
       const matched = Boolean(
         expanded && sentenceRange && rangeEquals(selection, sentenceRange)
@@ -2560,7 +2714,7 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
 
     const editable = editableElement ?? editableRef.current;
     const onCommit = () => {
-      const nextKey = lens.api.at()?.sentenceKey ?? null;
+      const nextKey = sentenceLensAt(editor)?.sentenceKey ?? null;
 
       if (nextKey !== closed.sentenceKey) {
         setClosed(null);
@@ -2577,7 +2731,7 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
       offCommit();
       editable?.removeEventListener('focusout', onFocusOut);
     };
-  }, [closed, editableElement, editableRef, editor, lens]);
+  }, [closed, editableElement, editableRef, editor]);
 
   const isClosedAtCaret =
     closed !== null &&
@@ -2716,8 +2870,8 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
         : () => {
             void layoutTick;
             void version;
-            const range = lens.api.range(activeId);
-            const domRange = range && editor.api.dom.resolveDOMRange(range);
+            const range = sentenceLensRange(editor, activeId);
+            const domRange = range && resolveDOMRange(editor, range);
 
             if (domRange) {
               const rects = Array.from(domRange.getClientRects()).filter(
@@ -2735,7 +2889,7 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
 
             return [];
           },
-    [activeId, editor, isOpen, layoutTick, lens, version]
+    [activeId, editor, isOpen, layoutTick, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
@@ -2867,7 +3021,6 @@ export function SentenceLensAssist({
   className?: string;
 }> = {}) {
   const editor = useEditor();
-  const lens = editor.plugin(BaseSentenceLensPlugin);
   const editableElement = useEditorEditableElement(editor);
   const mode = useSentenceLensMode();
   const rolePreset = useSentenceLensRolePreset();
@@ -2876,12 +3029,12 @@ export function SentenceLensAssist({
   const [open, setOpen] = React.useState(false);
 
   const scrollSelectionIntoView = () => {
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     if (selection) {
-      editor.api.dom.scrollIntoView(selection, { scrollMode: 'if-needed' });
+      scrollEditorIntoView(editor, selection, { scrollMode: 'if-needed' });
     }
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   return (
@@ -2943,7 +3096,7 @@ export function SentenceLensAssist({
                   )}
                   data-lens-option={option.value}
                   key={option.value}
-                  onClick={() => lens.api.setMode(option.value)}
+                  onClick={() => sentenceLensSetMode(editor, option.value)}
                   onMouseDown={(event) => event.preventDefault()}
                   role="radio"
                   type="button"
@@ -2999,7 +3152,7 @@ export function SentenceLensAssist({
                     data-bucket-button={stat.bucket}
                     disabled={stat.count === 0}
                     onClick={() => {
-                      if (lens.update.stepBucket(stat.bucket)) {
+                      if (sentenceLensStepBucket(editor, stat.bucket)) {
                         scrollSelectionIntoView();
                       }
                     }}
@@ -3047,7 +3200,9 @@ export function SentenceLensAssist({
                         <button
                           className="flex w-full items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-xs text-foreground hover:bg-accent"
                           onClick={() => {
-                            if (lens.update.stepBucket(suggestion.bucket)) {
+                            if (
+                              sentenceLensStepBucket(editor, suggestion.bucket)
+                            ) {
                               scrollSelectionIntoView();
                             }
                           }}
@@ -3111,7 +3266,9 @@ export function SentenceLensAssist({
                       )}
                       data-role-preset={presetId}
                       key={presetId}
-                      onClick={() => lens.api.setRolePreset(presetId)}
+                      onClick={() =>
+                        sentenceLensSetRolePreset(editor, presetId)
+                      }
                       onMouseDown={(event) => event.preventDefault()}
                       role="radio"
                       type="button"
@@ -3131,7 +3288,7 @@ export function SentenceLensAssist({
                   disabled={item.count === 0}
                   key={item.id}
                   onClick={() => {
-                    if (lens.update.stepRole(item.id)) {
+                    if (sentenceLensStepRole(editor, item.id)) {
                       scrollSelectionIntoView();
                     }
                   }}
@@ -3185,13 +3342,13 @@ export const LintKit = [
       next: {
         keys: 'f8',
         handler: ({ editor }) => {
-          editor.plugin(BaseLintPlugin).update.move(1);
+          lintMove(editor, 1);
         },
       },
       previous: {
         keys: 'shift+f8',
         handler: ({ editor }) => {
-          editor.plugin(BaseLintPlugin).update.move(-1);
+          lintMove(editor, -1);
         },
       },
     },

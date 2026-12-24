@@ -230,7 +230,7 @@ export type MarkdownSliceParseResult<V extends Value = Value> =
       ok: false;
     }>;
 
-/** Options for creating a stateful streaming Markdown session via `editor.api.markdown.stream()`. */
+/** Options for creating a stateful streaming Markdown session via `markdownStream(editor)`. */
 export type MarkdownStreamOptions = Readonly<{
   /**
    * How incomplete inline links (`[label](https://...`) render before `)` arrives.
@@ -270,7 +270,7 @@ export type MarkdownStreamSnapshot =
       ok: false;
     }>;
 
-/** Stateful incremental streaming Markdown session returned by `editor.api.markdown.stream()`. */
+/** Stateful incremental streaming Markdown session returned by `markdownStream(editor)`. */
 export type MarkdownStream<V extends Value = Value> = Readonly<{
   /** Append the next raw chunk to the stream and return the updated preview snapshot. */
   append: (chunk: string) => MarkdownStreamSnapshot;
@@ -285,7 +285,7 @@ export type MarkdownStream<V extends Value = Value> = Readonly<{
 }>;
 
 /**
- * One segment returned by `editor.api.markdown.parsePlaceholders`: either a
+ * One segment returned by `markdownParsePlaceholders`: either a
  * schema-validated run of decoded nodes or an immutable placeholder reference.
  */
 export type MarkdownPlaceholderSegment<V extends Value = Value> =
@@ -298,7 +298,7 @@ export type MarkdownPlaceholderSegment<V extends Value = Value> =
       ref: string;
     }>;
 
-/** Options for `editor.api.markdown.parsePlaceholders`. */
+/** Options for `markdownParsePlaceholders`. */
 export type MarkdownPlaceholderParseOptions = Readonly<{
   /** Limit overrides for the Markdown parse. */
   limits?: Partial<MarkdownParseLimits>;
@@ -311,7 +311,7 @@ export type MarkdownPlaceholderParseOptions = Readonly<{
   tag: string;
 }>;
 
-/** Result returned by `editor.api.markdown.parsePlaceholders`. */
+/** Result returned by `markdownParsePlaceholders`. */
 export type MarkdownPlaceholderParseResult<V extends Value = Value> =
   | Readonly<{
       diagnostics: readonly MarkdownWarningDiagnostic[];
@@ -335,7 +335,7 @@ export type MarkdownSerializeResult =
       ok: false;
     }>;
 
-/** Result returned by `encodeMdast` and `editor.api.markdown.encodeMdast`. */
+/** Result returned by `encodeMdast` and `markdownEncodeMdast`. */
 export type MarkdownAstEncodeResult =
   | Readonly<{
       ast: Root;
@@ -436,7 +436,7 @@ export type MarkdownAstEncodeOptions = MarkdownAstEncodePolicy &
     schema?: SchemaIdentityConfig;
   }>;
 
-/** Installed editor options for `editor.api.markdown.encodeMdast`. */
+/** Installed editor options for `markdownEncodeMdast`. */
 export type MarkdownAstEditorEncodeOptions<V extends Value = Value> =
   MarkdownAstEncodePolicy & Readonly<{ document?: EditorDocumentValue<V> }>;
 
@@ -529,7 +529,7 @@ export type MarkdownBridgeCodecOptions = Readonly<{
   serializeOptions?: Omit<MarkdownSerializeOptions, 'plugins' | 'schema'>;
 }>;
 
-/** Editor-bound options for `editor.api.markdown.serialize`. */
+/** Editor-bound options for `markdownSerialize`. */
 export type MarkdownEditorSerializeOptions<V extends Value = Value> =
   MarkdownSerializePolicy & Readonly<{ document?: EditorDocumentValue<V> }>;
 

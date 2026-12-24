@@ -19,26 +19,26 @@ its presentation from that state.
 
 ## Quick start
 
-`editor.read.selection()` returns the active representative `Range` or `null`.
-Use `editor.read.selection.value()` to read the complete serializable
+`selectionGet(editor)` returns the active representative `Range` or `null`.
+Use `selectionGet(editor)` to read the complete serializable
 `Selection` (`TextSelection | NodeSelection | MultiRangeSelection | GridCellSelection | RecordSelection | null`, preserving named roots).
-Use `editor.read.selection.nodes()`, `editor.read.selection.ranges()`, or `editor.read.selection.grid()`
+Use `selectionNodes(editor)`, `selectionRanges(editor)`, or `selectionGridCells(editor)`
 for exact membership instead of treating that representative range as exact membership.
 
 ```tsx title="selection.ts" showLineNumbers
-const range = editor.read.selection();
-const expanded = editor.read.selection.isExpanded();
-const selectedNodes = editor.read.selection.nodes();
-const exactRanges = editor.read.selection.ranges();
+const range = selectionGet(editor);
+const expanded = selectionIsExpanded(editor);
+const selectedNodes = selectionNodeEntries(editor);
+const exactRanges = selectionRanges(editor);
 
-editor.update.selection.set({
+editor.update((tx) => { selectionSet(tx, {
   anchor: { path: [0, 0], offset: 0 },
   focus: { path: [0, 0], offset: 5 },
-});
+}); });
 
-editor.update.selection.setNodes([[0], [2]]);
-editor.update.selection.collapse({ edge: 'end' });
-editor.update.selection.set(null);
+editor.update((tx) => { selectionSetNodes(tx, [[0], [2]]); });
+editor.update((tx) => { selectionCollapse(tx, { edge: 'end' }); });
+editor.update((tx) => { selectionSet(tx, null); });
 ```
 
 | Model state | `selection()` | Exact membership | Browser presentation |
@@ -57,13 +57,13 @@ Every node selection records how it was made in `mode`:
 | `block` | Block gestures: marquee drag, drag handle, Block Menu, block arrow keys, drag and drop, and `setNodes` without a mode | `NodeSelectionHighlight` paints each selected block |
 | `object` | Selecting one object itself, such as clicking or arrowing onto an image | The object paints its own selected state, such as a ring and toolbar |
 
-`editor.read.selection.nodeMode()` returns `'block'`, `'object'`, or `null`
+`selectionNodeMode(editor)` returns `'block'`, `'object'`, or `null`
 without a node selection. An object selection holds exactly one selectable element that is not void and
 whose schema marks it `object` or `atom`.
 
 ```tsx
-editor.update.selection.setNodes([imagePath], { mode: 'object' });
-editor.read.selection.nodeMode(); // 'object'
+editor.update((tx) => { selectionSetNodes(tx, [imagePath], { mode: 'object' }); });
+selectionNodeMode(editor); // 'object'
 ```
 
 Press `Escape` to leave a node selection. The editor collapses it to a caret at
@@ -82,8 +82,8 @@ an action should return input to the editor, set the selection and focus the
 mounted editor explicitly:
 
 ```tsx
-editor.update.selection.set(range);
-editor.api.dom.focus();
+editor.update((tx) => { selectionSet(tx, range); });
+focusEditor(editor);
 ```
 
 Mouse, keyboard, touch, composition, and native input can move the browser

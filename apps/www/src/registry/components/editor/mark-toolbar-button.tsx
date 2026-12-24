@@ -2,6 +2,18 @@
 
 import type { ScriptValue } from 'platejs';
 import {
+  focusEditor,
+  isBasicMarkActive,
+  kbdIsActive,
+  kbdToggle,
+  pointsStart,
+  scriptIsActive,
+  scriptToggle,
+  selectionGet,
+  selectionSet,
+  toggleBasicMark,
+} from 'platejs';
+import {
   type BoldPlugin,
   type CodePlugin,
   type HighlightPlugin,
@@ -71,13 +83,10 @@ function MountedMarkToolbarButton({
   );
   const pressed = useEditorSelector(
     (innerEditor) => {
-      if (value === undefined) {
-        const innerPortal = innerEditor.plugin(plugin);
-        return innerPortal.installed && innerPortal.read.isActive();
-      }
-
-      const innerPortal = innerEditor.plugin(plugin);
-      return innerPortal.installed && innerPortal.read.isActive(value);
+      if (!innerEditor.plugin(plugin).installed) return false;
+      if (value !== undefined) return scriptIsActive(innerEditor, value);
+      if (plugin.name === 'kbd') return kbdIsActive(innerEditor);
+      return isBasicMarkActive(innerEditor, plugin.name);
     },
     { dependsOn: ['document', 'selection', 'marks'] }
   );
@@ -91,23 +100,27 @@ function MountedMarkToolbarButton({
       onClick={(event) => {
         props.onClick?.(event);
         if (event.defaultPrevented) return;
-        if (editor.read.view.isReadOnly() || !editor.plugin(plugin).installed) {
+        if (editor.state.readOnly || !editor.plugin(plugin).installed) {
           return;
         }
-        if (!editor.read.selection()) {
-          const start = editor.read.points.start([]);
+        if (!selectionGet(editor)) {
+          const start = pointsStart(editor, []);
 
           if (start) {
-            editor.update({ history: 'skip' }).selection.set(start);
+            editor.update({ history: 'skip' }, (tx) => {
+              selectionSet(tx, start);
+            });
           }
         }
-        if (value === undefined) {
-          editor.plugin(plugin).update.toggle();
+        if (value !== undefined) {
+          scriptToggle(editor, value);
+        } else if (plugin.name === 'kbd') {
+          kbdToggle(editor);
         } else {
-          editor.plugin(plugin).update.toggle(value);
+          toggleBasicMark(editor, plugin.name);
         }
 
-        editor.api.dom.focus();
+        focusEditor(editor);
       }}
     />
   );

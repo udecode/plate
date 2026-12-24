@@ -6,6 +6,8 @@ import {
   type Range,
   pointCompare,
   rangeEnd,
+  selectionGet,
+  selectionSet,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -13,9 +15,24 @@ import {
   type AuthoredDroppedChange,
   AuthoredPlugin,
   type AuthoredResult,
+  authoredDecide,
+  authoredCanRewind,
+  authoredChange,
+  authoredChanges,
+  authoredConflicts,
+  authoredGroupMembers,
+  authoredGroupOf,
+  authoredGroups,
+  authoredRewind,
+  authoredWithdraw,
 } from 'platejs/authored';
+import {
+  commentsAttachment,
+  commentsGetThreads,
+  commentsResolve,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
+import { BaseLockPlugin, isLockRefusal, isLocked } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 import { isSyncRefusal } from 'platejs/sync';
 
@@ -122,9 +139,9 @@ export type SuggestionBatchResult = Readonly<{
 export const watchSuggestionThreads = (editor: Editor) => {
   const comments = editor.plugin(CommentsPlugin);
   const pending = comments.installed
-    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
+    ? commentsGetThreads(editor).flatMap(({ id, resolution, target }) => {
         if (resolution !== null || target.type !== 'change') return [];
-        const attachment = comments.api.attachment(id);
+        const attachment = commentsAttachment(editor, id);
 
         return attachment?.type === 'change' && attachment.status === 'pending'
           ? [id]
@@ -134,11 +151,11 @@ export const watchSuggestionThreads = (editor: Editor) => {
 
   return () => {
     for (const id of pending) {
-      const attachment = comments.api.attachment(id);
+      const attachment = commentsAttachment(editor, id);
 
       if (attachment?.type === 'change' && attachment.status !== 'pending') {
         void Promise.resolve()
-          .then(() => comments.api.resolve(id, { history: 'skip' }))
+          .then(() => commentsResolve(editor, id, { history: 'skip' }))
           .catch(() => undefined);
       }
     }
@@ -168,17 +185,17 @@ export const firstSuggestionGroupRange = (
 
   if (!authored.installed) return null;
 
-  const members = authored.read.groupMembers(groupId);
+  const members = authoredGroupMembers(editor, groupId);
 
   if (members) {
     for (const member of members) {
-      const range = authored.read.change(member.id)?.ranges[0];
+      const range = authoredChange(editor, member.id)?.ranges[0];
 
       if (range) return range;
     }
   }
 
-  return authored.read.change(groupId)?.ranges[0] ?? null;
+  return authoredChange(editor, groupId)?.ranges[0] ?? null;
 };
 
 /** Check whether every related change ID belongs to the current editor user. */
@@ -194,7 +211,7 @@ export const areRelatedSuggestionsOwnedByEditor = (
   if (!authored.installed) return false;
 
   return relatedIds.every((id) => {
-    const change = authored.read.change(id);
+    const change = authoredChange(editor, id);
 
     return change !== null && change.authorId === editor.userId;
   });
@@ -203,15 +220,12 @@ export const areRelatedSuggestionsOwnedByEditor = (
 const readChangesById = (
   editor: Editor,
   ids: readonly string[]
-): AuthoredChange[] => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  return ids.flatMap((id) => {
-    const change = authored.read.change(id);
+): AuthoredChange[] =>
+  ids.flatMap((id) => {
+    const change = authoredChange(editor, id);
 
     return change ? [change] : [];
   });
-};
 
 const lastSuggestionGroupEndPoint = (
   editor: Editor,
@@ -233,14 +247,14 @@ const lastSuggestionGroupEndPoint = (
     }
   };
 
-  const members = authored.read.groupMembers(groupId);
+  const members = authoredGroupMembers(editor, groupId);
 
   if (members) {
     for (const member of members) {
-      consider(authored.read.change(member.id)?.ranges);
+      consider(authoredChange(editor, member.id)?.ranges);
     }
   }
-  consider(authored.read.change(groupId)?.ranges);
+  consider(authoredChange(editor, groupId)?.ranges);
 
   return lastEnd;
 };
@@ -272,8 +286,8 @@ export const decideSuggestionGroup = ({
     editor.userId !== undefined && group.authorId === editor.userId;
   const groupChanges =
     action === 'reject' && syncDecideDenied && isOwnGroup
-      ? (authored.read.groupMembers(group.id)?.flatMap((member) => {
-          const change = authored.read.change(member.id);
+      ? (authoredGroupMembers(editor, group.id)?.flatMap((member) => {
+          const change = authoredChange(editor, member.id);
 
           return change ? [change] : [];
         }) ?? [])
@@ -286,7 +300,7 @@ export const decideSuggestionGroup = ({
     groupChanges.length > 0 &&
     withdrawChanges.every((change) => change.authorId === editor.userId);
   const resolveSettledThreads = watchSuggestionThreads(editor);
-  const hadSelection = editor.read.selection() !== null;
+  const hadSelection = selectionGet(editor) !== null;
   const endPoint = hadSelection
     ? null
     : lastSuggestionGroupEndPoint(editor, group.id);
@@ -295,15 +309,13 @@ export const decideSuggestionGroup = ({
   try {
     const outcomeResult = editor.update.result((tx) =>
       shouldWithdrawOwn
-        ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
-        : tx
-            .plugin(AuthoredPlugin)
-            .decide([
-              { action, groups: [group] },
-              ...(relatedChanges.length > 0
-                ? [{ action, changes: relatedChanges }]
-                : []),
-            ])
+        ? authoredWithdraw(tx, withdrawChanges)
+        : authoredDecide(tx, [
+            { action, groups: [group] },
+            ...(relatedChanges.length > 0
+              ? [{ action, changes: relatedChanges }]
+              : []),
+          ])
     );
 
     if (outcomeResult.status === 'refused') {
@@ -315,11 +327,13 @@ export const decideSuggestionGroup = ({
 
     if (result.status === 'applied' || result.status === 'unchanged') {
       resolveSettledThreads();
-      if (!hadSelection && editor.read.selection() === null) {
+      if (!hadSelection && selectionGet(editor) === null) {
         const landed = endAnchor?.read();
 
-        if (landed) {
-          editor.update({ history: 'skip' }).selection.set(landed);
+        if (landed && !editor.state.readOnly) {
+          editor.update({ history: 'skip' }, (tx) => {
+            selectionSet(tx, landed);
+          });
         }
       }
     }
@@ -367,9 +381,7 @@ export const decideSuggestionBatch = ({
       ? [...primaryDecisions, { action, changes: relatedChanges }]
       : primaryDecisions;
 
-  let fast = editor.update.result((tx) =>
-    tx.plugin(AuthoredPlugin).decide(allDecisions)
-  );
+  let fast = editor.update.result((tx) => authoredDecide(tx, allDecisions));
 
   // A selection over part of a card whose touched changes wait on the card's
   // other changes decides the whole card rather than leave it blocked.
@@ -380,22 +392,20 @@ export const decideSuggestionBatch = ({
   ) {
     const touching = new Map(
       scope.places
-        .flatMap((at) => authored.read.groups({ at }))
+        .flatMap((at) => authoredGroups(editor, { at }))
         .map((group) => [group.id, group])
     );
     const { with: needed } = fast.value;
 
     if (
       needed.every((id) => {
-        const group = authored.read.groupOf(id);
+        const group = authoredGroupOf(editor, id);
 
         return group !== null && touching.has(group.id);
       })
     ) {
       fast = editor.update.result((tx) =>
-        tx
-          .plugin(AuthoredPlugin)
-          .decide({ action, groups: [...touching.values()] })
+        authoredDecide(tx, { action, groups: [...touching.values()] })
       );
     }
   }
@@ -426,7 +436,7 @@ export const decideSuggestionBatch = ({
 
   for (const query of queries) {
     for (let cursor: string | undefined; ;) {
-      const page = authored.read.changes({ ...query, cursor, limit: 200 });
+      const page = authoredChanges(editor, { ...query, cursor, limit: 200 });
 
       for (const change of page.items) changes.set(change.id, change);
       if (!page.cursor) break;
@@ -438,7 +448,7 @@ export const decideSuggestionBatch = ({
   const scoped = [...changes.values()];
   const decidable = lock.installed
     ? scoped.filter(
-        (change) => !change.ranges.some((range) => lock.read.isLocked(range))
+        (change) => !change.ranges.some((range) => isLocked(editor, range))
       )
     : scoped;
   const skipped = scoped.length - decidable.length;
@@ -448,7 +458,7 @@ export const decideSuggestionBatch = ({
   }
 
   const fallback = editor.update.result((tx) =>
-    tx.plugin(AuthoredPlugin).decide({ action, changes: decidable })
+    authoredDecide(tx, { action, changes: decidable })
   );
 
   if (fallback.status === 'refused') {
@@ -480,11 +490,11 @@ export const readGroupConflictAuthors = (
 
   if (!authored.installed) return EMPTY_CONFLICT_AUTHORS;
 
-  const group = authored.read.groupOf(groupId);
+  const group = authoredGroupOf(editor, groupId);
 
   if (!group) return EMPTY_CONFLICT_AUTHORS;
 
-  const conflicts = authored.read.conflicts({ groupId: group.id });
+  const conflicts = authoredConflicts(editor, { groupId: group.id });
 
   if (conflicts.length === 0) return EMPTY_CONFLICT_AUTHORS;
 
@@ -526,7 +536,7 @@ export const canRewindSuggestionDecision = (
 
   const authored = editor.plugin(AuthoredPlugin);
 
-  return authored.installed && authored.read.canRewind({ changeId });
+  return authored.installed && authoredCanRewind(editor, { changeId });
 };
 
 /** Selectively rewind one decided suggestion step back to pending. */
@@ -537,7 +547,8 @@ export const rewindSuggestionDecision = (
   const authored = editor.plugin(AuthoredPlugin);
 
   return (
-    authored.installed && authored.api.rewind({ changeId }).status === 'applied'
+    authored.installed &&
+    authoredRewind(editor, { changeId }).status === 'applied'
   );
 };
 
@@ -553,7 +564,7 @@ export const snapshotConflictAuthorById = (
 
   if (!authored.installed) return new Map();
 
-  const conflicts = authored.read.conflicts();
+  const conflicts = authoredConflicts(editor);
 
   if (conflicts.length === 0) return new Map();
 
@@ -562,7 +573,7 @@ export const snapshotConflictAuthorById = (
   for (const conflict of conflicts) {
     for (const id of conflict.changeIds) {
       if (authors.has(id)) continue;
-      const change = authored.read.change(id);
+      const change = authoredChange(editor, id);
 
       if (change) authors.set(id, change.authorId);
     }

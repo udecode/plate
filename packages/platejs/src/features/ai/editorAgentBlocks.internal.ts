@@ -1,7 +1,15 @@
-import { type AuthoredChange, AuthoredPlugin } from '../../authored';
+import {
+  type AuthoredChange,
+  authoredChange,
+  authoredChanges,
+  authoredDetails,
+  authoredGroupMembers,
+  authoredGroupOf,
+} from '../../authored';
 import {
   type Descendant,
   type Editor,
+  EditorMarkdownApiPort,
   type ElementNode,
   type Path,
   type PluginHandle,
@@ -15,8 +23,15 @@ import {
   rangeEdges,
   rangeIncludes,
   selectionRoot,
+  nodeGet,
+  nodesById,
+  nodesEntries,
+  nodesGet,
+  textString,
+  valueGet,
 } from '../../core';
-import { MarkdownPlugin } from '../../markdown';
+import { getLegacyEditorRead } from '../../core/editor-read';
+import { markdownSerialize } from '../../markdown';
 import {
   AI_CORE_PLUGINS as PLUGINS,
   getCompiledEditorSchema,
@@ -81,7 +96,7 @@ export const safeReadBlockData = (
   if (!reader) return null;
 
   try {
-    const projected = reader(node, { read: editor.read });
+    const projected = reader(node, { read: getLegacyEditorRead(editor) });
 
     return isPlainRecord(projected) ? projected : null;
   } catch {
@@ -95,19 +110,7 @@ export const getBlockRevision = (
   blockId: string,
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>
 ): string => {
-  let base: string;
-
-  if (typeof node.id === 'string' && node.id.length > 0) {
-    const readRevision = (
-      editor.read.nodes as { readonly revision?: (id: string) => string | null }
-    ).revision;
-    const nativeRevision =
-      typeof readRevision === 'function' ? readRevision(node.id) : null;
-
-    base = nativeRevision ?? `node:${blockId}:${hashBlock(node)}`;
-  } else {
-    base = `node:${blockId}:${hashBlock(node)}`;
-  }
+  const base = `node:${blockId}:${hashBlock(node)}`;
 
   const projected = safeReadBlockData(editor, node, blocks);
 
@@ -122,8 +125,8 @@ export const findBlockById = (
   editor: Editor,
   blockId: string
 ): readonly [ElementNode, Path] | null => {
-  const activeRoot = editor.read.view.root() ?? 'main';
-  const byId = editor.read.nodes.byId(blockId);
+  const activeRoot = editor.state.root ?? 'main';
+  const byId = nodesById(editor, blockId);
 
   if (
     byId &&
@@ -133,7 +136,7 @@ export const findBlockById = (
     return [byId.node, byId.path];
   }
 
-  for (const [node, path] of editor.read.nodes.entries({
+  for (const [node, path] of nodesEntries(editor, {
     at: [],
     match: isElementNode,
   })) {
@@ -172,12 +175,11 @@ export const createProposedBlockContext = (
   editor: Editor,
   root?: RootKey
 ): ProposedBlockContext => {
-  if (!editor.plugin(AuthoredPlugin).installed) {
+  if (!editor.kit.pluginsByKey.has('authored')) {
     return { dirtyTopLevelIndices: null };
   }
 
-  const authored = editor.plugin(AuthoredPlugin);
-  const firstPage = authored.read.changes({ limit: 200 });
+  const firstPage = authoredChanges(editor, { limit: 200 });
 
   if (firstPage.items.length === 0) {
     return { dirtyTopLevelIndices: null };
@@ -212,7 +214,7 @@ export const createProposedBlockContext = (
   let { cursor } = firstPage;
 
   while (cursor) {
-    const page = authored.read.changes({ cursor, limit: 200 });
+    const page = authoredChanges(editor, { cursor, limit: 200 });
 
     collectPage(page.items);
     ({ cursor } = page);
@@ -387,10 +389,9 @@ export const listAuthoredChangesAtPath = (
   path: Path,
   root?: string
 ): readonly AuthoredChange[] => {
-  const authored = editor.plugin(AuthoredPlugin);
-  if (!authored.installed) return [];
-  const all = authored.read.changes().items;
-  const effectiveRoot = root ?? editor.read.view.root();
+  if (!editor.kit.pluginsByKey.has('authored')) return [];
+  const all = authoredChanges(editor).items;
+  const effectiveRoot = root ?? editor.state.root;
   return all.filter((change) => changeTouchesPath(change, path, effectiveRoot));
 };
 
@@ -401,7 +402,7 @@ export const getProposedBlock = (
   root?: RootKey,
   context?: ProposedBlockContext
 ): ElementNode | null => {
-  if (!editor.plugin(AuthoredPlugin).installed) return block;
+  if (!editor.kit.pluginsByKey.has('authored')) return block;
 
   if (context && !isBlockPotentiallyDirty(block, path, context)) {
     return block;
@@ -420,8 +421,8 @@ export const getProposedBlock = (
   if (!capability) return block;
 
   const rawValue = context
-    ? (context.rawValue ??= editor.read.value())
-    : editor.read.value();
+    ? (context.rawValue ??= valueGet(editor))
+    : valueGet(editor);
   const targetRoot = root ?? 'main';
 
   if (targetRoot === 'main' && path.length === 1 && !rawValue.roots) {
@@ -465,20 +466,21 @@ export const serializeBlocksMarkdown = (
 }> => {
   if (blocks.length === 0) return { markdown: '' };
 
-  const markdownPlugin = editor.plugin(MarkdownPlugin);
-
-  if (!markdownPlugin.installed) {
+  if (
+    !editor.getPort(EditorMarkdownApiPort) &&
+    !editor.kit?.pluginsByKey?.has('markdown')
+  ) {
     return {
       markdown: blocks.map((block) => nodeText(block)).join('\n'),
     };
   }
 
-  const hasAuthored = editor.plugin(AuthoredPlugin).installed;
+  const hasAuthored = editor.kit.pluginsByKey.has('authored');
   const needsAuthoredProjection =
     hasAuthored && blocks.some((block) => hasAuthoredMarksInSubtree(block));
-  let result: ReturnType<typeof markdownPlugin.api.serialize>;
+  let result: ReturnType<typeof markdownSerialize>;
   try {
-    result = markdownPlugin.api.serialize({
+    result = markdownSerialize(editor, {
       document: buildSerializeDocument(editor, blocks, {
         includeRecords: needsAuthoredProjection,
       }),
@@ -529,7 +531,7 @@ export const isCodeBlockElement = (
 ): boolean => {
   if (node.type === PLUGINS.codeBlock) return true;
 
-  const elementSchema = editor.read.schema.element(node.type);
+  const elementSchema = editor.state.schema.element(node.type);
 
   return elementSchema?.behavior?.contentMarks === false;
 };
@@ -614,7 +616,7 @@ const isInsideVoidDescendant = (
     const child = current.children[index];
 
     if (!child || !isElementNode(child)) break;
-    if (editor.read.schema.isVoid(child)) return true;
+    if (editor.state.schema.isVoid(child)) return true;
 
     current = child;
   }
@@ -664,13 +666,9 @@ export const summarizeAuthoredChange = (
   editor: Editor,
   change: AuthoredChange
 ): string => {
-  const readApi = editor.plugin(AuthoredPlugin).read as unknown as {
-    readonly details?: (id: string) => {
-      readonly parts: ReadonlyArray<Record<string, any>>;
-    } | null;
-  };
-  const details =
-    typeof readApi.details === 'function' ? readApi.details(change.id) : null;
+  const details = editor.kit.pluginsByKey.has('authored')
+    ? authoredDetails(editor, change.id)
+    : null;
 
   if (!details || details.parts.length === 0) {
     const changeAny = change as unknown as Record<string, unknown>;
@@ -706,7 +704,7 @@ export const summarizeAuthoredChange = (
         candidate.root && candidate.root !== 'main'
           ? candidate.root
           : undefined;
-      const node = editor.read.node(candidate.path, root);
+      const node = nodeGet(editor, candidate.path, root);
       if (node && isElementNode(node)) {
         const rawAuth = (node as { readonly authored?: unknown }).authored;
         const ownsMark =
@@ -820,7 +818,7 @@ export const isChangeVisible = (
       }>;
     };
     const checkTargetPath = (path: Path): boolean => {
-      const node = editor.read.node(path, normalizedRoot);
+      const node = nodeGet(editor, path, normalizedRoot);
       if (!node) return false;
       if (
         isElementNode(node) &&
@@ -844,8 +842,8 @@ export const isChangeVisible = (
     for (const range of change.ranges) {
       const [start, end] = rangeEdges(range);
       if (
-        !editor.read.node(start.path, normalizedRoot) ||
-        !editor.read.node(end.path, normalizedRoot)
+        !nodeGet(editor, start.path, normalizedRoot) ||
+        !nodeGet(editor, end.path, normalizedRoot)
       ) {
         return false;
       }
@@ -894,7 +892,7 @@ export const isCodeLineElement = (
   if (node.type === 'code_line' || node.type === 'codeLine') return true;
   if (path.length <= 1) return false;
 
-  const parent = editor.read.nodes.get(pathParent(path));
+  const parent = nodesGet(editor, pathParent(path));
 
   return Boolean(
     parent && isElementNode(parent[0]) && isCodeBlockElement(editor, parent[0])
@@ -953,13 +951,11 @@ export const resolveChangeGroup = (
   groupId: string;
   members: readonly CommentChangeMember[];
 }> | null => {
-  const authored = editor.plugin(AuthoredPlugin);
+  if (!editor.kit.pluginsByKey.has('authored')) return null;
 
-  if (!authored.installed) return null;
-
-  const direct = authored.read.change(changeId);
-  const groupId = authored.read.groupOf(changeId)?.id ?? changeId;
-  const rawMembers = authored.read.groupMembers(groupId);
+  const direct = authoredChange(editor, changeId);
+  const groupId = authoredGroupOf(editor, changeId)?.id ?? changeId;
+  const rawMembers = authoredGroupMembers(editor, groupId);
   const changes: AuthoredChange[] = [];
   const members: CommentChangeMember[] = [];
   const seen = new Set<string>();
@@ -977,7 +973,7 @@ export const resolveChangeGroup = (
         })
       );
 
-      const resolved = authored.read.change(member.id);
+      const resolved = authoredChange(editor, member.id);
 
       if (resolved) changes.push(resolved);
     }
@@ -1024,7 +1020,7 @@ export const inspectCommentThreadVisibility = (
 
   if (attachment.type === 'range') {
     if (attachment.status !== 'attached') {
-      const valueRoots = editor.read.value().roots;
+      const valueRoots = valueGet(editor).roots;
       const hasNamedRoots = Boolean(
         valueRoots && Object.keys(valueRoots).length > 0
       );
@@ -1047,12 +1043,12 @@ export const inspectCommentThreadVisibility = (
         const normalizedRoot =
           attachmentRoot !== 'main' ? attachmentRoot : undefined;
         const [start, end] = rangeEdges(attachment.range);
-        const startNode = editor.read.node(start.path, normalizedRoot);
-        const endNode = editor.read.node(end.path, normalizedRoot);
+        const startNode = nodeGet(editor, start.path, normalizedRoot);
+        const endNode = nodeGet(editor, end.path, normalizedRoot);
         if (!startNode || !endNode) {
           return { visible: false };
         }
-        const visibleText = editor.read.text.string(attachment.range);
+        const visibleText = textString(editor, attachment.range);
         const attQuote = attachment.quote || '';
         if (attQuote && visibleText !== attQuote) {
           return { visible: false };
@@ -1074,13 +1070,11 @@ export const inspectCommentThreadVisibility = (
       }
 
       quote = hasLens
-        ? editor.read.text.string(attachment.range) || undefined
+        ? textString(editor, attachment.range) || undefined
         : attachment.quote || thread.excerpt || undefined;
     }
   } else if (attachment.type === 'change') {
-    const authored = editor.plugin(AuthoredPlugin);
-
-    if (!authored.installed) {
+    if (!editor.kit.pluginsByKey.has('authored')) {
       return { visible: false };
     }
 
@@ -1101,13 +1095,13 @@ export const inspectCommentThreadVisibility = (
     const resolvedChanges: AuthoredChange[] = [];
 
     for (const id of memberIds) {
-      const resolved = authored.read.change(id);
+      const resolved = authoredChange(editor, id);
 
       if (resolved) resolvedChanges.push(resolved);
     }
 
     if (resolvedChanges.length === 0) {
-      const valueRoots = editor.read.value().roots;
+      const valueRoots = valueGet(editor).roots;
       const hasNamedRoots = Boolean(
         valueRoots && Object.keys(valueRoots).length > 0
       );

@@ -1,4 +1,4 @@
-import { isTextNode, type Point } from '../core';
+import { isTextNode, type Point, blockCount, nodeGet } from '../core';
 import { fromDOMPoint } from '../dom';
 import { caretPointFromCoords } from '../dom/pointer';
 import {
@@ -271,7 +271,7 @@ export function stepVertical(
   prefX: number | null
 ): { readonly point: Point; readonly x: number | null } | null {
   const { editor, handle, normViewRoot } = env.ctx;
-  const total = editor.read.blockCount(normViewRoot);
+  const total = blockCount(editor, normViewRoot);
   if (!total) return null;
   const curIdx = curPt.path[0] ?? 0;
   const curDom = projection.resolveMountedDOM(curPt);
@@ -350,7 +350,7 @@ export function stepVertical(
     nextIdx,
     normViewRoot
   );
-  const leaf = fb ? editor.read.node(fb.path, normViewRoot) : null;
+  const leaf = fb ? nodeGet(editor, fb.path, normViewRoot) : null;
   const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
   return fb
     ? {

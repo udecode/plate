@@ -14,12 +14,37 @@ import {
   isElementNode,
   type NodeKey,
   type Path,
+  blockAt,
+  blockCount as plateBlockCount,
+  childrenGet,
+  getEditableElement,
+  autoScrollEditorDrag,
+  hasEditorDrag,
+  resolveEditorDragTarget,
+  startEditorDrag,
+  getEditorRootElement,
+  indicateEditorDrag,
+  nodeKey,
+  nodesById,
+  nodesPath,
+  resolveDOMNode,
+  resolveWindow,
 } from '../../../core';
 import type { DOMDropEdge } from '../../../dom';
 import {
   BaseDndPlugin,
   BLOCK_LINK_KEYS,
   type CopyBlockLinkResult,
+  dndBlockActions,
+  dndBlockSelection,
+  dndCancelDrag,
+  dndDropBlock,
+  dndHasTableCellSelection,
+  dndInsertBlockBelow,
+  dndIsDraggable,
+  dndMenuBlocks,
+  dndSelectBlocks,
+  dndStartDrag,
 } from '../../../features/dnd';
 import { BaseTablePlugin } from '../../../features/table';
 import {
@@ -29,6 +54,19 @@ import {
   useOptionalEditor,
   useViewStore,
 } from '../../react';
+
+export {
+  dndBlockActions,
+  dndBlockSelection,
+  dndCancelDrag,
+  dndDropBlock,
+  dndHasTableCellSelection,
+  dndInsertBlockBelow,
+  dndIsDraggable,
+  dndMenuBlocks,
+  dndSelectBlocks,
+  dndStartDrag,
+};
 
 /** The side of the editor pane an external drag can drop on. */
 export type ExternalDropEdge = 'left' | 'right';
@@ -150,7 +188,7 @@ const SCROLL_CLIP = /auto|scroll|hidden|clip/;
 const SCROLL_PANE = /auto|scroll/;
 
 const readVisibleEditorRect = (editor: Editor): DndDropRect | null => {
-  const root = editor.api?.dom?.editable?.() ?? editor.api?.dom?.root?.();
+  const root = getEditableElement(editor) ?? getEditorRootElement(editor);
   const win =
     root instanceof HTMLElement ? root.ownerDocument.defaultView : null;
 
@@ -239,7 +277,7 @@ const sameEdgeDrop = (a: ActiveEdgeDrop | null, b: ActiveEdgeDrop | null) => {
 };
 
 const defaultPreviewBlock = (editor: Editor): ElementNode => {
-  const block = editor.read.schema.createDefaultChild?.();
+  const block = editor.state.schema.createDefaultChild?.();
 
   return isElementNode(block)
     ? block
@@ -247,7 +285,7 @@ const defaultPreviewBlock = (editor: Editor): ElementNode => {
 };
 
 const clearExternalDrop = (editor: Editor) => {
-  editor.api?.dom?.drag?.indicate?.(null);
+  indicateEditorDrag(editor, null);
   setDndDropIndicatorState(null);
 
   try {
@@ -270,7 +308,7 @@ const ReactDndBase = BaseDndPlugin.extend({
   initialViewState: createInitialDndViewState,
   on: {
     dragLeave: ({ editor, event }: any) => {
-      const root = editor.api?.dom?.editable?.() ?? editor.api?.dom?.root?.();
+      const root = getEditableElement(editor) ?? getEditorRootElement(editor);
       const { relatedTarget } = event;
 
       if (
@@ -298,7 +336,7 @@ const ReactDndBase = BaseDndPlugin.extend({
         return undefined;
       }
 
-      if (editor.read.view.isReadOnly()) {
+      if (editor.state.readOnly) {
         clearExternalDrop(editor);
         // native-override: a read-only editor refuses the external drop instead of letting the browser insert text
         event.preventDefault();
@@ -310,7 +348,7 @@ const ReactDndBase = BaseDndPlugin.extend({
       const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
 
       if (edgeDrop) {
-        editor.api?.dom?.drag?.indicate?.(null);
+        indicateEditorDrag(editor, null);
         if (
           dnd.viewStore &&
           !sameEdgeDrop(dnd.viewStore.get('activeEdgeDrop'), edgeDrop)
@@ -327,19 +365,14 @@ const ReactDndBase = BaseDndPlugin.extend({
         dnd.viewStore.set({ activeEdgeDrop: null });
       }
 
-      const resolveTarget = editor.api?.dom?.drag?.resolveTarget;
-      const target =
-        typeof resolveTarget === 'function'
-          ? resolveTarget(event, {
-              insert:
-                handler.createPreviewBlock?.(editor) ??
-                defaultPreviewBlock(editor),
-            })
-          : null;
+      const target = resolveEditorDragTarget(event ? editor : editor, event, {
+        insert:
+          handler.createPreviewBlock?.(editor) ?? defaultPreviewBlock(editor),
+      }) as Record<string, unknown> | null;
       const edgeTarget = target && 'edge' in target ? target : null;
 
-      editor.api?.dom?.drag?.indicate?.(edgeTarget);
-      editor.api?.dom?.drag?.autoScroll?.({
+      indicateEditorDrag(editor, edgeTarget);
+      autoScrollEditorDrag(editor, {
         x: event.clientX,
         y: event.clientY,
       });
@@ -369,7 +402,7 @@ const ReactDndBase = BaseDndPlugin.extend({
       event.preventDefault();
       event.stopPropagation();
 
-      if (editor.read.view.isReadOnly()) return true;
+      if (editor.state.readOnly) return true;
 
       const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
 
@@ -384,15 +417,10 @@ const ReactDndBase = BaseDndPlugin.extend({
         return true;
       }
 
-      const resolveTarget = editor.api?.dom?.drag?.resolveTarget;
-      const rawTarget =
-        typeof resolveTarget === 'function'
-          ? resolveTarget(event, {
-              insert:
-                handler.createPreviewBlock?.(editor) ??
-                defaultPreviewBlock(editor),
-            })
-          : null;
+      const rawTarget = resolveEditorDragTarget(editor, event, {
+        insert:
+          handler.createPreviewBlock?.(editor) ?? defaultPreviewBlock(editor),
+      }) as DOMDropEdge | null;
       const target = rawTarget && 'edge' in rawTarget ? rawTarget : null;
 
       if (target) {
@@ -410,7 +438,7 @@ const ReactDndBase = BaseDndPlugin.extend({
   shortcuts: {
     copyBlockLink: {
       handler: ({ editor }: any) => {
-        const block = editor.plugin(BaseDndPlugin).read.menuBlocks()[0]?.[0];
+        const block = dndMenuBlocks(editor)[0]?.[0];
 
         if (!isElementNode(block)) return false;
 
@@ -471,7 +499,7 @@ function resolveExternalDropTarget(
   const blockEls = Array.from(
     editable.querySelectorAll<HTMLElement>('[data-editor-node="element"]')
   );
-  let targetIndex = Math.max(0, editor.read.blockCount() - 1);
+  let targetIndex = Math.max(0, plateBlockCount(editor) - 1);
   let edge: 'after' | 'before' = 'after';
   for (let i = 0; i < blockEls.length; i += 1) {
     const r = blockEls[i].getBoundingClientRect();
@@ -483,14 +511,14 @@ function resolveExternalDropTarget(
     targetIndex = i;
     edge = 'after';
   }
-  const blockCount = editor.read.blockCount();
+  const blockCount = plateBlockCount(editor);
   const clampedIndex =
     blockCount > 0 ? Math.min(targetIndex, blockCount - 1) : 0;
-  const targetBlock = editor.read.blockAt(clampedIndex);
+  const targetBlock = blockAt(editor, clampedIndex);
   const targetKey =
     (targetBlock
-      ? editor.read.key(targetBlock)
-      : editor.read.key([clampedIndex])) ?? (0 as unknown as NodeKey);
+      ? nodeKey(editor, targetBlock)
+      : nodeKey(editor, [clampedIndex])) ?? (0 as unknown as NodeKey);
 
   return {
     dropTarget: {
@@ -526,15 +554,14 @@ export function DndExternalDropProvider({
       dnd.viewStore.set({ externalDrop: resolved });
     }
 
-    const editable = editor.api?.dom?.editable?.();
-    const hasNativeDrag =
-      typeof editor.api?.dom?.drag?.resolveTarget === 'function';
+    const editable = getEditableElement(editor);
+    const hasNativeDrag = hasEditorDrag(editor);
     const unregister = () => {
       if (EDITOR_EXTERNAL_DROP.get(editor) !== resolved) return;
       EDITOR_EXTERNAL_DROP.delete(editor);
       if (dnd.installed) {
         dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
-        editor.api?.dom?.drag?.indicate?.(null);
+        indicateEditorDrag(editor, null);
       }
     };
     if (!editable || !resolved || hasNativeDrag) {
@@ -691,8 +718,7 @@ export function useDndDropIndicator(): DndDropIndicatorState {
   useEffect(() => {
     if (!active || !editor) return undefined;
     const win =
-      editor.api?.dom?.resolveWindow?.() ??
-      (typeof window !== 'undefined' ? window : null);
+      resolveWindow(editor) ?? (typeof window !== 'undefined' ? window : null);
     if (!win) return undefined;
 
     const clear = () => clearExternalDrop(editor);
@@ -715,7 +741,7 @@ export function useDndDropIndicator(): DndDropIndicatorState {
 
   const win = active
     ? (manualState.win ??
-      editor?.api?.dom?.resolveWindow?.() ??
+      (editor ? resolveWindow(editor) : undefined) ??
       (typeof window !== 'undefined' ? window : null))
     : null;
 
@@ -806,7 +832,7 @@ export async function copyBlockLink(
   }
 
   const editor = editorOrUrl;
-  const resolvedWin = editor.api?.dom?.resolveWindow?.() ?? win;
+  const resolvedWin = resolveWindow(editor) ?? win;
   let pluginGetBlockUrl: ((key: any) => string | null | undefined) | null =
     null;
   let pluginOnCopyBlockLink: ((result: CopyBlockLinkResult) => void) | null =
@@ -904,7 +930,7 @@ export function readDndGutterTop(
 
   if (draggable && element) {
     const editor = editorOrEl as Editor;
-    const resolved = editor.api?.dom?.resolveDOMNode?.(element);
+    const resolved = resolveDOMNode(editor, element);
     const block =
       resolved instanceof HTMLElement && draggable.contains(resolved)
         ? resolved
@@ -923,7 +949,7 @@ export function readDndGutterTop(
 
     if (table) return local(table.getBoundingClientRect().top);
 
-    if (!editor.read.schema.isVoid(element)) {
+    if (!editor.state.schema.isVoid(element)) {
       const middle = firstLineMiddle(block);
 
       if (middle !== null) return local(middle) - handleHeight / 2;
@@ -1003,11 +1029,11 @@ const defaultCompactPreview = ({
 };
 
 function resolveElementPath(editor: Editor, target: ElementNode): Path | null {
-  const direct = editor.read.nodes.path?.(target);
+  const direct = nodesPath(editor, target);
   if (direct && direct.length > 0) return direct;
 
   if (typeof target.id === 'string' && target.id.length > 0) {
-    const byId = editor.read.nodes.byId?.(target.id);
+    const byId = nodesById(editor, target.id);
     if (byId) return byId.path;
   }
   const walk = (nodes: readonly unknown[], prefix: Path): Path | null => {
@@ -1028,7 +1054,7 @@ function resolveElementPath(editor: Editor, target: ElementNode): Path | null {
     }
     return null;
   };
-  return walk(editor.read.children(), []);
+  return walk(childrenGet(editor), []);
 }
 
 /** Starts a native browser drag session for a document block element. */
@@ -1038,9 +1064,14 @@ export function startNativeBlockDrag(
   element: ElementNode,
   options: StartNativeBlockDragOptions = {}
 ): boolean {
-  const nativeStart = editor.api?.dom?.drag?.start;
-  if (typeof nativeStart === 'function') {
-    const drag = nativeStart(event.nativeEvent, { node: element });
+  if (hasEditorDrag(editor)) {
+    const drag = startEditorDrag(editor, event.nativeEvent, {
+      node: element,
+    }) as {
+      readonly cancel?: () => void;
+      readonly origin: { readonly x: number; readonly y: number };
+      readonly previews: readonly HTMLElement[];
+    } | null;
     if (!drag) {
       // native-override: cancel HTML5 dragstart when no drag session could start for this block
       event.preventDefault();
@@ -1070,14 +1101,15 @@ export function startNativeBlockDrag(
         16
       );
 
-    if (editor.read.schema.isVoid(element) || compactTypes?.has(element.type)) {
+    if (
+      editor.state.schema.isVoid(element) ||
+      compactTypes?.has(element.type)
+    ) {
       setCompactImage();
       return true;
     }
 
-    const rect = editor.api.dom
-      .resolveDOMNode(element)
-      ?.getBoundingClientRect();
+    const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
     const image = doc.createElement('div');
 
     image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;

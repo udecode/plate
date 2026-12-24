@@ -68,6 +68,7 @@ export function defineCommand<TInput = any, TEditor = Editor>(
         readonly editor: TEditor;
         readonly input: TInput;
         readonly state: ExtraRec & {
+          readonly '~state': import('./reader').ReadState;
           readonly nodes: import('./index').ReadNodesHelper;
           readonly selection: any;
           readonly transaction: (

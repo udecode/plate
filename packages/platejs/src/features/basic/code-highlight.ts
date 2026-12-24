@@ -9,7 +9,11 @@ import {
   type NodeKey,
   type Path,
   pathEquals,
+  childrenGet,
+  nodeGet,
+  valueGet,
 } from '../../core';
+import { debugWarn } from '../../core/debug';
 import { CodeBlockPlugin } from './code-block';
 
 /** Adapter interface for lowlight syntax highlighting instances. */
@@ -194,13 +198,14 @@ function computeCodeBlockDecorations(
           tokens = parseHighlightHastNodes(result.children);
         }
       } catch (error) {
-        const debug = editor.plugin({ key: 'debug' }).api;
         if (!lowlight.registered(language)) {
-          debug.warn?.(
+          debugWarn(
+            editor,
             `Language "${language}" is not registered. Falling back to plaintext`
           );
         } else {
-          debug.warn?.(
+          debugWarn(
+            editor,
             `Could not highlight with Highlight.js for language "${language}". Falling back to plaintext`,
             'CODE_HIGHLIGHT',
             error
@@ -337,8 +342,8 @@ const createBaseCodeHighlightPlugin = (codeBlockPlugin: AnyPluginHandle) => {
               }
             }
           };
-          visit(editor.read.children());
-          const docRoots = editor.read.value().roots;
+          visit(childrenGet(editor));
+          const docRoots = valueGet(editor).roots;
           if (docRoots) {
             for (const rootNodes of Object.values(docRoots)) {
               if (Array.isArray(rootNodes)) visit(rootNodes);
@@ -406,7 +411,7 @@ const createBaseCodeHighlightPlugin = (codeBlockPlugin: AnyPluginHandle) => {
 
         for (let len = path.length - 1; len >= 1; len -= 1) {
           const ancPath = path.slice(0, len);
-          const anc = editor.read.node(ancPath);
+          const anc = nodeGet(editor, ancPath);
           if (!anc || !isElementNode(anc)) continue;
           if (isCodeBlockElementType(anc.type)) {
             const language =

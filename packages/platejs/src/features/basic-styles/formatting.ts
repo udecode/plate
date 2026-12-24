@@ -11,7 +11,12 @@ import {
   type Descendant,
   isTextNode,
   definePlugin as _defineCorePlugin,
+  nodesBlocks,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
 } from '../../core';
+import { runBlockUpdate } from '../basic/block-utils';
 import {
   applyFormattingSnapshot,
   type CapturedFormat,
@@ -22,12 +27,23 @@ import { writableFormatTarget } from './selection';
 
 type CapitalizeWordState = 'apostrophe-after-word' | 'other' | 'word';
 
-type FormattingCapitalizeMode =
+/** Capitalization transformation mode supported by `formattingCapitalize`. */
+export type FormattingCapitalizeMode =
   | 'capitalize'
   | 'lowercase'
   | 'none'
   | 'title'
   | 'uppercase';
+
+/** Options controlling target range and locale for `formattingCapitalize`. */
+export type FormattingCapitalizeOptions = Readonly<{
+  at?: {
+    readonly anchor: Point;
+    readonly focus: Point;
+    readonly root?: string;
+  };
+  locales?: Intl.LocalesArgument;
+}>;
 
 const CAPITALIZE_WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 
@@ -164,7 +180,7 @@ function capitalizeInTx(
   }> = {}
 ): boolean {
   if (mode === 'none') return false;
-  const rawSel = tx.selection() ?? editor.read.selection();
+  const rawSel = tx.selection() ?? selectionGet(editor);
   const blockSelection = !options.at && rawSel?.kind === 'node';
   const target = options.at ?? (rawSel?.kind === 'text' ? rawSel : null);
   if (!blockSelection && !target) return false;
@@ -193,7 +209,7 @@ function capitalizeInTx(
       cmp > 0 || (cmp === 0 && target.anchor.offset > target.focus.offset);
     rangeStart = backward ? target.focus : target.anchor;
     rangeEnd = backward ? target.anchor : target.focus;
-    const rawBlocks = editor.read.nodes.blocks({
+    const rawBlocks = nodesBlocks(editor, {
       at: {
         anchor: rangeStart,
         focus: rangeEnd,
@@ -234,8 +250,8 @@ function capitalizeInTx(
   for (const { end, next, path, start } of edits) {
     // Insert at `end` (> 0) before deleting `[start, end)` so the leaf
     // never empties and keeps its exact marks and inline wrappers.
-    tx.insertText(path, end, next, root);
-    tx.deleteText(path, start, end - start, root);
+    textInsertAt(tx, { offset: end, path }, next, root);
+    textDeleteAt(tx, { offset: start, path }, end - start, root);
 
     const delta = next.length - (end - start);
     if (delta === 0 || !target) continue;
@@ -259,49 +275,69 @@ function capitalizeInTx(
   return true;
 }
 
+/** Captures the active inline and block formatting snapshot from `editor`. */
+export function formattingCapture(
+  editor: Editor,
+  opts?: FormatOptions
+): CapturedFormat | undefined {
+  return captureFormattingSnapshot(editor, opts);
+}
+
+/** Applies a captured formatting snapshot to `target`. */
+export function formattingApply(
+  target: Editor | Transaction,
+  format: CapturedFormat | undefined,
+  opts?: FormatOptions
+): boolean {
+  if (!format) return false;
+  return runBlockUpdate(target, (tx, editor) =>
+    applyFormattingSnapshot(tx, editor, format, opts)
+  );
+}
+
+/** Transforms text capitalization across the selected or targeted range on `target`. */
+export function formattingCapitalize(
+  target: Editor | Transaction,
+  mode: FormattingCapitalizeMode,
+  options?: FormattingCapitalizeOptions
+): boolean {
+  return runBlockUpdate(target, (tx, editor) =>
+    capitalizeInTx(tx, editor, mode, options)
+  );
+}
+
+/** Clears inline and block formatting across the selected or targeted range on `target`. */
+export function formattingClear(
+  target: Editor | Transaction,
+  opts?: FormatOptions
+): boolean {
+  return runBlockUpdate(target, (tx, editor) =>
+    applyFormattingSnapshot(tx, editor, undefined, opts)
+  );
+}
+
 /** Core plugin for clearing formatting and transforming text capitalization. */
 export const BaseFormattingPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     key: 'formatting',
     read: ({ editor }) => ({
-      capture: (opts?: FormatOptions) =>
-        captureFormattingSnapshot(editor, opts),
+      capture: (opts?: FormatOptions) => formattingCapture(editor, opts),
     }),
     shortcuts: {
       clear: {
         keys: 'mod+\\',
-        handler: ({ editor }) =>
-          editor.plugin({ key: 'formatting' }).update.clear(),
+        handler: ({ editor }) => formattingClear(editor),
       },
     },
-    update: ({ editor, tx }) => ({
+    update: ({ tx }) => ({
       apply: (format: CapturedFormat | undefined, opts?: FormatOptions) =>
-        !!format &&
-        applyFormattingSnapshot(
-          tx as Transaction,
-          editor as Editor,
-          format,
-          opts
-        ),
+        formattingApply(tx as Transaction, format, opts),
       capitalize: (
         mode: FormattingCapitalizeMode,
-        options?: Readonly<{
-          at?: {
-            readonly anchor: Point;
-            readonly focus: Point;
-            readonly root?: string;
-          };
-          locales?: Intl.LocalesArgument;
-        }>
-      ): boolean =>
-        capitalizeInTx(tx as Transaction, editor as Editor, mode, options),
+        options?: FormattingCapitalizeOptions
+      ): boolean => formattingCapitalize(tx as Transaction, mode, options),
       clear: (opts?: FormatOptions): boolean =>
-        applyFormattingSnapshot(
-          tx as Transaction,
-          editor as Editor,
-          undefined,
-          opts
-        ),
+        formattingClear(tx as Transaction, opts),
     }),
   });

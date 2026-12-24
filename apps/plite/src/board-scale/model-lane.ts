@@ -31,7 +31,15 @@ import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { ElementNode } from 'platejs';
+import {
+  type ElementNode,
+  type Transaction,
+  nodesInsert,
+  nodesRemove,
+  nodesSet,
+  selectionSet,
+} from 'platejs';
+import { syncStatus } from 'platejs/sync';
 
 import type {
   BoardDriver,
@@ -571,18 +579,8 @@ const plantWork = (
   else work.frozenEntries += Object.freeze([...target.children]).length;
 };
 
-type ViewTx = {
-  nodes: {
-    insert: (node: unknown, options: { at: number[] }) => void;
-    remove: (options: { at: number[] }) => void;
-    set: (props: object, options: { at: number[] }) => void;
-  };
-};
-type PeerTx = {
-  history: { newBatch: () => void };
-  selection: { set: (range: unknown) => void };
-  text: { insert: (text: string) => void };
-};
+type ViewTx = Transaction;
+type PeerTx = Transaction;
 
 const createTeammate = async (
   driver: BoardDriver,
@@ -604,7 +602,7 @@ const createTeammate = async (
       actor: 'peer-a',
       room,
       transport: loopbackTransport(server, { room, token: 'peer-a' }),
-    }) as never
+    })
   );
   const peer = stub.createBoardDriver(layer, fixture.value);
   peer.editor.install(
@@ -612,22 +610,14 @@ const createTeammate = async (
       actor: 'peer-b',
       room,
       transport: loopbackTransport(server, { room, token: 'peer-b' }),
-    }) as never
+    })
   );
   const statusOf = (ed: unknown) =>
-    (
-      ed as {
-        api: {
-          sync: {
-            status: () => {
-              connection: string;
-              unsent: number;
-              version: number | null;
-            };
-          };
-        };
-      }
-    ).api.sync.status();
+    syncStatus(ed as import('platejs').Editor) as {
+      connection: string;
+      unsent: number;
+      version: number | null;
+    };
   const settle = async () => {
     const deadline = Date.now() + 5000;
 
@@ -731,7 +721,7 @@ const createTeammate = async (
       }
       if (hear === 'drop') {
         const place = { x: 10_000 + key, y: 10_000 };
-        peerView.update((tx) => tx.nodes.set({ place }, { at: [far] }));
+        peerView.update((tx) => nodesSet(tx, { place }, { at: [far] }));
         await settle();
         const got = (driver.rootChildren(root)[far] as { place?: unknown })
           ?.place;
@@ -750,7 +740,8 @@ const createTeammate = async (
 
         if (heard % 2 === 1) {
           peerView.update((tx) =>
-            tx.nodes.insert(
+            nodesInsert(
+              tx,
               {
                 children: [
                   { children: [{ text: 'Added' }], type: 'paragraph' },
@@ -765,7 +756,7 @@ const createTeammate = async (
             )
           );
         } else {
-          peerView.update((tx) => tx.nodes.remove({ at: [at] }));
+          peerView.update((tx) => nodesRemove(tx, { at: [at] }));
         }
         await settle();
         const got = driver.rootChildren(root).length;
@@ -789,7 +780,7 @@ const createTeammate = async (
 
       typingUpdate((tx) => {
         tx.history.newBatch();
-        tx.selection.set(stub.collapsedAt(start, 2));
+        selectionSet(tx, stub.collapsedAt(start, 2));
       });
       for (let typed = 0; typed < 5; typed++) driver.type('k');
       await settle();

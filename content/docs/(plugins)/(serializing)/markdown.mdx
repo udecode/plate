@@ -17,17 +17,17 @@ from `platejs/markdown` for detached browser, server, worker, and CLI work.
 ### Installed editor
 
 ```ts
-import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs';
+import { MarkdownPlugin, markdownParse } from 'platejs/markdown';
+import { createEditor, valueReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],
 });
 
-const result = editor.api.markdown.parse('# Hello\n\n**Plate** document');
+const result = markdownParse(editor, '# Hello\n\n**Plate** document');
 
 if (result.ok) {
-  editor.update((tx) => tx.value.replace(result.document));
+  editor.update((tx) => valueReplace(tx, result.document));
 }
 showDiagnostics(result.diagnostics);
 ```
@@ -39,11 +39,11 @@ mappings read and a leading [front matter](#front-matter) block in `meta`. Use
 `ContentSlice`.
 
 ```ts
-const blocks = editor.api.markdown.parseSlice('- One\n- Two');
-const inline = editor.api.markdown.parseInline('Hello **world**');
+const blocks = markdownParseSlice(editor, '- One\n- Two');
+const inline = markdownParseInline(editor, 'Hello **world**');
 
-if (blocks.ok) editor.update.slice.replace(blocks.slice);
-if (inline.ok) editor.update.slice.replace(inline.slice);
+if (blocks.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: blocks.slice }); });
+if (inline.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: inline.slice }); });
 ```
 
 `parseInline` accepts one paragraph of content; block content fails with
@@ -71,7 +71,7 @@ hooks. Parse slices and inline content through an installed editor.
 ### Installed editor
 
 ```ts
-const result = editor.api.markdown.serialize({
+const result = markdownSerialize(editor, {
   projection: 'proposed',
 });
 
@@ -82,8 +82,8 @@ if (result.ok) downloadMarkdown(result.data);
 Pass a captured document when the operation should not read the current value:
 
 ```ts
-const result = editor.api.markdown.serialize({
-  document: editor.read.value(),
+const result = markdownSerialize(editor, {
+  document: valueGet(editor),
   projection: 'accepted',
 });
 ```
@@ -157,14 +157,14 @@ const imported = decodeMdast(externalAst satisfies MdRoot, {
 ### Installed editor
 
 ```ts
-const exported = editor.api.markdown.encodeMdast({
+const exported = markdownEncodeMdast(editor, {
   projection: 'accepted',
 });
 
 if (exported.ok) {
-  const imported = editor.api.markdown.decodeMdast(exported.ast);
+  const imported = markdownDecodeMdast(editor, exported.ast);
   if (imported.ok) {
-    editor.update((tx) => tx.value.replace(imported.document));
+    editor.update((tx) => valueReplace(tx, imported.document));
   }
 }
 ```
@@ -383,9 +383,9 @@ tags: [a, b]
 ```
 
 ```ts
-import { getMarkdownFrontmatter } from 'platejs/markdown';
+import { getMarkdownFrontmatter, markdownParse } from 'platejs/markdown';
 
-const result = editor.api.markdown.parse(source);
+const result = markdownParse(editor, source);
 
 if (result.ok) {
   getMarkdownFrontmatter(result.document);
@@ -432,10 +432,11 @@ exactly one final line ending. Never trim it, because a `|+` block scalar keeps
 its trailing line breaks:
 
 ```ts
-import { getMarkdownFrontmatter } from 'platejs/markdown';
+import { getMarkdownFrontmatter, markdownSerialize } from 'platejs/markdown';
 import { parseDocument } from 'yaml';
+import { valueGet } from 'platejs';
 
-const document = editor.read.value();
+const document = valueGet(editor);
 const frontmatter = getMarkdownFrontmatter(document);
 
 if (frontmatter?.format === 'yaml') {
@@ -446,7 +447,7 @@ if (frontmatter?.format === 'yaml') {
   const text = yaml.toString();
   const value = text.endsWith('\n') ? text.slice(0, -1) : text;
 
-  const result = editor.api.markdown.serialize({
+  const result = markdownSerialize(editor, {
     document: {
       ...document,
       meta: {
@@ -470,12 +471,12 @@ comments reads as CommonMark.
 
 ## Streaming previews
 
-Create a stateful stream with `editor.api.markdown.stream()`, feed arriving
+Create a stateful stream with `markdownStream(editor)`, feed arriving
 chunks with `append()` (or full prefixes with `set()`), and call `finish()`
 when the stream ends or the user stops it:
 
 ```ts
-const stream = editor.api.markdown.stream();
+const stream = markdownStream(editor);
 
 const snapshot = stream.append(chunk);
 if (snapshot.ok) {
@@ -518,9 +519,9 @@ affected prefix and reconciles automatically.
 reported no diagnostics keep their identity in `final.slice.content` when they
 match the final strict result up to list ids; for custom whole-tree remark
 transformers, `finish()` reconciles against a full parse so the final result
-always matches `editor.api.markdown.parseSlice(source)` up to list ids. Pass
+always matches `markdownParseSlice(editor, source)` up to list ids. Pass
 `mode: 'inline'` to stream inline content whose `finish()` matches
-`editor.api.markdown.parseInline(source)`.
+`markdownParseInline(editor, source)`.
 
 Render a read-only preview as a fragment of `snapshot.nodes` (which safely
 renders empty previews such as an incomplete tag or comment); the editor
@@ -569,8 +570,8 @@ Markdown represents visible `accepted` or `proposed` content. It does not append
 a hidden Plate document and cannot restore exact review state.
 
 ```ts
-const proposed = editor.api.markdown.serialize({ projection: 'proposed' });
-const accepted = editor.api.markdown.serialize({ projection: 'accepted' });
+const proposed = markdownSerialize(editor, { projection: 'proposed' });
+const accepted = markdownSerialize(editor, { projection: 'accepted' });
 ```
 
 Use authored JSON for exact proposals, decisions, roots, and metadata. Use DOCX

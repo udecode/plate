@@ -1,9 +1,15 @@
-import { AuthoredPlugin } from '../../authored';
+import {
+  authoredChange,
+  authoredDecide,
+  authoredPropose,
+  authoredWithdraw,
+} from '../../authored';
 import {
   AuthoredPolicyPort,
   cloneValue,
   type Descendant,
   type Editor,
+  EditorMarkdownApiPort,
   type ElementNode,
   type NodeKey,
   type Path,
@@ -24,9 +30,34 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   rangeIsExpanded,
+  childrenGet,
+  nodesBlock,
+  nodesBlocks,
+  nodesById,
+  nodesEntries,
+  nodesGet,
+  nodesInsert,
+  nodesIsEmpty,
+  nodesRemove,
+  nodesReplace,
+  nodesReplaceChildren,
+  pointsEnd,
+  pointsStart,
+  selectionGet,
+  selectionSet,
+  sliceReplace,
+  textDelete,
+  textInsert,
+  textString,
 } from '../../core';
 import { ContentSlice } from '../../core/tree-api';
-import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
+import {
+  markdownParsePlaceholders,
+  markdownParseSlice,
+  markdownSerialize,
+  type MarkdownStream,
+  markdownStream,
+} from '../../markdown';
 import {
   extractAIPlainText,
   type AILockedBlockRef,
@@ -258,7 +289,7 @@ const projectBlocksForRoot = (
   root: RootKey | undefined,
   entries: ReadonlyArray<readonly [ElementNode, Path]>
 ): ElementNode[] => {
-  if (!editor.plugin(AuthoredPlugin).installed) {
+  if (!editor.kit.pluginsByKey.has('authored')) {
     return entries.map(([node]) => node);
   }
 
@@ -269,17 +300,17 @@ const projectSingleBlock = (
   editor: Editor,
   block: ElementNode
 ): ElementNode => {
-  if (!editor.plugin(AuthoredPlugin).installed) return block;
+  if (!editor.kit.pluginsByKey.has('authored')) return block;
 
   return projectSingleBlockProposed(block);
 };
 
 const isInlineBearingBlock = (view: Editor, node: ElementNode): boolean =>
-  !view.read.schema.isVoid(node) &&
-  !view.read.schema.isInline(node) &&
+  !view.state.schema.isVoid(node) &&
+  !view.state.schema.isInline(node) &&
   node.children.length > 0 &&
   node.children.every(
-    (child) => isTextNode(child) || view.read.schema.isInline(child)
+    (child) => isTextNode(child) || view.state.schema.isInline(child)
   );
 
 const buildPartialReplacementSlice = (
@@ -328,11 +359,11 @@ const resolveBlockTextPoint = (
       if (nextEntry) {
         const nextPath = [...blockPath, ...nextEntry[1]];
         const parentEntry =
-          nextPath.length > 0 ? tx.nodes.get(pathParent(nextPath)) : undefined;
+          nextPath.length > 0 ? nodesGet(tx, pathParent(nextPath)) : undefined;
         const parentIsVoid =
           parentEntry &&
           isElementNode(parentEntry[0]) &&
-          view.read.schema.isVoid(parentEntry[0]);
+          view.state.schema.isVoid(parentEntry[0]);
 
         if (!parentIsVoid) {
           return { offset: 0, path: nextPath };
@@ -374,7 +405,7 @@ const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
   const isPlainParagraph = (node: ElementNode): boolean =>
     node.type === paragraphType &&
     !isListItem(node) &&
-    !editor.read.schema.isVoid(node);
+    !editor.state.schema.isVoid(node);
 
   const isBlankPlainParagraph = (node: ElementNode): boolean =>
     isPlainParagraph(node) &&
@@ -457,9 +488,9 @@ export const createAIDraftSession = (
   );
   const editor = confinedEditor ?? rawEditor;
   const { authorId, mode } = options;
-  const pinnedRoot = rawEditor.read.view.root();
-  const baselineRevision = editor.read.revision();
-  const currentSelection = confinedEditor ? editor.read.selection() : null;
+  const pinnedRoot = rawEditor.state.root;
+  const baselineRevision = editor.state.version;
+  const currentSelection = confinedEditor ? selectionGet(editor) : null;
   const capturedSelection = currentSelection
     ? cloneValue(currentSelection)
     : null;
@@ -495,7 +526,7 @@ export const createAIDraftSession = (
   }
 
   if (confinedEditor && targetNodeKeys.length === 0 && capturedSelection) {
-    const currentBlock = editor.read.nodes.block({ at: capturedSelection });
+    const currentBlock = nodesBlock(editor, { at: capturedSelection });
 
     if (currentBlock) {
       const key = editor.key(currentBlock[0]);
@@ -509,7 +540,7 @@ export const createAIDraftSession = (
 
   for (const lockedRef of options.lockedBlocks ?? []) {
     const entry = confinedEditor
-      ? editor.read.nodes.get(lockedRef.path, {
+      ? nodesGet(editor, lockedRef.path, {
           match: isElementNode,
         })
       : undefined;
@@ -526,7 +557,7 @@ export const createAIDraftSession = (
   for (const cellRef of options.tableCells ?? []) {
     if (!confinedEditor) continue;
 
-    const entry = editor.read.nodes.get(cellRef.path, {
+    const entry = nodesGet(editor, cellRef.path, {
       match: isElementNode,
     });
     const key = entry ? editor.key(entry[0]) : undefined;
@@ -602,23 +633,15 @@ export const createAIDraftSession = (
     view: Editor,
     key: NodeKey
   ): SessionBlockAnchor | null => {
-    const entry = view.read.nodes.get(key, { match: isElementNode });
+    const entry = nodesGet(view, key, { match: isElementNode });
 
     if (!entry) return null;
 
     const [node, path] = entry;
-    const nodeId =
-      typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
-    const readRevision = (
-      view.read.nodes as { readonly revision?: (id: string) => string | null }
-    ).revision;
-    const revision =
-      (nodeId !== null && typeof readRevision === 'function'
-        ? readRevision(nodeId)
-        : null) ?? JSON.stringify(node);
+    const revision = JSON.stringify(node);
     const parentEntry =
       path.length > 1
-        ? view.read.nodes.get(pathParent(path), {
+        ? nodesGet(view, pathParent(path), {
             match: isElementNode,
           })
         : undefined;
@@ -633,7 +656,7 @@ export const createAIDraftSession = (
     const entries: Array<readonly [ElementNode, Path, NodeKey]> = [];
 
     for (const key of targetNodeKeys) {
-      const entry = view.read.nodes.get(key, { match: isElementNode });
+      const entry = nodesGet(view, key, { match: isElementNode });
 
       if (!entry || !isElementNode(entry[0])) return null;
       entries.push([entry[0], entry[1], key]);
@@ -665,7 +688,7 @@ export const createAIDraftSession = (
       refreshTargetAnchor?: boolean;
     }>
   ) => {
-    lastCommittedRevision = editor.read.revision();
+    lastCommittedRevision = editor.state.version;
     if (refreshOptions?.onlyCellKey !== undefined) {
       const { onlyCellKey, refreshTargetAnchor } = refreshOptions;
 
@@ -726,7 +749,7 @@ export const createAIDraftSession = (
   };
 
   const getProposeView = (): Editor | null => {
-    if (!editor.plugin(AuthoredPlugin).installed) return null;
+    if (!editor.kit.pluginsByKey.has('authored')) return null;
 
     if (!cachedProposeView) {
       cachedProposeView = createAuthoredEditorView(editor, {
@@ -741,12 +764,15 @@ export const createAIDraftSession = (
   };
 
   const ensureStream = (): MarkdownStream | null => {
-    const markdownPlugin = editor.plugin(MarkdownPlugin);
-
-    if (!markdownPlugin.installed) return null;
+    if (
+      !editor.getPort(EditorMarkdownApiPort) &&
+      !editor.kit?.pluginsByKey?.has('markdown')
+    ) {
+      return null;
+    }
 
     if (!stream) {
-      stream = markdownPlugin.api.stream({
+      stream = markdownStream(editor, {
         lossPolicy: 'allow',
         mode: 'blocks',
       });
@@ -779,7 +805,7 @@ export const createAIDraftSession = (
     const targetEntries: Array<readonly [ElementNode, Path]> = [];
 
     for (const key of targetNodeKeys) {
-      const entry = rootView.read.nodes.get(key, {
+      const entry = nodesGet(rootView, key, {
         match: isElementNode,
       });
 
@@ -902,14 +928,14 @@ export const createAIDraftSession = (
   };
 
   const resolveOrderedTargetsFromNodes = (
-    nodesApi: Editor['read']['nodes'] | Transaction['nodes']
+    host: Editor | Transaction
   ): Array<readonly [ElementNode, Path]> | null => {
     if (targetNodeKeys.length === 0) return null;
 
     const entries: Array<readonly [ElementNode, Path]> = [];
 
     for (const key of targetNodeKeys) {
-      const entry = nodesApi.get(key, { match: isElementNode });
+      const entry = nodesGet(host, key, { match: isElementNode });
 
       if (!entry || !isElementNode(entry[0])) return null;
       entries.push([entry[0], entry[1]]);
@@ -923,12 +949,12 @@ export const createAIDraftSession = (
   const resolveOrderedTargets = (
     view: Editor
   ): Array<readonly [ElementNode, Path]> | null =>
-    resolveOrderedTargetsFromNodes(view.read.nodes);
+    resolveOrderedTargetsFromNodes(view);
 
   const isTargetAnchorCurrent = (view: Editor = getRootView()): boolean => {
     if (targetAnchor === null) {
       return (
-        editor.read.revision() === (lastCommittedRevision ?? baselineRevision)
+        editor.state.version === (lastCommittedRevision ?? baselineRevision)
       );
     }
 
@@ -945,7 +971,7 @@ export const createAIDraftSession = (
         return false;
       }
 
-      const entry = view.read.nodes.get(expected.key, {
+      const entry = nodesGet(view, expected.key, {
         match: isElementNode,
       });
 
@@ -1009,12 +1035,12 @@ export const createAIDraftSession = (
   ): 'applied' | 'refused' | 'stale' => {
     if (!isTargetAnchorCurrent(getRootView())) return 'stale';
 
-    const previous = editor.plugin(AuthoredPlugin).read.change(currentChangeId);
+    const previous = authoredChange(editor, currentChangeId);
 
     if (!previous) return 'stale';
 
-    const result = runProposeUpdate(proposeView, (tx) =>
-      tx.plugin(AuthoredPlugin).withdraw([previous])
+    const result = runProposeUpdate(proposeView, () =>
+      authoredWithdraw(proposeView, [previous])
     );
 
     if (result.status !== 'committed' || result.value?.status !== 'applied') {
@@ -1132,17 +1158,20 @@ export const createAIDraftSession = (
     sourceNodes: readonly ElementNode[],
     answerNodes: readonly ElementNode[]
   ): ElementNode[] => {
-    const markdownPlugin = editor.plugin(MarkdownPlugin);
-    const serialized = markdownPlugin.installed
-      ? markdownPlugin.api.serialize({
+    const hasMarkdown = Boolean(
+      editor.getPort(EditorMarkdownApiPort) ||
+      editor.kit?.pluginsByKey?.has('markdown')
+    );
+    const serialized = hasMarkdown
+      ? markdownSerialize(editor, {
           document: { children: sourceNodes },
           lossPolicy: 'allow',
           projection: 'proposed',
         })
       : null;
     const reparsed =
-      serialized?.ok && markdownPlugin.installed
-        ? markdownPlugin.api.parseSlice(serialized.data, {
+      serialized?.ok && hasMarkdown
+        ? markdownParseSlice(editor, serialized.data, {
             lossPolicy: 'allow',
           })
         : undefined;
@@ -1151,7 +1180,7 @@ export const createAIDraftSession = (
         ? reparsed.slice.content
         : null;
 
-    return suggestionBlocks(editor, proposeView.read, {
+    return suggestionBlocks(editor, proposeView, {
       answer: answerNodes,
       roundTrip,
       source: sourceNodes,
@@ -1177,11 +1206,12 @@ export const createAIDraftSession = (
 
     if (!first || !last) return;
 
-    const startPoint = tx.points.start(first[1]);
-    const endPoint = tx.points.end(last[1]);
+    const startPoint = pointsStart(tx, first[1]);
+    const endPoint = pointsEnd(tx, last[1]);
 
     if (startPoint && endPoint) {
-      tx.slice.replace(
+      sliceReplace(
+        tx,
         ContentSlice.fromJSON({
           content: cloneValue(nextRun),
           openEnd: 0,
@@ -1207,10 +1237,10 @@ export const createAIDraftSession = (
 
     const anchorPath = [...blockPath, ...baselinePartialRelRange.anchorRelPath];
     const focusPath = [...blockPath, ...baselinePartialRelRange.focusRelPath];
-    const anchorLeaf = activeTx.nodes.get(anchorPath, {
+    const anchorLeaf = nodesGet(activeTx, anchorPath, {
       match: isTextNode,
     });
-    const focusLeaf = activeTx.nodes.get(focusPath, {
+    const focusLeaf = nodesGet(activeTx, focusPath, {
       match: isTextNode,
     });
 
@@ -1260,7 +1290,7 @@ export const createAIDraftSession = (
         : null;
 
     if (singleLeaf && pathEquals(start.path, end.path)) {
-      const leafEntry = activeTx.nodes.get(start.path, {
+      const leafEntry = nodesGet(activeTx, start.path, {
         match: isTextNode,
       });
 
@@ -1277,7 +1307,7 @@ export const createAIDraftSession = (
           const absTo = start.offset + to;
 
           if (absTo > absFrom) {
-            activeTx.text.delete({
+            textDelete(activeTx, {
               at: {
                 anchor: { offset: absFrom, path: start.path },
                 focus: { offset: absTo, path: start.path },
@@ -1285,7 +1315,7 @@ export const createAIDraftSession = (
             });
           }
           if (text) {
-            activeTx.text.insert(text, {
+            textInsert(activeTx, text, {
               at: { offset: absFrom, path: start.path },
             });
           }
@@ -1295,7 +1325,7 @@ export const createAIDraftSession = (
       }
     }
 
-    activeTx.slice.replace(buildPartialReplacementSlice(view, sanitizedNodes), {
+    sliceReplace(activeTx, buildPartialReplacementSlice(view, sanitizedNodes), {
       at: liveRange,
     });
   };
@@ -1315,13 +1345,13 @@ export const createAIDraftSession = (
         ...firstPath.slice(0, -1),
         (firstPath.at(-1) ?? 0) + count - 1,
       ];
-      const startPoint = tx.points.start(firstPath);
-      const endPoint = tx.points.end(lastPath) ?? tx.points.end(firstPath);
+      const startPoint = pointsStart(tx, firstPath);
+      const endPoint = pointsEnd(tx, lastPath) ?? pointsEnd(tx, firstPath);
 
       if (startPoint && endPoint) {
-        tx.selection.set({ anchor: startPoint, focus: endPoint });
+        selectionSet(tx, { anchor: startPoint, focus: endPoint });
       } else if (endPoint) {
-        tx.selection.set({ anchor: endPoint, focus: endPoint });
+        selectionSet(tx, { anchor: endPoint, focus: endPoint });
       }
     };
 
@@ -1329,7 +1359,7 @@ export const createAIDraftSession = (
       const [node, path] = anchorEntry;
       const replaceEmpty =
         node.type === paragraphType &&
-        view.read.nodes.isEmpty(node) &&
+        nodesIsEmpty(view, node) &&
         !hasNonWritableAt(view, path);
 
       if (replaceEmpty) {
@@ -1347,7 +1377,7 @@ export const createAIDraftSession = (
               })
         );
 
-        tx.nodes.replace(landed, { at: path });
+        nodesReplace(tx, landed, { at: path });
         selectInsertedRange(path, landed.length);
 
         return;
@@ -1361,15 +1391,15 @@ export const createAIDraftSession = (
       );
       const insertAt = pathNext(path);
 
-      tx.nodes.insert(landed, { at: insertAt });
+      nodesInsert(tx, landed, { at: insertAt });
       selectInsertedRange(insertAt, landed.length);
 
       return;
     }
 
-    const insertAt: Path = [view.read.children().length];
+    const insertAt: Path = [childrenGet(view).length];
 
-    tx.nodes.insert(cloneValue(sanitizedNodes), { at: insertAt });
+    nodesInsert(tx, cloneValue(sanitizedNodes), { at: insertAt });
     selectInsertedRange(insertAt, sanitizedNodes.length);
   };
 
@@ -1384,9 +1414,10 @@ export const createAIDraftSession = (
     rawDisallowedUrls: readonly string[],
     landOptions?: Readonly<{ promoteDetachedLane?: boolean }>
   ): AIDraftActionResult => {
-    const markdownPlugin = editor.plugin(MarkdownPlugin);
-
-    if (!markdownPlugin.installed) {
+    if (
+      !editor.getPort(EditorMarkdownApiPort) &&
+      !editor.kit?.pluginsByKey?.has('markdown')
+    ) {
       return Object.freeze({
         refusal: { reason: 'markdown-not-installed' },
         status: 'refused',
@@ -1396,10 +1427,10 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'stale' });
     }
 
-    const parsedPlaceholders = markdownPlugin.api.parsePlaceholders(
-      rawMarkdown,
-      { lossPolicy: 'allow', tag: LOCKED_BLOCK_PLACEHOLDER_TAG }
-    );
+    const parsedPlaceholders = markdownParsePlaceholders(editor, rawMarkdown, {
+      lossPolicy: 'allow',
+      tag: LOCKED_BLOCK_PLACEHOLDER_TAG,
+    });
 
     if (!parsedPlaceholders.ok) {
       return Object.freeze({
@@ -1461,11 +1492,8 @@ export const createAIDraftSession = (
       });
     }
 
-    const resolveLockedLayout = (
-      nodesApi: Editor['read']['nodes'] | Transaction['nodes'] = proposeView
-        .read.nodes
-    ) => {
-      const ordered = resolveOrderedTargetsFromNodes(nodesApi);
+    const resolveLockedLayout = (host: Editor | Transaction = proposeView) => {
+      const ordered = resolveOrderedTargetsFromNodes(host);
 
       if (!ordered) return { kind: 'stale' as const };
       if (hasHiddenEditableTarget(ordered)) return { kind: 'hidden' as const };
@@ -1540,7 +1568,7 @@ export const createAIDraftSession = (
 
     const currentChangeId = snapshot.changeId;
     const previousChange = currentChangeId
-      ? editor.plugin(AuthoredPlugin).read.change(currentChangeId)
+      ? authoredChange(editor, currentChangeId)
       : null;
 
     if (currentChangeId && !previousChange) {
@@ -1581,9 +1609,7 @@ export const createAIDraftSession = (
 
     const updateResult = runProposeUpdate(proposeView, (tx) => {
       if (previousChange) {
-        const withdrawOutcome = tx
-          .plugin(AuthoredPlugin)
-          .withdraw([previousChange]);
+        const withdrawOutcome = authoredWithdraw(proposeView, [previousChange]);
 
         if (withdrawOutcome?.status !== 'applied') {
           throw new EditorRefusalError(
@@ -1598,9 +1624,7 @@ export const createAIDraftSession = (
         }
       }
 
-      const postLayout = currentChangeId
-        ? resolveLockedLayout(tx.nodes)
-        : preLayout;
+      const postLayout = currentChangeId ? resolveLockedLayout(tx) : preLayout;
 
       if (postLayout.kind !== 'ok') {
         throw new EditorRefusalError(
@@ -1637,9 +1661,10 @@ export const createAIDraftSession = (
             : sourceRuns
         );
 
-      const changeId = tx
-        .plugin(AuthoredPlugin)
-        .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+      const changeId = authoredPropose(
+        proposeView,
+        currentChangeId ? { changeId: currentChangeId } : undefined
+      );
 
       const mutateRuns = (activeTx: Transaction) => {
         for (let index = sourceRuns.length - 1; index >= 0; index -= 1) {
@@ -1656,14 +1681,14 @@ export const createAIDraftSession = (
                 : null;
 
             if (nextRun.length > 0 && insertAt) {
-              activeTx.nodes.insert(cloneValue(nextRun), { at: insertAt });
+              nodesInsert(activeTx, cloneValue(nextRun), { at: insertAt });
             }
             continue;
           }
 
           if (nextRun.length === 0) {
             for (const [, path] of sourceRun.toReversed()) {
-              activeTx.nodes.remove({ at: path });
+              nodesRemove(activeTx, { at: path });
             }
             continue;
           }
@@ -1766,7 +1791,7 @@ export const createAIDraftSession = (
     }
 
     const previousChange = currentChangeId
-      ? editor.plugin(AuthoredPlugin).read.change(currentChangeId)
+      ? authoredChange(editor, currentChangeId)
       : null;
 
     if (currentChangeId && !previousChange) {
@@ -1775,9 +1800,7 @@ export const createAIDraftSession = (
 
     const updateResult = runProposeUpdate(proposeView, (tx) => {
       if (previousChange) {
-        const withdrawOutcome = tx
-          .plugin(AuthoredPlugin)
-          .withdraw([previousChange]);
+        const withdrawOutcome = authoredWithdraw(proposeView, [previousChange]);
 
         if (withdrawOutcome?.status !== 'applied') {
           throw new EditorRefusalError(
@@ -1792,7 +1815,7 @@ export const createAIDraftSession = (
         }
       }
 
-      const targetEntries = resolveOrderedTargetsFromNodes(tx.nodes);
+      const targetEntries = resolveOrderedTargetsFromNodes(tx);
 
       if (!targetEntries || targetEntries.length === 0) {
         throw new EditorRefusalError(
@@ -1817,9 +1840,10 @@ export const createAIDraftSession = (
         );
       }
 
-      const changeId = tx
-        .plugin(AuthoredPlugin)
-        .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+      const changeId = authoredPropose(
+        proposeView,
+        currentChangeId ? { changeId: currentChangeId } : undefined
+      );
 
       const mutate = (activeTx: Transaction) => {
         if (partialRange) {
@@ -1919,7 +1943,7 @@ export const createAIDraftSession = (
         status: 'refused',
       });
     }
-    if (editor.read.view.isReadOnly()) {
+    if (editor.state.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -1989,7 +2013,7 @@ export const createAIDraftSession = (
 
     const rootView = getRootView();
 
-    if (rootView.read.view.isReadOnly()) {
+    if (rootView.state.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -2021,7 +2045,7 @@ export const createAIDraftSession = (
     }
 
     const rawAnchorEntry = anchorKey
-      ? rootView.read.nodes.get(anchorKey, { match: isElementNode })
+      ? nodesGet(rootView, anchorKey, { match: isElementNode })
       : undefined;
     const anchorEntry: readonly [ElementNode, Path] | undefined =
       rawAnchorEntry && isElementNode(rawAnchorEntry[0])
@@ -2039,13 +2063,13 @@ export const createAIDraftSession = (
         if (applyMode === 'replace') {
           if (livePartialRange) {
             const [rangeStart] = rangeEdges(livePartialRange);
-            const startBlockEntry = activeTx.nodes.block({ at: rangeStart });
+            const startBlockEntry = nodesBlock(activeTx, { at: rangeStart });
             const startBlockPath = startBlockEntry?.[1] ?? null;
             const startBlockStart = startBlockPath
-              ? activeTx.points.start(startBlockPath)
+              ? pointsStart(activeTx, startBlockPath)
               : null;
             const prefixLength = startBlockStart
-              ? activeTx.text.string({
+              ? textString(activeTx, {
                   anchor: startBlockStart,
                   focus: rangeStart,
                 }).length
@@ -2055,7 +2079,7 @@ export const createAIDraftSession = (
               sanitized.nodes
             );
 
-            activeTx.slice.replace(slice, { at: livePartialRange });
+            sliceReplace(activeTx, slice, { at: livePartialRange });
 
             const afterSelection = activeTx.selection();
             const endPoint = afterSelection
@@ -2067,9 +2091,9 @@ export const createAIDraftSession = (
 
               if (slice.openStart === 0 && prefixLength > 0) {
                 startPoint =
-                  activeTx.points.start(pathNext(startBlockPath)) ?? null;
+                  pointsStart(activeTx, pathNext(startBlockPath)) ?? null;
               } else {
-                const afterBlock = activeTx.nodes.get(startBlockPath, {
+                const afterBlock = nodesGet(activeTx, startBlockPath, {
                   match: isElementNode,
                 });
 
@@ -2086,7 +2110,7 @@ export const createAIDraftSession = (
               }
 
               if (startPoint && pointCompare(startPoint, endPoint) <= 0) {
-                activeTx.selection.set({
+                selectionSet(activeTx, {
                   anchor: startPoint,
                   focus: endPoint,
                 });
@@ -2101,8 +2125,8 @@ export const createAIDraftSession = (
           if (targets && targets.length > 0) {
             const first = targets[0];
             const last = targets.at(-1);
-            const anchor = first ? activeTx.points.start(first[1]) : null;
-            const focus = last ? activeTx.points.end(last[1]) : null;
+            const anchor = first ? pointsStart(activeTx, first[1]) : null;
+            const focus = last ? pointsEnd(activeTx, last[1]) : null;
 
             if (first && anchor && focus) {
               const landed = cloneValue(
@@ -2112,7 +2136,8 @@ export const createAIDraftSession = (
                 })
               );
 
-              activeTx.slice.replace(
+              sliceReplace(
+                activeTx,
                 ContentSlice.fromJSON({
                   content: landed,
                   openEnd: 0,
@@ -2124,17 +2149,17 @@ export const createAIDraftSession = (
                 ...first[1].slice(0, -1),
                 (first[1].at(-1) ?? 0) + landed.length - 1,
               ];
-              const startPoint = activeTx.points.start(first[1]);
+              const startPoint = pointsStart(activeTx, first[1]);
               const endPoint =
-                activeTx.points.end(lastPath) ?? activeTx.points.end(first[1]);
+                pointsEnd(activeTx, lastPath) ?? pointsEnd(activeTx, first[1]);
 
               if (startPoint && endPoint) {
-                activeTx.selection.set({
+                selectionSet(activeTx, {
                   anchor: startPoint,
                   focus: endPoint,
                 });
               } else if (endPoint) {
-                activeTx.selection.set({ anchor: endPoint, focus: endPoint });
+                selectionSet(activeTx, { anchor: endPoint, focus: endPoint });
               }
 
               return;
@@ -2183,7 +2208,7 @@ export const createAIDraftSession = (
         status: 'refused',
       });
     }
-    if (editor.read.view.isReadOnly()) {
+    if (editor.state.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -2218,7 +2243,7 @@ export const createAIDraftSession = (
     }
 
     const rawAnchorEntry = anchorKey
-      ? proposeView.read.nodes.get(anchorKey, { match: isElementNode })
+      ? nodesGet(proposeView, anchorKey, { match: isElementNode })
       : undefined;
     const anchorEntry: readonly [ElementNode, Path] | undefined =
       rawAnchorEntry && isElementNode(rawAnchorEntry[0])
@@ -2230,7 +2255,7 @@ export const createAIDraftSession = (
     }
 
     const updateResult = runProposeUpdate(proposeView, (tx) => {
-      const changeId = tx.plugin(AuthoredPlugin).propose();
+      const changeId = authoredPropose(proposeView);
 
       runWithOptionalLanePromote(tx, proposeView, (activeTx) => {
         insertAtAnchorInTx(
@@ -2286,7 +2311,7 @@ export const createAIDraftSession = (
       });
     }
 
-    if (editor.read.view.isReadOnly()) {
+    if (editor.state.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -2298,7 +2323,7 @@ export const createAIDraftSession = (
     }
     const wasTargetAnchorCurrent = isTargetAnchorCurrent();
 
-    const cellEntry = proposeView.read.nodes.get(cellKey, {
+    const cellEntry = nodesGet(proposeView, cellKey, {
       match: isElementNode,
     });
 
@@ -2320,9 +2345,10 @@ export const createAIDraftSession = (
       });
     }
 
-    const markdownPlugin = editor.plugin(MarkdownPlugin);
-
-    if (!markdownPlugin.installed) {
+    if (
+      !editor.getPort(EditorMarkdownApiPort) &&
+      !editor.kit?.pluginsByKey?.has('markdown')
+    ) {
       return Object.freeze({
         refusal: { reason: 'markdown-not-installed' },
         status: 'refused',
@@ -2333,7 +2359,7 @@ export const createAIDraftSession = (
       record.markdown,
       options.allowRemoteMediaUrl
     );
-    const parsed = markdownPlugin.api.parseSlice(record.markdown, {
+    const parsed = markdownParseSlice(editor, record.markdown, {
       lossPolicy: 'allow',
     });
 
@@ -2363,18 +2389,19 @@ export const createAIDraftSession = (
     const firstExisting = cellEntry[0].children.find(
       (item): item is ElementNode => isElementNode(item)
     );
-    const landed = landAIOutput(editor, proposeView.read, sanitized.nodes, {
+    const landed = landAIOutput(editor, proposeView, sanitized.nodes, {
       block: firstExisting,
       kind: 'replaced',
     });
 
     const currentChangeId = snapshot.changeId;
     const updateResult = runProposeUpdate(proposeView, (tx) => {
-      const changeId = tx
-        .plugin(AuthoredPlugin)
-        .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+      const changeId = authoredPropose(
+        proposeView,
+        currentChangeId ? { changeId: currentChangeId } : undefined
+      );
 
-      tx.nodes.replaceChildren(cloneValue(landed), { at: cellEntry[1] });
+      nodesReplaceChildren(tx, cloneValue(landed), { at: cellEntry[1] });
 
       return changeId;
     });
@@ -2405,7 +2432,7 @@ export const createAIDraftSession = (
   ): AIDraftActionResult => {
     if (disposed) return Object.freeze({ status: 'aborted' });
 
-    if (editor.read.view.isReadOnly()) {
+    if (editor.state.readOnly) {
       return Object.freeze({
         refusal: Object.freeze({ reason: 'read-only' }),
         status: 'refused',
@@ -2414,12 +2441,11 @@ export const createAIDraftSession = (
 
     const currentChangeId = snapshot.changeId;
 
-    if (!currentChangeId || !editor.plugin(AuthoredPlugin).installed) {
+    if (!currentChangeId || !editor.kit.pluginsByKey.has('authored')) {
       return Object.freeze({ status: 'empty' });
     }
 
-    const authored = editor.plugin(AuthoredPlugin);
-    const pending = authored.read.change(currentChangeId);
+    const pending = authoredChange(editor, currentChangeId);
 
     if (!pending) {
       emit({ changeId: null, status: 'idle' });
@@ -2427,12 +2453,12 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'stale' });
     }
 
-    const hadSelection = getRootView().read.selection() !== null;
+    const hadSelection = selectionGet(getRootView()) !== null;
     const prevAnchorKey = targetNodeKeys[0] ?? snapshot.anchorKey;
-    let result: ReturnType<typeof authored.update.decide>;
+    let result: ReturnType<typeof authoredDecide>;
 
     try {
-      result = authored.update.decide({
+      result = authoredDecide(editor, {
         action,
         changes: [pending],
       });
@@ -2456,18 +2482,20 @@ export const createAIDraftSession = (
 
     if (
       hadSelection &&
-      getRootView().read.selection() === null &&
+      selectionGet(getRootView()) === null &&
       prevAnchorKey !== null
     ) {
-      const surviving = getRootView().read.nodes.get(prevAnchorKey, {
+      const surviving = nodesGet(getRootView(), prevAnchorKey, {
         match: isElementNode,
       });
       if (surviving) {
-        const endPt = getRootView().read.points.end(surviving[1]);
+        const endPt = pointsEnd(getRootView(), surviving[1]);
         if (endPt) {
-          getRootView().update.selection.set({
-            anchor: endPt,
-            focus: endPt,
+          getRootView().update((tx) => {
+            selectionSet(tx, {
+              anchor: endPt,
+              focus: endPt,
+            });
           });
         }
       }
@@ -2551,11 +2579,11 @@ export const createAIDraftSession = (
       const pinnedKey =
         lockedBlockKeys.get(match.blockRef) ??
         tableCellAllowlist.get(match.blockRef);
-      const activeRoot = rootView.read.view.root() ?? 'main';
+      const activeRoot = rootView.state.root ?? 'main';
       let entry: readonly [ElementNode, Path] | undefined;
 
       if (pinnedKey) {
-        const byKey = rootView.read.nodes.get(pinnedKey, {
+        const byKey = nodesGet(rootView, pinnedKey, {
           match: isElementNode,
         });
 
@@ -2563,7 +2591,7 @@ export const createAIDraftSession = (
           entry = [byKey[0], byKey[1]];
         }
       } else {
-        const byId = rootView.read.nodes.byId(match.blockRef);
+        const byId = nodesById(rootView, match.blockRef);
 
         if (
           byId &&
@@ -2572,7 +2600,7 @@ export const createAIDraftSession = (
         ) {
           entry = [byId.node, byId.path];
         } else {
-          for (const [node, path] of rootView.read.nodes.entries({
+          for (const [node, path] of nodesEntries(rootView, {
             at: [],
             match: isElementNode,
           })) {
@@ -2591,13 +2619,13 @@ export const createAIDraftSession = (
         const parentEntry =
           parentPath.length === 0
             ? null
-            : rootView.read.nodes.get(parentPath, {
+            : nodesGet(rootView, parentPath, {
                 match: isElementNode,
               });
         const siblings =
           parentEntry && isElementNode(parentEntry[0])
             ? parentEntry[0].children
-            : rootView.read.children();
+            : childrenGet(rootView);
 
         for (let index = startIndex; index < siblings.length; index += 1) {
           const sibling = siblings[index];
@@ -2615,7 +2643,7 @@ export const createAIDraftSession = (
       if (!liveRange || rangeIsCollapsed(liveRange)) return null;
 
       const [clipStart, clipEnd] = rangeEdges(liveRange);
-      const blocks = [...rootView.read.nodes.blocks({ at: liveRange })];
+      const blocks = [...nodesBlocks(rootView, { at: liveRange })];
 
       for (const [node, path] of blocks) {
         appendBlockTexts(node, path, clipStart, clipEnd);

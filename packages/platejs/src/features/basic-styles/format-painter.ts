@@ -1,4 +1,5 @@
 import {
+  createStateStore,
   definePlugin,
   type Editor,
   type ElementNode,
@@ -13,11 +14,15 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot,
+  childrenGet,
+  nodeGet,
+  selectionGet,
 } from '../../core';
 import {
   applyFormattingSnapshot,
   type CapturedFormat,
   captureFormattingSnapshot,
+  type FormatOptions,
 } from './format-kernel.internal';
 import { collectBlockTextLeaves } from './selection';
 
@@ -62,7 +67,7 @@ function findLowestBlockForPoint(
 ): readonly [ElementNode, Path] | null {
   for (let depth = point.path.length - 1; depth >= 1; depth -= 1) {
     const candidate = point.path.slice(0, depth);
-    const node = editor.read.node(candidate, root);
+    const node = nodeGet(editor, candidate, root);
     if (node && isElementNode(node) && !editor.kit.schema.isInline(node.type)) {
       return [node, candidate];
     }
@@ -136,6 +141,174 @@ function paintFormatInTx(
   return applied && committed !== null;
 }
 
+const FORMAT_PAINTER_VIEW_STORES =
+  /*#__PURE__*/
+  new WeakMap<Editor, StateStore<FormatPainterViewState>>();
+
+/** Returns the per-view state store backing `FormatPainterPlugin` on `editor`. */
+export function getFormatPainterViewStore(
+  editor: Editor
+): StateStore<FormatPainterViewState> {
+  let store = FORMAT_PAINTER_VIEW_STORES.get(editor);
+  if (!store) {
+    store = createStateStore<FormatPainterViewState>(
+      initialFormatPainterState()
+    );
+    FORMAT_PAINTER_VIEW_STORES.set(editor, store);
+  }
+  return store;
+}
+
+const readFormatPainterState = (
+  viewStore: StateStore<FormatPainterViewState>
+): FormatPainterViewState =>
+  ({
+    armed: viewStore.get('armed') ?? 'off',
+    copied: viewStore.get('copied') ?? null,
+    source: viewStore.get('source') ?? null,
+  }) as FormatPainterViewState;
+
+const makeFormatPainterSourceAnchor = (
+  editor: Editor,
+  range: Range,
+  root?: string
+): FormatPainterRangeAnchor => {
+  const handle = editor.createRangeAnchor(range.anchor, range.focus, root);
+  return { release: () => handle.destroy(), resolve: () => handle.read() };
+};
+
+const captureFormatPainterSelection = (
+  editor: Editor,
+  armed?: 'once' | 'sticky'
+): boolean => {
+  const sel = selectionGet(editor);
+  if (!sel || sel.kind !== 'text') return false;
+  const copied = captureFormattingSnapshot(editor, {
+    allowCollapsed: true,
+    at: {
+      anchor: sel.anchor,
+      focus: sel.focus,
+      ...(sel.root !== undefined ? { root: sel.root } : {}),
+    },
+  });
+  if (!copied) return false;
+  const viewStore = getFormatPainterViewStore(editor);
+  const previous = readFormatPainterState(viewStore).source;
+  previous?.release();
+  const range: Range = { anchor: sel.anchor, focus: sel.focus };
+  const source =
+    armed || previous
+      ? makeFormatPainterSourceAnchor(editor, range, sel.root)
+      : undefined;
+  viewStore.set({
+    ...(armed ? { armed } : {}),
+    copied,
+    ...(source ? { source } : {}),
+  });
+  return true;
+};
+
+/** Captures the active formatting snapshot from `editor` for format painting. */
+export function formatPainterCapture(
+  editor: Editor,
+  opts?: FormatOptions
+): CapturedFormat | undefined {
+  return captureFormattingSnapshot(editor, opts);
+}
+
+/** Arms the format painter brush (`'once'` or `'sticky'`) from the current selection on `editor`. */
+export function formatPainterArm(
+  editor: Editor,
+  { sticky = false }: Readonly<{ sticky?: boolean }> = {}
+): boolean {
+  return (
+    !editor.state.readOnly &&
+    captureFormatPainterSelection(editor, sticky ? 'sticky' : 'once')
+  );
+}
+
+/** Copies the current selection's formatting into the format painter clipboard on `editor`. */
+export function formatPainterCopy(editor: Editor): boolean {
+  return captureFormatPainterSelection(editor);
+}
+
+/** Disarms an active format painter brush and releases its source range anchor on `editor`. */
+export function formatPainterDisarm(editor: Editor): boolean {
+  const viewStore = getFormatPainterViewStore(editor);
+  const { armed, source } = readFormatPainterState(viewStore);
+  if (!source && armed === 'off') return false;
+  source?.release();
+  viewStore.set({ armed: 'off', source: null });
+  return true;
+}
+
+/** Applies previously copied format painter styles to the current selection on `editor`. */
+export function formatPainterPaste(editor: Editor): boolean {
+  const viewStore = getFormatPainterViewStore(editor);
+  const { copied } = readFormatPainterState(viewStore);
+  const sel = !editor.state.readOnly && copied ? selectionGet(editor) : null;
+  return copied && sel?.kind === 'text'
+    ? paintFormatInTx(
+        editor,
+        copied,
+        { anchor: sel.anchor, focus: sel.focus },
+        { keepSelection: 'preserve-range', root: sel.root }
+      )
+    : false;
+}
+
+/** Applies an armed format painter brush following a pointer selection or click on `editor`. */
+export function formatPainterPaintFromPointer(
+  editor: Editor,
+  overrideTarget?: Range | null
+): boolean {
+  const viewStore = getFormatPainterViewStore(editor);
+  const brush = !editor.state.readOnly
+    ? readFormatPainterState(viewStore)
+    : null;
+  if (!brush || brush.armed === 'off' || !brush.copied) return false;
+
+  const sel = selectionGet(editor);
+  const activeRoot = selectionRoot(overrideTarget) ?? selectionRoot(sel);
+  const range = overrideTarget ?? (sel?.kind === 'text' ? sel : null);
+  if (!range) return false;
+  const collapsed = rangeIsCollapsed(range);
+  const target = collapsed
+    ? resolveWordRangeAtCaret(
+        editor,
+        range.anchor,
+        overrideTarget ? activeRoot : sel?.root
+      )
+    : range;
+  if (!target) return false;
+
+  const sourceRange = brush.source?.resolve();
+  if (sourceRange) {
+    const [sStart, sEnd] = rangeEdges(sourceRange);
+    const [tStart, tEnd] = rangeEdges(target);
+    if (pointEquals(sStart, tStart) && pointEquals(sEnd, tEnd)) {
+      return false;
+    }
+  }
+
+  if (
+    !paintFormatInTx(editor, brush.copied, target, {
+      keepSelection: collapsed ? 'collapsed-caret' : 'preserve-range',
+      root: activeRoot,
+    })
+  ) {
+    return false;
+  }
+
+  if (brush.armed === 'once') {
+    brush.source?.release();
+    if (readFormatPainterState(viewStore).source === brush.source) {
+      viewStore.set({ armed: 'off', source: null });
+    }
+  }
+  return true;
+}
+
 const BaseFormatPainterPluginCore = definePlugin({
   initialViewState: initialFormatPainterState,
   key: 'format_painter',
@@ -143,143 +316,46 @@ const BaseFormatPainterPluginCore = definePlugin({
   const { editor } = extCtx;
   const viewStore = (extCtx.viewStore ??
     extCtx.store) as StateStore<FormatPainterViewState>;
-
-  const setViewState = (patch: Partial<FormatPainterViewState>) => {
-    viewStore.set(patch);
-  };
-  const isReadOnly = () => Boolean(editor.read.view?.isReadOnly?.());
-
-  const readState = (): FormatPainterViewState =>
-    ({
-      armed: viewStore.get('armed') ?? 'off',
-      copied: viewStore.get('copied') ?? null,
-      source: viewStore.get('source') ?? null,
-    }) as FormatPainterViewState;
-
-  const makeSourceAnchor = (
-    range: Range,
-    root?: string
-  ): FormatPainterRangeAnchor => {
-    const handle = editor.createRangeAnchor(range.anchor, range.focus, root);
-    return { release: () => handle.destroy(), resolve: () => handle.read() };
-  };
-
-  const capture = (armed?: 'once' | 'sticky'): boolean => {
-    const sel = editor.read.selection();
-    if (!sel || sel.kind !== 'text') return false;
-    const copied = captureFormattingSnapshot(editor, {
-      allowCollapsed: true,
-      at: {
-        anchor: sel.anchor,
-        focus: sel.focus,
-        ...(sel.root !== undefined ? { root: sel.root } : {}),
-      },
-    });
-    if (!copied) return false;
-    const previous = readState().source;
-    previous?.release();
-    const range: Range = { anchor: sel.anchor, focus: sel.focus };
-    const source =
-      armed || previous ? makeSourceAnchor(range, sel.root) : undefined;
-    setViewState({
-      ...(armed ? { armed } : {}),
-      copied,
-      ...(source ? { source } : {}),
-    });
-    return true;
-  };
-
-  const arm = ({ sticky = false }: Readonly<{ sticky?: boolean }> = {}) =>
-    !isReadOnly() && capture(sticky ? 'sticky' : 'once');
-  const copy = () => capture();
-
-  const disarm = (): boolean => {
-    const { armed, source } = readState();
-    if (!source && armed === 'off') return false;
-    source?.release();
-    setViewState({ armed: 'off', source: null });
-    return true;
-  };
-
-  const paste = (): boolean => {
-    const { copied } = readState();
-    const sel = !isReadOnly() && copied ? editor.read.selection() : null;
-    return copied && sel?.kind === 'text'
-      ? paintFormatInTx(
-          editor,
-          copied,
-          { anchor: sel.anchor, focus: sel.focus },
-          { keepSelection: 'preserve-range', root: sel.root }
-        )
-      : false;
-  };
-
-  const paintFromPointer = (overrideTarget?: Range | null): boolean => {
-    const brush = !isReadOnly() ? readState() : null;
-    if (!brush || brush.armed === 'off' || !brush.copied) return false;
-
-    const sel = editor.read.selection();
-    const activeRoot = selectionRoot(overrideTarget) ?? selectionRoot(sel);
-    const range = overrideTarget ?? (sel?.kind === 'text' ? sel : null);
-    if (!range) return false;
-    const collapsed = rangeIsCollapsed(range);
-    const target = collapsed
-      ? resolveWordRangeAtCaret(
-          editor,
-          range.anchor,
-          overrideTarget ? activeRoot : sel?.root
-        )
-      : range;
-    if (!target) return false;
-
-    const sourceRange = brush.source?.resolve();
-    if (sourceRange) {
-      const [sStart, sEnd] = rangeEdges(sourceRange);
-      const [tStart, tEnd] = rangeEdges(target);
-      if (pointEquals(sStart, tStart) && pointEquals(sEnd, tEnd)) {
-        return false;
-      }
+  const prior = FORMAT_PAINTER_VIEW_STORES.get(editor);
+  if (prior && prior !== viewStore) {
+    const snap = prior.get();
+    if (snap.armed !== 'off' || snap.copied !== null || snap.source !== null) {
+      viewStore.set(snap);
     }
+  }
+  FORMAT_PAINTER_VIEW_STORES.set(editor, viewStore);
 
-    if (
-      !paintFormatInTx(editor, brush.copied, target, {
-        keepSelection: collapsed ? 'collapsed-caret' : 'preserve-range',
-        root: activeRoot,
-      })
-    ) {
-      return false;
-    }
-
-    if (brush.armed === 'once') {
-      brush.source?.release();
-      if (readState().source === brush.source) {
-        setViewState({ armed: 'off', source: null });
-      }
-    }
-    return true;
+  return {
+    api: () => ({
+      arm: (opts?: Readonly<{ sticky?: boolean }>) =>
+        formatPainterArm(editor, opts),
+      copy: () => formatPainterCopy(editor),
+      disarm: () => formatPainterDisarm(editor),
+      paintFromPointer: (overrideTarget?: Range | null) =>
+        formatPainterPaintFromPointer(editor, overrideTarget),
+      paste: () => formatPainterPaste(editor),
+    }),
+    read: () => ({
+      capture: (opts?: FormatOptions) => formatPainterCapture(editor, opts),
+    }),
   };
-
-  return { api: () => ({ arm, copy, disarm, paintFromPointer, paste }) };
 });
 
 /** Copies formatting from a selection and applies it to text by shortcut or pointer. */
 export const BaseFormatPainterPlugin = BaseFormatPainterPluginCore.extend({
   shortcuts: {
     copy: {
-      handler: ({ editor }) =>
-        Boolean(editor.plugin(BaseFormatPainterPluginCore).api?.copy?.()),
+      handler: ({ editor }) => Boolean(formatPainterCopy(editor)),
       keys: 'mod+alt+keyc',
       readOnly: true,
     },
     disarm: {
-      handler: ({ editor }) =>
-        Boolean(editor.plugin(BaseFormatPainterPluginCore).api?.disarm?.()),
+      handler: ({ editor }) => Boolean(formatPainterDisarm(editor)),
       keys: 'escape',
       readOnly: true,
     },
     paste: {
-      handler: ({ editor }) =>
-        Boolean(editor.plugin(BaseFormatPainterPluginCore).api?.paste?.()),
+      handler: ({ editor }) => Boolean(formatPainterPaste(editor)),
       keys: 'mod+alt+keyv',
     },
   },
@@ -291,9 +367,9 @@ export function resolveDocumentEdgePoint(
   root?: string
 ): Point | null {
   const leaves: Array<readonly [TextNode, Path]> = [];
-  editor.read
-    .children(root)
-    .forEach((child, i) => collectBlockTextLeaves(child, [i], leaves));
+  childrenGet(editor, root).forEach((child, i) =>
+    collectBlockTextLeaves(child, [i], leaves)
+  );
   const hit = edge === 'start' ? leaves[0] : leaves.at(-1);
   return hit
     ? { offset: edge === 'start' ? 0 : hit[0].text.length, path: hit[1] }

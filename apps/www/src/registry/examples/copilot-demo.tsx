@@ -2,7 +2,22 @@
 
 import { cn } from 'cn';
 import { Loader2Icon } from 'lucide-react';
-import { CopilotPlugin } from 'platejs/ai/react';
+import {
+  focusEditor,
+  nodesBlock,
+  pointsEnd,
+  selectionIsAtBlockEnd,
+  selectionIsCollapsed,
+  selectionSet,
+} from 'platejs';
+import {
+  copilotAccept,
+  copilotAcceptNextWord,
+  CopilotPlugin,
+  copilotReject,
+  copilotSetBlockSuggestion,
+  copilotTriggerSuggestion,
+} from 'platejs/ai/react';
 import {
   EditorRoot,
   useCreateEditor,
@@ -92,33 +107,32 @@ function CopilotBar() {
 
     // One transaction: a separate selection change would reject the suggestion.
     editor.update((tx) => {
-      const end = key && tx.points.end(key);
+      const end = key && pointsEnd(tx, key);
 
-      if (end) tx.selection.set(end);
-      tx.plugin(CopilotPlugin)[action]();
+      if (end) selectionSet(tx, end);
+      if (action === 'accept') copilotAccept(tx);
+      else copilotAcceptNextWord(tx);
     });
   };
 
   const suggest = () => {
-    const { selection } = editor.read;
-
-    if (!selection.isCollapsed() || !selection.isAtBlockEnd()) {
+    if (!selectionIsCollapsed(editor) || !selectionIsAtBlockEnd(editor)) {
       editor.update((tx) => {
-        const block = tx.nodes.block();
-        const end = block ? tx.points.end(block[1]) : tx.points.end([]);
+        const block = nodesBlock(tx);
+        const end = block ? pointsEnd(tx, block[1]) : pointsEnd(tx, []);
 
-        if (end) tx.selection.set(end);
+        if (end) selectionSet(tx, end);
       });
     }
     if (
       typeof window !== 'undefined' &&
       window.matchMedia('(pointer: fine)').matches
     ) {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
     copilot.store.set({ error: null });
     setRequest('pending');
-    void copilot.api.triggerSuggestion();
+    void copilotTriggerSuggestion(editor);
   };
 
   const [status, dot] =
@@ -155,7 +169,7 @@ function CopilotBar() {
               <CopilotButton
                 keys="escape"
                 variant="ghost"
-                onClick={() => copilot.update.reject()}
+                onClick={() => copilotReject(editor)}
               >
                 Dismiss
               </CopilotButton>
@@ -212,10 +226,10 @@ export default function CopilotDemo() {
 
   React.useEffect(() => {
     editor.update((tx) => {
-      const end = tx.points.end([]);
+      const end = pointsEnd(tx, []);
 
-      if (end) tx.selection.set(end);
-      tx.plugin(CopilotPlugin).setBlockSuggestion({
+      if (end) selectionSet(tx, end);
+      copilotSetBlockSuggestion(tx, {
         text: copilotInitialSuggestion,
       });
     });

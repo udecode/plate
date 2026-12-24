@@ -1,6 +1,12 @@
 'use client';
 
-import { defineEditorSchema, property, schema } from 'platejs';
+import {
+  defineEditorSchema,
+  property,
+  schema,
+  nodesInsert,
+  nodesRemove,
+} from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -71,12 +77,13 @@ const Commands = () => {
     <div className="flex flex-wrap gap-2" contentEditable={false}>
       {command('Remove the text node of line 2', () => {
         editor.update((tx) => {
-          tx.nodes.remove({ at: [1, 0] });
+          nodesRemove(tx, { at: [1, 0] });
         });
       })}
       {command('Insert a heading above the title', () => {
         editor.update((tx) => {
-          tx.nodes.insert(
+          nodesInsert(
+            tx,
             { children: [{ text: 'New' }], type: 'title' },
             { at: [0] }
           );

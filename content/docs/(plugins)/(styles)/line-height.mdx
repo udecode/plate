@@ -18,7 +18,7 @@ docs:
 - First-party `BasePageFlowPlugin` and `PageFlowPlugin` for `keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, and `widowControl` with `@media print` break hints and live `PaginationContent` attributes.
 - HTML (`line-height`, `margin-top`, `margin-bottom`, `data-editor-space-before`, `data-editor-space-after`, and `data-editor-keep-with-next`) and DOCX (`w:before`, `w:after`, `w:keepNext`, `w:keepLines`, `w:pageBreakBefore`, and `w:widowControl`) round-trip.
 - Configurable target block types for `BaseLineHeightPlugin`.
-- Bound `editor.update.lineHeight.{set,clear,setSpacing,clearSpacing}` and `editor.plugin(PageFlowPlugin).update.{setKeepWithNext,setKeepLinesTogether,setPageBreakBefore,setWidowControl,clear}` methods.
+- Standalone `lineHeightSet`, `lineHeightClear`, `lineHeightSetSpacing`, `lineHeightClearSpacing`, and `pageFlowSetKeepWithNext`, `pageFlowSetKeepLinesTogether`, `pageFlowSetPageBreakBefore`, `pageFlowSetWidowControl`, `pageFlowClear` helpers.
 - Registry dropdown toolbar with line-height presets, before/after spacing toggles and custom point inputs, and a Keep with next toggle.
 
 </PackageInfo>
@@ -96,17 +96,17 @@ export const editor = createEditor({
 
 ### Set line height, spacing, and page flow
 
-Use the bound update methods. Passing `null` for `before` or `after` in `setSpacing` clears that side; `clear` removes `lineHeight`, and `clearSpacing` removes both `spaceBefore` and `spaceAfter`.
+Use the standalone helpers from `platejs` (or `platejs/react`). Passing `null` for `before` or `after` in `lineHeightSetSpacing` clears that side; `lineHeightClear` removes `lineHeight`, and `lineHeightClearSpacing` removes both `spaceBefore` and `spaceAfter`.
 
 ```tsx
-editor.update.lineHeight.set(2);
-editor.update.lineHeight.setSpacing({ before: 12, after: 16 });
-editor.update.lineHeight.clearSpacing();
-editor.update.lineHeight.clear({ at: [] });
+lineHeightSet(editor, 2);
+lineHeightSetSpacing(editor, { before: 12, after: 16 });
+lineHeightClearSpacing(editor);
+lineHeightClear(editor, { at: [] });
 
-editor.plugin(BasePageFlowPlugin).update.setKeepWithNext(true);
-editor.plugin(BasePageFlowPlugin).update.setKeepLinesTogether(true);
-editor.plugin(BasePageFlowPlugin).update.clear();
+pageFlowSetKeepWithNext(editor, true);
+pageFlowSetKeepLinesTogether(editor, true);
+pageFlowClear(editor);
 ```
 
 </Steps>
@@ -169,15 +169,15 @@ The warning arrives with the paste's other [HTML diagnostics](/docs/html#results
 | `BaseLineHeightPlugin` | `platejs` | Headless line-height and paragraph-spacing plugin. |
 | `PageFlowPlugin` | `platejs/react` | React pagination flow plugin. |
 | `BasePageFlowPlugin` | `platejs` | Headless pagination flow plugin (`keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, `widowControl`). |
-| `editor.update.lineHeight.set(value, options?)` | `platejs` | Sets `lineHeight` on matching blocks. |
-| `editor.update.lineHeight.clear(options?)` | `platejs` | Removes `lineHeight` from matching blocks. |
-| `editor.update.lineHeight.setSpacing(spacing, options?)` | `platejs` | Sets or clears `spaceBefore` and `spaceAfter` (`ParagraphSpacingInput`: `{ before?: number \| null, after?: number \| null }`). |
-| `editor.update.lineHeight.clearSpacing(options?)` | `platejs` | Removes both `spaceBefore` and `spaceAfter` from matching blocks. |
-| `editor.plugin(PageFlowPlugin).update.setKeepWithNext(value, options?)` | `platejs` | Sets or clears `keepWithNext` (`boolean \| null`). |
-| `editor.plugin(PageFlowPlugin).update.setKeepLinesTogether(value, options?)` | `platejs` | Sets or clears `keepLinesTogether` (`boolean \| null`). |
-| `editor.plugin(PageFlowPlugin).update.setPageBreakBefore(value, options?)` | `platejs` | Sets or clears `pageBreakBefore` (`boolean \| null`). |
-| `editor.plugin(PageFlowPlugin).update.setWidowControl(value, options?)` | `platejs` | Sets or clears `widowControl` (`boolean \| null`). |
-| `editor.plugin(PageFlowPlugin).update.clear(options?)` | `platejs` | Clears all four pagination flow flags from matching blocks. |
+| `lineHeightSet(editor, value, options?)` | `platejs` | Sets `lineHeight` on matching blocks. |
+| `lineHeightClear(editor, options?)` | `platejs` | Removes `lineHeight` from matching blocks. |
+| `lineHeightSetSpacing(editor, spacing, options?)` | `platejs` | Sets or clears `spaceBefore` and `spaceAfter` (`ParagraphSpacingInput`: `{ before?: number \| null, after?: number \| null }`). |
+| `lineHeightClearSpacing(editor, options?)` | `platejs` | Removes both `spaceBefore` and `spaceAfter` from matching blocks. |
+| `pageFlowSetKeepWithNext(editor, value, options?)` | `platejs` | Sets or clears `keepWithNext` (`boolean \| null`). |
+| `pageFlowSetKeepLinesTogether(editor, value, options?)` | `platejs` | Sets or clears `keepLinesTogether` (`boolean \| null`). |
+| `pageFlowSetPageBreakBefore(editor, value, options?)` | `platejs` | Sets or clears `pageBreakBefore` (`boolean \| null`). |
+| `pageFlowSetWidowControl(editor, value, options?)` | `platejs` | Sets or clears `widowControl` (`boolean \| null`). |
+| `pageFlowClear(editor, options?)` | `platejs` | Clears all four pagination flow flags from matching blocks. |
 
 ## Options
 

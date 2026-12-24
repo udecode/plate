@@ -16,6 +16,14 @@ import {
   rangeEdges,
   rangeIsExpanded,
   selectionNodes,
+  fragmentGet,
+  nodesBlock,
+  nodesBlocks,
+  nodesGet,
+  pointsEnd,
+  pointsStart,
+  selectionGet,
+  selectionNodeEntries,
 } from '../../core';
 import {
   getParagraphType,
@@ -31,7 +39,7 @@ import {
  * @internal
  */
 export const isAIPathNonWritable = (editor: Editor, path: Path): boolean => {
-  const root = editor.read.view.root();
+  const { root } = editor.state;
 
   return hasNonWritableAt(
     editor,
@@ -51,7 +59,7 @@ export const isAIParentPathNonWritable = (
   editor: Editor,
   path: Path
 ): boolean => {
-  const root = editor.read.view.root();
+  const { root } = editor.state;
   const parentPath = path.length > 0 ? pathParent(path) : [];
 
   return hasNonWritableAt(editor, parentPath, {
@@ -79,7 +87,7 @@ const isElementAt = (
   editor: Editor,
   path: Path
 ): readonly [ElementNode, Path] | null => {
-  const entry = editor.read.nodes.get(path, { match: isElementNode });
+  const entry = nodesGet(editor, path, { match: isElementNode });
 
   return entry && isElementNode(entry[0]) ? [entry[0], entry[1]] : null;
 };
@@ -90,8 +98,8 @@ const isContainerFullyCoveredByRange = (
   startPath: Path,
   endPath: Path
 ): boolean => {
-  const firstLeaf = editor.read.points.start(containerPath);
-  const lastLeaf = editor.read.points.end(containerPath);
+  const firstLeaf = pointsStart(editor, containerPath);
+  const lastLeaf = pointsEnd(editor, containerPath);
 
   if (!firstLeaf || !lastLeaf) return true;
 
@@ -112,7 +120,7 @@ export const resolveAISelectedBlocks = (
   explicitSelection?: ReturnType<Editor['read']['selection']>
 ): AISelectedBlocksResult => {
   const selectedNodes =
-    explicitSelection === undefined ? editor.read.selection.nodes() : [];
+    explicitSelection === undefined ? selectionNodeEntries(editor) : [];
 
   if (selectedNodes.length > 0) {
     const entries: Array<readonly [ElementNode, Path]> = [];
@@ -128,9 +136,7 @@ export const resolveAISelectedBlocks = (
   }
 
   const selection =
-    explicitSelection === undefined
-      ? editor.read.selection()
-      : explicitSelection;
+    explicitSelection === undefined ? selectionGet(editor) : explicitSelection;
 
   if (!selection) {
     return { entries: [], partialLockedContainer: false };
@@ -139,7 +145,7 @@ export const resolveAISelectedBlocks = (
   const [start, end] = rangeEdges(selection);
 
   if (pathEquals(start.path, end.path)) {
-    const block = editor.read.nodes.block({ at: start });
+    const block = nodesBlock(editor, { at: start });
 
     return {
       entries: block ? [block] : [],
@@ -150,12 +156,12 @@ export const resolveAISelectedBlocks = (
   let containerPath = pathCommon(start.path, end.path);
 
   while (containerPath.length > 0) {
-    const entry = editor.read.nodes.get(containerPath);
+    const entry = nodesGet(editor, containerPath);
 
     if (
       entry &&
       isElementNode(entry[0]) &&
-      !editor.read.schema.isInline(entry[0]) &&
+      !editor.state.schema.isInline(entry[0]) &&
       entry[0].children.every((child) => isElementNode(child))
     ) {
       break;
@@ -169,9 +175,7 @@ export const resolveAISelectedBlocks = (
   const endIndex = end.path[depth];
 
   if (startIndex === undefined || endIndex === undefined) {
-    const lowest = [
-      ...editor.read.nodes.blocks({ at: selection, mode: 'lowest' }),
-    ];
+    const lowest = [...nodesBlocks(editor, { at: selection, mode: 'lowest' })];
 
     return { entries: lowest, partialLockedContainer: false };
   }
@@ -214,7 +218,7 @@ export const resolveAISelectedBlocks = (
 
   if (hasPartial) {
     const rawBlocks = [
-      ...editor.read.nodes.blocks({ at: selection, mode: 'lowest' }),
+      ...nodesBlocks(editor, { at: selection, mode: 'lowest' }),
     ];
     const lowestOnly = rawBlocks.filter(
       ([, path]) =>
@@ -250,8 +254,8 @@ export const areAIBlockTargetsContiguous = (
 
   if (!first || !last) return true;
 
-  const startPoint = editor.read.points.start(first[1]);
-  const endPoint = editor.read.points.end(last[1]);
+  const startPoint = pointsStart(editor, first[1]);
+  const endPoint = pointsEnd(editor, last[1]);
 
   if (!startPoint || !endPoint) {
     return entries.every(([, path], index) => {
@@ -264,7 +268,7 @@ export const areAIBlockTargetsContiguous = (
   }
 
   const rawBetween = [
-    ...editor.read.nodes.blocks({
+    ...nodesBlocks(editor, {
       at: { anchor: startPoint, focus: endPoint },
       mode: 'lowest',
     }),
@@ -318,12 +322,12 @@ const unwrapSingleInlineBlock = (
 
   while (
     isElementNode(current) &&
-    !editor.read.schema.isVoid(current) &&
-    !editor.read.schema.isInline(current)
+    !editor.state.schema.isVoid(current) &&
+    !editor.state.schema.isInline(current)
   ) {
     if (
       current.children.every(
-        (child) => isTextNode(child) || editor.read.schema.isInline(child)
+        (child) => isTextNode(child) || editor.state.schema.isInline(child)
       )
     ) {
       return current.children;
@@ -346,12 +350,12 @@ const unwrapSingleInlineBlock = (
 
 const trimRangeWhitespace = (editor: Editor, range: Range): Range => {
   const [start, end] = rangeEdges(range);
-  const startEntry = editor.read.nodes.get(start.path, {
+  const startEntry = nodesGet(editor, start.path, {
     match: isTextNode,
   });
   const endEntry = pathEquals(start.path, end.path)
     ? startEntry
-    : editor.read.nodes.get(end.path, { match: isTextNode });
+    : nodesGet(editor, end.path, { match: isTextNode });
 
   if (
     !startEntry ||
@@ -404,15 +408,13 @@ export const resolvePartialBlockSelection = (
 ): AIPartialBlockSelection | null => {
   if (
     explicitSelection === undefined &&
-    editor.read.selection.nodes().length > 0
+    selectionNodeEntries(editor).length > 0
   ) {
     return null;
   }
 
   const selection =
-    explicitSelection === undefined
-      ? editor.read.selection()
-      : explicitSelection;
+    explicitSelection === undefined ? selectionGet(editor) : explicitSelection;
 
   if (!selection || !rangeIsExpanded(selection)) return null;
 
@@ -427,10 +429,10 @@ export const resolvePartialBlockSelection = (
   if (!target) return null;
 
   const [block, blockPath] = target;
-  const root = editor.read.view.root();
+  const { root } = editor.state;
 
   if (
-    editor.read.schema.isVoid(block) ||
+    editor.state.schema.isVoid(block) ||
     isLensPathPrunedContainer(editor, blockPath, root) ||
     isAIPathNonWritable(editor, blockPath)
   ) {
@@ -440,7 +442,7 @@ export const resolvePartialBlockSelection = (
   const isTextBearingBlock =
     block.children.length > 0 &&
     block.children.every(
-      (child) => isTextNode(child) || editor.read.schema.isInline(child)
+      (child) => isTextNode(child) || editor.state.schema.isInline(child)
     );
 
   if (!isTextBearingBlock) return null;
@@ -454,8 +456,8 @@ export const resolvePartialBlockSelection = (
     return null;
   }
 
-  const blockStart = editor.read.points.start(blockPath);
-  const blockEnd = editor.read.points.end(blockPath);
+  const blockStart = pointsStart(editor, blockPath);
+  const blockEnd = pointsEnd(editor, blockPath);
 
   if (
     blockStart &&
@@ -468,14 +470,14 @@ export const resolvePartialBlockSelection = (
 
   const range: Range = { anchor: start, focus: end };
   const trimmedRange = trimRangeWhitespace(editor, range);
-  const fragment = editor.read.fragment({
+  const fragment = fragmentGet(editor, {
     ...trimmedRange,
     kind: 'text',
   });
   const inlineChildren =
     fragment.length > 0 &&
     fragment.every(
-      (node) => isTextNode(node) || editor.read.schema.isInline(node)
+      (node) => isTextNode(node) || editor.state.schema.isInline(node)
     )
       ? fragment
       : unwrapSingleInlineBlock(editor, fragment, 1, 1);

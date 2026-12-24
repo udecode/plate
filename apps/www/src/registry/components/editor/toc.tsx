@@ -3,7 +3,7 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
-import { isElementNode } from 'platejs';
+import { isElementNode, nodesGet } from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
@@ -18,6 +18,12 @@ import {
   type FoldRegionInfo,
   BaseTocPlugin,
   type Heading,
+  tocToggleFold,
+  tocFoldRegion,
+  tocHeadings,
+  tocHoist,
+  tocHoistController,
+  tocUnhoist,
 } from 'platejs/toc';
 import {
   navigateToTocHeading,
@@ -133,13 +139,13 @@ const readHeadingOutlineEntries = (
 
   if (!toc.installed) return [];
 
-  return toc.read.headings().map((item) => {
-    const entry = editor.read.nodes.get(item.key);
+  return tocHeadings(editor).map((item) => {
+    const entry = nodesGet(editor, item.key);
     const raw =
       entry && isElementNode(entry[0])
         ? (entry[0] as Readonly<{ id?: unknown }>).id
         : undefined;
-    const region = toc.api.foldRegion({ key: item.key, kind: 'key' });
+    const region = tocFoldRegion(editor, { key: item.key, kind: 'key' });
 
     return {
       foldStartIndex: region ? region.startIndex : -1,
@@ -227,9 +233,6 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
   if (isInsideHoist || !hoistState || hoistState.status === 'root') {
     return children;
   }
-
-  const tocApi = editor.plugin(BaseTocPlugin).api;
-
   return (
     <InsideTocHoistContext.Provider value={true}>
       <nav
@@ -242,7 +245,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
           <div className="flex min-w-0 items-center gap-1">
             <Button
               className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => tocApi.unhoist()}
+              onClick={() => tocUnhoist(editor)}
               size="xs"
               variant="ghost"
             >
@@ -268,7 +271,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
                   ) : (
                     <Button
                       className="h-6 max-w-44 truncate px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => tocApi.hoist(crumb.id)}
+                      onClick={() => tocHoist(editor, crumb.id)}
                       size="xs"
                       variant="ghost"
                     >
@@ -285,7 +288,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
             {hoistState.nearestValidAncestorId && (
               <Button
                 className="h-6 px-2 text-xs"
-                onClick={() => tocApi.hoistController().fallbackToAncestor()}
+                onClick={() => tocHoistController(editor).fallbackToAncestor()}
                 size="xs"
                 variant="ghost"
               >
@@ -297,7 +300,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
         <Button
           className="shrink-0"
           data-slot="toc-unhoist-button"
-          onClick={() => tocApi.unhoist()}
+          onClick={() => tocUnhoist(editor)}
           size="xs"
           variant="outline"
         >
@@ -363,7 +366,7 @@ function TocOutlineRow(props: TocOutlineRowProps) {
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            editor.plugin(BaseTocPlugin).api.toggleFold(item.key);
+            tocToggleFold(editor, item.key);
           }}
           onMouseDown={(event) => {
             event.preventDefault();
@@ -458,10 +461,8 @@ function TocOutlineRow(props: TocOutlineRowProps) {
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            const tocApi = editor.plugin(BaseTocPlugin).api;
-
-            if (isHoisted) tocApi.unhoist();
-            else tocApi.hoist(item.key);
+            if (isHoisted) tocUnhoist(editor);
+            else tocHoist(editor, item.key);
           }}
           onMouseDown={(event) => {
             event.preventDefault();

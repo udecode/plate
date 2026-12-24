@@ -1,4 +1,5 @@
 import type { Commit, Editor } from '../../../core';
+import { indexGet } from '../../../core';
 import type {
   PagedFlowBlockHint,
   PagedFlowIndex,
@@ -125,7 +126,7 @@ export function resolveFlowSource(
   if (!source) return null;
   let raw: unknown;
   if (isEditorFlowIndex(source)) {
-    raw = editor ? editor.read.index(source) : null;
+    raw = editor ? indexGet(editor, source) : null;
   } else if (typeof source === 'function') {
     raw = source();
   } else {

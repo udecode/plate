@@ -22,7 +22,7 @@ export const HISTORY_COORDINATORS =
   /*#__PURE__*/
   new WeakMap<Editor, HistoryCoordinatorState>();
 
-/** Binds a `HistoryCoordinator` to `editor` so `editor.api.history` and `useEditorHistory()` mirror coordinator state. */
+/** Binds a `HistoryCoordinator` to `editor` so history verbs and `useEditorHistory()` mirror coordinator state. */
 export function bindHistoryCoordinator(
   editor: Editor,
   binding: HistoryCoordinatorBinding | null

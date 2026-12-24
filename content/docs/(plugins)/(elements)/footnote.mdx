@@ -105,7 +105,7 @@ FootnotePlugin.configure({ slots: { afterEditable: FootnoteCombobox } });
 Press `Mod+Alt+F` (`Cmd+Option+F` on macOS, `Ctrl+Alt+F` on Windows/Linux) or call `tx.footnote.insert` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so you can start writing. Press `Escape` inside any definition (in Pageless or Paged mode) to jump back to its inline reference:
 
 ```tsx
-editor.update((tx) => tx.footnote.insert());
+editor.update((tx) => footnoteInsert(tx));
 ```
 
 When the selection is expanded, the expanded fragment seeds the definition body so you can select text and "footnote-ify" it in one shot.
@@ -113,7 +113,7 @@ When the selection is expanded, the expanded fragment seeds the definition body 
 Pass `focusDefinition: false` when the reference should stay inline (for example, inside a larger template):
 
 ```tsx
-editor.update((tx) => tx.footnote.insert({ focusDefinition: false }));
+editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
 ```
 
 Pass `ref` to reuse an existing ref; the transform skips creating a duplicate definition when one already exists.
@@ -143,7 +143,7 @@ In `'page'` mode with `PaginationPlugin` active, each paginated page restarts nu
 When you want to rewrite stored `ref` IDs to sequential `'1'`, `'2'`, `'3'` in a single-author session, call `tx.footnote.renumber()`. It refuses by default when `SyncPlugin` is installed (pass `{ allowSynced: true }` to override) or in suggestion (`propose`) views, pins locked or tracked-deletion ref groups so links never split, and keeps `reorderDefinitions` opt-in (`{ reorderDefinitions: true }`):
 
 ```tsx
-editor.update((tx) => tx.footnote.renumber({ reorderDefinitions: true }));
+editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
 ```
 
 ### Repair an unresolved reference
@@ -151,20 +151,20 @@ editor.update((tx) => tx.footnote.renumber({ reorderDefinitions: true }));
 When a reference points at a ref with no definition (e.g. pasted from elsewhere), use `tx.footnote.createDefinition` to create just the definition, without inserting another reference:
 
 ```tsx
-editor.update((tx) => tx.footnote.createDefinition({ ref: '3' }));
+editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
 ```
 
 Pass `focus: false` when you want to leave the caret where it was:
 
 ```tsx
 editor.update((tx) =>
-  tx.footnote.createDefinition({ focus: false, ref: '3' })
+  footnoteCreateDefinition(tx, { focus: false, ref: '3' })
 );
 ```
 
 ### Navigate between reference and definition
 
-`editor.api.footnote.focusDefinition` and `editor.api.footnote.focusReference`
+`editor.plugin(FootnotePlugin).api.focusDefinition` and `editor.plugin(FootnotePlugin).api.focusReference`
 scroll the target into view and flash it through
 [Navigation Feedback](/docs/navigation-feedback). In an editable view they also
 move the selection to the target and focus the view. In a read-only view the
@@ -172,15 +172,15 @@ selection and focus stay where they are. Call them from the mounted editor
 returned by `useEditor()`:
 
 ```tsx
-editor.api.footnote.focusDefinition({ ref: '3' });
-editor.api.footnote.focusReference({ ref: '3' });
+footnoteFocusDefinition(editor, { ref: '3' });
+footnoteFocusReference(editor, { ref: '3' });
 ```
 
 When several references share a definition, pass `index` to choose a reference
 in document order:
 
 ```tsx
-editor.api.footnote.focusReference({ ref: '3', index: 1 });
+footnoteFocusReference(editor, { ref: '3', index: 1 });
 ```
 
 Both commands return `true` after navigating, and `false` for an unresolved
@@ -215,7 +215,7 @@ When definitions share a ref, the first definition in document order stays canon
 
 ```tsx
 editor.update((tx) =>
-  tx.footnote.normalizeDuplicateDefinition({
+  footnoteNormalizeDuplicateDefinition(tx, {
     path: duplicatePath,
   })
 );
@@ -280,7 +280,7 @@ citation pasted without its note becomes an unresolved reference.
 
 The `BaseFootnoteKit` static components draw each reference as a link to its
 note and give each canonical note a back link to its first reference, with the
-ids `editor.read.footnote.anchor` returns. Unresolved references and unreferenced
+ids `footnoteAnchor` returns. Unresolved references and unreferenced
 definitions omit `target` and `href` in both main and named roots. `EditorStatic`
 tracks each footnote's anchor key so unchanged footnote blocks reuse across
 rerenders; if a custom static footnote component reads beyond `read.anchor`
@@ -331,10 +331,9 @@ Block node for footnote definitions. Lives at the bottom of the document and car
 
 ## Reads
 
-All read methods hang off `editor.read.footnote` and evaluate the active
-snapshot directly.
+Import standalone footnote read helpers from `platejs/footnote`. Each helper accepts an `editor`, `ReadState`, or `EditorTransaction` as its first argument and evaluates the active snapshot directly.
 
-### `editor.read.footnote.definition`
+### `footnoteDefinition`
 
 Get the first definition entry in document order for a ref.
 
@@ -342,6 +341,7 @@ Get the first definition entry in document order for a ref.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
 | `ref` | `string` | Footnote ref. |
 
 **Returns**
@@ -350,7 +350,7 @@ Get the first definition entry in document order for a ref.
 | --- | --- | --- |
 | `return` | `NodeEntry<ElementNode> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
 
-### `editor.read.footnote.definitions`
+### `footnoteDefinitions`
 
 Get definition entries in document order. Pass `ref` to filter to one ref; omit `ref` (or the options object) to return every definition in the active root. When duplicates share a ref, the first entry is canonical and later entries are duplicates.
 
@@ -358,6 +358,7 @@ Get definition entries in document order. Pass `ref` to filter to one ref; omit 
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
 | `ref` | `string` *(optional)* | Footnote ref to filter by. Omit to return all definitions. |
 
 **Returns**
@@ -366,7 +367,7 @@ Get definition entries in document order. Pass `ref` to filter to one ref; omit 
 | --- | --- | --- |
 | `return` | `NodeEntry<ElementNode>[]` | Definition entries in document order. |
 
-### `editor.read.footnote.references`
+### `footnoteReferences`
 
 Get every reference entry that points at a ref, in document order.
 
@@ -374,6 +375,7 @@ Get every reference entry that points at a ref, in document order.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
 | `ref` | `string` | Footnote ref. |
 
 **Returns**
@@ -382,7 +384,7 @@ Get every reference entry that points at a ref, in document order.
 | --- | --- | --- |
 | `return` | `NodeEntry<ElementNode>[]` | Reference entries in document order. |
 
-### `editor.read.footnote.refs`
+### `footnoteRefs`
 
 List every ref that has at least one definition, in document order.
 
@@ -392,9 +394,9 @@ List every ref that has at least one definition, in document order.
 | --- | --- | --- |
 | `return` | `string[]` | Defined refs. |
 
-### `editor.read.footnote.nextRef`
+### `footnoteNextRef`
 
-Compute the next free numeric ref. Used by `tx.footnote.insert` when the caller doesn't supply one.
+Compute the next free numeric ref. Used by `footnoteInsert` when the caller doesn't supply one.
 
 **Returns**
 
@@ -402,7 +404,7 @@ Compute the next free numeric ref. Used by `tx.footnote.insert` when the caller 
 | --- | --- | --- |
 | `return` | `string` | Next free ref (e.g. `'1'`, `'2'`). |
 
-### `editor.read.footnote.anchor`
+### `footnoteAnchor`
 
 Get the fragment id of the footnote reference or definition at a path, and the
 id it links to. Static components and the HTML encoders use the same ids.
@@ -411,6 +413,7 @@ id it links to. Static components and the HTML encoders use the same ids.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
 | `path` | `number[]` | Path of a footnote reference or definition. |
 
 **Returns**
@@ -419,7 +422,7 @@ id it links to. Static components and the HTML encoders use the same ids.
 | --- | --- | --- |
 | `return` | `{ id: string; target?: string } \| undefined` | `{ id, target? }`, or `undefined` when no footnote is at `path`. A reference targets its canonical definition and a canonical definition targets its first reference. Unresolved references, uncited definitions, and later duplicate definitions omit `target` in both main and named roots. Inside a named root, ids scope as `fn@<root>@<ref>` and `fnref@<root>@<ref>`. |
 
-### `editor.read.footnote.isDuplicateDefinition`
+### `footnoteIsDuplicateDefinition`
 
 Check whether a given definition path is a later duplicate (not the canonical one).
 
@@ -427,6 +430,7 @@ Check whether a given definition path is a later duplicate (not the canonical on
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
 | `path` | `number[]` | Path of the definition to check. |
 
 **Returns**
@@ -437,7 +441,9 @@ Check whether a given definition path is a later duplicate (not the canonical on
 
 ## Updates
 
-### `editor.update.footnote.insert`
+Import standalone footnote update helpers from `platejs/footnote`.
+
+### `footnoteInsert`
 
 Insert a footnote reference at the current selection, create a matching definition if one doesn't already exist, and focus the definition body.
 
@@ -447,17 +453,19 @@ When the selection is expanded, the expanded fragment seeds the new definition b
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `input` | `object` *(optional)* | Footnote insertion options. |
-| `input.ref` | `string` *(optional)* | Reuse an existing ref. Defaults to `editor.read.footnote.nextRef()`. |
+| `input.ref` | `string` *(optional)* | Reuse an existing ref. Defaults to `footnoteNextRef(editor)`. |
 | `input.focusDefinition` | `boolean` *(optional)* | Focus the definition body after insertion. Pass `false` to keep the caret inline after the reference. |
 | `options` | `NodeInsertOptions` *(optional)* | Standard reference insertion options such as `at` and `select`. |
 
-### `editor.update.footnote.createDefinition`
+### `footnoteCreateDefinition`
 
 Create the missing definition for an existing ref without inserting another reference. Returns the path of the definition: the newly created one, or the existing one when the ref already resolves.
 
 **Parameters**
 
+- `editor` (`Editor | EditorTransaction`): Target editor or transaction.
 - `ref` (`string`): Ref to create a definition for.
 - `focus` (`boolean` *(optional)*):
 
@@ -471,16 +479,17 @@ Create the missing definition for an existing ref without inserting another refe
 | --- | --- | --- |
 | `return` | `number[]` | Path of the resolved definition. |
 
-### `editor.update.footnote.normalizeDuplicateDefinition`
+### `footnoteNormalizeDuplicateDefinition`
 
-Renumber a later duplicate definition so the canonical definition stays intact. Pass the path of the duplicate; optionally pass a specific `ref` to target, otherwise the update picks `editor.read.footnote.nextRef()`.
+Renumber a later duplicate definition so the canonical definition stays intact. Pass the path of the duplicate; optionally pass a specific `ref` to target, otherwise the update picks `footnoteNextRef(editor)`.
 
 **Parameters**
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `path` | `number[]` | Path of the duplicate definition to renumber. |
-| `ref` | `string` *(optional)* | Target ref. Must be free. Defaults to `editor.read.footnote.nextRef()`. |
+| `ref` | `string` *(optional)* | Target ref. Must be free. Defaults to `footnoteNextRef(editor)`. |
 
 **Returns**
 
@@ -488,12 +497,13 @@ Renumber a later duplicate definition so the canonical definition stays intact. 
 | --- | --- | --- |
 | `return` | `false \| string` | The assigned ref on success, or `false` when the path isn't a duplicate definition or the target ref is already taken. |
 
-### `editor.update.footnote.renumber`
+### `footnoteRenumber`
 
 Rewrite stored footnote `ref` strings to canonical sequential integers (`'1'`, `'2'`, `'3'`, ...) in first-reference reading order in one undo step. Refuses (`false`) when `SyncPlugin` is installed (unless `allowSynced: true`) or in `propose` suggestion views, and pins any ref group containing locked or tracked-deletion nodes.
 
 **Parameters**
 
+- `editor` (`Editor | EditorTransaction`): Target editor or transaction.
 - `allowSynced` (`boolean` *(optional)*): Allow rewriting stored refs when `SyncPlugin` is installed. Default: `false`.
 - `preserveNamed` (`boolean` *(optional)*): Keep non-numeric stored refs (such as `note`) untouched and renumber numeric refs only. Default: `false`.
 - `reorderDefinitions` (`boolean` *(optional)*): Permute unlocked root-level footnote definitions into reading order when canonical-safe (preserving nested duplicates and non-footnote blocks). Default: `false`.
@@ -504,7 +514,7 @@ Rewrite stored footnote `ref` strings to canonical sequential integers (`'1'`, `
 | --- | --- | --- |
 | `return` | `boolean` | `true` when any ref or definition order changed, or `false` when already canonical or refused. |
 
-### `editor.update.footnote.selectDefinition`
+### `footnoteSelectDefinition`
 
 Move the selection to the start of the canonical definition for a ref without changing document content.
 
@@ -512,6 +522,7 @@ Move the selection to the start of the canonical definition for a ref without ch
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `ref` | `string` | Footnote ref. |
 
 **Returns**
@@ -520,12 +531,13 @@ Move the selection to the start of the canonical definition for a ref without ch
 | --- | --- | --- |
 | `return` | `boolean` | `true` when selection moved into the definition, or `false` when the definition is missing. |
 
-### `editor.update.footnote.selectReference`
+### `footnoteSelectReference`
 
 Move the selection beside a matching reference without changing document content.
 
 **Parameters**
 
+- `editor` (`Editor | EditorTransaction`): Target editor or transaction.
 - `ref` (`string`): Footnote ref.
 - `index` (`number` *(optional)*):
 
@@ -540,7 +552,9 @@ Move the selection beside a matching reference without changing document content
 
 ## API Reference
 
-### `editor.api.footnote.focusDefinition`
+Import React focus helpers from `platejs/footnote/react`.
+
+### `footnoteFocusDefinition`
 
 Scroll the canonical definition into view and flash it through Navigation Feedback. In an editable view, also move the selection into the definition body and focus the view.
 
@@ -548,6 +562,7 @@ Scroll the canonical definition into view and flash it through Navigation Feedba
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor` | Mounted React editor view. |
 | `ref` | `string` | Footnote ref. |
 
 **Returns**
@@ -556,12 +571,13 @@ Scroll the canonical definition into view and flash it through Navigation Feedba
 | --- | --- | --- |
 | `return` | `boolean` | `false` when the definition is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view. |
 
-### `editor.api.footnote.focusReference`
+### `footnoteFocusReference`
 
 Scroll the matching reference into view and flash it through Navigation Feedback. In an editable view, also move the selection beside the reference and focus the view.
 
 **Parameters**
 
+- `editor` (`Editor`): Mounted React editor view.
 - `ref` (`string`): Footnote ref.
 - `index` (`number` *(optional)*):
 

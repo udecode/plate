@@ -41,9 +41,7 @@ const editor = createEditor({
 const editor = createEditor({
   plugins: [HtmlPlugin, BoldPlugin, ItalicPlugin],
   initialValue: ({ editor }) => {
-    const result = editor.api.html.parse(
-      "<p>这是<b>加粗</b>和<i>斜体</i>文本！</p>"
-    );
+    const result = htmlParse(editor, "<p>这是<b>加粗</b>和<i>斜体</i>文本！</p>");
 
     if (!result.ok) throw new Error(result.diagnostics[0].message);
 
@@ -81,14 +79,14 @@ import { EditorRoot, serializePlainText } from "platejs/react";
 ### Schema 身份
 
 Plate 根据已安装插件编译文档 schema。普通编辑器省略 `schema` 即可。
-`editor.read.schema.identity()` 返回带有精确编译指纹的派生身份：
+`editor.state.schema.identity()` 返回带有精确编译指纹的派生身份：
 
 ```ts
 const editor = createEditor({
   plugins: [HeadingPlugin],
 });
 
-editor.read.schema.identity();
+editor.state.schema.identity();
 // { kind: 'derived', fingerprint: '...' }
 ```
 
@@ -102,7 +100,7 @@ const editor = createEditor({
   schema: { id: "acme-document", version: 3 },
 });
 
-editor.read.schema.identity();
+editor.state.schema.identity();
 // { kind: 'named', id: 'acme-document', version: 3, fingerprint: '...' }
 ```
 
@@ -144,7 +142,7 @@ const editor = createEditor({
 
 ### 文档迁移
 
-通过 `editor.read.persisted()`（传入 `{ selection: true }` 可一并保存光标）持久化完整的
+通过 `persistedGet(editor)`（传入 `{ selection: true }` 可一并保存光标）持久化完整的
 `{ document, schema, selection? }` 信封，并声明一条由应用拥有的迁移链。在创建编辑器或替换
 编辑器值之前转换存储输入。目标版本步骤按升序运行，converter 返回完整的当前
 envelope。
@@ -314,10 +312,10 @@ function AsyncEditor() {
   React.useEffect(() => {
     if (!loading && initialValue) {
       editor.update((tx) => {
-        tx.value.replace({ children: initialValue });
-        const end = tx.points.end([]);
+        valueReplace(tx, { children: initialValue });
+        const end = pointsEnd(tx, []);
 
-        if (end) tx.selection.set(end);
+        if (end) selectionSet(tx, end);
       });
     }
   }, [loading, initialValue, editor]);
@@ -424,6 +422,7 @@ import { createEditor, EditorRoot, useCreateEditor } from "platejs/react";
 
 import type { Value } from "./editor.generated";
 import { EditorKit, EditorSchema } from "./editor";
+import { headingToggle } from 'platejs';
 
 export const createDocumentEditor = (initialValue?: Value) =>
   createEditor({ plugins: EditorKit, schema: EditorSchema, initialValue });
@@ -431,7 +430,7 @@ export const createDocumentEditor = (initialValue?: Value) =>
 export type DocumentEditorInstance = ReturnType<typeof createDocumentEditor>;
 
 export function insertDocumentContent(editor: DocumentEditorInstance) {
-  editor.update.heading.toggle({ level: 1 });
+  headingToggle(editor, { level: 1 });
 }
 
 export function DocumentEditor({ initialValue }: { initialValue: Value }) {
@@ -547,9 +546,9 @@ JSON、剪贴板 slice、历史记录或协作数据。选区、拖放、临时 
 
 ```ts
 const nodeKey = editor.key(element);
-const path = editor.read.nodes.path(nodeKey);
+const path = nodesPath(editor, nodeKey);
 
-editor.update.nodes.remove({ at: nodeKey });
+editor.update((tx) => { nodesRemove(tx, { at: nodeKey }); });
 ```
 
 节点键可以定位同一 editor 的任意文档 root。路径查找仍属于当前 root：base editor
@@ -560,21 +559,21 @@ editor.update.nodes.remove({ at: nodeKey });
 `<scope>.<counter>` 格式的 ID。无需安装插件，schema 也不能声明名为 `id` 的元素属性。
 
 ```ts
-const block = editor.read.children()[0];
-const entry = editor.read.nodes.byId(block.id);
+const block = childrenGet(editor)[0];
+const entry = nodesById(editor, block.id);
 ```
 
-`editor.read.nodes.byId(id)`（update 内用 `tx.nodes.byId(id)`）返回该元素的
+`nodesById(editor, id)`（update 内用 `nodesById(tx, id)`）返回该元素的
 `key`、`node` 和 `path`；元素位于命名根时还返回 `root`；没有元素持有该 ID 时
 返回 `null`。保存的 ID 是元素的地址，元素的实时身份仍是它的 key。节点读取和节点
 变换都接受 `{ id }` target，例如 `nodes.path({ id })` 或 `at: { id }`：
 
 ```ts
 // 命令在它运行的文档中查找该 ID。
-editor.update.nodes.move({ at: { id: "intro" }, to: [0] });
+editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
 
 // 原始 update 在已存储的草稿中查找该 ID。
-editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
+editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
 ```
 
 `{ id }` target 指向持有该 ID 的元素。文本、mark、range 和 offset target
@@ -585,7 +584,7 @@ target，因此带有 `id` 的实时元素仍是节点 target。没有元素持�
 调用途径决定在哪个文档中查找该 ID：
 
 - 命令、插件 update 方法，以及 `editor.update` 上的每个一次性调用，例如
-  `editor.update.nodes.wrap`，都在命令的文档中查找。可写 view 的一次性调用和插件
+  `nodesWrap`，都在命令的文档中查找。可写 view 的一次性调用和插件
   update 方法也是如此，在 view 的 root 中运行。存在其他作者待定的建议时，被移动
   元素的 ID 指向移动后的副本，只有被删除线标记的原件持有的 ID 不做任何更改。
   `to`、`after` 或 `before` 中的路径，以及子节点的 `position`，仍指向已存储文档中
@@ -669,17 +668,17 @@ const AnchorPlugin = definePlugin("anchor", {
 `id`）会把 schema 契约的存储修订设为 2，因为建议会存储保存其值的备用 block，
 所以它同样会改变指纹。
 
-用 `editor.read.unique.holder(property, value)` 查找持有某个唯一值的元素；在
-update 内使用 `tx.unique.holder`。它读取唯一值索引而不扫描文档，覆盖所有根，返回持有者的
+用 `uniqueHolder(editor, property, value)` 查找持有某个唯一值的元素；在
+update 内使用 `uniqueHolder`。它读取唯一值索引而不扫描文档，覆盖所有根，返回持有者的
 `key`、`path` 和 `root`；没有元素持有该值时返回 `null`。在 update 内，它也能找到在同一次
 update 中较早取得该值的元素。`holder("id", value)` 会抛出错误：用 `nodes.byId(id)`
 按 ID 查找元素。
 
 ```ts
-const holder = editor.read.unique.holder("anchorId", anchorId);
+const holder = uniqueHolder(editor, "anchorId", anchorId);
 
 if (holder) {
-  editor.update((tx) => tx.nodes.remove({ at: holder.key }));
+  editor.update((tx) => nodesRemove(tx, { at: holder.key }));
 }
 ```
 
@@ -690,7 +689,7 @@ if (holder) {
 ```ts
 const editor = createEditor({ initialValue });
 
-editor.update.value.repair();
+editor.update((tx) => { valueRepair(tx); });
 ```
 
 对于大型文档（如 playground 值），修复可能需要几十毫秒。
@@ -783,6 +782,7 @@ const editor = createEditor({
 ```ts
 import { createEditor, LinkPlugin } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
+import { tableInsertRow } from 'platejs/table';
 
 const AppKit = [TablePlugin, LinkPlugin] as const;
 const editor = createEditor({
@@ -791,7 +791,7 @@ const editor = createEditor({
 
 // 使用
 editor.update((tx) => {
-  tx.plugin(TablePlugin).insertRow();
+  tableInsertRow(tx);
 });
 ```
 
@@ -822,7 +822,7 @@ export type MyEditor = typeof editor;
 按插件读取节点，即可得到它的精确类型：
 
 ```ts
-const table = editor.read.nodes.get([0], { type: TablePlugin })?.[0];
+const table = nodesGet(editor, [0], { type: TablePlugin })?.[0];
 ```
 
 接收这个编辑器的辅助函数使用 `MyEditor`。只需要核心 API 的辅助函数接收 `platejs/react`

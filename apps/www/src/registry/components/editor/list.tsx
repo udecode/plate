@@ -5,6 +5,7 @@ import {
   OrderedListRules,
   PLUGINS,
   TaskListRules,
+  listMarker,
 } from 'platejs';
 import { definePlugin, ListPlugin } from 'platejs/react';
 
@@ -33,9 +34,7 @@ export const ListKit = [
           return element?.listType === 'bulleted';
         },
         transformProps: ({ editor, element, props }) => {
-          const marker = element
-            ? editor.plugin(ListPlugin).read.marker(element)
-            : undefined;
+          const marker = element ? listMarker(editor, element) : undefined;
           const indent =
             typeof element?.indent === 'number' && element.indent > 0
               ? element.indent

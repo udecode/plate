@@ -1,3 +1,4 @@
+import { nodeGet } from '../core';
 import { pathCompare } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
@@ -387,7 +388,7 @@ export function renderStaticTextNode(
   const parent =
     !node.text.endsWith('\n') || path.length === 1
       ? undefined
-      : activeReadEditor.read.node(path.slice(0, -1));
+      : nodeGet(activeReadEditor, path.slice(0, -1));
   const extraBreak =
     node.text.endsWith('\n') &&
     (decorate || ctx.includeEditorAttrs !== false) &&

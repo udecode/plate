@@ -2,7 +2,21 @@
 
 import { cn } from 'cn';
 import { RefreshCwIcon, RotateCcwIcon } from 'lucide-react';
-import { type ListType, isElementNode } from 'platejs';
+import {
+  type ListType,
+  isElementNode,
+  focusEditor,
+  getEditableElement,
+  pointsStart,
+  resolveNode,
+  resolveWindow,
+  selectionIntersects,
+  selectionNodeMode,
+  selectionSet,
+  listContinue,
+  listRestart,
+  listSet,
+} from 'platejs';
 import {
   type Editor,
   ListPlugin,
@@ -110,7 +124,7 @@ const resolveListMarkerHit = (
   if (target.closest('[data-editor="true"]') !== editable) return null;
 
   const tryBlock = (blockEl: HTMLElement): MarkerHit | null => {
-    const node = editor.api.dom.resolveNode(blockEl);
+    const node = resolveNode(editor, blockEl);
 
     if (
       !isElementNode(node) ||
@@ -194,7 +208,7 @@ function ListMarkerContextMenuBody({
       listType === 'numbered' &&
       !readOnly &&
       current.can((tx) => {
-        tx.plugin(ListPlugin).restart();
+        listRestart(tx);
       }),
     { dependsOn: ['document', 'selection'] }
   );
@@ -203,7 +217,7 @@ function ListMarkerContextMenuBody({
       listType === 'numbered' &&
       !readOnly &&
       current.can((tx) => {
-        tx.plugin(ListPlugin).continue();
+        listContinue(tx);
       }),
     { dependsOn: ['document', 'selection'] }
   );
@@ -244,9 +258,9 @@ function ListMarkerContextMenuBody({
                     disabled={readOnly}
                     type="button"
                     onClick={() => {
-                      if (editor.read.view.isReadOnly()) return;
+                      if (editor.state.readOnly) return;
 
-                      editor.plugin(ListPlugin).update.set({
+                      listSet(editor, {
                         style: item.value,
                         type: listType,
                       });
@@ -277,9 +291,9 @@ function ListMarkerContextMenuBody({
         label={listType === 'bulleted' ? 'Bullet presets' : 'Numbering presets'}
         presets={listType === 'bulleted' ? BULLETED_PRESETS : NUMBERED_PRESETS}
         onSelect={(preset) => {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
-          editor.plugin(ListPlugin).update.set({
+          listSet(editor, {
             levels: preset.levels,
             style: null,
             type: listType,
@@ -298,9 +312,9 @@ function ListMarkerContextMenuBody({
               role="menuitem"
               type="button"
               onClick={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
-                editor.plugin(ListPlugin).update.restart();
+                listRestart(editor);
                 onClose(true);
               }}
             >
@@ -313,9 +327,9 @@ function ListMarkerContextMenuBody({
               role="menuitem"
               type="button"
               onClick={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
-                editor.plugin(ListPlugin).update.continue();
+                listContinue(editor);
                 onClose(true);
               }}
             >
@@ -349,21 +363,18 @@ export function ListMarkerContextMenu() {
 
   React.useEffect(() => {
     const doc =
-      editor.api.dom.resolveWindow()?.document ??
-      editor.api.dom.editable()?.ownerDocument ??
+      resolveWindow(editor)?.document ??
+      getEditableElement(editor)?.ownerDocument ??
       (typeof document === 'undefined' ? null : document);
 
     if (!doc) return undefined;
 
     const resolveHit = (event: MouseEvent) => {
-      if (
-        editor.read.view.isReadOnly() ||
-        !editor.plugin(ListPlugin).installed
-      ) {
+      if (editor.state.readOnly || !editor.plugin(ListPlugin).installed) {
         return null;
       }
 
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
 
       if (!editable) return null;
 
@@ -390,13 +401,15 @@ export function ListMarkerContextMenu() {
       event.stopPropagation();
 
       if (
-        editor.read.selection.nodeMode() !== null ||
-        !editor.read.selection.intersects(hit.node)
+        selectionNodeMode(editor) !== null ||
+        !selectionIntersects(editor, hit.node)
       ) {
-        const point = editor.read.points.start(hit.node);
+        const point = pointsStart(editor, hit.node);
 
-        if (point) {
-          editor.update.selection.set(point);
+        if (point && !editor.state.readOnly) {
+          editor.update((tx) => {
+            selectionSet(tx, point);
+          });
         }
       }
 
@@ -422,7 +435,7 @@ export function ListMarkerContextMenu() {
     if (!menuState) return null;
 
     const { x, y } = menuState;
-    const contextElement = editor.api.dom.editable() ?? undefined;
+    const contextElement = getEditableElement(editor) ?? undefined;
 
     return {
       ...(contextElement && { contextElement }),
@@ -444,7 +457,7 @@ export function ListMarkerContextMenu() {
 
   const closeMenu = (refocus = false) => {
     setMenuState(null);
-    if (refocus) editor.api.dom.focus();
+    if (refocus) focusEditor(editor);
   };
 
   return (

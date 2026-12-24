@@ -3,6 +3,14 @@
 import { cn } from 'cn';
 import { List, ListOrdered, ListTodoIcon } from 'lucide-react';
 import {
+  focusEditor,
+  listContinue,
+  listRestart,
+  listSet,
+  listToggle,
+  listIsActive,
+} from 'platejs';
+import {
   ListPlugin,
   useEditor,
   useEditorReadOnly,
@@ -47,7 +55,7 @@ export function BulletedListToolbarButton() {
     (current) => {
       const list = current.plugin(ListPlugin);
 
-      return list.installed && list.read.isActive({ type: 'bulleted' });
+      return list.installed && listIsActive(current, { type: 'bulleted' });
     },
     { dependsOn: ['document', 'selection'] }
   );
@@ -74,12 +82,12 @@ export function BulletedListToolbarButton() {
         aria-label="Bulleted list"
         disabled={readOnly}
         onClick={() => {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
-          editor.plugin(ListPlugin).update.toggle({
+          listToggle(editor, {
             type: 'bulleted',
           });
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
         data-state={pressed ? 'on' : 'off'}
       >
@@ -98,7 +106,7 @@ export function BulletedListToolbarButton() {
           className="w-60"
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
           align="start"
           alignOffset={-32}
@@ -109,24 +117,24 @@ export function BulletedListToolbarButton() {
             label="Bullet presets"
             presets={BULLETED_PRESETS}
             onSelect={(preset) => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ListPlugin).update.set({
+              listSet(editor, {
                 levels: preset.levels,
                 style: null,
                 type: 'bulleted',
               });
               setOpen(false);
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
           />
           <DropdownMenuSeparator />
           <DropdownMenuRadioGroup
             value={activeStyle}
             onValueChange={(value) => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ListPlugin).update.set({
+              listSet(editor, {
                 style: value,
                 type: 'bulleted',
               });
@@ -168,7 +176,7 @@ export function NumberedListToolbarButton() {
     (current) => {
       const list = current.plugin(ListPlugin);
 
-      return list.installed && list.read.isActive({ type: 'numbered' });
+      return list.installed && listIsActive(current, { type: 'numbered' });
     },
     { dependsOn: ['document', 'selection'] }
   );
@@ -193,7 +201,7 @@ export function NumberedListToolbarButton() {
       !readOnly &&
       pressed &&
       current.can((tx) => {
-        tx.plugin(ListPlugin).restart();
+        listRestart(tx);
       }),
     { dependsOn: ['document', 'selection'] }
   );
@@ -203,7 +211,7 @@ export function NumberedListToolbarButton() {
       !readOnly &&
       pressed &&
       current.can((tx) => {
-        tx.plugin(ListPlugin).continue();
+        listContinue(tx);
       }),
     { dependsOn: ['document', 'selection'] }
   );
@@ -212,7 +220,7 @@ export function NumberedListToolbarButton() {
 
   const closeAndFocus = () => {
     setOpen(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   return (
@@ -221,12 +229,12 @@ export function NumberedListToolbarButton() {
         aria-label="Numbered list"
         disabled={readOnly}
         onClick={() => {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
-          editor.plugin(ListPlugin).update.toggle({
+          listToggle(editor, {
             type: 'numbered',
           });
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
         data-state={pressed ? 'on' : 'off'}
       >
@@ -252,7 +260,7 @@ export function NumberedListToolbarButton() {
           className="w-76"
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
           align="start"
           alignOffset={-32}
@@ -263,9 +271,9 @@ export function NumberedListToolbarButton() {
             label="Numbering presets"
             presets={NUMBERED_PRESETS}
             onSelect={(preset) => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ListPlugin).update.set({
+              listSet(editor, {
                 levels: preset.levels,
                 style: null,
                 type: 'numbered',
@@ -277,9 +285,9 @@ export function NumberedListToolbarButton() {
           <DropdownMenuRadioGroup
             value={activeStyle}
             onValueChange={(value) => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ListPlugin).update.set({
+              listSet(editor, {
                 style: value,
                 type: 'numbered',
               });
@@ -312,9 +320,9 @@ export function NumberedListToolbarButton() {
             <DropdownMenuItem
               disabled={!canRestart}
               onSelect={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
-                editor.plugin(ListPlugin).update.restart();
+                listRestart(editor);
               }}
             >
               Restart numbering
@@ -322,9 +330,9 @@ export function NumberedListToolbarButton() {
             <DropdownMenuItem
               disabled={!canContinue}
               onSelect={() => {
-                if (editor.read.view.isReadOnly()) return;
+                if (editor.state.readOnly) return;
 
-                editor.plugin(ListPlugin).update.continue();
+                listContinue(editor);
               }}
             >
               Continue previous numbering
@@ -365,7 +373,7 @@ export function TodoListToolbarButton({
     (current) => {
       const list = current.plugin(ListPlugin);
 
-      return list.installed && list.read.isActive({ type: 'task' });
+      return list.installed && listIsActive(current, { type: 'task' });
     },
     { dependsOn: ['document', 'selection'] }
   );
@@ -391,10 +399,10 @@ export function TodoListToolbarButton({
         data-state={pressed ? 'on' : 'off'}
         disabled={isDisabled}
         onClick={() => {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
-          editor.plugin(ListPlugin).update.toggle({ type: 'task' });
-          editor.api.dom.focus();
+          listToggle(editor, { type: 'task' });
+          focusEditor(editor);
         }}
       >
         <ListTodoIcon className="size-4" />
@@ -414,21 +422,21 @@ export function TodoListToolbarButton({
           className="w-64"
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           <ChecklistPresetGrid
             activePresetId={activePresetId}
             disabled={isDisabled}
             onSelect={(preset) => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(ListPlugin).update.set({
+              listSet(editor, {
                 style: preset.style,
                 type: 'task',
               });
               setOpen(false);
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
           />
         </DropdownMenuContent>

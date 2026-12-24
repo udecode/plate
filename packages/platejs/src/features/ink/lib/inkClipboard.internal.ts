@@ -1,13 +1,19 @@
 import {
   type Descendant,
-  type Path,
-  type Range,
+  type Editor,
+  type EditorRead,
+  type Reader,
   isElementNode,
   isNodeSelection,
   isRange,
+  nodesBlocks,
+  nodesById,
+  nodesGet,
   pathEquals,
   pathIsAncestor,
   rangeEdges,
+  schemaGet,
+  selectionGet,
 } from '../../../core';
 import type {
   InkBrush,
@@ -283,24 +289,14 @@ const adaptBlockForCopiedSlice = (
   };
 };
 
-type InkClipboardStateLike = Readonly<{
-  nodes: Readonly<{
-    blocks: (
-      options: Readonly<{ at: Range; mode: 'lowest' }>
-    ) => ReadonlyArray<readonly [Descendant, Path]>;
-    byId?: (id: string) => Readonly<{ node: Descendant }> | null | undefined;
-    get: (at: Path) => readonly [Descendant, Path] | undefined;
-  }>;
-  schema: InkClipboardSchema;
-  selection: () => unknown;
-}>;
-
 export const collectSelectedInkBlocks = (
-  state: InkClipboardStateLike,
+  editor: Editor | EditorRead,
   sliceContent: readonly Descendant[],
   explicitAt?: unknown
 ): InkSelectedClipboardBlock[] => {
-  const at = explicitAt ?? state.selection();
+  const reader = editor as Reader;
+  const schema = schemaGet(reader);
+  const at = explicitAt ?? selectionGet(reader);
   const rangeMetaById = new Map<
     string,
     Readonly<{
@@ -314,26 +310,29 @@ export const collectSelectedInkBlocks = (
   if (at && isRange(at)) {
     const [edgeStart, edgeEnd] = rangeEdges(at);
 
-    for (const [node, path] of state.nodes.blocks({ at, mode: 'lowest' })) {
+    for (const [node, path] of nodesBlocks(reader, {
+      at,
+      mode: 'lowest',
+    })) {
       rangedNodes.push(node);
       if (
         !isElementNode(node) ||
         typeof node.id !== 'string' ||
-        !isLeafInkBlock(state.schema, node)
+        !isLeafInkBlock(schema, node)
       ) {
         continue;
       }
-      const full = inkText(state.schema, node);
-      const start = isVoidOrObjectBlock(state.schema, node)
+      const full = inkText(schema, node);
+      const start = isVoidOrObjectBlock(schema, node)
         ? null
         : pathEquals(path, edgeStart.path) ||
             pathIsAncestor(path, edgeStart.path)
-          ? pointOffsetInBlock(state.schema, node, path, edgeStart)
+          ? pointOffsetInBlock(schema, node, path, edgeStart)
           : 0;
-      const end = isVoidOrObjectBlock(state.schema, node)
+      const end = isVoidOrObjectBlock(schema, node)
         ? null
         : pathEquals(path, edgeEnd.path) || pathIsAncestor(path, edgeEnd.path)
-          ? pointOffsetInBlock(state.schema, node, path, edgeEnd)
+          ? pointOffsetInBlock(schema, node, path, edgeEnd)
           : full.text.length;
       const sliceRange =
         start !== null && end !== null ? ([start, end] as const) : undefined;
@@ -369,10 +368,10 @@ export const collectSelectedInkBlocks = (
           : {}),
       };
     }
-    const liveNode = state.nodes.byId?.(block.id)?.node;
+    const liveNode = nodesById(reader, block.id)?.node;
 
     if (!liveNode) return block;
-    const full = inkText(state.schema, liveNode);
+    const full = inkText(schema, liveNode);
 
     return {
       ...block,
@@ -381,22 +380,22 @@ export const collectSelectedInkBlocks = (
     };
   };
 
-  const fromSlice = collectLowestInkBlocks(sliceContent, state.schema);
+  const fromSlice = collectLowestInkBlocks(sliceContent, schema);
 
   if (fromSlice.length > 0) return fromSlice.map((block) => withMeta(block));
   if (!at) return [];
 
   const sourceNodes = isNodeSelection(at)
     ? at.paths.flatMap((path) => {
-        const entry = state.nodes.get(path);
+        const entry = nodesGet(reader, path);
 
         return entry ? [entry[0]] : [];
       })
     : rangedNodes;
-  const sourceBlocks = collectLowestInkBlocks(sourceNodes, state.schema);
+  const sourceBlocks = collectLowestInkBlocks(sourceNodes, schema);
 
   if (sourceBlocks.length === 0) return [];
-  const sliceFragments = collectLeafInkNodes(sliceContent, state.schema, false);
+  const sliceFragments = collectLeafInkNodes(sliceContent, schema, false);
 
   if (
     sliceFragments.length === 0 &&
@@ -404,7 +403,7 @@ export const collectSelectedInkBlocks = (
     sliceContent.length > 0 &&
     isElementNode(sourceNodes[0])
   ) {
-    const fragment = inkText(state.schema, {
+    const fragment = inkText(schema, {
       ...sourceNodes[0],
       children: [...sliceContent],
     });

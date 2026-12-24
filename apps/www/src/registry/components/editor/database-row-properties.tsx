@@ -2,6 +2,13 @@
 
 import { PlusIcon } from 'lucide-react';
 import {
+  canRedo,
+  historyPending,
+  historySnapshot,
+  redo as redoHistory,
+  undo as undoHistory,
+} from 'platejs';
+import {
   type DatabaseEdit,
   type DatabasePerson,
   type DatabaseRow,
@@ -111,19 +118,21 @@ export function DatabaseRowProperties({
         event.preventDefault();
         event.stopPropagation();
         if (!edit) return;
-        if (editor.read.history.pending() !== null) {
+        if (historyPending(editor) !== null) {
           toast.error('Still saving the last change.');
 
           return;
         }
-        if (redo && !editor.read.history.hasRedo()) {
-          if (editor.read.history().redos.length > 0) {
+        if (redo && !canRedo(editor)) {
+          if (historySnapshot(editor).redos.length > 0) {
             toast.error('Still saving the last change.');
           }
 
           return;
         }
-        if (editor.api.history[redo ? 'redo' : 'undo']().status === 'busy') {
+        if (
+          (redo ? redoHistory(editor) : undoHistory(editor)).status === 'busy'
+        ) {
           toast.error('Still saving the last change.');
         }
       }}

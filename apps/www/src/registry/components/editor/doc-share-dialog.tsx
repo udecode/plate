@@ -15,12 +15,20 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  type Editor,
   type PluginReference,
   type Value,
   isTextNode,
   nodeText,
+  childrenGet,
+  valueGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredChanges,
+  authoredDecide,
+  authoredProposeComparison,
+} from 'platejs/authored';
 import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
 import { compare } from 'platejs/diff';
 import {
@@ -1466,14 +1474,24 @@ export function CommentTasksPanel({
 
 const EMPTY_ANCHORS: Readonly<Record<string, string>> = {};
 
+/** Sets the active comment task anchor thread ID for `editor`. */
+export function setActiveCommentTaskAnchor(
+  editor: Editor,
+  activeId: string | null
+): void {
+  const portal = editor.plugin(CommentTaskAnchorsPlugin);
+  if (portal.installed) portal.store.set({ activeId });
+}
+
 /**
  * Highlights the passage each comment task's thread is anchored to: set
  * `anchors` (quote by `threadId`) in `initialState`, and the linked thread
- * with `api.setActive`.
+ * with `setActiveCommentTaskAnchor`.
  */
 export const CommentTaskAnchorsPlugin = definePlugin('commentTaskAnchors', {
-  api: ({ store }) => ({
-    setActive: (activeId: string | null) => store.set({ activeId }),
+  api: ({ editor }) => ({
+    setActive: (activeId: string | null) =>
+      setActiveCommentTaskAnchor(editor, activeId),
   }),
   decorate: {
     observe: ({ refresh, store }) =>
@@ -1614,10 +1632,10 @@ export function DocReviewSuggestionCard({
   const reason = useEditorSelector(
     (current) => {
       if (!activeGroup) return null;
-      const item = current
-        .plugin(AuthoredPlugin)
-        .read.changes({ group: activeGroup.id, limit: 8 })
-        .items.find((c) => typeof c.data?.reason === 'string');
+      const item = authoredChanges(current, {
+        group: activeGroup.id,
+        limit: 8,
+      }).items.find((c) => typeof c.data?.reason === 'string');
 
       return typeof item?.data?.reason === 'string' ? item.data.reason : null;
     },
@@ -1630,7 +1648,7 @@ export function DocReviewSuggestionCard({
     members.find((m) => m.actorId === activeGroup.authorId)?.name ??
     activeGroup.authorId;
   const decide = (action: 'accept' | 'reject') => {
-    editor.plugin(AuthoredPlugin).update.decide({
+    authoredDecide(editor, {
       action,
       groups: [activeGroup],
     });
@@ -1906,8 +1924,7 @@ export function DocumentExportButton({
   const decision = evaluateDocExport({ access, format: 'plain-text', policy });
 
   const download = () => {
-    const text = editor.read
-      .children()
+    const text = childrenGet(editor)
       .map((node) => nodeText(node))
       .join('\n\n');
     const href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
@@ -1982,7 +1999,7 @@ export function TwoDocCompareDialog({
   target: CompareDocument;
 }) {
   const editor = useEditor();
-  const targetValue = useEditorSelector((current) => current.read.value(), {
+  const targetValue = useEditorSelector((current) => valueGet(current), {
     dependsOn: 'document',
   });
   const [sourceId, setSourceId] = React.useState(sources[0]?.docId ?? '');
@@ -2031,10 +2048,10 @@ export function TwoDocCompareDialog({
       }
       const comparison = await compare({
         after: source.value,
-        before: editor.read.value(),
-        schema: editor.read.schema,
+        before: valueGet(editor),
+        schema: editor.state.schema,
       });
-      const result = authored.api.proposeComparison({ comparison });
+      const result = authoredProposeComparison(editor, { comparison });
       if (result.status === 'applied') {
         onOpenChange(false);
       } else if ('reason' in result) {

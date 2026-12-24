@@ -1,4 +1,5 @@
 import type { Editor, Path } from '../../../core';
+import { nodeKey } from '../../../core';
 import type { ResolvedPageMetrics } from '../../../pagination';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
@@ -125,7 +126,7 @@ export function executePagedScrollToPath({
       ? childScroll
       : findPaginationScrollContainer(host);
 
-  const rawKey = editor.read.key([index], normRoot);
+  const rawKey = nodeKey(editor, [index], normRoot);
   const key =
     latestState?.keys[index] ??
     (rawKey !== null && rawKey !== undefined ? String(rawKey) : String(index));

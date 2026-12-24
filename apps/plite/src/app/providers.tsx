@@ -1,7 +1,18 @@
 'use client';
 
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
-import { createEditor } from 'platejs';
+import {
+  createEditor,
+  InsertText,
+  lastCommitGet,
+  marksAdd,
+  nodesInsert,
+  nodesMove,
+  nodesRemove,
+  nodesUnset,
+  selectionSet,
+  textDelete,
+} from 'platejs';
 import {
   EditorInspectorContext,
   EditorViewStages,
@@ -15,7 +26,20 @@ import type { ReactNode } from 'react';
 
 // Specs build a remote peer's change in the page, because the managed runner
 // builds no plitejs dist for the Playwright process to import.
-Object.assign(globalThis, { createPeerEditor: createEditor });
+Object.assign(globalThis, {
+  createPeerEditor: createEditor,
+  platePeerAx: {
+    InsertText,
+    lastCommitGet,
+    marksAdd,
+    nodesInsert,
+    nodesMove,
+    nodesRemove,
+    nodesUnset,
+    selectionSet,
+    textDelete,
+  },
+});
 const exampleStages = [
   nestedRoots(),
   overlays(),

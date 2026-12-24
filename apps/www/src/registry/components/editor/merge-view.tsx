@@ -16,6 +16,10 @@ import {
   nodeText,
   type PluginReference,
   type Value,
+  childrenGet,
+  schemaGet,
+  valueGet,
+  valueReplace,
 } from 'platejs';
 import {
   type ApplyDiffResult,
@@ -725,7 +729,7 @@ const createMergeHighlight = () => {
         },
         read: ({ editor, entry: [node, path] }) =>
           'text' in node
-            ? (textsOf(editor.read.children()).get(path.join(',')) ?? []).map(
+            ? (textsOf(childrenGet(editor)).get(path.join(',')) ?? []).map(
                 (range) => ({
                   attributes: highlightAttributes(range, state.activeId),
                   key: `${range.id}:${path.join(',')}:${range.start}`,
@@ -1304,7 +1308,7 @@ export function MergeView({
     initialValue: current,
     plugins: [...plugins, highlight.plugin],
   });
-  const { schema } = (editor ?? previewEditor).read;
+  const schema = schemaGet(editor ?? previewEditor);
 
   const [resolutions, setResolutions] = React.useState(noResolutions);
   const [customDrafts, setCustomDrafts] = React.useState<
@@ -1420,7 +1424,9 @@ export function MergeView({
   // Layout effects keep the text and its highlights in one paint.
   useIsomorphicLayoutEffect(() => {
     if (showsLive) return;
-    previewEditor.update({ history: 'skip' }).value.replace(previewDocument);
+    previewEditor.update({ history: 'skip' }, (tx) => {
+      valueReplace(tx, previewDocument);
+    });
   }, [previewDocument, previewEditor, showsLive]);
 
   useIsomorphicLayoutEffect(() => {
@@ -1519,7 +1525,7 @@ export function MergeView({
 
     void applyDiff({ diff, editor }).then((outcome) => {
       if (outcome.kind === 'applied' || outcome.kind === 'unchanged') {
-        const after = editor.read.value();
+        const after = valueGet(editor);
 
         setMerged((landed) => landed && { ...landed, after });
       } else {

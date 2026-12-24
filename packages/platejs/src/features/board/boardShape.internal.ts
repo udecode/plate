@@ -51,7 +51,9 @@ import {
 import {
   boardNanoid as nanoid,
   createBoardNode,
+  readInstalledBoardNodeType,
   readTxRootChildren,
+  resolveBoardTarget,
 } from './vnextBoardCore.internal';
 
 export {
@@ -117,8 +119,10 @@ const insertShapeInTx = (
 
   if (!root) return undefined;
 
-  const framePlugin = editor.plugin(BaseBoardFramePlugin);
-  const frameType = framePlugin.installed ? framePlugin.schema.type : undefined;
+  const frameType = readInstalledBoardNodeType(
+    editor,
+    BaseBoardFramePlugin.key
+  );
   const shapes = readTxRootChildren(tx, root);
   const place = placeAmong(
     boardFramesIn(shapes, frameType).values(),
@@ -152,6 +156,26 @@ const insertShapeInTx = (
   appendBoardMember(tx, root, shape);
 
   return shapeId;
+};
+
+export const runBoardShapeInsert = (
+  target: Editor | Transaction,
+  key: string,
+  size: BoardSize,
+  defaults: Readonly<Record<string, unknown>>,
+  props: BoardShapeInsertProps,
+  options: Readonly<{ board: NodeKey | string }>
+): string | undefined => {
+  const { editor, tx } = resolveBoardTarget(target);
+  const type = readInstalledBoardNodeType(editor, key) ?? key;
+  if (tx) {
+    return insertShapeInTx(editor, tx, type, size, defaults, props, options);
+  }
+  let id: string | undefined;
+  editor.tx((innerTx) => {
+    id = insertShapeInTx(editor, innerTx, type, size, defaults, props, options);
+  });
+  return id;
 };
 
 /**

@@ -9,6 +9,10 @@ import {
   type Point,
   type Selection,
   type TextSelection,
+  blockAt,
+  blockCount as plateBlockCount,
+  nodeKey,
+  nodesInsert,
 } from '../../core';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import {
@@ -108,7 +112,7 @@ export function objectArrow(
   }
 
   const doc = editable.ownerDocument;
-  const getBlock = (i: number) => editor.read.blockAt(i, root);
+  const getBlock = (i: number) => blockAt(editor, i, root);
   const rootOpt = root ? { root } : {};
   const toText = (point: Point): TextSelection => ({
     anchor: point,
@@ -135,7 +139,7 @@ export function objectArrow(
     const el = slotView.getBlockElement(path[0]);
     if (!el || path.length === 1) return el;
     const node = readNode(path);
-    const k = node && editor.read.key(node, root);
+    const k = node && nodeKey(editor, node, root);
     return k == null
       ? el
       : (el.querySelector<EditorDomElement>(
@@ -553,7 +557,7 @@ export function captureBottomPaddingPointerDown(
   ) {
     return { eligible: false };
   }
-  const totalBlocks = ctx.editor.read.blockCount(ctx.root);
+  const totalBlocks = plateBlockCount(ctx.editor, ctx.root);
   if (totalBlocks > 0) {
     const lastBlockEl = ctx.slotView.getBlockElement(totalBlocks - 1);
     if (lastBlockEl && lastBlockEl.isConnected) {
@@ -629,7 +633,7 @@ function handleBottomPaddingPointerUp(
   ) {
     return false;
   }
-  const totalBlocks = editor.read.blockCount(root);
+  const totalBlocks = plateBlockCount(editor, root);
   if (totalBlocks <= 0) return false;
   const lastIdx = totalBlocks - 1;
   const lastBlock = getBlock(lastIdx);
@@ -699,12 +703,10 @@ function handleBottomPaddingPointerUp(
     resetPs();
     editor.tx(
       (tx) => {
-        tx.insertNodes(
-          [],
-          newIdx,
-          [{ children: [{ text: '' }], type: defaultParaType }],
-          root
-        );
+        nodesInsert(tx, [{ children: [{ text: '' }], type: defaultParaType }], {
+          at: [newIdx],
+          root,
+        });
         commitCollapsedSelection(tx, { offset: 0, path: [newIdx, 0] });
       },
       { merge: false, origin: 'dom:padding-click' }
@@ -944,7 +946,7 @@ export const resolveCaretPointFromCoordsRich: InputHandlers['resolveCaretPointFr
       root,
       slotView,
     } = ctx;
-    const blockCount = editor.read.blockCount(root);
+    const blockCount = plateBlockCount(editor, root);
     let blockAtYIdx = -1;
     let blockAtYEl: EditorDomElement | null = null;
     for (let i = 0; i < blockCount; i += 1) {

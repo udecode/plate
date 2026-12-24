@@ -1,4 +1,5 @@
 import {
+  AuthoredPolicyPort,
   captureTextQuoteAnchorInNodes,
   type Commit,
   type Descendant,
@@ -13,9 +14,15 @@ import {
   type Range as EditorRange,
   relocateTextQuoteAnchorInNodes,
   type Step,
+  SyncPolicyPort,
   type TextNode,
   type TextQuoteAnchor,
   type Transaction,
+  childrenGet,
+  nodeKey,
+  nodesById,
+  recordsGet,
+  valueGet,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import {
@@ -212,7 +219,7 @@ export const recordSetChanges = (
 
 export const getSnapshotVersion = (editor: RuntimeAnyEditor): number => {
   try {
-    return editor.read.version();
+    return editor.state.version;
   } catch {
     return 0;
   }
@@ -283,7 +290,7 @@ export const readShownDocument = (
   editor: RuntimeAnyEditor
 ): EditorDocumentValue | undefined => {
   if (isInStoredAuthoredRead(editor)) return undefined;
-  const shown = editor.read.value();
+  const shown = valueGet(editor);
   return shown === getRawDocumentValue(getInternalEditorRuntimeOwner(editor))
     ? undefined
     : shown;
@@ -294,7 +301,7 @@ export const readShownRecords = (
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> =>
   isInStoredAuthoredRead(editor)
     ? (getRawDocumentValue(getInternalEditorRuntimeOwner(editor)).records ?? {})
-    : editor.read.records();
+    : recordsGet(editor);
 
 export const readShownElementById = (
   editor: RuntimeAnyEditor,
@@ -318,9 +325,9 @@ export const readShownElementById = (
       }
     }
     if (!hit) return undefined;
-    const shown = editor.read.nodes.byId(id);
+    const shown = nodesById(editor, id);
     const key =
-      shown?.key ?? owner.read.key(hit.node) ?? owner.read.key(hit.path) ?? id;
+      shown?.key ?? nodeKey(owner, hit.node) ?? nodeKey(owner, hit.path) ?? id;
     return {
       element: hit.node,
       key,
@@ -328,10 +335,10 @@ export const readShownElementById = (
       path: hit.path,
     };
   }
-  let found = editor.read.nodes.byId(id);
+  let found = nodesById(editor, id);
   if (!found) {
-    for (const root of Object.keys(editor.read.value().roots ?? {})) {
-      found = editor.read.nodes.byId(id, root);
+    for (const root of Object.keys(valueGet(editor).roots ?? {})) {
+      found = nodesById(editor, id, root);
       if (found) break;
     }
   }
@@ -358,13 +365,10 @@ export const readShownPreview = (
     ) {
       return viewAuthored.preview;
     }
-    const authored = editor.plugin({ key: 'authored' } as any) as {
-      readonly installed?: boolean;
-      readonly read?: { readonly view?: () => { readonly preview?: unknown } };
-    };
-    const preview = authored?.installed
-      ? authored.read?.view?.()?.preview
-      : undefined;
+    const authoredPort = editor.getPort(AuthoredPolicyPort) as
+      | { readonly getViewMode?: () => string }
+      | undefined;
+    const preview = authoredPort?.getViewMode?.();
 
     return preview === 'accepted' || preview === 'proposed'
       ? preview
@@ -412,13 +416,19 @@ export const readAuthoredChangeBridge = (
   | undefined => {
   try {
     const owner = getInternalEditorRuntimeOwner(editor);
-    const inst = owner.plugin({ key: 'authored' } as any) as {
-      readonly api?: { readonly outcome?: (id: string) => unknown };
-      readonly installed?: boolean;
-      readonly read?: { readonly outcome?: (id: string) => unknown };
-    };
+    const authoredEntry = owner.kit?.pluginsByKey?.get('authored');
+    const inst = authoredEntry && owner.plugin(authoredEntry.handle);
     const outcomeFn = inst?.installed
-      ? (inst.read?.outcome ?? inst.api?.outcome)
+      ? ((
+          Reflect.get(inst, 'read') as
+            | { readonly outcome?: (id: string) => unknown }
+            | undefined
+        )?.outcome ??
+        (
+          Reflect.get(inst, 'api') as
+            | { readonly outcome?: (id: string) => unknown }
+            | undefined
+        )?.outcome)
       : undefined;
     const rawRecords = getRawDocumentValue(owner).records;
     const hasVerdictRecords = Boolean(
@@ -464,17 +474,13 @@ export const readEditorSyncAccess = (
 ): 'edit' | 'read' | 'suggest' | undefined => {
   try {
     const owner = getInternalEditorRuntimeOwner(editor);
-    const syncInst = owner.plugin({ key: 'sync' } as any) as {
-      readonly api?: { readonly status?: () => { readonly access?: unknown } };
-      readonly installed?: boolean;
-      readonly read?: { readonly status?: () => { readonly access?: unknown } };
-    };
-    if (!syncInst?.installed) return undefined;
-    const status = syncInst.api?.status?.() ?? syncInst.read?.status?.();
-    const access = status?.access;
-    return access === 'edit' || access === 'read' || access === 'suggest'
-      ? access
-      : undefined;
+    const syncPort = owner.getPort(SyncPolicyPort);
+    if (!syncPort) return undefined;
+    const access = syncPort.getActorAccess?.();
+    if (access === 'edit' || access === 'read' || access === 'suggest') {
+      return access;
+    }
+    return syncPort.isReadOnly() ? 'read' : 'edit';
   } catch {
     return undefined;
   }
@@ -512,7 +518,7 @@ export const captureTextQuoteAnchor = (
   editor: RuntimeAnyEditor,
   range: EditorRange
 ): TextQuoteAnchor | null => {
-  const base = captureTextQuoteAnchorInNodes(editor.read.children(), range);
+  const base = captureTextQuoteAnchorInNodes(childrenGet(editor), range);
 
   if (!base) return null;
 
@@ -541,10 +547,7 @@ export const relocateTextQuoteAnchor = (
           ...(anchor.suffix !== undefined ? { suffix: anchor.suffix } : {}),
         } as TextQuoteAnchor)
       : anchor;
-  const res = relocateTextQuoteAnchorInNodes(
-    editor.read.children(),
-    normalized
-  );
+  const res = relocateTextQuoteAnchorInNodes(childrenGet(editor), normalized);
 
   if ((res.status === 'found' || res.status === 'exact') && res.range) {
     return { range: res.range, status: 'exact' };

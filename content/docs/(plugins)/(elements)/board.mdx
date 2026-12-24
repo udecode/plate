@@ -180,11 +180,10 @@ Every resize of an image shape keeps its proportions, with or without Shift. A s
 To add a picture from code, pass the image element as the shape's one child. The shape is 320 by 240 unless `width` and `height` say otherwise.
 
 ```ts
-import { BaseBoardImagePlugin } from 'platejs/board';
+import { BaseBoardImagePlugin, boardImageInsert } from 'platejs/board';
 
 editor.update((tx) => {
-  tx.plugin(BaseBoardImagePlugin).insert(
-    {
+  boardImageInsert(tx, {
       children: [
         {
           children: [{ text: '' }],
@@ -196,9 +195,7 @@ editor.update((tx) => {
       width: 480,
       x: 300,
       y: 40,
-    },
-    { board }
-  );
+    }, { board });
 });
 ```
 
@@ -461,28 +458,22 @@ import {
   BaseBoardArrowPlugin,
   BaseBoardGeoPlugin,
   BaseBoardNotePlugin,
-  BaseBoardPlugin,
-} from 'platejs/board';
+  BaseBoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/board';
 
 editor.update((tx) => {
-  const board = tx.plugin(BaseBoardPlugin).insert({ height: 480 }, { at: [1] });
+  const board = boardInsert(tx, { height: 480 }, { at: [1] });
 
   if (!board) return;
 
-  const note = tx.plugin(BaseBoardNotePlugin).insert(
-    {
+  const note = boardNoteInsert(tx, {
       children: [{ children: [{ text: 'Launch' }], type: 'paragraph' }],
       x: 120,
       y: 80,
-    },
-    { board }
-  );
-  const rect = tx
-    .plugin(BaseBoardGeoPlugin)
-    .insert({ geo: 'rectangle', x: 480, y: 80 }, { board });
+    }, { board });
+  const rect = boardGeoInsert(tx, { geo: 'rectangle', x: 480, y: 80 }, { board });
 
   if (note && rect) {
-    tx.plugin(BaseBoardArrowPlugin).insert({ end: rect, start: note });
+    boardArrowInsert(tx, { end: rect, start: note });
   }
 });
 ```
@@ -491,12 +482,10 @@ Move, resize, restack and remove shapes by id:
 
 ```ts
 editor.update((tx) => {
-  const boards = tx.plugin(BaseBoardPlugin);
-
-  boards.move([noteId], { x: 40, y: 0 });
-  boards.resize(noteId, { height: 240, width: 240, x: 160, y: 80 });
-  boards.restack([noteId], 'front');
-  boards.remove([rectId]);
+  boardMove(tx, [noteId], { x: 40, y: 0 });
+  boardResize(tx, noteId, { height: 240, width: 240, x: 160, y: 80 });
+  boardRestack(tx, [noteId], 'front');
+  boardRemove(tx, [rectId]);
 });
 ```
 
@@ -504,10 +493,10 @@ A style change is a plain property write on the shape's key, with a style its sh
 
 ```ts
 editor.update((tx) => {
-  const shape = tx.plugin(BaseBoardPlugin).shape(rectId);
+  const shape = boardShape(tx, rectId);
 
   if (shape) {
-    tx.nodes.set({ fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
+    nodesSet(tx, { fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
   }
 });
 ```
@@ -634,11 +623,12 @@ Read the document and its schema identity from an editor bound to the old room, 
 
 ```ts
 import { migrateDocument } from 'platejs/migrations';
+import { valueGet } from 'platejs';
 
 const current = migrateDocument(
   {
-    document: oldEditor.read.value(),
-    schema: oldEditor.read.schema.identity(),
+    document: valueGet(oldEditor),
+    schema: oldEditor.state.schema.identity(),
   },
   { migrations: EditorMigrations }
 ).output;

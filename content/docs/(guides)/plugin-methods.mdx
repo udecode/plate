@@ -39,6 +39,7 @@ earlier stage.
 
 ```tsx title="counter-plugin.tsx" showLineNumbers
 import { definePlugin, usePluginStore } from 'platejs/react';
+import { textInsert } from 'platejs';
 
 export type CounterPluginState = {
   value: number;
@@ -57,7 +58,7 @@ export const CounterPlugin = definePlugin('counter', {
   },
   update: ({ store, tx }) => ({
     insertLabel: () => {
-      tx.text.insert(`Count: ${store.get('value')}`);
+      textInsert(tx, `Count: ${store.get('value')}`);
     },
   }),
 });
@@ -74,34 +75,34 @@ export function CounterValue() {
 }
 ```
 
-Let the constructor infer contributed API, read, selector, and update groups.
-Keep an exported state type only when package consumers need that contract.
+Export standalone helper functions alongside the plugin so callers can import
+only what they use and compose directly inside transactions:
 
-After resolution, concrete editors expose the plugin API under its readable name.
-Generic package code uses the typed portal.
+```ts title="counter-helpers.ts" showLineNumbers
+import { type Editor, type Transaction, textInsert } from 'platejs';
 
-```ts
-editor.api.counter.isEmpty();
-editor.plugin(CounterPlugin).api.isEmpty();
-editor.plugin(CounterPlugin).update.insertLabel();
+import { CounterPlugin } from './counter-plugin';
+
+export function counterIsEmpty(editor: Editor): boolean {
+  return editor.plugin(CounterPlugin).store.get('value') === 0;
+}
+
+export function counterInsertLabel(editor: Editor): void {
+  const count = editor.plugin(CounterPlugin).store.get('value');
+
+  editor.update((tx) => {
+    textInsert(tx, `Count: ${count}`);
+  });
+}
+
+export function counterInsertPair(tx: Transaction, count: number): void {
+  textInsert(tx, `Count: ${count}`);
+  textInsert(tx, `Count: ${count}`);
+}
 ```
 
-Inside a later update contribution, reuse an earlier update through the active
-transaction selector by passing the plugin descriptor:
-
-```ts
-export const CounterPairPlugin = CounterPlugin.extend(() => ({
-  update: ({ tx }) => ({
-    insertPair: () => {
-      tx.plugin(CounterPlugin).insertLabel();
-      tx.plugin(CounterPlugin).insertLabel();
-    },
-  }),
-}));
-```
-
-The selector reuses the active transaction. Calling an editor portal one-shot
-update there would open a nested transaction.
+Passing `tx` directly to standalone helpers composes mutations in the active
+transaction without opening nested transactions.
 
 ## Commands
 
@@ -155,8 +156,8 @@ implementation twice.
 Use `defineCommand` from `platejs` when an action needs a typed, reusable intent
 that handlers can intercept. Its builder returns `false` or a frozen
 `TransactionSpec`. `state.transaction(...)` constructs that spec without
-publishing; `editor.update.command(descriptor, input)` applies the handled spec
-in one update and returns `undefined` when the editor refuses it. A command-backed one-shot update such as `editor.update.text.insert(...)` runs the installed command handlers, while `tx.text.insert(...)` writes directly inside an atomic transaction and never redispatches a command.
+publishing; `tx.run(descriptor, input)` applies the handled spec
+in one update and returns `undefined` when the editor refuses it. A command-backed one-shot update such as `tx.run(InsertText, ...)` runs the installed command handlers, while `tx.run(InsertText, ...)` writes directly inside an atomic transaction and never redispatches a command.
 
 Both `state.transaction(...)` and `state.transaction.extend(...)` callbacks
 must finish synchronously. A returned Promise or thenable throws and discards
@@ -175,7 +176,7 @@ handler order; the descriptor preserves input inference.
 When an admission check rejects an update with `EditorRefusalError` (such as
 read-only mode, schema admission, locked blocks, field roles, Suggesting, or
 sync opening), Plate rolls back the draft and publishes no commit.
-`editor.update(...)` and `editor.update.command(...)` return `undefined` and
+`editor.update(...)` and `tx.run(...)` return `undefined` and
 notify refusal listeners instead of throwing. Unexpected faults such as
 `TypeError` are not refusals; they roll back the draft and rethrow.
 
@@ -185,9 +186,10 @@ listeners:
 
 ```ts title="refusal-handling.ts" showLineNumbers
 import { isLockRefusal } from 'platejs/lock';
+import { textInsert } from 'platejs';
 
 const outcome = editor.update.result((tx) => {
-  tx.text.insert('Updated');
+  textInsert(tx, 'Updated');
 });
 
 if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
@@ -195,20 +197,20 @@ if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
 }
 ```
 
-Use `editor.can(fn)` or `editor.can.command(descriptor, input)` to preflight
-availability before enabling a control or opening a dialog. Both run an isolated
-dry run through corrections, schema admission, and pure admission checks without
-committing, mutating live state, or notifying listeners. Both work inside
-`editor.read(...)` and `useEditorSelector(...)`, catch only editor refusals
-(`EditorRefusalError`, schema admission, and read-only refusals), and rethrow
-programming errors. Pass pure transaction callbacks only.
+Use `editor.can(fn)` to preflight availability before enabling a control or
+opening a dialog. It runs an isolated dry run through corrections, schema
+admission, and pure admission checks without committing, mutating live state, or
+notifying listeners. It works inside `editor.read(...)` and
+`useEditorSelector(...)`, catches only editor refusals (`EditorRefusalError`,
+schema admission, and read-only refusals), and rethrows programming errors. Pass
+pure transaction callbacks only.
 
 ```ts title="preflight.ts" showLineNumbers
-import { editorCommands } from 'platejs';
+import { InsertBreak, toggleMark } from 'platejs';
 
-const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBreak = editor.can((tx) => tx.run(InsertBreak));
 const canBold = editor.can((tx) => {
-  tx.marks.toggle('bold');
+  toggleMark(tx, 'bold');
 });
 ```
 
@@ -236,7 +238,7 @@ A command declares `locate`. It maps each stored target through
 command does nothing:
 
 ```ts title="clear-highlight.ts" showLineNumbers
-import { defineCommand, type Location } from 'platejs';
+import { defineCommand, type Location, nodesUnset } from 'platejs';
 
 export const clearHighlight = defineCommand<{ at?: Location }>(
   'highlight.clear',
@@ -250,7 +252,7 @@ export const clearHighlight = defineCommand<{ at?: Location }>(
     },
     build: ({ input, state }) =>
       state.transaction((tx) => {
-        tx.nodes.unset('highlight', {
+        nodesUnset(tx, 'highlight', {
           at: input.at ?? [],
           match: (node) => Boolean(Reflect.get(node, 'highlight')),
         });
@@ -276,22 +278,21 @@ import {
   locateAt,
   txLocate,
   txSelection,
-  type Location,
-} from 'platejs';
+  type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
 
 export const HighlightPlugin = definePlugin('highlight', {
   update: ({ tx }) => ({
     clear: txLocate(locateAt(0), ({ at = [] }: { at?: Location } = {}) => {
-      tx.nodes.unset('highlight', {
+      nodesUnset(tx, 'highlight', {
         at,
         match: (node) => Boolean(Reflect.get(node, 'highlight')),
       });
     }),
     setColor: txLocate(false, (color: string) => {
-      tx.marks.add('highlight', color);
+      marksAdd(tx, 'highlight', color);
     }),
     toStart: txSelection(() => {
-      tx.selection.collapse({ edge: 'start' });
+      selectionCollapse(tx, { edge: 'start' });
     }),
   }),
 });

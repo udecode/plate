@@ -4,13 +4,17 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 
 import {
+  createPortToken,
   type Descendant,
   type ElementNode,
   getNodeAtDoc,
   type NodeKey,
   type PluginHandle,
   type Point,
+  PromptEditorPolicyPort,
   type Range,
+  type StateStore,
+  type Transaction,
   subscribeEditorViewState,
   isPoint,
   isRange,
@@ -20,8 +24,30 @@ import {
   rangeEquals,
   rangeIsCollapsed,
   selectionRoot as plateSelectionRoot,
+  getEditableElement,
+  nodesBlock,
+  nodesGet,
+  nodesIsEmpty,
+  pointsEnd,
+  selectionGet,
+  selectionIsAtBlockEnd,
+  selectionIsCollapsed,
+  selectionSet,
+  sliceReplace,
+  textDelete,
+  textInsert,
+  isEditorFocused,
+  nodeGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  marksGet,
 } from '../../../core';
+import { getRawSession } from '../../../core/commit-pipeline';
 import { ContentSlice } from '../../../core/tree-api';
+import {
+  isTransactionTarget,
+  resolveEditorFromTarget,
+} from '../../../core/tx-internal';
 import { isEditorViewComposing } from '../../../core/view-composition';
 import { hasNonWritableAt } from '../../../features/ai/aiDraftRuntime.internal';
 import {
@@ -30,7 +56,9 @@ import {
 } from '../../../features/ai/aiPolicy.internal';
 import {
   createAIEditorView as createEditorView,
+  markdownParseInline,
   MarkdownPlugin,
+  markdownStream,
   type MarkdownStream,
 } from '../../../features/ai/copilotRuntime.internal';
 import {
@@ -39,7 +67,7 @@ import {
   ElementContext,
   type ReactPluginConfigOptions,
 } from '../../react';
-import { AIPlugin } from './AIPlugin';
+import { getAIPluginState } from './AIPlugin';
 import {
   buildCopilotFIMPrompt,
   coalesceInlineNodes,
@@ -215,7 +243,7 @@ const insertCopilotInlineNodes = (
   if (nodes.length === 0) return;
   const sel = tx.selection();
   if (!sel || !isRange(sel)) {
-    tx.slice.replace(ContentSlice.closed(nodes));
+    sliceReplace(tx, ContentSlice.closed(nodes));
     return;
   }
   const hasRichNodes = nodes.some(
@@ -247,13 +275,13 @@ const insertCopilotInlineNodes = (
       .join('');
     if (plain.length > 0) {
       tx.setStoredMarks?.(null);
-      tx.text.insert(plain);
+      textInsert(tx, plain);
     }
     return;
   }
 
   if (!rangeIsCollapsed(sel)) {
-    tx.text.delete();
+    textDelete(tx);
   }
   const curSel = tx.selection();
   if (!curSel || !isRange(curSel)) return;
@@ -263,7 +291,7 @@ const insertCopilotInlineNodes = (
   const leafIndex = path.at(-1) ?? 0;
   const rawLeaf = getNodeAtDoc(tx.getValue(), path, root);
   if (!rawLeaf || typeof (rawLeaf as { text?: unknown }).text !== 'string') {
-    tx.slice.replace(ContentSlice.closed(nodes));
+    sliceReplace(tx, ContentSlice.closed(nodes));
     return;
   }
   const leaf = rawLeaf as Record<string, unknown> & { readonly text: string };
@@ -341,15 +369,20 @@ const insertCopilotInlineNodes = (
     }
   }
 
-  tx.removeNodes(parentPath, leafIndex, 1, root);
-  tx.insertNodes(parentPath, leafIndex, replacement, root);
+  nodesReplaceChildren(tx, [], {
+    at: parentPath,
+    count: 1,
+    index: leafIndex,
+    root,
+  });
+  nodesInsert(tx, replacement, { at: [...parentPath, leafIndex], root });
 
   const caretPoint: Point = {
     offset: caretTextOffset,
     path: [...parentPath, leafIndex + caretOffsetInReplacement],
     ...(root !== undefined ? { root } : {}),
   };
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: caretPoint,
     focus: caretPoint,
     kind: 'text',
@@ -373,7 +406,7 @@ const parseInlineBlockText = (
 
   if (!text) return EMPTY_NODES;
 
-  const parsed = editor.plugin(MarkdownPlugin).api.parseInline(text, {
+  const parsed = markdownParseInline(editor, text, {
     lossPolicy: 'allow',
   });
 
@@ -435,37 +468,37 @@ const initialState: CopilotPluginState = {
       return false;
     }
 
-    const block = editor.read.nodes.block();
+    const block = nodesBlock(editor);
 
     return (
       !!block &&
       !isCopilotCodeBlock(editor, block[0]) &&
-      !editor.read.nodes.isEmpty(block[0]) &&
+      !nodesIsEmpty(editor, block[0]) &&
       nodeText(block[0]).at(-1) === ' '
     );
   },
   getPrompt: ({ editor }) => {
-    const lens = editor.plugin(BaseCopilotPlugin).store.get('lens');
+    const lens = getCopilotRuntime(editor).store?.get('lens');
 
     return buildCopilotFIMPrompt(editor, lens);
   },
   triggerQuery: ({ editor }) => {
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     if (
       !selection ||
-      !editor.read.selection.isCollapsed() ||
-      !editor.read.selection.isAtBlockEnd()
+      !selectionIsCollapsed(editor) ||
+      !selectionIsAtBlockEnd(editor)
     ) {
       return false;
     }
 
     const selectionRoot = plateSelectionRoot(selection);
     const view =
-      selectionRoot !== undefined && selectionRoot !== editor.read.view.root()
+      selectionRoot !== undefined && selectionRoot !== editor.state.root
         ? createEditorView(editor, { root: selectionRoot })
         : editor;
-    const block = view.read.nodes.block({ at: selection });
+    const block = nodesBlock(view, { at: selection });
 
     if (!block) return false;
 
@@ -494,12 +527,32 @@ type ActiveStreamSession = {
  * streaming inline Markdown parsing, parsed-node word acceptance, mark-aware
  * type-ahead, and visibility-filtered FIM prompts.
  */
+interface CopilotRuntimeOps {
+  readonly accept: (editor: Editor, tx: Transaction) => boolean | undefined;
+  readonly acceptNextWord: (
+    editor: Editor,
+    tx: Transaction
+  ) => boolean | undefined;
+  readonly isSuggested: (key: NodeKey) => boolean;
+  readonly reject: (editor: Editor, tx: Transaction) => boolean | undefined;
+  readonly setBlockSuggestion: (
+    editor: Editor,
+    tx: Transaction,
+    options: { readonly key?: NodeKey | null; readonly text: string }
+  ) => void;
+  readonly stop: () => void;
+  readonly triggerSuggestion: (
+    editor: Editor
+  ) => Promise<boolean | undefined> | void;
+}
+
 interface CopilotEditorRuntime {
   activeLane: SpeculativeLane<readonly Descendant[], CopilotLaneMeta> | null;
   activeStream: ActiveStreamSession | null;
   debouncedDelay: number | null;
   debouncedTrigger: DebouncedFn<[Editor]> | null;
   mounted: boolean;
+  ops: CopilotRuntimeOps | null;
   pendingTypeAhead: {
     readonly consumed: readonly Descendant[];
     readonly prevAnchor: Point;
@@ -507,6 +560,7 @@ interface CopilotEditorRuntime {
   } | null;
   previousSelection: Range | null;
   skipNextTypeAheadCommit: boolean;
+  store: StateStore<CopilotPluginState> | null;
   readonly txDraftLanes: Map<
     number,
     {
@@ -519,7 +573,13 @@ interface CopilotEditorRuntime {
   readonly views: Set<HTMLElement>;
 }
 
-const COPILOT_RUNTIMES = new WeakMap<Editor, CopilotEditorRuntime>();
+const COPILOT_OPS_PORT =
+  /*#__PURE__*/
+  createPortToken<CopilotRuntimeOps>('CopilotOpsPort');
+
+const COPILOT_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<Editor, CopilotEditorRuntime>();
 
 const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
   const owner = resolveCopilotOwnerEditor(editor);
@@ -531,9 +591,11 @@ const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
       debouncedDelay: null,
       debouncedTrigger: null,
       mounted: false,
+      ops: null,
       pendingTypeAhead: null,
       previousSelection: null,
       skipNextTypeAheadCommit: false,
+      store: null,
       txDraftLanes: new Map(),
       unsubActiveLane: null,
       views: new Set(),
@@ -543,6 +605,94 @@ const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
   return rt;
 };
 
+const getCopilotOps = (editor: Editor): CopilotRuntimeOps | null =>
+  editor.getPort(COPILOT_OPS_PORT) ?? getCopilotRuntime(editor).ops;
+
+/** Returns whether the block identified by `key` currently holds an active copilot suggestion on `editor`. */
+export function copilotIsSuggested(editor: Editor, key: NodeKey): boolean {
+  return getCopilotOps(editor)?.isSuggested(key) ?? false;
+}
+
+/** Aborts any in-flight copilot completion request and cancels pending triggers on `editor`. */
+export function copilotStop(editor: Editor): void {
+  getCopilotOps(editor)?.stop();
+}
+
+/** Triggers a copilot ghost-text completion request at the current selection on `editor`. */
+export function copilotTriggerSuggestion(
+  editor: Editor
+): Promise<boolean | undefined> | void {
+  return getCopilotOps(editor)?.triggerSuggestion(editor);
+}
+
+/** Accepts the entire active copilot ghost-text suggestion on `target`. */
+export function copilotAccept(
+  target: Editor | Transaction
+): boolean | undefined {
+  const editor = resolveEditorFromTarget(target);
+  const ops = getCopilotOps(editor);
+  if (!ops) return false;
+  if (isTransactionTarget(target)) {
+    return ops.accept(editor, target);
+  }
+  let result: boolean | undefined = false;
+  editor.tx((tx) => {
+    result = ops.accept(editor, tx);
+  });
+  return result;
+}
+
+/** Accepts the next word of the active copilot ghost-text suggestion on `target`. */
+export function copilotAcceptNextWord(
+  target: Editor | Transaction
+): boolean | undefined {
+  const editor = resolveEditorFromTarget(target);
+  const ops = getCopilotOps(editor);
+  if (!ops) return false;
+  if (isTransactionTarget(target)) {
+    return ops.acceptNextWord(editor, target);
+  }
+  let result: boolean | undefined = false;
+  editor.tx((tx) => {
+    result = ops.acceptNextWord(editor, tx);
+  });
+  return result;
+}
+
+/** Rejects and clears the active copilot ghost-text suggestion on `target`. */
+export function copilotReject(
+  target: Editor | Transaction
+): boolean | undefined {
+  const editor = resolveEditorFromTarget(target);
+  const ops = getCopilotOps(editor);
+  if (!ops) return false;
+  if (isTransactionTarget(target)) {
+    return ops.reject(editor, target);
+  }
+  let result: boolean | undefined = false;
+  editor.tx((tx) => {
+    result = ops.reject(editor, tx);
+  });
+  return result;
+}
+
+/** Sets a copilot inline suggestion tail for the active or specified block on `target`. */
+export function copilotSetBlockSuggestion(
+  target: Editor | Transaction,
+  options: { readonly key?: NodeKey | null; readonly text: string }
+): void {
+  const editor = resolveEditorFromTarget(target);
+  const ops = getCopilotOps(editor);
+  if (!ops) return;
+  if (isTransactionTarget(target)) {
+    ops.setBlockSuggestion(editor, target, options);
+    return;
+  }
+  editor.tx((tx) => {
+    ops.setBlockSuggestion(editor, tx, options);
+  });
+}
+
 const BaseCopilotPlugin = definePlugin({
   dependencies,
   editOnly: { on: false },
@@ -550,19 +700,18 @@ const BaseCopilotPlugin = definePlugin({
   key: 'copilot',
   shortcuts: {
     accept: {
-      handler: ({ editor }) =>
-        editor.plugin(BaseCopilotPlugin).update.accept() !== false,
+      handler: ({ editor }) => copilotAccept(editor) !== false,
       keys: 'tab',
       priority: 20,
     },
     reject: {
-      handler: ({ editor }) =>
-        editor.plugin(BaseCopilotPlugin).update.reject() !== false,
+      handler: ({ editor }) => copilotReject(editor) !== false,
       keys: 'escape',
     },
   },
 }).extend((context) => {
   const rt = getCopilotRuntime(context.editor);
+  rt.store = context.store;
   const freezeCompleteOptionsHeaders = () => {
     const opts = context.store.get().completeOptions;
     if (
@@ -759,7 +908,7 @@ const BaseCopilotPlugin = definePlugin({
       ? getDraftLaneEntry(options.tx).value
       : undefined;
     const existingSnap = existingDraft ? null : rt.activeLane?.snapshot();
-    const targetRoot = point.root ?? targetView.read.view.root() ?? 'main';
+    const targetRoot = point.root ?? targetView.state.root ?? 'main';
     const samePoint =
       !existingDraft &&
       existingSnap &&
@@ -817,13 +966,13 @@ const BaseCopilotPlugin = definePlugin({
   };
 
   const isAIActive = () => {
-    const ai = context.editor.plugin(AIPlugin);
-    const aiState = ai.installed ? ai.store.get() : undefined;
+    if (!context.editor.kit.pluginsByKey.has('ai')) return false;
+    const aiState = getAIPluginState(context.editor);
 
     return (
-      aiState?.status === 'streaming' ||
-      aiState?.status === 'reviewing' ||
-      aiState?.open === true
+      aiState.status === 'streaming' ||
+      aiState.status === 'reviewing' ||
+      aiState.open
     );
   };
 
@@ -834,14 +983,17 @@ const BaseCopilotPlugin = definePlugin({
 
     return (
       promptEditor.store.get('isReceiving') ||
-      promptEditor.read.isTriggerActive()
+      (context.editor
+        .getPort(PromptEditorPolicyPort)
+        ?.isTriggerActive(context.editor) ??
+        false)
     );
   };
 
   const isWritable = () => {
-    if (context.editor.read.view.isReadOnly()) return false;
+    if (context.editor.state.readOnly) return false;
 
-    const selection = context.editor.read.selection();
+    const selection = selectionGet(context.editor);
 
     if (selection && hasNonWritableAt(context.editor, selection)) {
       return false;
@@ -860,7 +1012,7 @@ const BaseCopilotPlugin = definePlugin({
   };
 
   const isMountedViewFocused = () => {
-    if (context.editor.api.dom.isFocused()) return true;
+    if (isEditorFocused(context.editor)) return true;
 
     for (const element of views) {
       if (!element.isConnected) continue;
@@ -944,7 +1096,7 @@ const BaseCopilotPlugin = definePlugin({
       return;
     }
 
-    const liveSelection = session.rootView.read.selection();
+    const liveSelection = selectionGet(session.rootView);
     const resolvedPoint =
       liveSelection && rangeIsCollapsed(liveSelection)
         ? liveSelection.anchor
@@ -1270,16 +1422,15 @@ const BaseCopilotPlugin = definePlugin({
 
     stop();
 
-    const selection = commandEditor.read.selection();
+    const selection = selectionGet(commandEditor);
     const selectionRoot = selection ? plateSelectionRoot(selection) : undefined;
     const rootView =
-      selectionRoot !== undefined &&
-      selectionRoot !== commandEditor.read.view.root()
+      selectionRoot !== undefined && selectionRoot !== commandEditor.state.root
         ? createEditorView(commandEditor, { root: selectionRoot })
         : commandEditor;
     const block = selection
-      ? rootView.read.nodes.block({ at: selection })
-      : rootView.read.nodes.block();
+      ? nodesBlock(rootView, { at: selection })
+      : nodesBlock(rootView);
     const blockKey = block ? rootView.key(block[1]) : null;
 
     if (!blockKey || hasNonWritableAt(rootView, blockKey)) return false;
@@ -1289,7 +1440,7 @@ const BaseCopilotPlugin = definePlugin({
       blockKey,
       consumedNodes: EMPTY_NODES,
       lastGoodNodes: EMPTY_NODES,
-      markdownStream: commandEditor.plugin(MarkdownPlugin).api.stream({
+      markdownStream: markdownStream(commandEditor, {
         incompleteLinks: 'text',
         lossPolicy: 'allow',
         mode: 'inline',
@@ -1298,7 +1449,7 @@ const BaseCopilotPlugin = definePlugin({
         selection && rangeIsCollapsed(selection)
           ? selection.anchor
           : block
-            ? (rootView.read.points.end(block[1]) ?? null)
+            ? (pointsEnd(rootView, block[1]) ?? null)
             : null,
       poisoned: false,
       rawAccepted: '',
@@ -1460,7 +1611,308 @@ const BaseCopilotPlugin = definePlugin({
     return rt.debouncedTrigger;
   };
 
+  const applyPendingTypeAheadInTx = (
+    tx: Transaction,
+    current: NonNullable<ReturnType<typeof readDraftLane>>
+  ): NonNullable<ReturnType<typeof readDraftLane>> | null => {
+    let pendingTA = rt.pendingTypeAhead;
+    if (pendingTA) {
+      rt.pendingTypeAhead = null;
+    } else if (!getDraftLaneEntry(tx).has) {
+      const docSteps = tx.steps.filter((s) => s.kind !== 'setSelection');
+      const snap = current.lane.snapshot();
+      if (
+        docSteps.length === 1 &&
+        docSteps[0]?.kind === 'spliceText' &&
+        docSteps[0].removed === '' &&
+        pathEquals(docSteps[0].path, snap.anchor.at.path) &&
+        docSteps[0].offset === snap.anchor.at.offset &&
+        typeof docSteps[0].insert === 'string' &&
+        docSteps[0].insert.length > 0
+      ) {
+        const leafEntry = nodesGet(tx, docSteps[0].path);
+        const leafMarks =
+          leafEntry &&
+          typeof leafEntry[0] === 'object' &&
+          leafEntry[0] !== null &&
+          'text' in leafEntry[0]
+            ? normalizeTextMarks(leafEntry[0])
+            : normalizeTextMarks(null);
+        const matched = matchCopilotTypeAhead(
+          current.nodes,
+          docSteps[0].insert,
+          leafMarks
+        );
+        if (matched) {
+          pendingTA = {
+            consumed: matched.consumed,
+            prevAnchor: snap.anchor.at,
+            remaining: matched.remaining,
+          };
+        }
+      }
+    }
+    if (!pendingTA) return current;
+    if (rt.activeStream) {
+      rt.activeStream.consumedNodes = coalesceInlineNodes([
+        ...rt.activeStream.consumedNodes,
+        ...pendingTA.consumed,
+      ]);
+    }
+    if (pendingTA.remaining.length === 0) {
+      current.lane.abort({ tx });
+      setDraftLaneEntry(tx, null);
+      return null;
+    }
+    current.lane.revise({ hypothesisTail: pendingTA.remaining }, { tx });
+    const revised = {
+      blockKey: current.blockKey,
+      lane: current.lane,
+      nodes: pendingTA.remaining,
+    };
+    setDraftLaneEntry(tx, revised);
+    return revised;
+  };
+
+  const copilotOps: CopilotRuntimeOps = {
+    accept: (editor: Editor, tx: Transaction) => {
+      const rawCurrent = readDraftLane(tx);
+
+      if (!rawCurrent) return false;
+
+      const current = applyPendingTypeAheadInTx(tx, rawCurrent);
+
+      if (!current) {
+        tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+        return undefined;
+      }
+
+      const selection = tx.selection();
+      const block = selection ? nodesBlock(tx, { at: selection }) : undefined;
+      const liveBlockKey = block ? tx.key(block[0]) : null;
+
+      if (
+        !selection ||
+        String(liveBlockKey) !== String(current.blockKey) ||
+        hasNonWritableAt(editor, selection)
+      ) {
+        current.lane.abort({ tx });
+        setDraftLaneEntry(tx, null);
+
+        return false;
+      }
+
+      const promoteResult = current.lane.promote({
+        apply: (targetTx, ctx) => {
+          insertCopilotInlineNodes(targetTx, ctx.payload);
+        },
+        history: 'new-batch',
+        selection: 'unchanged',
+        tx,
+      });
+
+      if (promoteResult.status !== 'staged') {
+        return false;
+      }
+
+      scheduleCopilotAfterCommit(editor, tx, () => {
+        stop();
+      });
+      tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+      setDraftLaneEntry(tx, null);
+
+      return undefined;
+    },
+    acceptNextWord: (editor: Editor, tx: Transaction) => {
+      const rawCurrent = readDraftLane(tx);
+      const { getNextWord, isLoading } = context.store.get();
+
+      if (!getNextWord || !rawCurrent) return false;
+
+      const current = applyPendingTypeAheadInTx(tx, rawCurrent);
+
+      if (!current) {
+        tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+        return undefined;
+      }
+
+      const selection = tx.selection();
+      const block = selection ? nodesBlock(tx, { at: selection }) : undefined;
+      const liveBlockKey = block ? tx.key(block[0]) : null;
+
+      if (
+        !selection ||
+        String(liveBlockKey) !== String(current.blockKey) ||
+        hasNonWritableAt(editor, selection)
+      ) {
+        current.lane.abort({ tx });
+        setDraftLaneEntry(tx, null);
+
+        return false;
+      }
+
+      const { accepted, remaining } = splitNextSuggestionWord(
+        editor,
+        current.nodes,
+        getNextWord,
+        { holdTrailing: isLoading }
+      );
+
+      if (accepted.length === 0) return false;
+
+      tx.tags.add('history-push');
+      tx.tags.add('history-isolate');
+      (
+        tx as { readonly history?: { readonly isolate?: () => void } }
+      ).history?.isolate?.();
+      tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+      if (rt.activeStream) {
+        rt.activeStream.consumedNodes = coalesceInlineNodes([
+          ...rt.activeStream.consumedNodes,
+          ...accepted,
+        ]);
+      }
+      insertCopilotInlineNodes(tx, accepted);
+      if (remaining.length > 0) {
+        const nextSel = tx.selection();
+        const currentAnchor = current.lane.snapshot().anchor;
+        const nextRoot =
+          nextSel && isRange(nextSel) ? plateSelectionRoot(nextSel) : undefined;
+        current.lane.revise(
+          {
+            ...(nextSel && isRange(nextSel) && rangeIsCollapsed(nextSel)
+              ? {
+                  anchor: {
+                    ...currentAnchor,
+                    at: nextSel.anchor,
+                    ...(nextRoot !== undefined ? { root: nextRoot } : {}),
+                  },
+                }
+              : {}),
+            hypothesisTail: remaining,
+          },
+          { tx }
+        );
+        setDraftLaneEntry(tx, {
+          blockKey: current.blockKey,
+          lane: current.lane,
+          nodes: remaining,
+        });
+      } else {
+        current.lane.abort({ tx });
+        setDraftLaneEntry(tx, null);
+      }
+
+      return undefined;
+    },
+    isSuggested: (key: NodeKey) => {
+      const state = context.store.get();
+      return (
+        state.suggestionNodeKey !== null &&
+        String(state.suggestionNodeKey) === String(key) &&
+        state.suggestionNodes.length > 0
+      );
+    },
+    reject: (editor: Editor, tx: Transaction) => {
+      const draftEntry = getDraftLaneEntry(tx);
+      const hasDraft = draftEntry.has;
+      const draft = draftEntry.value;
+      const live = hasDraft
+        ? draft
+          ? { lane: draft.lane, meta: { blockKey: draft.blockKey } }
+          : null
+        : (() => {
+            const existing = readLiveLane();
+            return existing
+              ? { lane: existing.lane, meta: existing.snap.meta }
+              : null;
+          })();
+      const { abortController } = context.store.get();
+
+      if (!live && (hasDraft || !abortController)) return false;
+
+      if (live) {
+        live.lane.revise({ meta: { ...live.meta, clearStream: true } }, { tx });
+        live.lane.abort({ tx });
+      }
+      scheduleCopilotAfterCommit(editor, tx, () => {
+        stop();
+        context.store.set({ completion: null });
+      });
+      setDraftLaneEntry(tx, null);
+
+      return undefined;
+    },
+    setBlockSuggestion: (
+      editor: Editor,
+      tx: Transaction,
+      {
+        key = readDraftLane(tx)?.blockKey ?? null,
+        text,
+      }: {
+        readonly key?: NodeKey | null;
+        readonly text: string;
+      }
+    ) => {
+      const block = nodesBlock(tx);
+      const blockKey = key ?? (block ? tx.key(block[0]) : null);
+
+      if (!blockKey || hasNonWritableAt(editor, blockKey)) return;
+
+      const nodes = parseInlineBlockText(editor, text);
+      const liveSelection = tx.selection();
+      const liveBlock = liveSelection
+        ? nodesBlock(tx, { at: liveSelection })
+        : undefined;
+      const liveBlockKey = liveBlock ? tx.key(liveBlock[0]) : null;
+      const targetBlockPath =
+        liveBlockKey === blockKey && liveBlock
+          ? liveBlock[1]
+          : (nodesGet(tx, blockKey)?.[1] ?? block?.[1]);
+      const resolvedPoint =
+        liveSelection &&
+        rangeIsCollapsed(liveSelection) &&
+        liveBlockKey === blockKey
+          ? liveSelection.anchor
+          : targetBlockPath
+            ? (pointsEnd(tx, targetBlockPath) ?? null)
+            : null;
+
+      tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+      const lane = openOrUpdateLane(editor, blockKey, resolvedPoint, nodes, {
+        flush: true,
+        tx,
+      });
+      setDraftLaneEntry(
+        tx,
+        lane && nodes.length > 0 ? { blockKey, lane, nodes } : null
+      );
+    },
+    stop,
+    triggerSuggestion: (editor: Editor) => resolveTrigger()(editor),
+  };
+
+  rt.ops = copilotOps;
+
   return {
+    activate: ({
+      editor,
+      onCleanup,
+    }: {
+      readonly editor: Editor;
+      readonly onCleanup?: (fn: () => void) => void;
+    }) => {
+      const session = getRawSession(editor) as {
+        readonly registerPort?: <T>(token: unknown, impl: T) => void;
+        readonly unregisterPort?: <T>(token: unknown, expectedImpl?: T) => void;
+      };
+      if (!editor.getPort(COPILOT_OPS_PORT)) {
+        session.registerPort?.(COPILOT_OPS_PORT, copilotOps);
+        onCleanup?.(() => {
+          session.unregisterPort?.(COPILOT_OPS_PORT, copilotOps);
+        });
+      }
+    },
     slots: {
       // oxlint-disable-next-line eslint/func-name-matching -- React hooks require a named component in this slot.
       wrapRoot: function CopilotIntegration({ children, editableRef }) {
@@ -1565,17 +2017,7 @@ const BaseCopilotPlugin = definePlugin({
             state.suggestionNodes.length > 0 &&
             typeof state.renderGhostText === 'function';
           const editable =
-            editableRef?.current ??
-            (
-              context.editor as unknown as {
-                readonly api?: {
-                  readonly dom?: {
-                    readonly editable?: () => HTMLElement | null;
-                  };
-                };
-              }
-            ).api?.dom?.editable?.() ??
-            null;
+            editableRef?.current ?? getEditableElement(context.editor) ?? null;
           const laneSnap = getSpeculativeLane(context.editor, COPILOT_LANE_ID);
           const laneRoot = readCopilotLaneRoot(laneSnap) ?? 'main';
           const editableRoot =
@@ -1668,7 +2110,7 @@ const BaseCopilotPlugin = definePlugin({
         const ghostRoot =
           rawGhostRoot && rawGhostRoot !== 'main' ? rawGhostRoot : undefined;
         const ghostElement = activeHasGhost
-          ? context.editor.read.node(ghostBlockPath, ghostRoot)
+          ? nodeGet(context.editor, ghostBlockPath, ghostRoot)
           : null;
         const elementContextValue = React.useMemo(
           () =>
@@ -1702,299 +2144,17 @@ const BaseCopilotPlugin = definePlugin({
         );
       },
     },
-    update: ({ editor, tx }) => {
-      const { store } = context;
-      const applyPendingTypeAheadInTx = (
-        current: NonNullable<ReturnType<typeof readDraftLane>>
-      ): NonNullable<ReturnType<typeof readDraftLane>> | null => {
-        let pendingTA = rt.pendingTypeAhead;
-        if (pendingTA) {
-          rt.pendingTypeAhead = null;
-        } else if (!getDraftLaneEntry(tx).has) {
-          const docSteps = tx.steps.filter((s) => s.kind !== 'setSelection');
-          const snap = current.lane.snapshot();
-          if (
-            docSteps.length === 1 &&
-            docSteps[0]?.kind === 'spliceText' &&
-            docSteps[0].removed === '' &&
-            pathEquals(docSteps[0].path, snap.anchor.at.path) &&
-            docSteps[0].offset === snap.anchor.at.offset &&
-            typeof docSteps[0].insert === 'string' &&
-            docSteps[0].insert.length > 0
-          ) {
-            const leafEntry = tx.nodes.get(docSteps[0].path);
-            const leafMarks =
-              leafEntry &&
-              typeof leafEntry[0] === 'object' &&
-              leafEntry[0] !== null &&
-              'text' in leafEntry[0]
-                ? normalizeTextMarks(leafEntry[0])
-                : normalizeTextMarks(null);
-            const matched = matchCopilotTypeAhead(
-              current.nodes,
-              docSteps[0].insert,
-              leafMarks
-            );
-            if (matched) {
-              pendingTA = {
-                consumed: matched.consumed,
-                prevAnchor: snap.anchor.at,
-                remaining: matched.remaining,
-              };
-            }
-          }
-        }
-        if (!pendingTA) return current;
-        if (rt.activeStream) {
-          rt.activeStream.consumedNodes = coalesceInlineNodes([
-            ...rt.activeStream.consumedNodes,
-            ...pendingTA.consumed,
-          ]);
-        }
-        if (pendingTA.remaining.length === 0) {
-          current.lane.abort({ tx });
-          setDraftLaneEntry(tx, null);
-          return null;
-        }
-        current.lane.revise({ hypothesisTail: pendingTA.remaining }, { tx });
-        const revised = {
-          blockKey: current.blockKey,
-          lane: current.lane,
-          nodes: pendingTA.remaining,
-        };
-        setDraftLaneEntry(tx, revised);
-        return revised;
-      };
-      return {
-        accept: () => {
-          const rawCurrent = readDraftLane(tx);
-
-          if (!rawCurrent) return false;
-
-          const current = applyPendingTypeAheadInTx(rawCurrent);
-
-          if (!current) {
-            tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-            return undefined;
-          }
-
-          const selection = tx.selection();
-          const block = selection
-            ? tx.nodes.block({ at: selection })
-            : undefined;
-          const liveBlockKey = block ? tx.key(block[0]) : null;
-
-          if (
-            !selection ||
-            String(liveBlockKey) !== String(current.blockKey) ||
-            hasNonWritableAt(editor, selection)
-          ) {
-            current.lane.abort({ tx });
-            setDraftLaneEntry(tx, null);
-
-            return false;
-          }
-
-          const promoteResult = current.lane.promote({
-            apply: (targetTx, ctx) => {
-              insertCopilotInlineNodes(targetTx, ctx.payload);
-            },
-            history: 'new-batch',
-            selection: 'unchanged',
-            tx,
-          });
-
-          if (promoteResult.status !== 'staged') {
-            return false;
-          }
-
-          scheduleCopilotAfterCommit(editor, tx, () => {
-            stop();
-          });
-          tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-          setDraftLaneEntry(tx, null);
-
-          return undefined;
-        },
-        acceptNextWord: () => {
-          const rawCurrent = readDraftLane(tx);
-          const { getNextWord, isLoading } = store.get();
-
-          if (!getNextWord || !rawCurrent) return false;
-
-          const current = applyPendingTypeAheadInTx(rawCurrent);
-
-          if (!current) {
-            tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-            return undefined;
-          }
-
-          const selection = tx.selection();
-          const block = selection
-            ? tx.nodes.block({ at: selection })
-            : undefined;
-          const liveBlockKey = block ? tx.key(block[0]) : null;
-
-          if (
-            !selection ||
-            String(liveBlockKey) !== String(current.blockKey) ||
-            hasNonWritableAt(editor, selection)
-          ) {
-            current.lane.abort({ tx });
-            setDraftLaneEntry(tx, null);
-
-            return false;
-          }
-
-          const { accepted, remaining } = splitNextSuggestionWord(
-            editor,
-            current.nodes,
-            getNextWord,
-            { holdTrailing: isLoading }
-          );
-
-          if (accepted.length === 0) return false;
-
-          tx.tags.add('history-push');
-          tx.tags.add('history-isolate');
-          (
-            tx as { readonly history?: { readonly isolate?: () => void } }
-          ).history?.isolate?.();
-          tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-          if (rt.activeStream) {
-            rt.activeStream.consumedNodes = coalesceInlineNodes([
-              ...rt.activeStream.consumedNodes,
-              ...accepted,
-            ]);
-          }
-          insertCopilotInlineNodes(tx, accepted);
-          if (remaining.length > 0) {
-            const nextSel = tx.selection();
-            const currentAnchor = current.lane.snapshot().anchor;
-            const nextRoot =
-              nextSel && isRange(nextSel)
-                ? plateSelectionRoot(nextSel)
-                : undefined;
-            current.lane.revise(
-              {
-                ...(nextSel && isRange(nextSel) && rangeIsCollapsed(nextSel)
-                  ? {
-                      anchor: {
-                        ...currentAnchor,
-                        at: nextSel.anchor,
-                        ...(nextRoot !== undefined ? { root: nextRoot } : {}),
-                      },
-                    }
-                  : {}),
-                hypothesisTail: remaining,
-              },
-              { tx }
-            );
-            setDraftLaneEntry(tx, {
-              blockKey: current.blockKey,
-              lane: current.lane,
-              nodes: remaining,
-            });
-          } else {
-            current.lane.abort({ tx });
-            setDraftLaneEntry(tx, null);
-          }
-
-          return undefined;
-        },
-        reject: () => {
-          const draftEntry = getDraftLaneEntry(tx);
-          const hasDraft = draftEntry.has;
-          const draft = draftEntry.value;
-          const live = hasDraft
-            ? draft
-              ? { lane: draft.lane, meta: { blockKey: draft.blockKey } }
-              : null
-            : (() => {
-                const existing = readLiveLane();
-                return existing
-                  ? { lane: existing.lane, meta: existing.snap.meta }
-                  : null;
-              })();
-          const { abortController } = store.get();
-
-          if (!live && (hasDraft || !abortController)) return false;
-
-          if (live) {
-            live.lane.revise(
-              { meta: { ...live.meta, clearStream: true } },
-              { tx }
-            );
-            live.lane.abort({ tx });
-          }
-          scheduleCopilotAfterCommit(editor, tx, () => {
-            stop();
-            store.set({ completion: null });
-          });
-          setDraftLaneEntry(tx, null);
-
-          return undefined;
-        },
-        setBlockSuggestion: ({
-          key = readDraftLane(tx)?.blockKey ?? null,
-          text,
-        }: {
-          text: string;
-          key?: NodeKey | null;
-        }) => {
-          const block = tx.nodes.block();
-          const blockKey = key ?? (block ? tx.key(block[0]) : null);
-
-          if (!blockKey || hasNonWritableAt(editor, blockKey)) return;
-
-          const nodes = parseInlineBlockText(editor, text);
-          const liveSelection = tx.selection();
-          const liveBlock = liveSelection
-            ? tx.nodes.block({ at: liveSelection })
-            : undefined;
-          const liveBlockKey = liveBlock ? tx.key(liveBlock[0]) : null;
-          const targetBlockPath =
-            liveBlockKey === blockKey && liveBlock
-              ? liveBlock[1]
-              : (tx.nodes.get(blockKey)?.[1] ?? block?.[1]);
-          const resolvedPoint =
-            liveSelection &&
-            rangeIsCollapsed(liveSelection) &&
-            liveBlockKey === blockKey
-              ? liveSelection.anchor
-              : targetBlockPath
-                ? (tx.points.end(targetBlockPath) ?? null)
-                : null;
-
-          tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-          const lane = openOrUpdateLane(
-            editor,
-            blockKey,
-            resolvedPoint,
-            nodes,
-            {
-              flush: true,
-              tx,
-            }
-          );
-          setDraftLaneEntry(
-            tx,
-            lane && nodes.length > 0 ? { blockKey, lane, nodes } : null
-          );
-        },
-      };
-    },
+    update: ({ editor, tx }) => ({
+      accept: () => copilotOps.accept(editor, tx),
+      acceptNextWord: () => copilotOps.acceptNextWord(editor, tx),
+      reject: () => copilotOps.reject(editor, tx),
+      setBlockSuggestion: (options: { text: string; key?: NodeKey | null }) =>
+        copilotOps.setBlockSuggestion(editor, tx, options),
+    }),
     api: ({ editor }) => ({
-      isSuggested: (key: NodeKey) => {
-        const state = context.store.get();
-        return (
-          state.suggestionNodeKey !== null &&
-          String(state.suggestionNodeKey) === String(key) &&
-          state.suggestionNodes.length > 0
-        );
-      },
-      stop,
-      triggerSuggestion: () => resolveTrigger()(editor),
+      isSuggested: (key: NodeKey) => copilotOps.isSuggested(key),
+      stop: copilotOps.stop,
+      triggerSuggestion: () => copilotOps.triggerSuggestion(editor),
     }),
     selectors: {
       isSuggested: (state: CopilotPluginState, key: NodeKey) =>
@@ -2036,7 +2196,7 @@ const BaseCopilotPlugin = definePlugin({
           }
           stop();
           syncStoreFromSnapshot(readCurrentLane()?.snap ?? null);
-          rt.previousSelection = context.editor.read.selection();
+          rt.previousSelection = selectionGet(context.editor);
 
           return;
         }
@@ -2063,7 +2223,7 @@ const BaseCopilotPlugin = definePlugin({
             const docSteps = Array.isArray(steps)
               ? steps.filter((s) => s.kind !== 'setSelection')
               : [];
-            const selNow = context.editor.read.selection();
+            const selNow = selectionGet(context.editor);
             const parentPath = pendingTA.prevAnchor.path.slice(0, -1);
             const isDirectTextInsert =
               docSteps.length === 1 &&
@@ -2127,7 +2287,7 @@ const BaseCopilotPlugin = definePlugin({
           return;
         }
 
-        const selection = context.editor.read.selection();
+        const selection = selectionGet(context.editor);
 
         if (
           selection &&
@@ -2149,14 +2309,15 @@ const BaseCopilotPlugin = definePlugin({
     },
     commands: ({ around }) => [
       around('insertText', ({ input, state, next }) => {
-        const selection = state.selection();
+        const selection = selectionGet(state);
         const at = (input as { readonly at?: unknown }).at ?? input.options?.at;
 
         if (
           !input.text ||
           !selection ||
           isEditorViewComposing(context.editor) ||
-          !state.selection.isCollapsed() ||
+          !isRange(selection) ||
+          !rangeIsCollapsed(selection) ||
           (at !== undefined &&
             !(
               (isRange(at) && rangeEquals(at, selection)) ||
@@ -2172,7 +2333,7 @@ const BaseCopilotPlugin = definePlugin({
           return next();
         }
 
-        const block = state.nodes.block({ at: selection });
+        const block = nodesBlock(context.editor, { at: selection });
         const liveBlockKey = block ? context.editor.key(block[0]) : null;
 
         if (String(liveBlockKey) !== String(current.snap.meta.blockKey)) {
@@ -2184,7 +2345,7 @@ const BaseCopilotPlugin = definePlugin({
           rawMarks === false
             ? null
             : rawMarks === true || rawMarks === undefined
-              ? state.marks()
+              ? marksGet(state)
               : rawMarks
         );
         const matched = matchCopilotTypeAhead(

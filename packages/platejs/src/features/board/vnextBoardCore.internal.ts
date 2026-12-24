@@ -8,8 +8,15 @@ import {
   isElementNode,
   type NodeKey,
   type Path,
+  type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { getTxScope } from '../../core/scope-coords';
+import {
+  getTxDraft,
+  TX_DRAFT,
+  TX_SURFACE_EDITOR,
+} from '../../core/tx-internal';
 
 const NANOID_ALPHABET =
   'useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict';
@@ -347,11 +354,63 @@ export const createBoardNode = (
   };
 };
 
+export const resolveBoardTarget = (
+  target: Editor | Transaction
+): { readonly editor: Editor; readonly tx?: Transaction } => {
+  if (!(TX_DRAFT in target)) {
+    return { editor: target as Editor };
+  }
+  const tx = target as Transaction;
+  const editor =
+    getTxScope(tx)?.txEditor ??
+    (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
+    (getTxDraft(tx)?.params.editor as Editor | undefined);
+  if (!editor) {
+    throw new Error('Transaction is not bound to an editor.');
+  }
+  return { editor, tx };
+};
+
+export const readInstalledBoardNodeType = (
+  editor: Editor,
+  key: string
+): string | undefined => {
+  const entry = editor.kit?.pluginsByKey?.get(key);
+  if (!entry) return undefined;
+  if (entry.elementType) return entry.elementType;
+  const optType = (entry.options as { readonly type?: string } | undefined)
+    ?.type;
+  const specNode = (
+    entry.handle?.spec as
+      | { readonly node?: { readonly type?: string } }
+      | undefined
+  )?.node;
+  return optType ?? specNode?.type ?? key;
+};
+
 export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
   const board = editor.kit.pluginsByKey.get('board');
   if (!board) return [];
-  return editor.plugin(board.handle).targetPlugins.flatMap(({ name }) => {
-    const entry = editor.kit.pluginsByKey.get(name);
-    return entry ? [editor.plugin(entry.handle).schema.type] : [];
+  const rawTargets =
+    (
+      board.options as
+        | { readonly targetPlugins?: readonly unknown[] }
+        | undefined
+    )?.targetPlugins ??
+    (
+      board.handle?.spec as
+        | { readonly targetPlugins?: readonly unknown[] }
+        | undefined
+    )?.targetPlugins ??
+    [];
+  return rawTargets.flatMap((target) => {
+    const name =
+      typeof target === 'string'
+        ? target
+        : ((target as { readonly key?: string; readonly name?: string })?.key ??
+          (target as { readonly name?: string })?.name);
+    if (!name) return [];
+    const type = readInstalledBoardNodeType(editor, name);
+    return type ? [type] : [];
   });
 };

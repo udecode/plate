@@ -24,6 +24,20 @@ import {
   type Step,
   subscribeEditorViewState,
   type TextNode,
+  breakInsert,
+  nodeGet,
+  nodesPath,
+  textDelete,
+  textDeleteAt,
+  textInsertAt,
+  blockAt,
+  blockCount,
+  nodeKey,
+  selectionGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  textDeleteBackward,
+  textDeleteForward,
 } from '../../../core';
 import { isObj } from '../../../core/plugin-utils';
 import {
@@ -693,7 +707,7 @@ class ExternalTextRuntime {
   scrollIntoView(path: Path, selection: ExternalTextSelection): DOMRect | null {
     let entry = this.entryAtTextPath(path);
     if (!entry && path.length) {
-      const k = this.keyAt(this.editor.read.node(path, this.normRoot), path);
+      const k = this.keyAt(nodeGet(this.editor, path, this.normRoot), path);
       entry =
         this.activeEntry(k !== null ? this.entries.get(k) : undefined) ??
         this.findEntryAtBlockIndex(path[0]);
@@ -978,8 +992,8 @@ class ExternalTextRuntime {
 
   private keyAt(node: Descendant | null, path: Path) {
     return (
-      (node ? this.editor.read.key(node, this.normRoot) : null) ??
-      this.editor.read.key(path, this.normRoot)
+      (node ? nodeKey(this.editor, node, this.normRoot) : null) ??
+      nodeKey(this.editor, path, this.normRoot)
     );
   }
 
@@ -992,7 +1006,7 @@ class ExternalTextRuntime {
     return root
       ? fromDOMPoint(
           root,
-          (i) => this.editor.read.blockAt(i, this.normRoot),
+          (i) => blockAt(this.editor, i, this.normRoot),
           node,
           offset
         )
@@ -1009,7 +1023,7 @@ class ExternalTextRuntime {
   }
 
   private readSelection() {
-    const sel = this.editor.read.selection();
+    const sel = selectionGet(this.editor);
     return sel?.kind === 'text' && normalizeRoot(sel.root) === this.normRoot
       ? sel
       : null;
@@ -1164,8 +1178,8 @@ class ExternalTextRuntime {
   }
 
   private readBinding(elementKey: NodeKey): ExternalTextBinding | null {
-    const path = this.editor.read.nodes.path(elementKey, this.normRoot);
-    const node = path ? this.editor.read.node(path, this.normRoot) : null;
+    const path = nodesPath(this.editor, elementKey, this.normRoot);
+    const node = path ? nodeGet(this.editor, path, this.normRoot) : null;
     const child =
       path && node && isElementNode(node) && node.children.length === 1
         ? node.children[0]
@@ -1197,7 +1211,7 @@ class ExternalTextRuntime {
   private isReadOnly(binding: ExternalTextBinding) {
     return (
       this.readOnly ||
-      this.editor.read.readOnly() ||
+      this.editor.state.readOnly ||
       binding.readOnly ||
       isAuthoredPreview(this.editor)
     );
@@ -1416,8 +1430,12 @@ class ExternalTextRuntime {
     return this.editor.tx((tx) => {
       for (let i = changes.length - 1; i >= 0; i -= 1) {
         const { from, insert, to } = changes[i];
-        if (to > from) tx.deleteText(path, from, to - from, this.normRoot);
-        if (insert) tx.insertText(path, from, insert, this.normRoot);
+        if (to > from) {
+          textDeleteAt(tx, { offset: from, path }, to - from, this.normRoot);
+        }
+        if (insert) {
+          textInsertAt(tx, { offset: from, path }, insert, this.normRoot);
+        }
       }
       tx.setSelection(
         this.selectionAt(
@@ -1524,13 +1542,13 @@ class ExternalTextRuntime {
   }
 
   private entryAtTextPath(path: Path) {
-    const node = this.editor.read.node(path, this.normRoot);
+    const node = nodeGet(this.editor, path, this.normRoot);
     const key = node ? this.keyAt(node, path) : null;
     return key !== null ? this.activeEntry(this.byText.get(key)) : null;
   }
 
   private findEntryAtBlockIndex(blockIdx: number) {
-    const block = this.editor.read.blockAt(blockIdx, this.normRoot);
+    const block = blockAt(this.editor, blockIdx, this.normRoot);
     const key =
       block && isElementNode(block) ? this.keyAt(block, [blockIdx]) : null;
     return key !== null ? this.activeEntry(this.entries.get(key)) : null;
@@ -1628,7 +1646,7 @@ class ExternalTextRuntime {
     const textNode = resolveLeafTextNode(
       blockEl,
       pt.path.slice(1),
-      this.editor.read.blockAt(pt.path[0], this.normRoot) ?? undefined
+      blockAt(this.editor, pt.path[0], this.normRoot) ?? undefined
     );
     return textNode
       ? [textNode, Math.min(pt.offset, textNode.data.length)]
@@ -1751,7 +1769,7 @@ class ExternalTextRuntime {
     if (idx === undefined) return null;
     const step = forward ? 1 : -1;
     const edge = forward ? getBlockFirstPoint : getBlockLastPoint;
-    const limit = forward ? this.editor.read.blockCount(this.normRoot) : -1;
+    const limit = forward ? blockCount(this.editor, this.normRoot) : -1;
     for (let i = idx + step; forward ? i < limit : i >= 0; i += step) {
       const pt = edge(this.editor, i, this.normRoot);
       if (pt) return pt;
@@ -1862,7 +1880,7 @@ class ExternalTextRuntime {
           !ev.metaKey &&
           (key === 'ArrowLeft' || key === 'ArrowRight')
         ) {
-          const leaf = this.editor.read.node(shownPt.path, this.normRoot);
+          const leaf = nodeGet(this.editor, shownPt.path, this.normRoot);
           if (leaf && isTextNode(leaf)) {
             let nextOff = shownPt.offset;
             if (key === 'ArrowLeft') {
@@ -1918,7 +1936,7 @@ class ExternalTextRuntime {
         !modified &&
         (key === 'Enter' || key === 'Backspace' || key === 'Delete') &&
         !this.readOnly &&
-        !this.editor.read.readOnly()
+        !this.editor.state.readOnly
       ) {
         consume(ev);
         this.replaceHeldSelection(
@@ -1962,7 +1980,7 @@ class ExternalTextRuntime {
           return;
         }
       } else {
-        const leaf = this.editor.read.node(sel.focus.path, this.normRoot);
+        const leaf = nodeGet(this.editor, sel.focus.path, this.normRoot);
         if (
           !leaf ||
           !isTextNode(leaf) ||
@@ -2003,7 +2021,7 @@ class ExternalTextRuntime {
       ev.defaultPrevented ||
       !this.entries.size ||
       this.readOnly ||
-      this.editor.read.readOnly() ||
+      this.editor.state.readOnly ||
       isExternalTarget(ev.target)
     ) {
       return;
@@ -2025,13 +2043,16 @@ class ExternalTextRuntime {
         const text = ev.data ?? '';
         this.editor.tx(
           (tx) => {
-            tx.removeNodes([], from, to - from, this.normRoot);
-            tx.insertNodes(
-              [],
-              from,
-              [{ children: [{ text }], type: 'paragraph' }],
-              this.normRoot
-            );
+            nodesReplaceChildren(tx, [], {
+              at: [],
+              count: to - from,
+              index: from,
+              root: this.normRoot,
+            });
+            nodesInsert(tx, [{ children: [{ text }], type: 'paragraph' }], {
+              at: [from],
+              root: this.normRoot,
+            });
             tx.setSelection(
               this.selectionAt({ offset: text.length, path: [from, 0] })
             );
@@ -2099,7 +2120,7 @@ class ExternalTextRuntime {
       const readLeaf = (entry: Entry | null, path: Path) =>
         entry
           ? this.readBinding(entry.elementKey)?.text
-          : editor.read.node(path, root);
+          : nodeGet(editor, path, root);
       const from = readLeaf(startEntry, start.path);
       const to = readLeaf(endEntry, end.path);
       const tail = to && isTextNode(to) ? to.text.slice(end.offset) : null;
@@ -2113,31 +2134,44 @@ class ExternalTextRuntime {
           (tx) => {
             const remove = from.text.length - start.offset;
             if (remove > 0) {
-              tx.deleteText(start.path, start.offset, remove, root);
+              textDeleteAt(
+                tx,
+                { offset: start.offset, path: start.path },
+                remove,
+                root
+              );
             }
             const suffix = endEntry ? tail?.slice(0, nl) : tail;
             if (text !== null && text + (suffix ?? '')) {
-              tx.insertText(
-                start.path,
-                start.offset,
+              textInsertAt(
+                tx,
+                { offset: start.offset, path: start.path },
                 text + (suffix ?? ''),
                 root
               );
             }
             const keepEnd = endEntry || text === null;
             const count = last - first - (keepEnd ? 1 : 0);
-            if (count > 0) tx.removeNodes([], first + 1, count, root);
+            if (count > 0) {
+              nodesReplaceChildren(tx, [], {
+                at: [],
+                count,
+                index: first + 1,
+                root,
+              });
+            }
             const shifted = [first + 1, ...end.path.slice(1)];
             if (keepEnd) {
               const prefix = end.offset + (endEntry ? nl + 1 : 0);
-              if (prefix > 0) tx.deleteText(shifted, 0, prefix, root);
+              if (prefix > 0) {
+                textDeleteAt(tx, { offset: 0, path: shifted }, prefix, root);
+              }
             }
             if (text === null && endEntry) {
-              tx.insertNodes(
-                [],
-                first + 1,
+              nodesInsert(
+                tx,
                 [{ children: [{ text: suffix ?? '' }], type: 'paragraph' }],
-                root
+                { at: [first + 1], root }
               );
             }
             tx.setSelection(
@@ -2155,15 +2189,17 @@ class ExternalTextRuntime {
     }
     editor.tx(
       (tx) => {
-        tx.text.delete({ at: { anchor: sel.anchor, focus: sel.focus }, root });
+        textDelete(tx, { at: { anchor: sel.anchor, focus: sel.focus }, root });
         const after = tx.selection();
         if (text === null) {
           if (after?.kind !== 'text') tx.setSelection(this.selectionAt(start));
-          tx.break.insert({ root });
+          breakInsert(tx, { root });
         } else {
           const { offset, path } =
             after?.kind === 'text' ? after.anchor : start;
-          if (text) tx.insertText(path, offset, text, root);
+          if (text) {
+            textInsertAt(tx, { offset, path }, text, root);
+          }
           tx.setSelection(
             this.selectionAt({ offset: offset + text.length, path })
           );
@@ -2352,17 +2388,22 @@ class ExternalTextRuntime {
             if (prevEnd) {
               const line = binding.text.text.slice(0, nlIdx);
               if (line) {
-                tx.insertText(
-                  prevEnd.path,
-                  prevEnd.offset,
+                textInsertAt(
+                  tx,
+                  { offset: prevEnd.offset, path: prevEnd.path },
                   line,
                   this.normRoot
                 );
               }
-              tx.deleteText(binding.textPath, 0, nlIdx + 1, this.normRoot);
+              textDeleteAt(
+                tx,
+                { offset: 0, path: binding.textPath },
+                nlIdx + 1,
+                this.normRoot
+              );
               tx.setSelection(this.selectionAt(prevEnd));
             } else {
-              tx.text[back ? 'deleteBackward' : 'deleteForward']({
+              (back ? textDeleteBackward : textDeleteForward)(tx, {
                 root: this.normRoot,
                 unit: 'character',
               });
@@ -2640,10 +2681,10 @@ function EditableExternalText<TConfig = undefined>({
   }, [editor]);
 
   const livePath =
-    editor.read.nodes.path(elementKey, normRoot) ??
-    editor.read.nodes.path(element, normRoot) ??
+    nodesPath(editor, elementKey, normRoot) ??
+    nodesPath(editor, element, normRoot) ??
     path;
-  const liveNode = editor.read.node(livePath, normRoot);
+  const liveNode = nodeGet(editor, livePath, normRoot);
   const liveElement = liveNode && isElementNode(liveNode) ? liveNode : element;
 
   if (

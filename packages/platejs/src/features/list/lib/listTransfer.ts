@@ -8,6 +8,18 @@ import {
   type ElementNode,
   type NodeKey,
   type Point,
+  childrenGet,
+  nodesChildren,
+  nodesPath,
+  textDeleteAt,
+  textInsertAt,
+  transferCheck,
+  nodeGet,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesSet,
+  transferNodes,
 } from '../../../core';
 
 type TransferInput = {
@@ -100,12 +112,12 @@ const moveRange = (
   const end = focus.path.at(-2);
   if (start === undefined || end === undefined || start > end) return undefined;
   const at = point.path[0];
-  const target = editor.read.children()[at];
-  const container = parent.length ? from.read.node(parent) : undefined;
+  const target = childrenGet(editor)[at];
+  const container = parent.length ? nodeGet(from, parent) : undefined;
   const siblings =
     container && isElementNode(container)
       ? container.children
-      : from.read.children();
+      : childrenGet(from);
   const items = siblings.slice(start, end + 1);
   if (
     !target ||
@@ -139,7 +151,7 @@ const moveRange = (
   const empty = !point.offset;
   if (empty && anchor.offset > 0) return undefined;
   if (!copy && !parent.length && at >= start && at <= end) return refused;
-  const neighbor = empty ? editor.read.children()[at - 1] : target;
+  const neighbor = empty ? childrenGet(editor)[at - 1] : target;
   const join = neighbor?.listType === head.listType;
   const shift = target.listType ? depth(target) - depth(head) : 0;
   const remap = new Map<unknown, string>();
@@ -160,18 +172,22 @@ const moveRange = (
   });
   const commit = editor.tx(
     (tx) => {
-      if (empty) tx.removeNodes([], at, 1);
+      if (empty) nodesReplaceChildren(tx, [], { at: [], count: 1, index: at });
       else {
-        tx.insertText(point.path, point.offset, leaf.text.slice(anchor.offset));
+        textInsertAt(
+          tx,
+          { offset: point.offset, path: point.path },
+          leaf.text.slice(anchor.offset)
+        );
       }
       let landing = at + (empty ? 0 : 1);
       if (!copy) {
         const sourcePath = [...parent, start];
         if (empty && sourcePath[0] > at) sourcePath[0] -= 1;
         if (anchor.offset) {
-          tx.deleteText(
-            [...sourcePath, 0],
-            anchor.offset,
+          textDeleteAt(
+            tx,
+            { offset: anchor.offset, path: [...sourcePath, 0] },
             leaf.text.length - anchor.offset
           );
         }
@@ -181,18 +197,22 @@ const moveRange = (
           !anchor.offset &&
           items.length === siblings.length
         ) {
-          tx.removeNodes(parent.slice(0, -1), sourcePath[parent.length - 1], 1);
+          nodesReplaceChildren(tx, [], {
+            at: parent.slice(0, -1),
+            count: 1,
+            index: sourcePath[parent.length - 1],
+          });
           if (parent.length === 1 && parent[0] < at) landing -= 1;
         } else if (count) {
-          tx.removeNodes(
-            sourcePath.slice(0, -1),
-            (sourcePath.at(-1) ?? 0) + (anchor.offset ? 1 : 0),
-            count
-          );
+          nodesReplaceChildren(tx, [], {
+            at: sourcePath.slice(0, -1),
+            count,
+            index: (sourcePath.at(-1) ?? 0) + (anchor.offset ? 1 : 0),
+          });
           if (!parent.length && start < at) landing -= count;
         }
       }
-      if (blocks.length) tx.insertNodes([], landing, blocks);
+      if (blocks.length) nodesInsert(tx, blocks, { at: [landing] });
     },
     { merge: false, origin: 'transfer:move' }
   );
@@ -207,7 +227,7 @@ export function transferList(
   next: (input: TransferInput) => unknown
 ) {
   if (!input?.to) return undefined;
-  if (editor.read.view.isReadOnly()) return refused;
+  if (editor.state.readOnly) return refused;
   const from = input.from ?? editor;
   const same = from.getSession() === editor.getSession();
   const copy = intent === 'copy' || !same;
@@ -217,12 +237,12 @@ export function transferList(
       ? moveRange(editor, from, input.range, to.point, copy)
       : undefined;
   }
-  const source = from.read.children();
-  const target = editor.read.children();
+  const source = childrenGet(from);
+  const target = childrenGet(editor);
   const indices = new Set<number>();
-  const keys = input.nodes ?? from.read.transfer.nodes();
+  const keys = input.nodes ?? transferNodes(from);
   for (const key of keys) {
-    const path = from.read.nodes.path(key);
+    const path = nodesPath(from, key);
     if (path?.length !== 1) return undefined;
     const index = path[0];
     const node = source[index];
@@ -251,12 +271,12 @@ export function transferList(
     }
   } else {
     if (!['before', 'after'].includes(to.edge)) return undefined;
-    const path = editor.read.nodes.path(to.key);
+    const path = nodesPath(editor, to.key);
     if (!path) return undefined;
     if (path.length > 1) {
       if (copy || !same) return undefined;
       const parent = path.slice(0, -1);
-      const siblings = editor.read.nodes.children(parent);
+      const siblings = nodesChildren(editor, parent);
       let index = (path.at(-1) ?? 0) + (to.edge === 'after' ? 1 : 0);
       const deeper = () => {
         const child = siblings[index];
@@ -285,7 +305,8 @@ export function transferList(
   const hit = target[hitIndex];
   if (!hit) return refused;
   if (within) {
-    const admission = editor.read.transfer.check(
+    const admission = transferCheck(
+      editor,
       {
         nodes:
           copy && indices.has(hitIndex)
@@ -323,7 +344,7 @@ export function transferList(
     gap - (within && !copy ? sorted.filter((i) => i < gap).length : 0);
   const commit = editor.tx(
     (tx) => {
-      if (copy) tx.insertNodes([], destination, landed);
+      if (copy) nodesInsert(tx, landed, { at: [destination] });
       else {
         const current = [...sorted];
         const order = sorted.map((_, i) => i);
@@ -332,12 +353,7 @@ export function transferList(
           const src = current[i];
           const dest = destination + i;
           if (!within || src !== dest) {
-            tx.moveNode(
-              [src],
-              [dest],
-              from.read.view.root(),
-              editor.read.view.root()
-            );
+            nodesMove(tx, { at: [src], to: [dest], root: from.state.root });
           }
           if (within) {
             for (const j of order) {
@@ -352,7 +368,7 @@ export function transferList(
             if (n[k] !== nodes[i][k]) patch[k] = n[k];
           }
           if (Object.keys(patch).length) {
-            tx.setNodeProps([destination + i], patch);
+            nodesSet(tx, patch, { at: [destination + i] });
           }
         }
       }

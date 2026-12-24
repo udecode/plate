@@ -23,6 +23,22 @@ import {
   type Point,
   isTextNode,
   type Selection,
+  childrenGet,
+  focusEditor,
+  getEditableElement,
+  isEditorDragging,
+  lastCommitGet,
+  nodeGet,
+  nodeKey as plateNodeKey,
+  nodesEntries,
+  resolveDOMNode,
+  scrollEditor,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionNodeEntries,
+  selectionSet,
+  selectionSetNodes,
+  toPath,
 } from '../../../core';
 import { clearDOMSelection, readDropIndicator } from '../../../dom';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
@@ -280,9 +296,9 @@ function nsIsSelectionCandidate(
   element: ElementNode
 ): boolean {
   if (NS_NON_BLOCK_CONTENT_TYPES.has(element.type)) return false;
-  const behavior = editor.read.schema.getElementBehavior(element);
+  const behavior = editor.state.schema.getElementBehavior(element);
   if (behavior.inline || !behavior.selectable) return false;
-  const rawEl = editor.read.schema.element(element.type) as
+  const rawEl = editor.state.schema.element(element.type) as
     | { readonly blockContent?: boolean }
     | undefined;
   if (rawEl?.blockContent === false) return false;
@@ -595,9 +611,12 @@ function nsBuildElementKeyMap(
   root?: string
 ): Map<string, NsSelectionEntry> {
   const byKey = new Map<string, NsSelectionEntry>();
-  for (const [node, path] of editor.read.nodes(root ? { root } : undefined)) {
+  for (const [node, path] of nodesEntries(
+    editor,
+    root ? { root } : undefined
+  )) {
     if (path.length === 0 || !isElementNode(node)) continue;
-    const key = editor.read.key(node, root);
+    const key = plateNodeKey(editor, node, root);
     if (key === null || key === undefined) continue;
     byKey.set(String(key), { key, node, path });
   }
@@ -666,11 +685,11 @@ function nsGetSelectionCandidates(
       const byAttr = byKey.get(keyAttr);
       if (byAttr) return byAttr;
     }
-    const fallbackPath = editor.api?.dom?.toPath?.(element) ?? null;
+    const fallbackPath = toPath(editor, element) ?? null;
     if (fallbackPath && fallbackPath.length > 0) {
-      const fallbackNode = editor.read.node(fallbackPath, root);
+      const fallbackNode = nodeGet(editor, fallbackPath, root);
       if (fallbackNode && isElementNode(fallbackNode)) {
-        const fallbackKey = editor.read.key(fallbackNode, root);
+        const fallbackKey = plateNodeKey(editor, fallbackNode, root);
         if (fallbackKey !== null && fallbackKey !== undefined) {
           return {
             key: fallbackKey,
@@ -823,11 +842,12 @@ function nsResolveCaretAtClientPoint(
           : null;
     const textKey = textHostEl?.getAttribute('data-editor-node-key');
     if (textKey) {
-      for (const [node, path] of editor.read.nodes(
+      for (const [node, path] of nodesEntries(
+        editor,
         root ? { root } : undefined
       )) {
         if (!isTextNode(node)) continue;
-        const key = editor.read.key(node, root);
+        const key = plateNodeKey(editor, node, root);
         if (key !== null && key !== undefined && String(key) === textKey) {
           let offset = hitOffset;
           if (hitNode.nodeType === 3) {
@@ -844,7 +864,7 @@ function nsResolveCaretAtClientPoint(
     }
   }
 
-  const children = editor.read.children(root);
+  const children = childrenGet(editor, root);
   if (children.length === 0) return null;
 
   const candidates = nsGetSelectionCandidates(editor, editable);
@@ -1127,7 +1147,7 @@ export function NodeSelectionHighlight({
     subscribe,
     () => {
       if (!editor) return '';
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (
         !sel ||
         sel.kind !== 'node' ||
@@ -1150,7 +1170,7 @@ export function NodeSelectionHighlight({
     readonly target: HTMLElement;
   }> => {
     if (!editor || !selectionKey) return [];
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (
       !sel ||
       sel.kind !== 'node' ||
@@ -1164,15 +1184,15 @@ export function NodeSelectionHighlight({
     const editable =
       (normRoot
         ? (getMountedRootEditable(editor, normRoot) ??
-          editor.api?.dom?.editable?.(normRoot))
+          getEditableElement(editor, normRoot))
         : null) ??
       EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-      editor.api?.dom?.editable?.();
+      getEditableElement(editor);
     if (!editable) return [];
     const out: Array<{ readonly key: string; readonly target: HTMLElement }> =
       [];
     for (const p of sel.paths) {
-      const node = editor.read.node(p, normRoot);
+      const node = nodeGet(editor, p, normRoot);
       if (
         !node ||
         !isElementNode(node) ||
@@ -1180,7 +1200,7 @@ export function NodeSelectionHighlight({
       ) {
         continue;
       }
-      const nodeKey = editor.read.key(node, normRoot);
+      const nodeKey = plateNodeKey(editor, node, normRoot);
       if (nodeKey === null || nodeKey === undefined) continue;
       const keyStr = String(nodeKey);
       const safeKey =
@@ -1196,7 +1216,7 @@ export function NodeSelectionHighlight({
           `[data-editor-node="element"][data-editor-node-key="${safeKey}"]`
         );
       if (!directMatch) {
-        const apiNode = editor.api?.dom?.resolveDOMNode?.(nodeKey) ?? null;
+        const apiNode = resolveDOMNode(editor, nodeKey) ?? null;
         if (
           apiNode instanceof HTMLElement &&
           nsContainsShadowAware(editable, apiNode)
@@ -1234,7 +1254,7 @@ export function NodeSelectionHighlight({
 
   const resolveEditable = (): HTMLElement | null => {
     if (!editor || !selectionKey) return null;
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (
       !sel ||
       sel.kind !== 'node' ||
@@ -1248,10 +1268,10 @@ export function NodeSelectionHighlight({
     return (
       (normRoot
         ? (getMountedRootEditable(editor, normRoot) ??
-          editor.api?.dom?.editable?.(normRoot))
+          getEditableElement(editor, normRoot))
         : null) ??
       EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-      editor.api?.dom?.editable?.() ??
+      getEditableElement(editor) ??
       null
     );
   };
@@ -1381,7 +1401,7 @@ export function NodeSelectionDrag({
   );
   const readOnly = useSyncExternalStore(
     subscribeReadOnly,
-    () => (editor ? editor.read.readOnly() : false),
+    () => (editor ? editor.state.readOnly : false),
     () => false
   );
   const [selectionRect, setSelectionRect] = useState<NsRect | null>(null);
@@ -1395,10 +1415,7 @@ export function NodeSelectionDrag({
     const resolveContainer = (): HTMLElement | null => {
       if (container !== undefined) return container;
       const rt = EDITOR_DOM_RUNTIME.get(editor);
-      const scrollEl =
-        rt?.scrollElement ??
-        (editor.api?.dom?.scroll?.() as HTMLElement | null | undefined) ??
-        null;
+      const scrollEl = rt?.scrollElement ?? scrollEditor(editor) ?? null;
       const editableEl = boundEditable ?? rt?.editableElement ?? null;
       if (scrollEl && scrollEl !== editableEl) return scrollEl;
       return rt?.containerRef.current ?? scrollEl;
@@ -1576,7 +1593,7 @@ export function NodeSelectionDrag({
       const updateSelection = (autoScroll: boolean) => {
         frame = undefined;
         if (!gesture) return;
-        if (editor.read.readOnly()) {
+        if (editor.state.readOnly) {
           cancelGesture();
           return;
         }
@@ -1667,8 +1684,13 @@ export function NodeSelectionDrag({
 
         if (entries.length === 0) {
           if (gesture.baseEntries.length === 0) {
-            if (gesture.lastPaths === null || gesture.lastPaths.length > 0) {
-              editor.update.selection.setNodes([]);
+            if (
+              !editor.state.readOnly &&
+              (gesture.lastPaths === null || gesture.lastPaths.length > 0)
+            ) {
+              editor.update((tx) => {
+                selectionSetNodes(tx, []);
+              });
             }
             gesture.lastAnchorPath = undefined;
             gesture.lastFocusPath = undefined;
@@ -1710,11 +1732,13 @@ export function NodeSelectionDrag({
         gesture.lastFocusPath = edge.path;
         gesture.lastPaths = paths;
 
-        if (selectionChanged) {
-          editor.update.selection.setNodes(paths, {
-            anchor: anchor.path,
-            focus: edge.path,
-            mode: 'block',
+        if (selectionChanged && !editor.state.readOnly) {
+          editor.update((tx) => {
+            selectionSetNodes(tx, paths, {
+              anchor: anchor.path,
+              focus: edge.path,
+              mode: 'block',
+            });
           });
         }
         clearNativeDrag();
@@ -1731,14 +1755,14 @@ export function NodeSelectionDrag({
             selectedKeys.push(k);
           }
         };
-        for (const [node] of editor.read.selection.nodes()) {
-          addKey(editor.read.key(node));
+        for (const [node] of selectionNodeEntries(editor)) {
+          addKey(plateNodeKey(editor, node));
         }
-        const selection = editor.read.selection();
+        const selection = selectionGet(editor);
         if (selection?.kind === 'node') {
           for (const p of selection.paths) {
-            const node = editor.read.node(p);
-            if (node) addKey(editor.read.key(node));
+            const node = nodeGet(editor, p);
+            if (node) addKey(plateNodeKey(editor, node));
           }
         }
         let baseAnchorKey: NodeKey | undefined;
@@ -1749,9 +1773,9 @@ export function NodeSelectionDrag({
               : selection.kind === 'text'
                 ? selection.anchor.path.slice(0, 1)
                 : undefined;
-          const anchorNode = anchorPath ? editor.read.node(anchorPath) : null;
+          const anchorNode = anchorPath ? nodeGet(editor, anchorPath) : null;
           if (anchorNode) {
-            const k = editor.read.key(anchorNode);
+            const k = plateNodeKey(editor, anchorNode);
             if (k !== null && k !== undefined) baseAnchorKey = k;
           }
         }
@@ -1871,13 +1895,13 @@ export function NodeSelectionDrag({
         updateSelection(false);
         if (!gesture) return;
 
-        const committedPaths = editor.read.selection
-          .nodes()
-          .map(([, path]) => path);
+        const committedPaths = selectionNodeEntries(editor).map(
+          ([, path]) => path
+        );
         const committedAnchorPath = gesture.lastAnchorPath;
         const committedFocusPath = gesture.lastFocusPath;
         const gesturePointer = gesture.pointer;
-        const committedChange = editor.read.lastCommit();
+        const committedChange = lastCommitGet(editor);
         const clearOwnedRoot = areaPress ? resolveContainer() : null;
 
         clearGesture();
@@ -1901,8 +1925,12 @@ export function NodeSelectionDrag({
             gesturePointer.y
           );
           if (clickCaret) {
-            editor.update.selection.set(clickCaret);
-            editor.api?.dom?.focus?.();
+            if (!editor.state.readOnly) {
+              editor.update((tx) => {
+                selectionSet(tx, clickCaret);
+              });
+            }
+            focusEditor(editor);
             return;
           }
         }
@@ -1910,7 +1938,7 @@ export function NodeSelectionDrag({
         finishFrame = ownerWindow.requestAnimationFrame(() => {
           finishFrame = undefined;
           if (!editable.isConnected) return;
-          if (editor.read.lastCommit() !== committedChange) return;
+          if (lastCommitGet(editor) !== committedChange) return;
           if (
             !nsIsElementFocused(editable) &&
             nsHasExternalFocus(editable, ownerDocument, ownerWindow)
@@ -1932,14 +1960,17 @@ export function NodeSelectionDrag({
             nsClearEditableDOMSelection(clearOwnedRoot, 'owned');
           }
           if (
+            !editor.state.readOnly &&
             committedPaths.length > 0 &&
             committedAnchorPath &&
             committedFocusPath
           ) {
-            editor.update.selection.setNodes(committedPaths, {
-              anchor: committedAnchorPath,
-              focus: committedFocusPath,
-              mode: 'block',
+            editor.update((tx) => {
+              selectionSetNodes(tx, committedPaths, {
+                anchor: committedAnchorPath,
+                focus: committedFocusPath,
+                mode: 'block',
+              });
             });
           }
         });
@@ -1975,7 +2006,7 @@ export function NodeSelectionDrag({
           event.button !== 0 ||
           event.pointerType === 'pen' ||
           event.pointerType === 'touch' ||
-          editor.read.readOnly() ||
+          editor.state.readOnly ||
           editable.getAttribute('contenteditable') === 'false' ||
           editable.getAttribute('data-ink-frozen') === 'true'
         ) {
@@ -2070,11 +2101,7 @@ export function NodeSelectionDrag({
         const dragActive = Boolean(
           readDropIndicator(editable) ||
           readDropIndicator(editor) ||
-          (
-            editor.api?.dom?.drag as
-              | { readonly isDragging?: () => boolean }
-              | undefined
-          )?.isDragging?.()
+          isEditorDragging(editor)
         );
         const taken = event.defaultPrevented || dragActive;
         const releaseMissed =
@@ -2198,7 +2225,7 @@ export function NodeSelectionDrag({
           })
         ) {
           cancelGesture();
-          const cur = editor.read.selection();
+          const cur = selectionGet(editor);
           if (cur?.kind === 'grid' || cur?.kind === 'node') {
             const clickCaret = nsResolveCaretAtClientPoint(
               editor,
@@ -2211,7 +2238,7 @@ export function NodeSelectionDrag({
                 origin: 'dom:selection',
                 save: false,
               });
-              editor.api?.dom?.focus?.();
+              focusEditor(editor);
             }
           }
           return;
@@ -2301,7 +2328,7 @@ export function NodeSelectionDrag({
               escTarget === editable ||
               (escTarget instanceof ownerWindow.Node &&
                 nsContainsShadowAware(editable, escTarget));
-            const selection = editor.read.selection();
+            const selection = selectionGet(editor);
             if (
               targetsEditable &&
               selection?.kind === 'node' &&
@@ -2318,7 +2345,8 @@ export function NodeSelectionDrag({
                   ...focusPath.slice(0, -1),
                   (focusPath.at(-1) ?? 0) + 1,
                 ];
-                const nextSiblingNode = editor.read.node(
+                const nextSiblingNode = nodeGet(
+                  editor,
                   nextSiblingPath,
                   selRoot
                 );
@@ -2330,14 +2358,14 @@ export function NodeSelectionDrag({
                   ) ??
                   findAdjacentEditableExitPoint(editor, focusPath, 'forward') ??
                   findLeafPointInNode(
-                    editor.read.node(focusPath, selRoot),
+                    nodeGet(editor, focusPath, selRoot),
                     focusPath,
                     'last'
                   );
               } else {
                 collapsePt =
                   findLeafPointInNode(
-                    editor.read.node(focusPath, selRoot),
+                    nodeGet(editor, focusPath, selRoot),
                     focusPath,
                     'last'
                   ) ??
@@ -2383,7 +2411,7 @@ export function NodeSelectionDrag({
         ) {
           return;
         }
-        const selection = editor.read.selection();
+        const selection = selectionGet(editor);
         if (
           !selection ||
           selection.kind !== 'node' ||
@@ -2400,11 +2428,10 @@ export function NodeSelectionDrag({
         if (selection.paths.some((p) => !pathEquals(p.slice(0, -1), parent))) {
           return;
         }
-        const parentNode =
-          parent.length === 0 ? null : editor.read.node(parent);
+        const parentNode = parent.length === 0 ? null : nodeGet(editor, parent);
         const children =
           parent.length === 0
-            ? editor.read.children()
+            ? childrenGet(editor)
             : parentNode && isElementNode(parentNode)
               ? parentNode.children
               : [];
@@ -2444,7 +2471,7 @@ export function NodeSelectionDrag({
         }
         const targetNode = children[next];
         if (!isCandidate(targetNode)) return;
-        const targetKey = editor.read.key(targetNode);
+        const targetKey = plateNodeKey(editor, targetNode);
         if (targetKey === null || targetKey === undefined) return;
         const safeKey =
           typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -2465,15 +2492,17 @@ export function NodeSelectionDrag({
         for (let index = from; index <= to; index += 1) {
           if (isCandidate(children[index])) selected.push([...parent, index]);
         }
-        if (selected.length > 0) {
-          editor.update.selection.setNodes(selected, {
-            anchor: event.shiftKey ? anchorPath : target,
-            focus: target,
-            mode: 'block',
-            ...(selection.root ? { root: selection.root } : {}),
+        if (selected.length > 0 && !editor.state.readOnly) {
+          editor.update((tx) => {
+            selectionSetNodes(tx, selected, {
+              anchor: event.shiftKey ? anchorPath : target,
+              focus: target,
+              mode: 'block',
+              ...(selection.root ? { root: selection.root } : {}),
+            });
           });
         }
-        editor.api?.dom?.scrollIntoView?.(target);
+        scrollEditorIntoView(editor, target);
       };
 
       dragEntry = {
@@ -2510,7 +2539,7 @@ export function NodeSelectionDrag({
     const sync = () => {
       bindEditable(
         EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-          editor.api?.dom?.editable?.() ??
+          getEditableElement(editor) ??
           null
       );
     };

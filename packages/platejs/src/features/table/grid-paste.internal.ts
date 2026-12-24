@@ -6,6 +6,10 @@ import {
   isElementNode,
   type Path,
   type Transaction,
+  pointsEnd,
+  pointsStart,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
 import {
   buildTableSlotGrid,
@@ -78,9 +82,14 @@ function replaceCellChildrenInTx(
     nextChildren.length > 0
       ? nextChildren.map((child) => cloneDescendantWithoutIds(child))
       : [{ children: [{ text: '' }], type: 'paragraph' }];
-  tx.insertNodes(cellPath, oldLen, safeChildren, root);
+  nodesInsert(tx, safeChildren, { at: [...cellPath, oldLen], root });
   if (oldLen > 0) {
-    tx.removeNodes(cellPath, 0, oldLen, root);
+    nodesReplaceChildren(tx, [], {
+      at: cellPath,
+      count: oldLen,
+      index: 0,
+      root,
+    });
   }
 }
 
@@ -171,14 +180,15 @@ export function applyTablePasteInTx(
   if (nextGrid) {
     const first = nextGrid.cells[nextGrid.slots[rect.r0][rect.c0]];
     const last = nextGrid.cells[nextGrid.slots[endRow - 1][endCol - 1]];
-    const focus = tx.points.end(
+    const focus = pointsEnd(
+      tx,
       [...tablePath, last.rowIdx, last.cellIdx],
       root
     );
     const anchor =
       first === last
         ? focus
-        : tx.points.start([...tablePath, first.rowIdx, first.cellIdx], root);
+        : pointsStart(tx, [...tablePath, first.rowIdx, first.cellIdx], root);
     if (anchor && focus) {
       tx.setSelection({
         kind: 'text',
@@ -197,6 +207,7 @@ export function handleTableTxCommand(
   rawInput?: unknown
 ): boolean | undefined {
   const input = (rawInput ?? {}) as Readonly<Record<string, unknown>>;
+  if (input.at !== undefined) return undefined;
   const doc = tx.getValue();
   const sel = tx.selection();
   const root =
@@ -304,7 +315,7 @@ export function handleTableTxCommand(
               root
             );
           }
-          const pt = tx.points.start(aHit.cellPath, root);
+          const pt = pointsStart(tx, aHit.cellPath, root);
           if (pt) {
             tx.setSelection({
               anchor: pt,
@@ -324,8 +335,8 @@ export function handleTableTxCommand(
             input.direction === 'forward' ? 'forward' : 'backward';
           const edgePt =
             direction === 'forward'
-              ? tx.points.end(aHit.cellPath, root)
-              : tx.points.start(aHit.cellPath, root);
+              ? pointsEnd(tx, aHit.cellPath, root)
+              : pointsStart(tx, aHit.cellPath, root);
           if (
             edgePt &&
             samePath(edgePt.path, sel.anchor.path) &&

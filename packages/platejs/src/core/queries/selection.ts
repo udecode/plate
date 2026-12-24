@@ -26,13 +26,23 @@ import {
 import { edgePointAtPath, nodeGet, nodesEntries } from './nodes';
 
 /** Returns the active selection visible to `reader` (already projected/clamped in views). */
-export function selectionGet(reader: Reader): Selection | null {
+export function selectionGet(reader: Reader):
+  | (Selection & {
+      readonly anchor: Point;
+      readonly focus: Point;
+      readonly root?: string;
+    })
+  | null {
   const state = readStateOf(reader);
   const sel = state.destroyed ? null : state.selection;
   return sel &&
     (state.root === undefined ||
       (resolveSelectionRoot(sel) ?? 'main') === state.root)
-    ? sel
+    ? (sel as Selection & {
+        readonly anchor: Point;
+        readonly focus: Point;
+        readonly root?: string;
+      })
     : null;
 }
 
@@ -87,9 +97,18 @@ export const selectionIsCollapsed = (reader: Reader): boolean => {
 export const selectionIsExpanded = (reader: Reader): boolean =>
   !selectionIsCollapsed(reader);
 
-/** Returns true when `reader` has a non-null visible selection. */
-export const selectionIsValid = (reader: Reader): boolean =>
-  selectionGet(reader) !== null;
+/** Returns true when `reader` has a non-null visible selection (or when `sel` points to existing nodes). */
+export const selectionIsValid = (
+  reader: Reader,
+  sel?: Selection | null
+): boolean => {
+  if (sel === undefined) return selectionGet(reader) !== null;
+  if (sel?.kind !== 'text') return Boolean(sel);
+  return (
+    isTextNode(nodeGet(reader, sel.anchor.path, sel.root)) &&
+    isTextNode(nodeGet(reader, sel.focus.path, sel.root))
+  );
+};
 
 /** Returns the node selection mode (`'block'` / `'inline'`) when in node selection, else `null`. */
 export const selectionNodeMode = (reader: Reader): string | null => {
@@ -126,6 +145,16 @@ function orderedEndpoints(reader: Reader): {
 export const selectionIsAcrossBlocks = (reader: Reader): boolean => {
   const ep = orderedEndpoints(reader);
   return Boolean(ep && ep.start.path[0] !== ep.end.path[0]);
+};
+
+/** Returns true when the start of the text selection is at the start of its enclosing top-level block. */
+export const selectionIsAtBlockStart = (reader: Reader): boolean => {
+  const ep = orderedEndpoints(reader);
+  const start =
+    ep &&
+    ep.start.path.length > 1 &&
+    edgePointAtPath(reader, false, ep.start.path.slice(0, 1), ep.root);
+  return Boolean(start && comparePoints(ep.start, start) === 0);
 };
 
 /** Returns true when the end of the text selection is at the end of its enclosing top-level block. */

@@ -1,11 +1,13 @@
 'use client';
 
 import { RemoveFormattingIcon } from 'lucide-react';
+import { focusEditor } from 'platejs';
 import {
   FormattingPlugin,
   useEditor,
   useEditorReadOnly,
   useOptionalEditor,
+  formattingClear,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -49,9 +51,9 @@ function MountedClearFormattingToolbarButton(
       onClick={(event) => {
         props.onClick?.(event);
         if (event.defaultPrevented) return;
-        if (editor.read.view.isReadOnly()) return;
-        formatting.update.clear();
-        editor.api.dom.focus();
+        if (editor.state.readOnly) return;
+        formattingClear(editor);
+        focusEditor(editor);
       }}
     >
       <RemoveFormattingIcon />

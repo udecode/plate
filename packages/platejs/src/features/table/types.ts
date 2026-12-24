@@ -27,18 +27,21 @@ export interface TablePluginOptions {
 
 export const defaultTableOptions: TablePluginOptions = {};
 
+/** Options for moving a table row or column to an adjacent or explicit index. */
 export type TableMoveOptions = {
   readonly at?: unknown;
   readonly from?: number;
   readonly to: number | 'next' | 'previous';
 };
 
+/** Options for sorting table rows by a column index and direction. */
 export type TableSortOptions = {
   readonly at?: unknown;
-  readonly colIndex: number;
+  readonly colIndex?: number;
   readonly direction?: TableSortDirection;
 };
 
+/** Target options for querying or toggling table header cells. */
 export type HeaderOptions = {
   at?: unknown;
   colIndex?: number;
@@ -46,6 +49,7 @@ export type HeaderOptions = {
   scope?: 'cell' | 'column' | 'row';
 };
 
+/** Options for writing border styling onto targeted table cells. */
 export type BorderOptions = Readonly<{
   at?: unknown;
   border: TableBorderTarget;

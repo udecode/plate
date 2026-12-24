@@ -28,6 +28,29 @@ import {
   rangeEnd,
   rangeIsCollapsed,
   rangeStart,
+  childrenGet,
+  focusEditor,
+  getEditorRootElement,
+  htmlParseSlice,
+  nodesBlock,
+  nodesGet,
+  nodesInsert,
+  nodesIsEmpty,
+  nodesPath,
+  nodesRemove,
+  nodesSet,
+  pointsAfter,
+  pointsEnd,
+  pointsStart,
+  resolveRangeRect,
+  selectionGet,
+  selectionIsAtBlockEnd,
+  selectionIsCollapsed,
+  selectionSet,
+  settleInput,
+  textDelete,
+  textInsert,
+  valueReplace,
 } from 'platejs';
 import {
   classifyPromptChipKind,
@@ -39,12 +62,24 @@ import {
   type PromptHistoryState,
   type PromptSlotSpec,
 } from 'platejs/ai/prompt';
-import { type CopilotCompleteOptions, CopilotPlugin } from 'platejs/ai/react';
+import {
+  type CopilotCompleteOptions,
+  CopilotPlugin,
+  copilotAccept,
+  copilotAcceptNextWord,
+  copilotReject,
+  copilotStop,
+  copilotTriggerSuggestion,
+} from 'platejs/ai/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin, mentionInsert } from 'platejs/mention';
 import {
   PROMPT_EDITOR_RECEIVE_TAG,
   PromptEditorPlugin,
+  promptEditorIsTriggerActive,
+  promptEditorMessage,
+  promptEditorSyncValue,
+  promptEditorSetMessage,
 } from 'platejs/prompt-editor';
 import {
   type ComboboxCompletion,
@@ -283,12 +318,12 @@ const getBlockFenceStates = (
 };
 
 const isSelectionInCodeContext = (editor: BaseEditor): boolean => {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
 
   if (!sel || !rangeIsCollapsed(sel)) return false;
 
   const blockIndex = sel.anchor.path[0] ?? 0;
-  const children = editor.read.children();
+  const children = childrenGet(editor);
   const lines = children.map((block) => nodeText(block));
   const block = children[blockIndex];
 
@@ -417,7 +452,7 @@ const splitPromptMessageAtPoint = (
 };
 
 const isComboboxOpen = (editor: Editor) =>
-  editor.api.dom.root()?.getAttribute('role') === 'combobox';
+  getEditorRootElement(editor)?.getAttribute('role') === 'combobox';
 
 const toValue = (message: string, mentionType: string) =>
   message.split('\n').map((line) => {
@@ -502,7 +537,7 @@ const menuShowsMatch = (root: HTMLElement) => {
  * renders the just-typed text before the click.
  */
 const submitPromptForm = (editor: BaseEditor, report?: () => void): boolean => {
-  const form = editor.api.dom.root()?.closest('form');
+  const form = getEditorRootElement(editor)?.closest('form');
 
   if (!form) return false;
   if (report) flushSync(report);
@@ -587,7 +622,7 @@ const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
   dataTransferFormats: [
     {
       decode: ({ data }: { data: string }) => {
-        const parsed = editor.api.html.parseSlice(data, {
+        const parsed = htmlParseSlice(editor, data, {
           lossPolicy: 'allow',
         });
 
@@ -609,7 +644,7 @@ const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
 
       if (!markdownReveal && slots.length === 0) return [];
 
-      const children = editor.read.children();
+      const children = childrenGet(editor);
       const blockIndex = path[0] ?? 0;
       const inCodeFence = getBlockFenceStates(children)[blockIndex] ?? false;
       const isLineStart = path.at(-1) === 0;
@@ -722,11 +757,11 @@ const ACTIVE_SKILL_QUERY_RE = /(?:^|[\s"'])[$¥￥＄]([^\s]*)$/;
 const ACTIVE_REF_QUERY_RE = /(?:^|[\s"'])#[a-zA-Z0-9._:/-]*$/;
 
 const hasActiveComboboxQuery = (editor: BaseEditor) => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection || !rangeIsCollapsed(selection)) return false;
 
-  const entry = editor.read.nodes.get(selection.anchor.path);
+  const entry = nodesGet(editor, selection.anchor.path);
 
   if (!entry || !isTextNode(entry[0])) return false;
 
@@ -751,24 +786,24 @@ const canTriggerPromptCompletion = (editor: Editor) => {
   const prompt = editor.plugin(PromptEditorPlugin);
 
   if (!uiState.hasCompletion || prompt.store.get('isReceiving')) return false;
-  if (editor.read.view.isReadOnly()) return false;
-  if (prompt.read.isTriggerActive() || isSelectionInCodeContext(editor)) {
+  if (editor.state.readOnly) return false;
+  if (promptEditorIsTriggerActive(editor) || isSelectionInCodeContext(editor)) {
     return false;
   }
 
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (
     !selection ||
-    !editor.read.selection.isCollapsed() ||
-    !editor.read.selection.isAtBlockEnd()
+    !selectionIsCollapsed(editor) ||
+    !selectionIsAtBlockEnd(editor)
   ) {
     return false;
   }
 
-  const block = editor.read.nodes.block({ at: selection });
+  const block = nodesBlock(editor, { at: selection });
 
-  return Boolean(block && !editor.read.nodes.isEmpty(block[0]));
+  return Boolean(block && !nodesIsEmpty(editor, block[0]));
 };
 
 function PromptGhostText() {
@@ -828,46 +863,46 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
       : null;
 
   const focusAfterChip = () => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    const path = editor.read.nodes.path(props.element);
+    const path = nodesPath(editor, props.element);
 
     if (path) {
       editor.update({ history: 'skip' }, (tx) => {
-        const after = tx.points.after(path);
+        const after = pointsAfter(tx, path);
 
         if (!after) return;
 
-        const nextNode = tx.nodes.get(after.path)?.[0];
+        const nextNode = nodesGet(tx, after.path)?.[0];
         const nextText = isTextNode(nextNode) ? nextNode.text : '';
         const targetPoint =
           nextText.startsWith(' ') && after.offset === 0
             ? { offset: 1, path: after.path }
             : after;
 
-        tx.selection.set({ anchor: targetPoint, focus: targetPoint });
+        selectionSet(tx, { anchor: targetPoint, focus: targetPoint });
       });
     }
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const removeChip = (removeSurrounding?: {
     addedLeadingSpace: boolean;
     addedTrailingSpace: boolean;
   }) => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    const path = editor.read.nodes.path(props.element);
+    const path = nodesPath(editor, props.element);
 
     if (!path) return;
 
     editor.update((tx) => {
       if (removeSurrounding?.addedTrailingSpace) {
         const afterPath = pathNext(path);
-        const afterNode = tx.nodes.get(afterPath)?.[0];
+        const afterNode = nodesGet(tx, afterPath)?.[0];
 
         if (isTextNode(afterNode) && afterNode.text.startsWith(' ')) {
-          tx.text.delete({
+          textDelete(tx, {
             at: {
               anchor: { offset: 0, path: afterPath },
               focus: { offset: 1, path: afterPath },
@@ -875,15 +910,15 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
           });
         }
       }
-      tx.nodes.remove({ at: path });
+      nodesRemove(tx, { at: path });
       if (removeSurrounding?.addedLeadingSpace && (path.at(-1) ?? 0) > 0) {
         const beforePath = pathPrevious(path);
-        const beforeNode = tx.nodes.get(beforePath)?.[0];
+        const beforeNode = nodesGet(tx, beforePath)?.[0];
 
         if (isTextNode(beforeNode) && beforeNode.text.endsWith(' ')) {
           const len = beforeNode.text.length;
 
-          tx.text.delete({
+          textDelete(tx, {
             at: {
               anchor: { offset: len - 1, path: beforePath },
               focus: { offset: len, path: beforePath },
@@ -892,22 +927,22 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
         }
       }
     });
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const saveComment = (comment: string) => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
     const nextCite = withPromptCiteComment(cite, comment);
 
     if (nextCite.comment === cite.comment) return;
 
-    const path = editor.read.nodes.path(props.element);
+    const path = nodesPath(editor, props.element);
 
     if (!path) return;
 
     editor.update((tx) => {
-      tx.nodes.set({ cite: nextCite }, { at: path });
+      nodesSet(tx, { cite: nextCite }, { at: path });
     });
   };
 
@@ -1068,16 +1103,16 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
 
   const removeChip = (close: () => void) => {
     close();
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    const path = editor.read.nodes.path(props.element);
+    const path = nodesPath(editor, props.element);
 
     if (path) {
       editor.update((tx) => {
-        tx.nodes.remove({ at: path });
+        nodesRemove(tx, { at: path });
       });
     }
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   return (
@@ -1175,17 +1210,17 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
         const context: PromptCommandRunContext = {
           args,
           insertMention: (item) => {
-            tx.plugin(MentionPlugin).insert(item, { trailingSpace: true });
+            mentionInsert(tx, item, { trailingSpace: true });
           },
           insertText: (text) => {
-            tx.text.insert(text);
+            textInsert(tx, text);
           },
           message: toMessage(tx.children(), mentionType),
           setMessage: (next) => {
-            tx.value.replace({ children: toValue(next, mentionType) });
-            const end = tx.points.end([]);
+            valueReplace(tx, { children: toValue(next, mentionType) });
+            const end = pointsEnd(tx, []);
 
-            if (end) tx.selection.set(end);
+            if (end) selectionSet(tx, end);
           },
         };
 
@@ -1205,14 +1240,14 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
       const range = deleteAnchor.resolve(editor);
 
       deleteAnchor.release();
-      if (!range || editor.read.view.isReadOnly()) return;
+      if (!range || editor.state.readOnly) return;
 
       editor.update({ history: 'new-batch' }, (tx) => {
-        tx.text.delete({ at: range });
-        tx.selection.set(rangeStart(range));
+        textDelete(tx, { at: range });
+        selectionSet(tx, rangeStart(range));
         createCommandSelect(command, args)(tx);
       });
-      editor.api.dom.focus();
+      focusEditor(editor);
     },
     [createCommandSelect, editor]
   );
@@ -1220,7 +1255,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
   const openParameterizedCommand = React.useCallback(
     (command: PromptCommand, matchRange: Range, inlineArg: string) => {
       const caretRect =
-        editor.api.dom.resolveRangeRect(matchRange) ??
+        resolveRangeRect(editor, matchRange) ??
         editableRef.current?.getBoundingClientRect() ??
         new DOMRect(0, 0, 0, 0);
       const anchor = editor.anchor(matchRange, { deletion: 'drop' });
@@ -1234,7 +1269,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
   const cancelPendingCommand = React.useCallback(() => {
     pendingCommandRef.current?.anchor.release();
     setPendingCommand(null);
-    editor.api.dom.focus();
+    focusEditor(editor);
   }, [editor]);
 
   return (
@@ -1495,8 +1530,8 @@ function PromptEditorOptions({
     const queryEnd = rangeEnd(match.range);
 
     editor.update({ history: 'skip' }, (tx) => {
-      tx.text.delete({ at: { anchor: queryStart, focus: queryEnd } });
-      tx.selection.set(queryStart);
+      textDelete(tx, { at: { anchor: queryStart, focus: queryEnd } });
+      selectionSet(tx, queryStart);
     });
   }, [editor, match]);
 
@@ -1646,7 +1681,8 @@ function PromptEditorOptions({
               key={item.ref}
               className="h-auto flex-col items-start gap-0 py-1"
               onSelect={(tx) => {
-                tx.plugin(MentionPlugin).insert(
+                mentionInsert(
+                  tx,
                   {
                     label: item.label,
                     ref: item.ref,
@@ -1826,12 +1862,12 @@ function PromptSkillOptions({
       const { range } = match;
 
       editor.update({ history: 'new-batch' }, (tx) => {
-        tx.text.delete({ at: range });
-        tx.selection.set(rangeStart(range));
+        textDelete(tx, { at: range });
+        selectionSet(tx, rangeStart(range));
       });
       dismiss();
       onPinSkill(skill);
-      editor.api.dom.focus();
+      focusEditor(editor);
     },
     [dismiss, editor, match, onPinSkill]
   );
@@ -1911,7 +1947,8 @@ function PromptSkillOptions({
               className="h-auto items-center gap-2 py-1.5"
               data-skill-name={skill.name}
               onSelect={(tx) => {
-                tx.plugin(MentionPlugin).insert(
+                mentionInsert(
+                  tx,
                   {
                     label: skill.label,
                     ref: `skill:${skill.name}`,
@@ -1919,7 +1956,7 @@ function PromptSkillOptions({
                   { trailingSpace: true }
                 );
                 if (skill.template) {
-                  tx.text.insert(skill.template);
+                  textInsert(tx, skill.template);
                 }
               }}
             >
@@ -2150,7 +2187,8 @@ function PromptRefOptions() {
             key={item.ref}
             className="h-auto flex-col items-start gap-0 py-1"
             onSelect={(tx) => {
-              tx.plugin(MentionPlugin).insert(
+              mentionInsert(
+                tx,
                 {
                   label: item.label,
                   ref: item.ref,
@@ -2325,12 +2363,12 @@ export function PromptEditor({
                 .length === 0 && canTriggerPromptCompletion(currentEditor),
             debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
             getPrompt: ({ editor: currentEditor }) => {
-              const selection = currentEditor.read.selection();
+              const selection = selectionGet(currentEditor);
 
               if (!selection || !rangeIsCollapsed(selection)) return '';
 
               const { prefix, suffix } = splitPromptMessageAtPoint(
-                currentEditor.read.children(),
+                childrenGet(currentEditor),
                 selection.anchor,
                 currentEditor.plugin(MentionPlugin).schema.type
               );
@@ -2351,7 +2389,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return copilot.update.accept();
+                return copilotAccept(editor);
               },
               keys: 'tab',
               priority: 20,
@@ -2360,7 +2398,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return copilot.update.acceptNextWord();
+                return copilotAcceptNextWord(editor);
               },
               keys: 'mod+right',
             },
@@ -2368,7 +2406,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return copilot.update.reject();
+                return copilotReject(editor);
               },
               keys: 'escape',
             },
@@ -2376,7 +2414,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (!canTriggerPromptCompletion(currentEditor)) return false;
 
-                void copilot.api.triggerSuggestion();
+                void copilotTriggerSuggestion(editor);
 
                 return true;
               },
@@ -2420,12 +2458,12 @@ export function PromptEditor({
 
         if (!provider) return null;
 
-        const selection = currentEditor.read.selection();
+        const selection = selectionGet(currentEditor);
 
         if (!selection || !rangeIsCollapsed(selection)) return null;
 
         const { message, prefix, suffix } = splitPromptMessageAtPoint(
-          currentEditor.read.children(),
+          childrenGet(currentEditor),
           selection.anchor,
           currentEditor.plugin(MentionPlugin).schema.type
         );
@@ -2567,7 +2605,7 @@ export function PromptEditor({
   );
 
   const report = () => {
-    const message = prompt.read.message();
+    const message = promptEditorMessage(editor);
 
     onChange?.(message);
     if (value !== undefined) renderAgain();
@@ -2597,23 +2635,23 @@ export function PromptEditor({
           const selection = tx.selection();
           const targetPoint = selection
             ? rangeEnd(selection)
-            : tx.points.end([]);
+            : pointsEnd(tx, []);
 
           if (targetPoint) {
-            tx.selection.set({ anchor: targetPoint, focus: targetPoint });
-            const leaf = tx.nodes.get(targetPoint.path)?.[0];
+            selectionSet(tx, { anchor: targetPoint, focus: targetPoint });
+            const leaf = nodesGet(tx, targetPoint.path)?.[0];
 
             if (
               isTextNode(leaf) &&
               targetPoint.offset > 0 &&
               !/\s/.test(leaf.text[targetPoint.offset - 1] ?? '')
             ) {
-              tx.text.insert(' ');
+              textInsert(tx, ' ');
               addedLeadingSpace = true;
             }
           }
 
-          tx.nodes.insert({
+          nodesInsert(tx, {
             children: [{ text: '' }],
             cite,
             citeKey,
@@ -2625,31 +2663,31 @@ export function PromptEditor({
           if (!caret) return;
 
           const inlinePath = pathParent(caret.anchor.path);
-          const inlineNode = tx.nodes.get(inlinePath)?.[0];
+          const inlineNode = nodesGet(tx, inlinePath)?.[0];
 
           if (!isElementType(inlineNode, PROMPT_CITE_TYPE)) return;
 
-          const after = tx.points.after(inlinePath);
+          const after = pointsAfter(tx, inlinePath);
 
           if (
             after &&
             pathEquals(pathParent(after.path), pathParent(inlinePath))
           ) {
-            tx.selection.set({ anchor: after, focus: after });
-            const afterLeaf = tx.nodes.get(after.path)?.[0];
+            selectionSet(tx, { anchor: after, focus: after });
+            const afterLeaf = nodesGet(tx, after.path)?.[0];
 
             if (
               !isTextNode(afterLeaf) ||
               !/^\s/.test(afterLeaf.text.slice(after.offset))
             ) {
-              tx.text.insert(' ');
+              textInsert(tx, ' ');
               addedTrailingSpace = true;
             }
           } else {
             const point = { offset: 0, path: pathNext(inlinePath) };
 
-            tx.nodes.insert({ text: ' ' }, { at: point.path });
-            tx.selection.set({
+            nodesInsert(tx, { text: ' ' }, { at: point.path });
+            selectionSet(tx, {
               anchor: { offset: 1, path: point.path },
               focus: { offset: 1, path: point.path },
             });
@@ -2659,7 +2697,7 @@ export function PromptEditor({
 
         if (options?.openComment === false) {
           setOpenCiteComment(null);
-          editor.api.dom.focus();
+          focusEditor(editor);
         } else {
           setOpenCiteComment({
             citeKey,
@@ -2670,14 +2708,14 @@ export function PromptEditor({
 
         return true;
       },
-      focus: () => editor.api.dom.focus(),
+      focus: () => focusEditor(editor),
       insertMention: (
         item: { label?: string; ref: string },
         options?: { focus?: boolean; trailingSpace?: boolean }
       ) => {
         if (
           disabled ||
-          editor.read.view.isReadOnly() ||
+          editor.state.readOnly ||
           typeof item.ref !== 'string' ||
           item.ref.trim().length === 0
         ) {
@@ -2691,25 +2729,25 @@ export function PromptEditor({
           const selection = tx.selection();
 
           if (!selection) {
-            const end = tx.points.end([]);
+            const end = pointsEnd(tx, []);
 
             if (!end) return;
-            tx.selection.set({ anchor: end, focus: end });
+            selectionSet(tx, { anchor: end, focus: end });
           } else if (!rangeIsCollapsed(selection)) {
-            tx.text.delete({ at: selection });
+            textDelete(tx, { at: selection });
           }
 
           const target = tx.selection()?.anchor;
 
           if (!target) return;
 
-          const leaf = tx.nodes.get(target.path)?.[0];
+          const leaf = nodesGet(tx, target.path)?.[0];
           let needsLeadingSpace = false;
 
           if (isTextNode(leaf) && target.offset > 0) {
             needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
           } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
-            const prevSibling = tx.nodes.get(pathPrevious(target.path))?.[0];
+            const prevSibling = nodesGet(tx, pathPrevious(target.path))?.[0];
 
             if (isElementNode(prevSibling)) {
               needsLeadingSpace = true;
@@ -2719,7 +2757,7 @@ export function PromptEditor({
           }
 
           if (needsLeadingSpace) {
-            tx.text.insert(' ');
+            textInsert(tx, ' ');
           }
 
           const mentionCountBefore = countDocMentions(
@@ -2727,7 +2765,7 @@ export function PromptEditor({
             mentionType
           );
 
-          tx.plugin(MentionPlugin).insert(item, { trailingSpace: false });
+          mentionInsert(tx, item, { trailingSpace: false });
 
           if (
             countDocMentions(tx.children(), mentionType) <= mentionCountBefore
@@ -2743,13 +2781,13 @@ export function PromptEditor({
 
           if (!afterCaret) return;
 
-          const afterLeaf = tx.nodes.get(afterCaret.path)?.[0];
+          const afterLeaf = nodesGet(tx, afterCaret.path)?.[0];
           const remainingText = isTextNode(afterLeaf)
             ? afterLeaf.text.slice(afterCaret.offset)
             : '';
 
           if (!/^\s/.test(remainingText)) {
-            tx.text.insert(' ');
+            textInsert(tx, ' ');
           }
         });
 
@@ -2760,7 +2798,7 @@ export function PromptEditor({
         insertedChipsRef.current.add(`${item.ref}\0${effectiveLabel}`);
 
         if (options?.focus !== false) {
-          editor.api.dom.focus();
+          focusEditor(editor);
         }
 
         return true;
@@ -2769,12 +2807,12 @@ export function PromptEditor({
         text: string,
         options?: { focus?: boolean; typed?: boolean }
       ) => {
-        if (disabled || editor.read.view.isReadOnly() || text.length === 0) {
+        if (disabled || editor.state.readOnly || text.length === 0) {
           return false;
         }
 
         let inserted = false;
-        const root = options?.typed ? editor.api.dom.root() : null;
+        const root = options?.typed ? getEditorRootElement(editor) : null;
 
         if (options?.typed && !root) return false;
 
@@ -2782,25 +2820,25 @@ export function PromptEditor({
           const selection = tx.selection();
 
           if (!selection) {
-            const end = tx.points.end([]);
+            const end = pointsEnd(tx, []);
 
             if (!end) return;
-            tx.selection.set({ anchor: end, focus: end });
+            selectionSet(tx, { anchor: end, focus: end });
           } else if (!rangeIsCollapsed(selection)) {
-            tx.text.delete({ at: selection });
+            textDelete(tx, { at: selection });
           }
 
           const target = tx.selection()?.anchor;
 
           if (!target) return;
 
-          const leaf = tx.nodes.get(target.path)?.[0];
+          const leaf = nodesGet(tx, target.path)?.[0];
           let needsLeadingSpace = false;
 
           if (isTextNode(leaf) && target.offset > 0) {
             needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
           } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
-            const prev = tx.nodes.get(pathPrevious(target.path))?.[0];
+            const prev = nodesGet(tx, pathPrevious(target.path))?.[0];
 
             needsLeadingSpace =
               isElementNode(prev) ||
@@ -2808,19 +2846,19 @@ export function PromptEditor({
           }
 
           if (root) {
-            if (needsLeadingSpace) tx.text.insert(' ');
+            if (needsLeadingSpace) textInsert(tx, ' ');
           } else {
-            tx.text.insert(needsLeadingSpace ? ` ${text}` : text);
+            textInsert(tx, needsLeadingSpace ? ` ${text}` : text);
           }
           inserted = true;
         });
 
         if (root && inserted) {
-          editor.api.dom.focus();
+          focusEditor(editor);
           const view = root.ownerDocument.defaultView;
           const dispatchTyped = () => {
-            if (!root.isConnected || editor.read.view.isReadOnly()) return;
-            editor.api.dom.focus();
+            if (!root.isConnected || editor.state.readOnly) return;
+            focusEditor(editor);
             root.dispatchEvent(
               new InputEvent('beforeinput', {
                 bubbles: true,
@@ -2837,7 +2875,7 @@ export function PromptEditor({
             dispatchTyped();
           }
         } else if (inserted && options?.focus !== false) {
-          editor.api.dom.focus();
+          focusEditor(editor);
         }
 
         return inserted;
@@ -2892,18 +2930,24 @@ export function PromptEditor({
     });
 
     if (!complete) {
-      copilot.api.stop();
-      copilot.update.reject();
+      copilotStop(editor);
+      copilotReject(editor);
     }
-  }, [complete, completionDebounceMs, copilot, providerCompleteOptions]);
+  }, [
+    complete,
+    completionDebounceMs,
+    copilot,
+    editor,
+    providerCompleteOptions,
+  ]);
 
   React.useLayoutEffect(() => {
     if (value === undefined) return;
-    prompt.api.syncValue(value);
+    promptEditorSyncValue(editor, value);
   });
 
   React.useEffect(() => {
-    if (autoFocusOnMount.current) editor.api.dom.focus();
+    if (autoFocusOnMount.current) focusEditor(editor);
   }, [editor]);
 
   const editableRef = React.useRef<HTMLDivElement>(null);
@@ -2915,19 +2959,18 @@ export function PromptEditor({
     const view = form.ownerDocument.defaultView;
     const onFormData = (event: FormDataEvent) => {
       if (name) {
-        event.formData.set(
-          name,
-          toMessage(editor.read.children(), mentionType)
-        );
+        event.formData.set(name, toMessage(childrenGet(editor), mentionType));
       }
     };
     const onReset = (event: Event) => {
       if (event.target !== form || event.defaultPrevented) return;
 
-      prompt.update({ history: 'skip' }).setMessage('');
+      editor.update({ history: 'skip' }, (tx) =>
+        promptEditorSetMessage(tx, '')
+      );
     };
     const onSubmit = () => {
-      editor.api.react.settleInput();
+      settleInput(editor);
       flushSync(() => reportRef.current());
     };
 
@@ -3039,7 +3082,7 @@ export function PromptEditor({
                 event.key.toLowerCase() === 's'
               ) {
                 const currentMessage = toMessage(
-                  editor.read.children(),
+                  childrenGet(editor),
                   mentionType
                 );
 
@@ -3056,14 +3099,16 @@ export function PromptEditor({
                   });
 
                   if (accepted !== false) {
-                    prompt.update({ history: 'new-batch' }).setMessage('');
+                    editor.update({ history: 'new-batch' }, (tx) =>
+                      promptEditorSetMessage(tx, '')
+                    );
                   }
 
                   return true;
                 }
               }
 
-              const root = editor.api.dom.root();
+              const root = getEditorRootElement(editor);
               const menuOpen = Boolean(root && menuShowsMatch(root));
 
               // Non-trapping Tab slot jump across declared `{{slot}}` occurrences.
@@ -3076,8 +3121,8 @@ export function PromptEditor({
                 !event.ctrlKey &&
                 !event.altKey
               ) {
-                const sel = editor.read.selection();
-                const children = editor.read.children();
+                const sel = selectionGet(editor);
+                const children = childrenGet(editor);
                 const fenceStates = getBlockFenceStates(children);
                 const slotRanges: Array<{ name: string; range: Range }> = [];
 
@@ -3137,9 +3182,11 @@ export function PromptEditor({
 
                   if (target) {
                     event.preventDefault();
-                    editor.update({ history: 'skip' }, (tx) => {
-                      tx.selection.set(target.range);
-                    });
+                    if (!editor.state.readOnly) {
+                      editor.update({ history: 'skip' }, (tx) => {
+                        selectionSet(tx, target.range);
+                      });
+                    }
                     onSlotChange?.(
                       target.name,
                       slotValues?.[target.name] ?? ''
@@ -3161,9 +3208,9 @@ export function PromptEditor({
                 !event.metaKey &&
                 !event.shiftKey
               ) {
-                const sel = editor.read.selection();
-                const startPt = editor.read.points.start([]);
-                const endPt = editor.read.points.end([]);
+                const sel = selectionGet(editor);
+                const startPt = pointsStart(editor, []);
+                const endPt = pointsEnd(editor, []);
                 const atStart = Boolean(
                   sel &&
                   startPt &&
@@ -3191,7 +3238,7 @@ export function PromptEditor({
                   event.preventDefault();
                   const currentDraft: PromptDraftSnapshot = {
                     attachments: [],
-                    message: toMessage(editor.read.children(), mentionType),
+                    message: toMessage(childrenGet(editor), mentionType),
                     pinnedSkillIds: [...(pinnedSkills ?? EMPTY_PINNED_SKILLS)],
                     slotValues: { ...slotValues },
                   };
@@ -3202,9 +3249,9 @@ export function PromptEditor({
                   );
 
                   historyStateRef.current = next.state;
-                  prompt
-                    .update({ history: 'new-batch' })
-                    .setMessage(next.draft.message);
+                  editor.update({ history: 'new-batch' }, (tx) =>
+                    promptEditorSetMessage(tx, next.draft.message)
+                  );
 
                   return true;
                 }
@@ -3213,7 +3260,7 @@ export function PromptEditor({
 
             const isModifiedEnter =
               !disabled &&
-              !editor.read.view.isReadOnly() &&
+              !editor.state.readOnly &&
               !isComposing &&
               event.key === 'Enter' &&
               !event.shiftKey &&
@@ -3233,7 +3280,7 @@ export function PromptEditor({
               return event.isDefaultPrevented() || undefined;
             }
 
-            const root = editor.api.dom.root();
+            const root = getEditorRootElement(editor);
 
             if (root && menuShowsMatch(root)) {
               event.preventDefault();
@@ -3242,7 +3289,7 @@ export function PromptEditor({
               return true;
             }
 
-            editor.api.react.settleInput();
+            settleInput(editor);
             flushSync(() => reportRef.current());
             onKeyDownRef.current?.(event);
 

@@ -20,11 +20,18 @@ import {
   type Value,
   nodeAt,
   nodeText,
+  childrenGet,
+  valueGet,
 } from 'platejs';
 import {
   AuthoredPlugin,
   type AuthoredReview,
   projectAuthoredDocument,
+  authoredChanges,
+  authoredDecide,
+  authoredProposeComparison,
+  authoredReviewOf,
+  authoredView,
 } from 'platejs/authored';
 import {
   type ComparedChange,
@@ -2858,7 +2865,7 @@ function SplitCodeBlockLines({
     () => syntaxTokensOf(lowlight, language, layout.text),
     [language, layout.text, lowlight]
   );
-  const children = useEditorSelector(editor, (view) => view.read.children(), {
+  const children = useEditorSelector(editor, (view) => childrenGet(view), {
     dependsOn: ['document', 'authored'],
   });
   const { texts } = splitPaintOf(children, comparison, pane);
@@ -3028,12 +3035,16 @@ const createSplitDiffHighlight = () => {
 
     if (!comparison || !authored.installed) return undefined;
 
-    const { preview } = authored.read.view();
+    const { preview } = authoredView(editor);
     const pane = paneOfPreview(preview);
     const splitLayout = codeLayoutOf(pane, renderPath, element);
     const unifiedLayout =
       preview === undefined
-        ? unifiedCodeLayoutOf(authored.read.reviewOf, renderPath, element)
+        ? unifiedCodeLayoutOf(
+            (node) => authoredReviewOf(editor, node),
+            renderPath,
+            element
+          )
         : undefined;
 
     const activeComparison = comparison;
@@ -3089,8 +3100,8 @@ const createSplitDiffHighlight = () => {
 
             return 'text' in node && authored.installed
               ? (paintOf(
-                  authored.read.view().preview,
-                  editor.read.children()
+                  authoredView(editor).preview,
+                  childrenGet(editor)
                 )?.paint.texts.get(path.join(',')) ?? [])
               : [];
           },
@@ -3102,8 +3113,8 @@ const createSplitDiffHighlight = () => {
               const authored = editor.plugin(AuthoredPlugin);
               if (!element || !authored.installed) return props;
 
-              const { preview } = authored.read.view();
-              const painted = paintOf(preview, editor.read.children());
+              const { preview } = authoredView(editor);
+              const painted = paintOf(preview, childrenGet(editor));
               const codeLayout = codeLayoutOf(
                 painted?.pane ?? null,
                 path,
@@ -3111,7 +3122,11 @@ const createSplitDiffHighlight = () => {
               );
               const unifiedCode =
                 preview === undefined
-                  ? unifiedCodeLayoutOf(authored.read.reviewOf, path, element)
+                  ? unifiedCodeLayoutOf(
+                      (node) => authoredReviewOf(editor, node),
+                      path,
+                      element
+                    )
                   : undefined;
               const baseDiffProps = {
                 ...props,
@@ -3157,7 +3172,7 @@ const createSplitDiffHighlight = () => {
 
               if (preview !== undefined) return baseDiffProps;
 
-              const review = authored.read.reviewOf(element);
+              const review = authoredReviewOf(editor, element);
               if (review.marks.length === 0) return baseDiffProps;
 
               const changeKind: DiffChangeKind = review.marks.some(
@@ -4670,12 +4685,12 @@ function SplitDiffView({
   }, [editor]);
   const beforeChildren = useEditorSelector(
     splitViews.before,
-    (view) => view.read.children(),
+    (view) => childrenGet(view),
     { dependsOn: ['document', 'authored'] }
   );
   const afterChildren = useEditorSelector(
     splitViews.after,
-    (view) => view.read.children(),
+    (view) => childrenGet(view),
     { dependsOn: ['document', 'authored'] }
   );
   const splitLayout = React.useMemo(
@@ -5066,14 +5081,14 @@ export function DocumentDiff({
         let authored = previewEditor.plugin(AuthoredPlugin);
 
         if (!providedComparison && authored.installed) {
-          if (authored.read.changes({ limit: 1 }).items.length > 0) {
-            authored.update.decide({ action: 'reject', all: true });
+          if (authoredChanges(previewEditor, { limit: 1 }).items.length > 0) {
+            authoredDecide(previewEditor, { action: 'reject', all: true });
           }
 
-          if (authored.read.changes({ limit: 1 }).items.length > 0) {
+          if (authoredChanges(previewEditor, { limit: 1 }).items.length > 0) {
             const cleanBefore = projectAcceptedDocument(
               previewEditor,
-              previewEditor.read.value()
+              valueGet(previewEditor)
             );
 
             destroyEditor(previewEditor);
@@ -5093,9 +5108,9 @@ export function DocumentDiff({
             after: authored.installed
               ? projectAcceptedDocument(previewEditor, after)
               : unwrapDocumentValue(after),
-            before: previewEditor.read.value(),
+            before: valueGet(previewEditor),
             ...(identity ? { identity } : {}),
-            schema: previewEditor.read.schema,
+            schema: previewEditor.state.schema,
             signal: controller.signal,
           }));
 
@@ -5110,7 +5125,7 @@ export function DocumentDiff({
         // named root would be invisible inline.
         const imported =
           authored.installed && !touchesNamedRoot(comparison)
-            ? authored.api.proposeComparison({ comparison })
+            ? authoredProposeComparison(previewEditor, { comparison })
             : null;
         const inline =
           imported?.status === 'applied' || imported?.status === 'unchanged';
@@ -5305,7 +5320,8 @@ export function DocumentDiff({
         }
 
         const domBlocks = topLevelBlocksOf(hunkContainer);
-        const editorChildren = previewEditor?.read.children() ?? [];
+        const editorChildren =
+          (previewEditor ? childrenGet(previewEditor) : undefined) ?? [];
         const seenPerBlock = new Map<string, number>();
 
         return groups.map((group, index) => {

@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { GripHorizontal, GripVertical } from 'lucide-react';
+import { nodesAbove, nodesGet } from 'platejs';
 import { readDndGutterTop } from 'platejs/dnd/react';
 import {
   type Editor as PlateEditor,
@@ -115,7 +116,7 @@ function TableGrip({
           className="top-0 h-4 -translate-y-full"
           title="Drag table"
           onDragStart={(event) => {
-            const table = editor.read.nodes.above({
+            const table = nodesAbove(editor, {
               at: element,
               type: BaseTablePlugin,
             })?.[0];
@@ -129,7 +130,7 @@ function TableGrip({
           aria-label="Drag row"
           className="top-1/2 -translate-y-1/2 md:[@media(hover:hover)]:group-hover/row:opacity-0"
           onDragStart={(event) => {
-            const row = editor.read.nodes.above({
+            const row = nodesAbove(editor, {
               at: element,
               type: BaseTableRowPlugin,
             })?.[0];
@@ -148,7 +149,7 @@ const BlockGripPlugin = definePlugin('demoBlockGrip', {
       component: BlockGrip,
       match: ({ editor, renderPath }) =>
         renderPath.length === 1 &&
-        !editor.read.nodes.get(renderPath, { type: BaseTablePlugin }),
+        !nodesGet(editor, renderPath, { type: BaseTablePlugin }),
     },
   },
 });
@@ -161,7 +162,7 @@ const TableGripPlugin = definePlugin('demoTableGrip', {
         block === 0 &&
         rest.length === 0 &&
         (row === 0 || (row > 0 && cell === 0)) &&
-        Boolean(editor.read.nodes.get([table], { type: BaseTablePlugin })),
+        Boolean(nodesGet(editor, [table], { type: BaseTablePlugin })),
     },
   },
 });

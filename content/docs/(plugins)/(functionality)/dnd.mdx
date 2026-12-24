@@ -77,6 +77,7 @@ import {
   type RenderNodeWrapperProps,
   useDropIndicator,
 } from 'platejs/react';
+import { startEditorDrag } from 'platejs';
 
 function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
   return (
@@ -88,7 +89,7 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
         draggable
         type="button"
         onDragStart={(event) => {
-          if (!editor.api.dom.drag.start(event.nativeEvent, { node: element })) {
+          if (!startEditorDrag(editor, event.nativeEvent, { node: element })) {
             event.preventDefault();
           }
         }}
@@ -134,8 +135,8 @@ export const DragHandlePlugin = definePlugin('dragHandle', {
     wrapNode: {
       component: DragHandle,
       match: ({ editor, element }) =>
-        editor.read.schema.isBlockContent(element) &&
-        editor.read.nodes.isSelectable(element),
+        editor.state.schema.isBlockContent(element) &&
+        !editor.state.schema.isVoid(element),
     },
   },
 });
@@ -151,14 +152,14 @@ The indicator moves on every `dragover`, so position it with `transform`, which 
 
 ```tsx
 onDragStart={(event) => {
-  const drag = editor.api.dom.drag.start(event.nativeEvent, { node: element });
+  const drag = startEditorDrag(editor, event.nativeEvent, { node: element });
 
   if (!drag) {
     event.preventDefault();
     return;
   }
 
-  const rect = editor.api.dom.resolveDOMNode(element)?.getBoundingClientRect();
+  const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
   const image = document.createElement('div');
 
   image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
@@ -185,7 +186,7 @@ Only the faded blocks follow the pointer. A block that paints its own background
 `editor.api.transfer` runs the same rules as a drop. Each call is one undo step and returns its outcome.
 
 ```tsx
-const outcome = editor.api.transfer.move({
+const outcome = transferMove(editor, {
   nodes: [editor.key(element)],
   to: { edge: 'after', key: editor.key(target) },
 });
@@ -195,10 +196,10 @@ if (outcome.status === 'refused') {
 }
 ```
 
-`to` also accepts `'next'` and `'previous'`, which step the blocks past their nearest sibling inside their parent and keep the selection; blocks under different parents refuse with `policy`. Without `nodes`, the transfer carries the blocks `editor.read.transfer.nodes()` returns. Pass `announce` to give screen readers a message when the move lands:
+`to` also accepts `'next'` and `'previous'`, which step the blocks past their nearest sibling inside their parent and keep the selection; blocks under different parents refuse with `policy`. Without `nodes`, the transfer carries the blocks `transferNodes(editor)` returns. Pass `announce` to give screen readers a message when the move lands:
 
 ```tsx
-editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
+transferMove(editor, { announce: 'Moved down', to: 'next' });
 ```
 
 Pass `from` with another editor to move or copy from it. Between independent editors a move always copies.
@@ -210,8 +211,8 @@ Text moved or copied to a `point` lands there as a paste would. [`editorReads.sl
 ```tsx
 const to = { key: editor.key(previous), side: 'end' } as const;
 
-if (editor.read.transfer.check({ nodes: [editor.key(element)], to }).admitted) {
-  editor.api.transfer.move({ announce: 'Moved beside', nodes: [editor.key(element)], to });
+if (transferCheck(editor, { nodes: [editor.key(element)], to }).admitted) {
+  transferMove(editor, { announce: 'Moved beside', nodes: [editor.key(element)], to });
 }
 ```
 
@@ -302,7 +303,7 @@ With `target`, the shell takes the target's place and the target moves into that
 
 ## API Reference
 
-### `editor.api.transfer.move`
+### `transferMove(editor, input)`
 
 **Parameters**
 
@@ -321,17 +322,17 @@ With `target`, the shell takes the target's place and the target moves into that
 | --- | --- | --- |
 | `status` | `'moved' \| 'copied' \| 'refused'` | `moved` and `copied` include the landed selection as `at`. `copied` gives its `reason`, such as `independent` for another editor. `refused` gives a `reason`: `inside-source`, `lossy`, `no-op`, `policy`, `read-only-target`, `schema` or `source-missing`. |
 
-### `editor.api.transfer.copy`
+### `transferCopy(editor, input)`
 
-Takes the same input as `move` and keeps the source.
+Takes the same input as `transferMove` and keeps the source.
 
-### `editor.read.transfer.check`
+### `transferCheck(editor, input, options?)`
 
-`editor.read.transfer.check(input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` admits a move (or a copy when `intent: 'copy'` is passed) without running it, through the same schema, non-writable checks, redirects and vetoes the drop indicator paints from. It returns `{ admitted: true, to }` or `{ admitted: false, reason }`. A refusal found only at commit, such as a lossy landing, is not predicted.
+`transferCheck(editor, input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` admits a move (or a copy when `intent: 'copy'` is passed) without running it, through the same schema, non-writable checks, redirects and vetoes the drop indicator paints from. It returns `{ admitted: true, to }` or `{ admitted: false, reason }`. A refusal found only at commit, such as a lossy landing, is not predicted.
 
-### `editor.read.transfer.nodes`
+### `transferNodes(editor, options?)`
 
-`editor.read.transfer.nodes(options?: { node?: ElementNode | NodeKey }): NodeKey[]` returns the blocks a transfer carries, such as a list item with its nested items. With `node`, it returns a handle's blocks: the selected blocks when the selection holds `node`, else `node` alone. Without it, it returns the selected blocks, or the blocks containing the selection. Pass the result as `nodes` to `editor.api.transfer.move`.
+`transferNodes(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` returns the blocks a transfer carries, such as a list item with its nested items. With `node`, it returns a handle's blocks: the selected blocks when the selection holds `node`, else `node` alone. Without it, it returns the selected blocks, or the blocks containing the selection. Pass the result as `nodes` to `transferMove(editor, ...)`.
 
 ### `useDropIndicator`
 
@@ -348,7 +349,7 @@ Takes the same input as `move` and keeps the source.
 
 ### DOM drag API
 
-[`editor.api.dom.drag.start`](/docs/api/dom#drag-and-drop), `editor.api.dom.drag.indicate` and `editor.api.dom.drag.resolveTarget` drive a drag from code, such as a custom handle that is not a native draggable.
+[`startEditorDrag`](/docs/api/dom#drag-and-drop), `indicateEditorDrag` and `resolveEditorDragTarget` drive a drag from code, such as a custom handle that is not a native draggable.
 
 
 ## Verified behavior

@@ -1,6 +1,7 @@
 'use client';
 
-import { createEditorView } from 'platejs';
+import { createEditorView, textDelete, textInsert } from 'platejs';
+import { authoredPropose } from 'platejs/authored';
 import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
@@ -67,18 +68,18 @@ function SuggestionBasicTab() {
     // Fixed IDs render the same on the server and the client.
     current.update((tx) => {
       tx.history.skip();
-      tx.authored.propose({ changeId: 'added-word' });
-      tx.text.insert('collaboratively ', {
+      authoredPropose(tx, { changeId: 'added-word' });
+      textInsert(tx, 'collaboratively ', {
         at: { offset: 7, path: [0, 0] },
       });
     });
     createEditorView(current, { authorId: 'bob' }).update((tx) => {
       tx.history.skip();
-      tx.authored.propose({
+      authoredPropose(tx, {
         changeId: 'removed-phrase',
         data: { reason: 'Tighten the sentence by removing redundant wording.' },
       });
-      tx.text.delete({
+      textDelete(tx, {
         at: {
           anchor: { offset: 10, path: [1, 0] },
           focus: { offset: 27, path: [1, 0] },

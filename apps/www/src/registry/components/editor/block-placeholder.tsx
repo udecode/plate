@@ -1,6 +1,6 @@
 'use client';
 
-import { isElementNode } from 'platejs';
+import { isElementNode, nodesAbove, nodesParent } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const BlockPlaceholderKit = [
@@ -11,7 +11,7 @@ export const BlockPlaceholderKit = [
       placeholder: ({ editor, node, path, type }) => {
         if (
           path.length > 1 &&
-          editor.read.nodes.above({
+          nodesAbove(editor, {
             at: path,
             match: (ancestor) =>
               isElementNode(ancestor) && ancestor.type === 'tableCell',
@@ -32,7 +32,7 @@ export const BlockPlaceholderKit = [
         if (typeof node.listType === 'string') return 'List';
         if (path.length === 1) return 'Type something...';
 
-        const parent = editor.read.nodes.parent(path)?.[0];
+        const parent = nodesParent(editor, path)?.[0];
 
         if (!isElementNode(parent)) return undefined;
         if (parent.type === 'blockquote') return 'Quote';

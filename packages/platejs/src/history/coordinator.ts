@@ -207,21 +207,21 @@ function toHistoryPort(
   const rawPort = ed?.getPort?.(HistoryReplayPort) as
     | HistoryReplayPortApi
     | undefined;
-  const hist = rawPort ?? ed?.api?.history ?? ed?.history;
+  const hist = rawPort ?? ed?.history;
   return {
-    canRedo: () => Boolean(hist?.canRedo?.() ?? ed?.read?.history?.canRedo?.()),
-    canUndo: () => Boolean(hist?.canUndo?.() ?? ed?.read?.history?.canUndo?.()),
+    canRedo: () => Boolean(hist?.canRedo?.()),
+    canUndo: () => Boolean(hist?.canUndo?.()),
     clear: () => {
       hist?.clear?.();
     },
     redo: () => {
-      const r = hist?.redo?.() ?? ed?.update?.history?.redo?.();
+      const r = hist?.redo?.();
       return typeof r === 'boolean'
         ? r
         : r?.status === 'applied' || r?.status === 'pending';
     },
     undo: () => {
-      const r = hist?.undo?.() ?? ed?.update?.history?.undo?.();
+      const r = hist?.undo?.();
       return typeof r === 'boolean'
         ? r
         : r?.status === 'applied' || r?.status === 'pending';

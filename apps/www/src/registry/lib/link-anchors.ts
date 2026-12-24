@@ -10,12 +10,29 @@ import {
   nodeText,
   nodeTexts,
   selectionRoot,
+  childrenGet,
+  focusEditor,
+  getEditorRootElement,
+  nodesById,
+  nodesGet,
+  resolveWindow,
+  revealEditorTarget,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionSet,
+  pointsStart,
 } from 'platejs';
 import {
   BookmarkPlugin,
   type Editor,
   HeadingPlugin,
   NavigationFeedbackPlugin,
+  bookmarkCanSet,
+  bookmarkFind,
+  bookmarkJump,
+  bookmarkList,
+  headingLevel,
+  navigationFeedbackFlashTarget,
 } from 'platejs/react';
 
 const TRANSIENT_ELEMENT_ID_RE = /^(?:fill\.\d+|el_\d+)$/;
@@ -143,11 +160,11 @@ export const areAnchorInfosEqual = (
 const resolveActiveRoot = (editor: Editor, explicitRoot?: string) => {
   if (explicitRoot) return explicitRoot;
 
-  const viewRoot = editor.read.view.root();
+  const viewRoot = editor.state.root;
 
   if (viewRoot && viewRoot !== 'main') return viewRoot;
 
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   return (selection && selectionRoot(selection)) ?? viewRoot;
 };
@@ -200,7 +217,8 @@ export const collectDocumentAnchors = (
   const bookmarks = editor.plugin(BookmarkPlugin);
 
   if (bookmarks.installed) {
-    for (const entry of bookmarks.read.list(
+    for (const entry of bookmarkList(
+      editor,
       activeRoot ? { root: activeRoot } : undefined
     )) {
       const nodeKey = view.key(entry.node);
@@ -236,7 +254,7 @@ export const collectDocumentAnchors = (
           const key = view.key(child);
 
           if (title && (!key || !bookmarkedKeys.has(key))) {
-            const level = headingPortal.read.level(child) ?? 1;
+            const level = headingLevel(editor, child) ?? 1;
 
             if (isDurableAnchorId(child.id)) {
               const headingHref = encodeHeadingAnchorHref(child.id);
@@ -264,7 +282,7 @@ export const collectDocumentAnchors = (
                   : undefined
                 : path;
 
-              if (targetAt && bookmarks.read.canSet({ at: targetAt })) {
+              if (targetAt && bookmarkCanSet(editor, { at: targetAt })) {
                 const derivedSlug = deriveUniqueBookmarkSlug(
                   title,
                   seenBookmarkSlugs
@@ -293,7 +311,7 @@ export const collectDocumentAnchors = (
       }
     };
 
-    visit(view.read.children());
+    visit(childrenGet(view));
   }
 
   return out;
@@ -314,7 +332,11 @@ export const resolveAnchorInfo = (
   const activeRoot = resolveActiveRoot(editor, options?.root);
   const bookmarks = editor.plugin(BookmarkPlugin);
   const bookmarkEntry = bookmarks.installed
-    ? bookmarks.read.find(target, activeRoot ? { root: activeRoot } : undefined)
+    ? bookmarkFind(
+        editor,
+        target,
+        activeRoot ? { root: activeRoot } : undefined
+      )
     : undefined;
 
   if (bookmarkEntry) {
@@ -332,7 +354,7 @@ export const resolveAnchorInfo = (
     : target;
 
   if (idCandidate) {
-    const byId = editor.read.nodes.byId(idCandidate);
+    const byId = nodesById(editor, idCandidate);
 
     if (byId && isElementNode(byId.node)) {
       const headingText = nodeText(byId.node).trim();
@@ -370,9 +392,13 @@ export const jumpToInternalAnchor = (
 
   if (
     bookmarks.installed &&
-    bookmarks.api.jump(rawTarget, activeRoot ? { root: activeRoot } : undefined)
+    bookmarkJump(
+      editor,
+      rawTarget,
+      activeRoot ? { root: activeRoot } : undefined
+    )
   ) {
-    if (!editor.read.view.isReadOnly()) editor.api.dom.focus();
+    if (!editor.state.readOnly) focusEditor(editor);
 
     return true;
   }
@@ -380,14 +406,14 @@ export const jumpToInternalAnchor = (
   const idCandidate = rawTarget.startsWith('heading-')
     ? rawTarget.slice('heading-'.length)
     : rawTarget;
-  const byId = idCandidate ? editor.read.nodes.byId(idCandidate) : null;
+  const byId = idCandidate ? nodesById(editor, idCandidate) : null;
   const activeView = activeRoot
     ? createEditorView(editor, { root: activeRoot })
     : editor;
   const fallbackEntry =
     byId === null
       ? findBlockByPersistedAnchor(
-          activeView.read.children(),
+          childrenGet(activeView),
           idCandidate,
           rawTarget.toLowerCase()
         )
@@ -413,12 +439,12 @@ export const jumpToInternalAnchor = (
 
   if (resolved) {
     const { key, node, path: targetPath, root: targetRoot } = resolved;
-    const readOnly = editor.read.view.isReadOnly();
+    const { readOnly } = editor.state;
     const scrollAndFlash = () => {
       const targetView = targetRoot
         ? createEditorView(editor, { root: targetRoot })
         : editor;
-      const liveEntry = key ? targetView.read.nodes.get(key) : undefined;
+      const liveEntry = key ? nodesGet(targetView, key) : undefined;
       const liveNode = liveEntry?.[0] ?? node;
       const livePath = liveEntry ? liveEntry[1] : targetPath;
       const startPoint = targetRoot
@@ -435,16 +461,16 @@ export const jumpToInternalAnchor = (
                 }
               : undefined;
           })()
-        : editor.read((state) => state.points.start(livePath));
+        : editor.read((state) => pointsStart(state, livePath));
 
       if (!readOnly && startPoint) {
         editor.update((tx) => {
-          tx.selection.set({ anchor: startPoint, focus: startPoint });
+          selectionSet(tx, { anchor: startPoint, focus: startPoint });
         });
-        editor.api.dom.focus();
+        focusEditor(editor);
       }
 
-      editor.api.dom.scrollIntoView(startPoint ?? livePath, {
+      scrollEditorIntoView(editor, startPoint ?? livePath, {
         block: 'start',
         scrollMode: 'always',
       });
@@ -452,15 +478,15 @@ export const jumpToInternalAnchor = (
       const navigation = editor.plugin(NavigationFeedbackPlugin);
 
       if (key && navigation.installed) {
-        navigation.api.flashTarget({ key });
+        navigationFeedbackFlashTarget(editor, { key });
       }
     };
 
-    const view = editor.api.dom.resolveWindow() ?? globalThis;
+    const view = resolveWindow(editor) ?? globalThis;
 
     if (
       key &&
-      editor.api.dom.reveal(key) &&
+      revealEditorTarget(editor, key) &&
       typeof view?.requestAnimationFrame === 'function'
     ) {
       view.requestAnimationFrame(scrollAndFlash);
@@ -471,7 +497,7 @@ export const jumpToInternalAnchor = (
     return true;
   }
 
-  const domRoot = editor.api.dom.root();
+  const domRoot = getEditorRootElement(editor);
 
   if (domRoot) {
     const lowerTarget = rawTarget.toLowerCase();

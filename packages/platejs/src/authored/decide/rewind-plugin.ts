@@ -9,7 +9,7 @@ import type {
 } from '../types';
 import { resolveAuthoredDecisions } from './resolve';
 
-/** Opt-in plugin exposing authored decision resolution and rewind helpers on `editor.api.authoredRewind` and `tx.authoredRewind`. */
+/** Opt-in plugin exposing authored decision resolution and rewind helpers on `AuthoredRewindPlugin`. */
 export const AuthoredRewindPlugin =
   /*#__PURE__*/
   definePlugin({

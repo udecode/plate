@@ -18,8 +18,8 @@ insertion ownership.
 | One editor instance needs a local paste/drop hook    | plugin `on.paste` or `on.drop`                           | `platejs/react`                              |
 | A reusable package owns paste/drop import policy     | `domCommands.insertData` interceptor in plugin `commands` | `platejs/dom`                                |
 | A browser MIME representation needs decoding or encoding | Register a `DataTransferFormat` in `dataTransferFormats`     | `platejs/dom`                                |
-| Framework code needs to import a `DataTransfer`      | `editor.api.dom.clipboard.insertData(data)`                    | `platejs/dom` through `platejs/react` |
-| Decoded content needs installed paste policy         | `editor.update.slice.replace(slice, options?)`           | `platejs`                                    |
+| Framework code needs to import a `DataTransfer`      | `insertClipboardData(editor, data)`                    | `platejs/dom` through `platejs/react` |
+| Decoded content needs installed paste policy         | `tx.run(ReplaceSlice, { ...options, slice })`           | `platejs`                                    |
 | A transaction needs raw content fitting               | `tx.slice.replace(slice, options?)`                      | `platejs`                                    |
 | Decoded content must fit a detached parent           | `state.slice.fitContent(slice, { parent, root? })`         | `platejs`                                    |
 | Copy or drag must include hidden model content       | DOM coverage `copyPolicy` plus model-backed clipboard data | `platejs/dom` and `platejs/react`     |
@@ -53,7 +53,7 @@ Intercept `domCommands.insertData` when a feature owns a reusable DOM import
 rule.
 
 ```ts
-import { definePlugin } from "platejs";
+import { definePlugin, textInsert } from "platejs";
 import { domCommands } from "platejs/dom";
 
 const pasteTodoPrefix = definePlugin("pasteTodoPrefix", {
@@ -64,7 +64,7 @@ const pasteTodoPrefix = definePlugin("pasteTodoPrefix", {
       if (!text.startsWith("todo:")) return next();
 
       return state.transaction((tx) => {
-        tx.text.insert(text.slice("todo:".length).trim());
+        textInsert(tx, text.slice("todo:".length).trim());
       });
     }),
   ],
@@ -161,11 +161,11 @@ middleware that rewrites `slice` must rewrite or drop `replaceEmpty` too.
 React editors expose DOM clipboard helpers through `editor.api.dom.clipboard`.
 
 ```ts
-await editor.api.dom.clipboard.cut({ at });
-editor.api.dom.clipboard.insertData(dataTransfer);
-editor.api.dom.clipboard.readSlice(dataTransfer);
-editor.api.dom.clipboard.writeSelection(dataTransfer);
-editor.api.dom.clipboard.writeSlice(dataTransfer, { slice });
+await cutClipboard(editor, { at });
+insertClipboardData(editor, dataTransfer);
+readClipboardSlice(editor, dataTransfer);
+writeClipboardSelection(editor, dataTransfer);
+writeClipboardSlice(editor, dataTransfer, { slice });
 ```
 
 Use these APIs from framework bridges, tests, or low-level event code that
@@ -368,7 +368,7 @@ types it wrote.
 
 ### HTML paste
 
-Plate's HTML format parses like `editor.api.html.parseSlice` with
+Plate's HTML format parses like `htmlParseSlice` with
 `lossPolicy: 'allow'`.
 Before any mapping runs, it removes comments, metadata, scripts, style sheets,
 embedded objects, SVG, MathML in an editor without an equation plugin, event
@@ -411,7 +411,7 @@ matches the HTML text does not recover what the HTML lost.
 Only the editor surface that received the paste is called, and only while it
 is mounted. `onPasteResult` is not called when `onPaste` or a
 `domCommands.insertData` handler handles the paste without the built-in
-formats, for drops (which report through `onDropResult`), or for a separate `editor.api.dom.clipboard.insertData`
+formats, for drops (which report through `onDropResult`), or for a separate `insertClipboardData`
 call, which returns `true` when content landed, `false` when nothing landed
 and `undefined` when the editor refused the update. An `onPaste` handler that calls `insertData`
 during the paste gets that insertion's result.
@@ -431,11 +431,11 @@ plugin's `formats`, or a format for that MIME type.
 
 ## Slice replacement
 
-Use `tx.slice.replace(ContentSlice.closed(...))` to fit known-closed content
+Use `tx.run(ReplaceSlice, { slice: ContentSlice.closed(...) })` to fit known-closed content
 inside an existing transaction, and `tx.slice.delete(options?)` to delete the
 active selection (`Range`, `NodeSelection`, `MultiRangeSelection`, or
 `GridCellSelection`) or an explicit `TextTarget` through slice commands. Both
-bypass paste command policy. Use the one-shot `editor.update.slice.replace(...)`
+bypass paste command policy. Use the one-shot `tx.run(ReplaceSlice, ...)`
 when installed List, Table, Column, or other paste policy must run. For a
 `MultiRangeSelection`, `state.slice.get` and `state.slice.export` concatenate
 every non-empty range in document order (skipping collapsed non-void carets),
@@ -450,21 +450,19 @@ rich slices to text before fitting while keeping lossy drag-moves refused.
 
 ```ts
 editor.update((tx) => {
-  tx.slice.replace(
-    ContentSlice.closed([
+  sliceReplace(tx, ContentSlice.closed([
       {
         type: "paragraph",
         children: [{ text: "Pasted paragraph" }],
       },
-    ])
-  );
+    ]));
 });
 ```
 
 DataTransfer formats and transport boundaries preserve open edges with `ContentSlice`.
 
 ```ts
-import { ContentSlice } from "platejs";
+import { ContentSlice, ReplaceSlice } from "platejs";
 
 const slice = ContentSlice.fromJSON({
   content: decodedContent,
@@ -475,7 +473,7 @@ const slice = ContentSlice.fromJSON({
   },
 });
 
-editor.update.slice.replace(slice);
+editor.update((tx) => { tx.run(ReplaceSlice, { slice }); });
 ```
 
 `ContentSlice` has one transport shape:

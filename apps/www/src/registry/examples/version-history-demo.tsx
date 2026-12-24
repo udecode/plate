@@ -1,6 +1,7 @@
 'use client';
 
 import type { EditorDocumentValue } from 'platejs';
+import { focusEditor, valueGet, schemaGet } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { applyDiff, compare, type Comparison, prepareDiff } from 'platejs/diff';
 import {
@@ -108,7 +109,7 @@ function LiveVersionHistoryDiff({
   before: Revision;
   onSelectionChange: (ids: readonly string[], comparison: Comparison) => void;
 }) {
-  const current = useEditorSelector((inner) => inner.read.value(), {
+  const current = useEditorSelector((inner) => valueGet(inner), {
     dependsOn: 'document',
   });
   return (
@@ -135,7 +136,7 @@ export default function VersionHistoryDemo() {
   const [afterId, setAfterId] = React.useState('current');
   const [selection, setSelection] = React.useState<Selection | null>(null);
   const [status, setStatus] = React.useState<string | null>(null);
-  const { schema } = editor.read;
+  const schema = schemaGet(editor);
   const before = revisions.find(({ id }) => id === beforeId) ?? revisions[0];
   const after = revisions.find(({ id }) => String(id) === afterId);
   const selected = selection?.ids.length ?? 0;
@@ -154,7 +155,7 @@ export default function VersionHistoryDemo() {
     }
     const comparison = await compare({
       after: target,
-      before: editor.read.value(),
+      before: valueGet(editor),
       identity: 'authoritative',
       schema,
     });
@@ -171,7 +172,7 @@ export default function VersionHistoryDemo() {
           : 'Could not restore safely. Review the diff and try again.'
     );
     if (outcome?.kind === 'applied' || outcome?.kind === 'unchanged') {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
   };
   const keepUnselected = async ({ comparison, ids }: Selection) => {
@@ -179,7 +180,7 @@ export default function VersionHistoryDemo() {
       comparison.changes.filter(({ id }) => ids.includes(id)).map(spansKey)
     );
     const live = await compare({
-      after: editor.read.value(),
+      after: valueGet(editor),
       before: before.value,
       identity: 'authoritative',
       schema,
@@ -265,7 +266,7 @@ export default function VersionHistoryDemo() {
             onClick={() =>
               setRevisions((list) => [
                 ...list,
-                { id: list.length + 1, value: editor.read.value() },
+                { id: list.length + 1, value: valueGet(editor) },
               ])
             }
             size="sm"

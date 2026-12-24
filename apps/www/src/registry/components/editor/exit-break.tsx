@@ -1,5 +1,6 @@
 'use client';
 
+import { breakExit } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const ExitBreakKit = [
@@ -10,7 +11,7 @@ export const ExitBreakKit = [
         handler: ({ editor }) => {
           let exited = false;
           editor.update((tx) => {
-            exited = tx.break.exit();
+            exited = breakExit(tx);
           });
           return exited;
         },
@@ -20,7 +21,7 @@ export const ExitBreakKit = [
         handler: ({ editor }) => {
           let exited = false;
           editor.update((tx) => {
-            exited = tx.break.exit({ before: true });
+            exited = breakExit(tx, { before: true });
           });
           return exited;
         },

@@ -29,7 +29,7 @@ content roots, synced blocks, captions, and other editable regions owned by the
 same editor.
 
 `meta` stores local fields whose descriptors define a versioned `persist` codec.
-Plate encodes those fields in `editor.read.value()` and validates their codec
+Plate encodes those fields in `valueGet(editor)` and validates their codec
 version when loading `initialValue`. Undeclared `meta` keys are kept as plain
 JSON, so application data without a state field belongs there too.
 
@@ -42,10 +42,10 @@ it as `{ children, meta: { title } }`. It also refuses a `meta` key named
 
 ## Save the document
 
-Read the full document value from `editor.read.value()`.
+Read the full document value from `valueGet(editor)`.
 
 ```tsx
-const documentValue = editor.read.value();
+const documentValue = valueGet(editor);
 
 await saveDocument(JSON.stringify(documentValue));
 ```
@@ -62,7 +62,7 @@ await saveDocument(JSON.stringify(documentValue));
 
     localStorage.setItem(
       "editor.document",
-      JSON.stringify(editor.read.value())
+      JSON.stringify(valueGet(editor))
     );
   }}
 >
@@ -103,8 +103,8 @@ documents can move between schema deployments.
 
 ```ts
 const persisted = {
-  document: editor.read.value(),
-  schema: editor.read.schema.identity(),
+  document: valueGet(editor),
+  schema: editor.state.schema.identity(),
 };
 ```
 
@@ -146,7 +146,7 @@ const documentTitle = defineStateField({
 Read and write state fields through the editor.
 
 ```tsx
-const title = editor.read((state) => state.getField(documentTitle));
+const title = editor.read((state) => fieldGet(state, documentTitle));
 
 editor.update((tx) => {
   tx.setField(documentTitle, "Q3 Launch Brief");
@@ -184,7 +184,7 @@ should persist with the document.
 ## Persistent and local fields
 
 Omit `persist` for local runtime fields. Plate keeps the value available
-through `state.getField(field)` and omits it from `editor.read.value()`.
+through `state.getField(field)` and omits it from `valueGet(editor)`.
 
 ```tsx
 const sidePanel = defineStateField({
@@ -208,7 +208,7 @@ editor.update((tx) => {
   tx.setField(documentTitle, "Remote Q2 Brief");
 });
 
-const commit = editor.read.lastCommit();
+const commit = lastCommitGet(editor);
 ```
 
 Every shared field change lists its key in `commit.dirtyStateKeys`, including

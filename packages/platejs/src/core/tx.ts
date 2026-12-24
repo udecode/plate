@@ -1,6 +1,7 @@
 import { hasSameLeafMarks } from './clone';
 import { type Command, runCommand } from './command';
 import type { Editor } from './editor-types';
+import { BUILTIN_CMD_RUNNER } from './extension-core';
 import { findInTxDraft } from './node-index';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { failErr, isFunction, isNumber } from './plugin-utils';
@@ -145,6 +146,14 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
 
     selection: () => draft.curSel,
   };
+  const noMerge = (fn?: () => void) => {
+    draft.mergeFlag = false;
+    fn?.();
+  };
+  const noSave = (fn?: () => void) => {
+    draft.saveFlag = false;
+    fn?.();
+  };
   const operations = {
     anchor: () => null,
     children: getRootChildren.bind(null, draft),
@@ -161,12 +170,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
         failErr(`Expected text at [${path.join(',')}]`);
       }
       const removed = leaf.text.slice(offset, offset + length);
-      if (removed.length === 0) return;
-      pushRootStep(
-        draft,
-        { insert: '', kind: 'spliceText', offset, path: rawPath, removed },
-        normRoot
-      );
+      if (removed) spliceText(draft, rawPath, offset, '', normRoot, removed);
     },
     dom: {},
     insertNode: (path, node, root) => {
@@ -257,9 +261,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       merge: () => {
         draft.mergeFlag = true;
       },
-      newBatch: () => {
-        draft.mergeFlag = false;
-      },
+      newBatch: noMerge,
       restore: (snapshot) => {
         assertOpen(draft);
         return (
@@ -268,27 +270,17 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
             ?.restore?.(snapshot) ?? false
         );
       },
-      skip: () => {
-        draft.saveFlag = false;
-      },
-      withoutMerging: (fn: () => void) => {
-        draft.mergeFlag = false;
-        fn();
-      },
-      withoutSaving: (fn: () => void) => {
-        draft.saveFlag = false;
-        fn();
-      },
+      skip: noSave,
+      withoutMerging: noMerge,
+      withoutSaving: noSave,
     },
     key: (node?: unknown) => {
-      if (Array.isArray(node)) {
-        const target = getNode(draft, mintRawPath(node));
-        return target && params.getNodeKey ? params.getNodeKey(target) : '';
-      }
-      if (node && typeof node === 'object' && params.getNodeKey) {
-        return params.getNodeKey(node);
-      }
-      return '';
+      const target = Array.isArray(node)
+        ? getNode(draft, mintRawPath(node))
+        : node;
+      return target && typeof target === 'object' && params.getNodeKey
+        ? params.getNodeKey(target)
+        : '';
     },
     plugin: <
       THandle extends {
@@ -335,15 +327,31 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
 
 const txExts = (d: TxDraft) => d.params.extensions ?? d.params.kit.extensions;
 
+type BuiltinCmdRunner = <In, Out>(
+  targetTx: Transaction,
+  d: TxDraft,
+  command: Command<In, Out>,
+  raw: In,
+  ov: ReturnType<typeof txExts> extends infer E
+    ? E extends { readonly commandOverrides: infer M }
+      ? M
+      : never
+    : never
+) => Out;
+
 const bindTxRun =
   (rawTx: Transaction, targetTx: Transaction) =>
-  <In, Out>(command: Command<In, Out>, ...input: unknown[]): Out =>
-    runCommand(
-      targetTx,
-      command,
-      input[0] as In,
-      txExts(getTxDraft(rawTx))?.commandOverrides
-    );
+  <In, Out>(command: Command<In, Out>, ...input: unknown[]): Out => {
+    const d = getTxDraft(rawTx);
+    const ov = txExts(d)?.commandOverrides;
+    const raw = input[0] as In;
+    const runner = (
+      command as { readonly [BUILTIN_CMD_RUNNER]?: BuiltinCmdRunner }
+    )[BUILTIN_CMD_RUNNER];
+    return runner
+      ? runner(targetTx, d, command, raw, ov)
+      : runCommand(targetTx, command, raw, ov);
+  };
 
 /** Wraps a raw transaction to attribute command/input-rule calls to `surfaceEditor` without mutating `rawTx`. */
 export function wrapSurfaceTransaction(

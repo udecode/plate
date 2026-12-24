@@ -1,3 +1,4 @@
+export * from './api';
 export { setEditorViewComposing } from '../core/scope';
 export { createAuthoredCapability } from './capability/create-capability';
 export {

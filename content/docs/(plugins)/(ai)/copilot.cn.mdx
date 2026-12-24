@@ -182,16 +182,17 @@ CopilotPlugin.configure({
 ```tsx
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import { nodesBlock } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     getPrompt: ({ editor }) => {
-      const contextEntry = editor.read.nodes.block();
+      const contextEntry = nodesBlock(editor);
 
       if (!contextEntry) return '';
 
-      const result = editor.plugin(MarkdownPlugin).api.serialize({
+      const result = markdownSerialize(editor, {
         document: { children: [contextEntry[0]] },
         lossPolicy: 'allow',
         ...(editor.plugin(AuthoredPlugin).installed
@@ -339,27 +340,27 @@ CopilotPlugin.configure({
 控制何时自动触发补全：
 
 ```tsx
-import { BaseParagraphPlugin } from 'platejs';
+import { BaseParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
-      const block = editor.read.nodes.block();
+      const block = nodesBlock(editor);
       const paragraph = editor.plugin(BaseParagraphPlugin);
 
       if (!block || block[0].type !== paragraph.schema.type) return false;
 
       return (
-        editor.read.selection.isCollapsed() &&
-        editor.read.selection.isAtBlockEnd()
+        selectionIsCollapsed(editor) &&
+        selectionIsAtBlockEnd(editor)
       );
     },
     autoTriggerQuery: ({ editor }) => {
-      const block = editor.read.nodes.block();
+      const block = nodesBlock(editor);
 
       if (!block) return false;
 
-      const text = editor.read.text.string(block[1]);
+      const text = textString(editor, block[1]);
 
       return /\b(what|how|why|when|where)\s*$/i.test(text);
     },
@@ -403,11 +404,10 @@ import {
   openSpeculativeLane,
   speculativePromotion,
   subscribeSpeculativeLanes,
-  type Editor,
-} from 'platejs';
+  type Editor, selectionGet } from 'platejs';
 
 export function startDictation(editor: Editor) {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection) return null;
 
@@ -570,30 +570,35 @@ export function DictationStatusBar() {
 
 ## 更新方法
 
-### `editor.plugin(CopilotPlugin).update.accept()`
+从 `platejs/ai/react` 导入独立 Copilot 更新辅助函数。
+
+### `copilotAccept(editor)`
 
 在单次可撤销事务中插入所有激活的 `suggestionNodes`，并中止进行中的补全请求。
 
 默认快捷键：`Tab`
 
-### `editor.plugin(CopilotPlugin).update.acceptNextWord()`
+### `copilotAcceptNextWord(editor)`
 
 在单次可撤销事务中按保留格式的方式插入下一个已确认的单词或原子行内元素（`inlineEquation`、`date`、`mention`、`link`），同时保持进行中的流继续接收剩余内容。
 
 示例快捷键：`Cmd+→`
 
-### `editor.plugin(CopilotPlugin).update.reject()`
+### `copilotReject(editor)`
 
 在不写入撤销历史的前提下清除当前幽灵建议，并中止进行中的补全请求。
 
 默认快捷键：`Escape`
 
-### `editor.plugin(CopilotPlugin).update.setBlockSuggestion()`
+### `copilotSetBlockSuggestion(editor, options)`
 
 解析行内 Markdown 并在不写入撤销历史的前提下为可写块设置幽灵建议。
 
-<API name="editor.plugin(CopilotPlugin).update.setBlockSuggestion">
+<API name="copilotSetBlockSuggestion">
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="options" type="{ key?: NodeKey | null; text: string }">
     目标块键（默认为当前块）以及要解析为 `suggestionNodes` 的行内 Markdown 文本。
   </APIItem>
@@ -602,13 +607,15 @@ export function DictationStatusBar() {
 
 ## API
 
-### `editor.plugin(CopilotPlugin).api.triggerSuggestion()`
+从 `platejs/ai/react` 导入独立 Copilot 辅助函数。
+
+### `copilotTriggerSuggestion(editor)`
 
 使用 `getPrompt` 向 `completeOptions.api` 请求补全，按 `debounceDelay` 防抖。
 
 示例快捷键：`Ctrl+Space`
 
-### `editor.plugin(CopilotPlugin).api.stop()`
+### `copilotStop(editor)`
 
 取消待执行的防抖触发，中止当前补全请求并清除加载状态。
 

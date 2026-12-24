@@ -3,8 +3,14 @@
 import { type FileUIPart, type UIMessage, getToolName, isToolUIPart } from 'ai';
 import { CheckIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react';
 import type { Editor } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseCommentsPlugin } from 'platejs/comments';
+import { nodesById, scrollEditorIntoView } from 'platejs';
+import { AuthoredPlugin, authoredChange } from 'platejs/authored';
+import {
+  BaseCommentsPlugin,
+  commentsAttachment,
+  commentsGetThread,
+  commentsSetActive,
+} from 'platejs/comments';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -253,19 +259,19 @@ export function AgentMessage({
     if (receipt.threadId) {
       const comments = editor.plugin(BaseCommentsPlugin);
 
-      if (comments.installed && comments.api.getThread(receipt.threadId)) {
-        comments.api.setActive([receipt.threadId]);
-        const attachment = comments.api.attachment(receipt.threadId);
+      if (comments.installed && commentsGetThread(editor, receipt.threadId)) {
+        commentsSetActive(editor, [receipt.threadId]);
+        const attachment = commentsAttachment(editor, receipt.threadId);
 
         if (attachment?.type === 'range' && attachment.status === 'attached') {
-          editor.api.dom.scrollIntoView(attachment.range, {
+          scrollEditorIntoView(editor, attachment.range, {
             scrollMode: 'if-needed',
           });
 
           return;
         }
         if (attachment?.type === 'change' && attachment.ranges[0]) {
-          editor.api.dom.scrollIntoView(attachment.ranges[0], {
+          scrollEditorIntoView(editor, attachment.ranges[0], {
             scrollMode: 'if-needed',
           });
 
@@ -278,10 +284,10 @@ export function AgentMessage({
       const authored = editor.plugin(AuthoredPlugin);
 
       if (authored.installed) {
-        const range = authored.read.change(receipt.changeId)?.ranges[0];
+        const range = authoredChange(editor, receipt.changeId)?.ranges[0];
 
         if (range) {
-          editor.api.dom.scrollIntoView(range, { scrollMode: 'if-needed' });
+          scrollEditorIntoView(editor, range, { scrollMode: 'if-needed' });
 
           return;
         }
@@ -291,10 +297,10 @@ export function AgentMessage({
     const firstBlockId = receipt.affectedBlockIds?.[0];
 
     if (firstBlockId) {
-      const target = editor.read.nodes.byId(firstBlockId);
+      const target = nodesById(editor, firstBlockId);
 
       if (target) {
-        editor.api.dom.scrollIntoView(target.path, { scrollMode: 'if-needed' });
+        scrollEditorIntoView(editor, target.path, { scrollMode: 'if-needed' });
       }
     }
   };

@@ -4,6 +4,8 @@ import {
   isElementNode,
   type NodeKey,
   selectionRoot,
+  childrenGet,
+  nodeKey,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
@@ -31,8 +33,8 @@ export function subscribeAuthoredChanges(
     const items = listAllChanges();
     const changeGroups = new Map<string, string>();
     const membersByGroup = new Map<string, string[]>();
-    const viewRoot = editor.read.view.root() ?? 'main';
-    const children = editor.read.children();
+    const viewRoot = editor.state.root ?? 'main';
+    const children = childrenGet(editor);
     const rawDoc = getRawDocumentValue(editor);
     const rawChildren =
       viewRoot === 'main'
@@ -141,8 +143,8 @@ export function subscribeAuthoredChanges(
     for (let i = 0; i < children.length; i += 1) {
       const block = children[i];
       const rawKey =
-        editor.read.key(block) ??
-        editor.read.key([i]) ??
+        nodeKey(editor, block) ??
+        nodeKey(editor, [i]) ??
         (isElementNode(block) && typeof block.id === 'string' && block.id
           ? block.id
           : `block-${i}`);

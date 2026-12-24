@@ -8,6 +8,7 @@ import type {
   StateStore,
 } from './plugins';
 import type { EditorLensPort } from './ports';
+import type { Reader } from './reader';
 import type {
   CompiledSchema,
   SchemaIdentity,
@@ -68,7 +69,8 @@ type ResolveHandle<T> = T extends { readonly handle: infer H }
     ? ResolveHandle<B>
     : T;
 
-type ExtractPluginNode<T> =
+/** Extracts the node type associated with a plugin handle or element definition. */
+export type ExtractPluginNode<T> =
   ResolveHandle<T> extends { readonly __nodeType?: infer N }
     ? N extends Descendant
       ? N
@@ -238,12 +240,12 @@ export interface UpdateContext {
 export interface EditorUpdateHelper {
   <T = void>(
     fn: (tx: Transaction, context: UpdateContext) => T
-  ): T extends void ? Commit | boolean | null : T;
+  ): [T] extends [void] ? Commit | boolean | null : T;
   (options: CommitMeta): EditorUpdateHelper;
   <T = void>(
     options: CommitMeta,
     fn: (tx: Transaction, context: UpdateContext) => T
-  ): T extends void ? Commit | boolean | null : T;
+  ): [T] extends [void] ? Commit | boolean | null : T;
   readonly authored: SyncUpdateNamespace;
   readonly blocks: Pick<
     Transaction['blocks'],
@@ -286,7 +288,7 @@ export interface EditorReadView extends Omit<ReadView, 'root'> {
 }
 
 /** Memoized read-only facade over the active projected document session. */
-export interface EditorRead {
+export interface EditorRead extends Reader {
   <T>(fn: (state: EditorRead) => T): T;
   /** Run a synchronous draft against this view and discard all of its writes. */
   readonly transaction: <T>(fn: (tx: Transaction) => T) => T;

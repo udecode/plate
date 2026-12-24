@@ -15,8 +15,16 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { BaseInkPlugin, type InkTool } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import { childrenGet, historySnapshot, toPath, undo } from 'platejs';
+import { type InkTool, inkRemove, inkMark } from 'platejs/ink';
+import {
+  InkPlugin,
+  inkReplayMarks,
+  inkSetDigitizedMode,
+  inkSetFingerDraws,
+  inkSetTool,
+  inkStopReplay,
+} from 'platejs/ink/react';
 import {
   EditorRoot,
   type Editor as PlateEditor,
@@ -120,8 +128,8 @@ const commentAt = (
           '[data-editor-node="element"]:not([data-editor-inline])'
         )
       : null;
-  const path = el && surface.contains(el) ? editor.api.dom.toPath(el) : null;
-  const top = path?.length ? editor.read.children()[path[0]] : null;
+  const path = el && surface.contains(el) ? toPath(editor, el) : null;
+  const top = path?.length ? childrenGet(editor)[path[0]] : null;
   const blockId =
     top && 'id' in top && typeof top.id === 'string' ? top.id : null;
   const section = blockId ? SECTION_OF_BLOCK[blockId] : undefined;
@@ -310,8 +318,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
   const canSteer = targets.length > 0 || note.trim() !== '';
   const pendingCount = useEditorSelector(countPendingSteer);
   const undoRows = useEditorSelector((cur) =>
-    cur.read
-      .history()
+    historySnapshot(cur)
       .undos.map((e) => `${e.id ?? ''}:${e.userId ?? ''}`)
       .join(',')
   )
@@ -334,7 +341,6 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     : [];
   const drawing = activeMode === 'draw' && tool?.type !== 'erase';
   const lastOutcome = turns.at(-1)?.outcome;
-  const inkApi = () => editor.plugin(InkPlugin).api;
 
   const openInkAt = React.useCallback(
     (id?: string) => {
@@ -348,11 +354,9 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
   );
 
   React.useEffect(() => {
-    const ink = editor.plugin(InkPlugin).api;
-
-    ink.setTool(STEER_PEN);
-    ink.setFingerDraws(true);
-    ink.setDigitizedMode('hide');
+    inkSetTool(editor, STEER_PEN);
+    inkSetFingerDraws(editor, true);
+    inkSetDigitizedMode(editor, 'hide');
     let [tries, raf] = [0, 0];
     const seed = () => {
       if (!seedSteerMarkup(editor) && tries < 30) {
@@ -384,26 +388,24 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
   const clearMarks = (ids: readonly string[]) => {
     if (ids.length > 0) {
-      editor.update((tx) => tx.plugin(BaseInkPlugin).remove(ids));
+      editor.update((tx) => inkRemove(tx, ids));
     }
   };
 
   const setCanvasMode = (next: CanvasMode) => {
     setMode(next);
     setComposer(null);
-    inkApi().setTool(next === 'draw' ? STEER_PEN : null);
+    inkSetTool(editor, next === 'draw' ? STEER_PEN : null);
   };
 
   const markPlan = async () => {
     if (markingRef.current || replaying || busy) return;
     markingRef.current = true;
     try {
-      const ink = inkApi();
-
-      ink.stopReplay();
+      inkStopReplay(editor);
       setCanvasMode('draw');
       clearMarks(markIdsOf(editor, true));
-      ink.setDigitizedMode('hide');
+      inkSetDigitizedMode(editor, 'hide');
       surface
         ?.querySelector('[data-slot="ink-steer-card"]')
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -411,7 +413,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       seedSteerMarkup(editor, { force: true, history: 'push' });
       await nextFrame();
       openAfterReplayRef.current = true;
-      if (!ink.replayMarks({ speed: 1.5 })) {
+      if (!inkReplayMarks(editor, { speed: 1.5 })) {
         openAfterReplayRef.current = false;
         openInkAt(markIdsOf(editor).at(-1));
       }
@@ -428,15 +430,14 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     const text = (override?.note ?? note).trim();
 
     if (busy || (sent.length === 0 && text === '')) return;
-    const inkRead = editor.plugin(BaseInkPlugin).read;
     const preview = buildInkPreviewSvg(
       [...new Set(sent.flatMap((t) => t.markIds))]
-        .map((id) => inkRead.mark(id))
+        .map((id) => inkMark(editor, id))
         .filter((m) => m !== undefined)
     );
 
     openAfterReplayRef.current = false;
-    inkApi().stopReplay();
+    inkStopReplay(editor);
     setBusy(true);
     setComposer(null);
     setNote('');
@@ -448,11 +449,11 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       const outcome = applyScopedInkSteer(editor, sent, text);
       const undoEntryId =
         outcome.editedBlockIds.length > 0
-          ? (editor.read.history().undos.at(-1)?.id ?? null)
+          ? (historySnapshot(editor).undos.at(-1)?.id ?? null)
           : null;
 
       if (outcome.editedBlockIds.length > 0) {
-        inkApi().setDigitizedMode('hide');
+        inkSetDigitizedMode(editor, 'hide');
         setCanvasMode('select');
       }
       setTurns((cur) => [
@@ -473,7 +474,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
   const undoTurn = (entryId: number | null) => {
     if (canUndoAi && entryId !== null && entryId === topAiUndoId && undoAi()) {
-      inkApi().setDigitizedMode('hide');
+      inkSetDigitizedMode(editor, 'hide');
     }
   };
 
@@ -481,7 +482,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     (action === 'accepted' ? acceptAllSteerChanges : rejectAllSteerChanges)(
       editor
     );
-    inkApi().setDigitizedMode(action === 'accepted' ? 'hide' : 'dim');
+    inkSetDigitizedMode(editor, action === 'accepted' ? 'hide' : 'dim');
     setTurns((cur) =>
       cur.map((t) =>
         t.outcome.editedBlockIds.length > 0 &&
@@ -528,7 +529,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             className={ICON_BTN}
             disabled={!canUndo}
             type="button"
-            onClick={() => editor.api.history.undo()}
+            onClick={() => undo(editor)}
           >
             <Undo2Icon className="size-3.5" />
           </button>
@@ -633,7 +634,8 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
                     title="Toggle eraser"
                     type="button"
                     onClick={() =>
-                      inkApi().setTool(
+                      inkSetTool(
+                        editor,
                         tool?.type === 'erase' ? STEER_PEN : STEER_ERASER
                       )
                     }

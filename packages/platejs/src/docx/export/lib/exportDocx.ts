@@ -11,6 +11,7 @@ import {
   rangeEdges,
   rangeIsBackward,
   selectionRoot,
+  valueGet,
 } from '../../../core';
 import {
   PAGE_SETTINGS_FIELD_KEY,
@@ -402,7 +403,7 @@ const captureExportSnapshot = (
           readOnly: true,
         })
       : editor;
-  const stored = storedEditor.read.value();
+  const stored = valueGet(storedEditor);
 
   if (projection === 'review') {
     return Object.freeze({

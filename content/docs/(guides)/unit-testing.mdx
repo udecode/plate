@@ -50,6 +50,7 @@ Use `@platejs/test/react` when a test mounts `EditorContent` or drives DOM input
 ```tsx showLineNumbers
 import { createTestEditor } from '@platejs/test/react';
 import { ParagraphPlugin } from 'platejs/react';
+import { childrenGet } from 'platejs';
 
 const [editor, actions] = await createTestEditor({
   initialValue: [
@@ -59,7 +60,7 @@ const [editor, actions] = await createTestEditor({
 });
 
 await actions.type('Hello');
-expect(editor.read.children()).toEqual([
+expect(childrenGet(editor)).toEqual([
   { children: [{ text: 'Hello' }], type: 'paragraph' },
 ]);
 ```
@@ -87,10 +88,10 @@ Node elements such as `<hp />`, `<hheading />`, and `<htable />` represent docum
 1. Define an input fixture and an expected output fixture.
 2. Create an editor with the plugins under test.
 3. Run the transform inside `editor.update(...)` or its direct update method.
-4. Assert `editor.read.children()` and, when relevant, `editor.read.selection()`.
+4. Assert `childrenGet(editor)` and, when relevant, `selectionGet(editor)`.
 
 ```tsx showLineNumbers
-import { BaseBoldPlugin, createEditor } from 'platejs';
+import { BaseBoldPlugin, createEditor, childrenGet, toggleMark } from 'platejs';
 
 it('applies bold formatting', () => {
   const input = (
@@ -118,19 +119,19 @@ it('applies bold formatting', () => {
   });
 
   editor.update((tx) => {
-    tx.marks.toggle('bold');
+    toggleMark(tx, 'bold');
   });
 
-  expect(editor.read.children()).toEqual(output.children);
+  expect(childrenGet(editor)).toEqual(output.children);
 });
 ```
 
 ### Testing selection
 
-Compare `editor.read.selection()` against `projectTestSelectionRange(output.selection)`:
+Compare `selectionGet(editor)` against `projectTestSelectionRange(output.selection)`:
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs';
+import { createEditor, childrenGet, DeleteSlice, selectionGet } from 'platejs';
 
 it('collapses selection on backward delete', () => {
   const input = (
@@ -154,10 +155,10 @@ it('collapses selection on backward delete', () => {
     initialSelection: input.selection,
   });
 
-  editor.update.slice.delete({ direction: 'backward' });
+  editor.update((tx) => { tx.run(DeleteSlice, { direction: 'backward' }); });
 
-  expect(editor.read.children()).toEqual(output.children);
-  expect(editor.read.selection()).toEqual(
+  expect(childrenGet(editor)).toEqual(output.children);
+  expect(selectionGet(editor)).toEqual(
     projectTestSelectionRange(output.selection)
   );
 });
@@ -205,8 +206,8 @@ it('calls the keyDown handler', async () => {
 For multi-node plugins such as tables, assert both the resulting document tree and projected selection:
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs';
-import { BaseTablePlugin } from 'platejs/table';
+import { createEditor, childrenGet, selectionGet } from 'platejs';
+import { BaseTablePlugin, tableInsert } from 'platejs/table';
 
 describe('Table plugin', () => {
   it('inserts a table', () => {
@@ -251,11 +252,11 @@ describe('Table plugin', () => {
     });
 
     editor.update((tx) => {
-      tx.table.insert({ columns: 2, rows: 2 }, { select: true });
+      tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
     });
 
-    expect(editor.read.children()).toEqual(output.children);
-    expect(editor.read.selection()).toEqual(
+    expect(childrenGet(editor)).toEqual(output.children);
+    expect(selectionGet(editor)).toEqual(
       projectTestSelectionRange(output.selection)
     );
   });
@@ -268,7 +269,7 @@ Use `createDataTransfer` from `@platejs/test` when testing clipboard paste behav
 
 ```tsx showLineNumbers
 import { createDataTransfer } from '@platejs/test';
-import { BaseLinkPlugin, createEditor, LinkRules } from 'platejs';
+import { BaseLinkPlugin, createEditor, LinkRules, childrenGet, insertClipboardData } from 'platejs';
 
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
@@ -304,11 +305,9 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       initialSelection: input.selection,
     });
 
-    editor.api.dom.clipboard.insertData(
-      createDataTransfer(new Map([['text/plain', 'https://google.com']]))
-    );
+    insertClipboardData(editor, createDataTransfer(new Map([['text/plain', 'https://google.com']])));
 
-    expect(editor.read.children()).toEqual(output.children);
+    expect(childrenGet(editor)).toEqual(output.children);
   });
 });
 ```
@@ -352,7 +351,7 @@ const arbitrary = createEditorArbitrary(schema, {
 const editor = createEditor({ plugins });
 const value = arbitrary.generate(42);
 
-editor.read.schema.assertDocument({ children: value });
+editor.state.schema.assertDocument({ children: value });
 ```
 
 Pass `propertyValues` in options when a custom plugin declares a required property with a runtime `validate` function that cannot be inferred from the JSON contract alone. Call `arbitrary.next(random)` to draw from a custom PRNG, or compose with `fast-check` using `fc.integer().map(arbitrary.generate)`.

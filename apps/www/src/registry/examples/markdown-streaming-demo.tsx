@@ -3,6 +3,7 @@ import { cn } from 'cn';
 import { ArrowDownIcon, Code2Icon, PauseIcon, PlayIcon } from 'lucide-react';
 import { BaseFootnotePlugin } from 'platejs/footnote';
 import { FootnotePlugin } from 'platejs/footnote/react';
+import { markdownStream } from 'platejs/markdown';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import { useMemo, useState } from 'react';
 
@@ -83,7 +84,7 @@ export default function MarkdownStreamingDemo() {
     {
       plugins: PreviewKit,
       initialValue: ({ editor: created }) =>
-        initialBrief(created.api.markdown.stream()),
+        initialBrief(markdownStream(created)),
     },
     []
   );
@@ -101,7 +102,7 @@ export default function MarkdownStreamingDemo() {
   const player = useMarkdownStreamPlayer({
     editor,
     openStream: (mode) =>
-      (mode === 'static' ? editorStatic : editor).api.markdown.stream(),
+      markdownStream(mode === 'static' ? editorStatic : editor),
   });
   const { chunks, output, position, status } = player;
   const { away, outputRef, scrollToEnd } = useStreamFollow(output.status);

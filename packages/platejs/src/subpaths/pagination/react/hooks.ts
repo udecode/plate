@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import type { ElementNode, NodeKey } from '../../../core';
+import { nodeKey } from '../../../core';
 import type {
   PageBlockLocation,
   PageLayoutSnapshot,
@@ -139,7 +140,7 @@ export function useRunningMarker(
 export function useTableRowPageBreak(element?: ElementNode): number {
   const store = useContext(TableRowPageBreakContext);
   const editor = useOptionalEditor();
-  const rawKey = store && editor && element ? editor.read.key(element) : null;
+  const rawKey = store && editor && element ? nodeKey(editor, element) : null;
   const key = rawKey !== null && rawKey !== undefined ? String(rawKey) : '';
 
   const subscribe = useCallback(

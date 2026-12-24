@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { nodeKey } from '../../../core';
 import { useOptionalEditor } from '../../react';
 import { useIsomorphicLayoutEffect } from './dom-utils';
 import { useSurfaceControls } from './surface/controls';
@@ -33,7 +34,8 @@ export function useTableControls(
     {
       ...hosts,
       element: options.element,
-      tableNodeKey: editor?.read.key(options.element) ?? undefined,
+      tableNodeKey:
+        (editor ? nodeKey(editor, options.element) : undefined) ?? undefined,
       controlColumnWidth: options.controlColumnWidth,
     },
     options

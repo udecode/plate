@@ -11,6 +11,9 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot,
+  nodeGet,
+  selectionGet,
+  valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import {
@@ -106,7 +109,7 @@ export async function createThreadImpl(
           ? selectionRoot(
               input.target.range ??
                 sessionState.pendingRangeState ??
-                ctx.ed.read.selection()
+                selectionGet(ctx.ed)
             )
           : undefined;
   } catch {
@@ -130,7 +133,7 @@ export async function createThreadImpl(
     input.target.type === 'range' &&
     (input.target.range || input.data?.scope !== 'page')
   ) {
-    const rawSel = ctx.ed.read.selection();
+    const rawSel = selectionGet(ctx.ed);
     targetRange =
       input.target.range ??
       sessionState.pendingRangeState ??
@@ -146,7 +149,7 @@ export async function createThreadImpl(
       const points = [targetRange.anchor, targetRange.focus];
       return inv(
         points.every((pt) => {
-          const leaf = ctx.rootEd.read.node(pt.path, pt.root);
+          const leaf = nodeGet(ctx.rootEd, pt.path, pt.root);
           return (
             isTextNode(leaf) && pt.offset >= 0 && pt.offset <= leaf.text.length
           );
@@ -167,7 +170,7 @@ export async function createThreadImpl(
     ) {
       return inv('invalid-projection');
     }
-    const viewRoot = toDocRoot(ctx.ed.read.view.root());
+    const viewRoot = toDocRoot(ctx.ed.state.root);
     if (viewRoot && root !== undefined && viewRoot !== toDocRoot(root)) {
       return inv('wrong-root');
     }
@@ -183,10 +186,7 @@ export async function createThreadImpl(
       return inv('invalid-occurrence');
     }
     const docRoot = toDocRoot(root) ?? viewRoot;
-    if (
-      docRoot &&
-      !Object.hasOwn(ctx.rootEd.read.value().roots ?? {}, docRoot)
-    ) {
+    if (docRoot && !Object.hasOwn(valueGet(ctx.rootEd).roots ?? {}, docRoot)) {
       return inv('root-not-found');
     }
     const entry = findCommentElement(
@@ -198,7 +198,7 @@ export async function createThreadImpl(
     if (
       node.children.some(
         (child) =>
-          isElementNode(child) && !ctx.rootEd.read.schema.isInline(child)
+          isElementNode(child) && !ctx.rootEd.state.schema.isInline(child)
       )
     ) {
       return inv('empty-range');
@@ -424,7 +424,7 @@ export async function createThreadImpl(
       notifyActive(ctx);
     }
   }
-  if (historyMode !== 'skip' && !ctx.ed.read.view.isReadOnly()) {
+  if (historyMode !== 'skip' && !ctx.ed.state.readOnly) {
     recordCommentHistory(ctx, COMMENT_CREATION_HISTORY_EFFECT, {
       ...(anchor ? { anchor } : {}),
       previous: null,
@@ -441,12 +441,12 @@ export function beginPendingComment(
   opts?: Range | Readonly<{ range?: Range }>
 ): boolean {
   if (ctx.documentView) return false;
-  const rawSel = ctx.ed.read.selection();
+  const rawSel = selectionGet(ctx.ed);
   let range =
     (opts && 'anchor' in opts && 'focus' in opts ? opts : opts?.range) ??
     (isRange(rawSel) ? rawSel : null);
   if (!range) return false;
-  const scopedRoot = ctx.ed.read.view.root();
+  const scopedRoot = ctx.ed.state.root;
   if (scopedRoot && scopedRoot !== 'main' && !selectionRoot(range)) {
     range = {
       anchor: { ...range.anchor, root: scopedRoot },
@@ -457,11 +457,11 @@ export function beginPendingComment(
     const root = toDocRoot(selectionRoot(range));
     let blockPath: Path = range.anchor.path.slice(0, -1);
     while (blockPath.length > 1) {
-      const candidate = ctx.ed.read.node(blockPath, root);
+      const candidate = nodeGet(ctx.ed, blockPath, root);
       if (
         candidate &&
         isElementNode(candidate) &&
-        !ctx.ed.read.schema.isInline(candidate.type)
+        !ctx.ed.state.schema.isInline(candidate.type)
       ) {
         break;
       }
@@ -471,7 +471,7 @@ export function beginPendingComment(
       blockPath = [range.anchor.path[0]];
     }
     const blockNode =
-      blockPath.length > 0 ? ctx.ed.read.node(blockPath, root) : undefined;
+      blockPath.length > 0 ? nodeGet(ctx.ed, blockPath, root) : undefined;
     if (blockNode && isElementNode(blockNode)) {
       const leaves = collectTextLeavesInDoc(blockNode.children, blockPath);
       const firstLeaf = leaves[0];

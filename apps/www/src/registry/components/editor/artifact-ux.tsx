@@ -16,6 +16,7 @@ import {
   property,
   type Editor,
   type EditorDocumentValue,
+  valueGet,
 } from 'platejs';
 import {
   ARTIFACT_DESIGN_ACCENTS,
@@ -121,7 +122,7 @@ export function applyArtifactDesignRecordUpdate(
   targetId: string,
   patch: ArtifactDesignTokenValues
 ) {
-  const existing = readArtifactDesignRecord(editor.read.value(), targetId);
+  const existing = readArtifactDesignRecord(valueGet(editor), targetId);
   const validation = validateArtifactDesignRecord(
     { ...existing, ...patch, targetId },
     targetId

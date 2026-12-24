@@ -2,6 +2,7 @@
 
 import { PlusIcon } from 'lucide-react';
 import type { Value } from 'platejs';
+import { nodesReplaceChildren } from 'platejs';
 import {
   compileGuardrailRulepack,
   type GuardrailRulepack,
@@ -34,8 +35,8 @@ import {
   FINTECH_GUARDRAIL_PACK,
   GUARDRAIL_PRESETS,
   GuardrailsPanel,
-  GuardrailsPlugin,
   GuardrailsStatusBar,
+  guardrailsSetRulepack,
   HEALTHCARE_GUARDRAIL_PACK,
   UNSLOP_GUARDRAIL_PACK,
 } from '@/registry/components/editor/guardrails';
@@ -244,7 +245,7 @@ export function ComplianceGuardrailsPanel({
   });
 
   React.useEffect(() => {
-    editor.plugin(GuardrailsPlugin).api.setRulepack(compiledPack);
+    guardrailsSetRulepack(editor, compiledPack);
   }, [compiledPack, editor]);
 
   const handlePresetChange = (value: string) => {
@@ -254,7 +255,7 @@ export function ComplianceGuardrailsPanel({
       INITIAL_VALUE_BY_PRESET[nextPreset.id] ?? GUARDRAILS_INITIAL_VALUE;
     setPresetIndex(nextIndex);
     editor.update({ history: 'skip' }, (tx) => {
-      tx.nodes.replaceChildren(nextValue, { at: [] });
+      nodesReplaceChildren(tx, nextValue, { at: [] });
     });
   };
 

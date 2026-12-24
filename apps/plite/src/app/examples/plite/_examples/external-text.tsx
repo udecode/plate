@@ -8,6 +8,10 @@ import {
   editorCommands,
   schema,
   isTextNode,
+  selectionGet,
+  textInsert,
+  valueGet,
+  nodesAbove,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -47,17 +51,17 @@ const textSchema = defineEditorSchema('externalTextExampleSchema', {
 const externalTextLines = definePlugin('externalTextExampleLines', {
   commands: ({ handle }) => [
     handle(editorCommands.insertBreak, ({ state }) => {
-      const selection = state.selection();
+      const selection = selectionGet(state);
 
       if (
         !selection ||
-        !state.nodes.above({ at: selection, type: 'external-text' })
+        !nodesAbove(state, { at: selection, type: 'external-text' })
       ) {
         return false;
       }
 
       return state.transaction((tx) => {
-        tx.text.insert('\n', { at: selection });
+        textInsert(tx, '\n', { at: selection });
       });
     }),
   ],
@@ -370,8 +374,8 @@ const Status = () => {
   const snapshot = useEditorSelector((current) =>
     JSON.stringify(
       {
-        selection: current.read.selection(),
-        value: current.read.value(),
+        selection: selectionGet(current),
+        value: valueGet(current),
       },
       null,
       2

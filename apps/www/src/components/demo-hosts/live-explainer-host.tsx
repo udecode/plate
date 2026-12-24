@@ -1,6 +1,7 @@
 'use client';
 
 import { ListTodoIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { nodesSet, valueGet } from 'platejs';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -226,13 +227,13 @@ function InsertBlockPopover() {
       if (!mountedRef.current) return;
 
       const next = reader.pushLine(line);
-      const index = editor.read
-        .value()
-        .children.findIndex((node) => 'id' in node && node.id === id);
+      const index = valueGet(editor).children.findIndex(
+        (node) => 'id' in node && node.id === id
+      );
 
       if (!next || index === -1) continue;
       editor.update({ history: 'merge' }, (tx) =>
-        tx.nodes.set({ spec: next }, { at: [index] })
+        nodesSet(tx, { spec: next }, { at: [index] })
       );
     }
 

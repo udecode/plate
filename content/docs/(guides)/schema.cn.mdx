@@ -113,7 +113,7 @@ const editor = createEditor({
 
 ## 只读元素
 
-当编辑命令不得修改元素内部或其后代时，在元素声明上设置 `readOnly: true`。使用 `editor.read.schema.isReadOnly(element)` 查询编译后的标志。
+当编辑命令不得修改元素内部或其后代时，在元素声明上设置 `readOnly: true`。使用 `editor.state.schema.isReadOnly(element)` 查询编译后的标志。
 
 - **全祖先拒绝：** 文本输入、行与块换行（包括 `tx.break.exit`）、切片编辑、`tx.blocks.*` 以及 `NodeSelection` 删除都会拒绝写入 `readOnly` 元素内部、其任意后代或 `readOnly` 元素所拥有的任何 `contentRoots`。在可写父节点内，`readOnly` 块旁边的兄弟节点插入、复制与退出仍然允许，从外部整体删除该块也同样允许。
 - **Mark：** 扩展选区的 mark 命令（`tx.marks.{add,remove,toggle}`）会跳过 `readOnly` 祖先内的文本叶子，同时更新同一范围内的可写叶子。折叠选区下的待定 mark 写入（`tx.marks.{add,remove,toggle,set}`）在 `readOnly` 子树内会被拒绝。
@@ -124,21 +124,21 @@ Schema 的 `readOnly` 是一种编辑拒绝机制（空操作或跳过叶子）�
 ## 校验文档
 
 ```ts
-editor.read.schema.assertDocument(document);
-editor.read.schema.assertFragment(children);
+editor.state.schema.assertDocument(document);
+editor.state.schema.assertFragment(children);
 ```
 
 校验会根据已编译的 Schema 检查完整文档或闭合子节点，但不会发布内容。除 `children`、`roots`、`meta` 和 `records` 之外的顶层字段、未知词汇、无效属性值、非法 root 归属以及语法违规都不会成为部分接受的文档。
 
 当文档包含未注册的元素类型时，校验会抛出 `code: 'unknown-element'` 的 `EditorSchemaValidationError`。默认段落节点必须使用 `type: 'paragraph'`（例如 `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`）。如果编辑器拒绝了 `'p'` 或 `'paragraph'`，请将 `'p'` 替换为 `'paragraph'`，确认已注册 `ParagraphPlugin`（或 `BaseParagraphPlugin`），或者对旧版 v53 文档运行 `platejs/migrations` 中的 `migrateV54`。
 
-使用 `editor.read.schema.create(...)` 构造合法节点，并使用 `isMarkableVoid`、`isInline`、`isVoid`、`isIsolating` 和 `isObject` 查询行为。具体的读取方法详见 [Editor API](/docs/api/editor-api#schema-behavior)。
+使用 `editor.state.schema.create(...)` 构造合法节点，并使用 `isMarkableVoid`、`isInline`、`isVoid`、`isIsolating` 和 `isObject` 查询行为。具体的读取方法详见 [Editor API](/docs/api/editor-api#schema-behavior)。
 
 ## 适配外部内容
 
 | 输入 | 操作 |
 | --- | --- |
-| 完整文档快照 | `tx.value.replace(...)` |
+| 完整文档快照 | `valueReplace(tx, ...)` |
 | 定向命名 root 变更 | `tx.roots.create`、`fork`、`replace` 或 `delete` |
 | 闭合或开放切片内容 | `ContentSlice`（`ContentSlice.closed(...)`）与 `tx.slice.replace(...)` |
 | 游离适配预览 | `state.slice.fitContent(...)` |
@@ -153,7 +153,7 @@ editor.read.schema.assertFragment(children);
 
 ## 身份与升级
 
-`editor.read.schema.identity()` 返回派生身份或命名身份。同时省略 `id` 与 `version` 时生成派生身份；同时提供两者则使用应用自有的谱系。指纹包含已编译的语义，包括 root 语法。
+`editor.state.schema.identity()` 返回派生身份或命名身份。同时省略 `id` 与 `version` 时生成派生身份；同时提供两者则使用应用自有的谱系。指纹包含已编译的语义，包括 root 语法。
 
 当存储数据需要不同语义时，请变更 Schema 版本。保存 `{ document, schema }`，并使用 `platejs/migrations` 中的 `defineDocumentMigrations` 与 `migrateDocument` 在当前 Schema 适配之前升级持久化信封。不要将 normalizer 用作历史迁移运行器。
 

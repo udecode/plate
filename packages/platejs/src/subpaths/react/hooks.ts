@@ -5,6 +5,8 @@ import {
   type PluginHandle,
   sameValue,
   type Selection,
+  childrenGet,
+  selectionGet,
 } from '../../core';
 import { ElementContext } from '../../react';
 import { usePluginState as useCorePluginState } from '../../react/context';
@@ -25,11 +27,11 @@ export const useModelEditor = (): Editor =>
 
 /** Subscribes to the top-level children array of the editor or a named root. */
 export const useEditorValue = (root?: string): readonly Descendant[] =>
-  useEditorSelector((ed) => ed.read.children(root));
+  useEditorSelector((ed) => childrenGet(ed, root));
 
 /** Subscribes to the current selection of the active editor. */
 export const useSelection = (): Selection | null =>
-  useEditorSelector((ed) => ed.read.selection());
+  useEditorSelector((ed) => selectionGet(ed));
 
 /** Resolves the bound plugin instance for a plugin handle on the active editor. */
 export function usePlugin<THandle extends AnyHandle>(
@@ -77,9 +79,7 @@ export function useRootEditor(
   const readOnly = options?.readOnly;
   const scoped = useMemo(() => {
     const targetRoot = !root || root === 'main' ? undefined : root;
-    return !inside &&
-      editor.read.view.root() === targetRoot &&
-      readOnly === undefined
+    return !inside && editor.state.root === targetRoot && readOnly === undefined
       ? editor
       : createEditorView(editor, {
           ...(readOnly !== undefined && { readOnly }),

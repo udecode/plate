@@ -290,9 +290,9 @@ with its canonical owner.
 | `rules.merge` | Core rule engine plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
 | `rules.normalize` | Core rule engine plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesnormalize) |
 | `rules.selection` | Affinity core plugin plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesselection) |
-| `tx.nodes.merge(...)` | Plate transaction command | [Transforms](/docs/api/editor-transforms#txnodesmergeoptions) |
+| `nodesMerge(tx, ...)` | Plate transaction verb | [Transforms](/docs/api/editor-transforms#nodesmergetx-options) |
 | `editorReads.nodes.shouldMergeNodesRemovePrevNode` | Internal Plate descriptor extended by Plate merge-rule middleware | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
-| `tx.plugin(TablePlugin).merge()` | Table feature package | [Table](/docs/table#editing-behavior) |
+| `tableMerge(tx)` | Table feature package | [Table](/docs/table#editing-behavior) |
 
 
 ## Correction timing
@@ -314,7 +314,7 @@ must validate against that schema; they are not accepted for later repair.
 ### Whole-document repair
 
 ```ts
-editor.update.value.repair();
+editor.update((tx) => { valueRepair(tx); });
 ```
 
 Call this when loaded data or an installed correction needs an all-root

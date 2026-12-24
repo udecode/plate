@@ -37,9 +37,19 @@ import {
   isElementNode,
   nodeText,
   nodeTexts,
+  nodesInsert,
+  nodesRemove,
+  nodesReplaceChildren,
+  textDelete,
+  textInsert,
+  valueGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { createMarkdownBridgeCodec } from 'platejs/markdown';
+import {
+  AuthoredPlugin,
+  authoredDecide,
+  authoredPropose,
+} from 'platejs/authored';
+import { createMarkdownBridgeCodec, markdownParse } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync';
 import {
@@ -294,16 +304,16 @@ const stageProposal = (
   proposed: readonly Descendant[],
   proposal: VaultAgentProposal
 ) => {
-  const live = editor.read.value().children;
+  const live = valueGet(editor).children;
 
   createEditorView(editor, { authorId: proposal.authorId }).update((tx) => {
     tx.history.skip();
-    tx.plugin(AuthoredPlugin).propose({
+    authoredPropose(tx, {
       changeId: proposal.id,
       data: { reason: proposal.summary },
     });
     for (let index = live.length - 1; index >= proposed.length; index -= 1) {
-      tx.nodes.remove({ at: [index] });
+      nodesRemove(tx, { at: [index] });
     }
     let offset = 0;
 
@@ -312,7 +322,7 @@ const stageProposal = (
       const current = live[index];
 
       if (!current) {
-        tx.nodes.insert(block, { at: [at] });
+        nodesInsert(tx, block, { at: [at] });
 
         return;
       }
@@ -320,8 +330,8 @@ const stageProposal = (
         return;
       }
       if (current.type !== block.type) {
-        tx.nodes.remove({ at: [at] });
-        tx.nodes.insert(block, { at: [at] });
+        nodesRemove(tx, { at: [at] });
+        nodesInsert(tx, block, { at: [at] });
         offset += 1;
 
         return;
@@ -347,9 +357,9 @@ const stageProposal = (
 
       if (!anchor || !focus || before === after) return;
       if (before.length - end > start) {
-        tx.text.delete({ at: { anchor, focus } });
+        textDelete(tx, { at: { anchor, focus } });
       }
-      if (insert) tx.text.insert(insert, { at: anchor });
+      if (insert) textInsert(tx, insert, { at: anchor });
     });
   });
 };
@@ -585,7 +595,7 @@ const findClashTarget = (editor: NoteEditor, disk: string) => {
   const diskLines = disk
     .split('\n')
     .map((line) => line.replace(LIST_MARKER, '').trim());
-  const targets = editor.read.value().children.flatMap((block, blockIndex) => {
+  const targets = valueGet(editor).children.flatMap((block, blockIndex) => {
     if (!isElementNode(block) || block.type !== 'paragraph') return [];
     const text = nodeText(block).trim();
     const lineIndex = text ? diskLines.indexOf(text) : -1;
@@ -654,7 +664,7 @@ const stageDraft = async (
   if (draft.baseSha256 && draft.baseSha256 !== baseSha256) {
     return 'The file changed after the agent read it. Refused';
   }
-  const parsed = editor.api.markdown.parse(draft.proposedMarkdown, {
+  const parsed = markdownParse(editor, draft.proposedMarkdown, {
     lossPolicy: 'allow',
   });
 
@@ -1554,7 +1564,7 @@ export function VaultBridgeWorkbench({
 
     view.editor.update((tx) => {
       tx.history.skip();
-      const decision = tx.plugin(AuthoredPlugin).decide({
+      const decision = authoredDecide(tx, {
         action,
         all: true,
         authorId: staged.authorId,
@@ -1622,7 +1632,7 @@ export function VaultBridgeWorkbench({
       const sides = clashSides(target.text);
 
       editor.update((tx) => {
-        tx.nodes.replaceChildren([{ text: sides.editor }], {
+        nodesReplaceChildren(tx, [{ text: sides.editor }], {
           at: [target.blockIndex],
         });
       });

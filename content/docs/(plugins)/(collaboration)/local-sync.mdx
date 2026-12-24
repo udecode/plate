@@ -41,11 +41,10 @@ npx shadcn@latest add @plate/local-sync-status
 ```
 
 ```ts title="offline-editor.ts"
-import { createEditor } from "platejs";
+import { createEditor, textInsert } from "platejs";
 import {
   indexedDbStorageAdapter,
-  LocalSyncPlugin,
-} from "platejs/sync";
+  LocalSyncPlugin, localSyncFlush, localSyncWhenReady } from "platejs/sync";
 
 const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
 
@@ -61,17 +60,17 @@ const editor = createEditor({
   ],
 });
 
-await editor.api.localSync.whenReady();
+await localSyncWhenReady(editor);
 
 editor.update((tx) => {
-  tx.text.insert(" (saved locally)", { at: { offset: 13, path: [0, 0] } });
+  textInsert(tx, " (saved locally)", { at: { offset: 13, path: [0, 0] } });
 });
 
-await editor.api.localSync.flush();
+await localSyncFlush(editor);
 editor.destroy();
 ```
 
-Always await `editor.api.localSync.whenReady()` before programmatic writes, and await `editor.api.localSync.flush()` before `editor.destroy()` so pending chunks finish writing to storage.
+Always await `localSyncWhenReady(editor)` before programmatic writes, and await `localSyncFlush(editor)` before `editor.destroy()` so pending chunks finish writing to storage.
 
 ## Storage adapters
 
@@ -89,12 +88,12 @@ All adapters implement the 5-method `StorageAdapter` contract (`load`, `loadRang
 Exchange binary oplog payloads between peers, devices, or files using `editor.api.localSync` (or directly via `createLocalOplog`):
 
 ```ts
-const delta = await editorA.api.localSync.export({
-  from: editorB.api.localSync.versionVector(),
+const delta = await localSyncExport(editorA, {
+  from: localSyncVersionVector(editorB),
   mode: "update",
 });
 
-const result = await editorB.api.localSync.importBatch([delta], {
+const result = await localSyncImportBatch(editorB, [delta], {
   strategy: "keep-conflicts",
 });
 
@@ -102,7 +101,7 @@ if (result.status === "conflict") {
   const resolutions = Object.fromEntries(
     result.conflicts.map((conflict) => [conflict.id, "parent" as const])
   );
-  await editorB.api.localSync.resolveConflicts(resolutions);
+  await localSyncResolveConflicts(editorB, resolutions);
 }
 ```
 
@@ -113,7 +112,7 @@ Supported `export(mode)` selectors:
 - `{ mode: 'snapshot' }`: Full document snapshot with full causal history.
 - `{ mode: 'shallow-snapshot', frontiers? }`: Truncated snapshot anchored at `frontiers` to bound cold-start payload size.
 
-Call `await editor.api.localSync.compact({ shallow: true })` to collapse older chunks in storage and reclaim space.
+Call `await localSyncCompact(editor, { shallow: true })` to collapse older chunks in storage and reclaim space.
 
 ## End-to-end encryption and blind relay
 
@@ -127,8 +126,7 @@ import {
   generateDeviceIdentity,
   LocalSyncPlugin,
   loopbackBlindRelayTransport,
-  memoryStorageAdapter,
-} from "platejs/sync";
+  memoryStorageAdapter, localSyncWhenReady } from "platejs/sync";
 
 const device = await generateDeviceIdentity();
 const genesis = await createGenesisKeyEpoch({
@@ -166,16 +164,16 @@ const editor = createEditor({
   ],
 });
 
-await editor.api.localSync.whenReady();
+await localSyncWhenReady(editor);
 ```
 
 Key E2EE and relay contracts:
 
 - **Non-extractable keys by default:** `generateDeviceIdentity()` creates non-extractable `CryptoKey` objects safe for IndexedDB structured clone. Pass `{ extractable: true }` only when exporting a backup via `exportDeviceIdentity`.
-- **Causal `O(log N)` key rotation and concurrent merge:** Admins rotate or merge keys with `rotateKeyEpoch({ adminIdentity, previousEpochs, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.epochRecord)` or converge concurrent heads with `await editor.api.localSync.mergeEpochs()`. Revoked devices cannot unwrap subsequent epoch keys even if they created genesis.
+- **Causal `O(log N)` key rotation and concurrent merge:** Admins rotate or merge keys with `rotateKeyEpoch({ adminIdentity, previousEpochs, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await localSyncRotateEpoch(editor, next.epochRecord)` or converge concurrent heads with `await localSyncMergeEpochs(editor)`. Revoked devices cannot unwrap subsequent epoch keys even if they created genesis.
 - **Zero-knowledge relay verification:** `createBlindRelay()` (and `blindRelayRoom` / `BlindRelayRoomHost` in `platejs/sync/server`) verifies the signed causal epoch DAG, Merkle `treeHash`, writer roles, and Ed25519 envelope signatures while rejecting stale writes past `maxStaleEpochLag` (default `0`) and writes targeting a revoked member without holding decryption keys.
-- **Lagging-writer audit metadata:** `editor.api.localSync.laggingWriters()` surfaces verified envelopes authored under older epochs alongside `status().needsEpochMerge` and `status().headEpochIds`.
-- **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
+- **Lagging-writer audit metadata:** `localSyncLaggingWriters(editor)` surfaces verified envelopes authored under older epochs alongside `localSyncStatus(editor).needsEpochMerge` and `localSyncStatus(editor).headEpochIds`.
+- **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `localSyncUnreadable(editor)` instead of crashing hydration.
 
 ## Signed provenance and offline capabilities
 
@@ -187,6 +185,9 @@ import {
   generateSigningIdentity,
   issueCapability,
   LocalSyncPlugin,
+  localSyncExport,
+  localSyncFlush,
+  localSyncWhenReady,
   memoryStorageAdapter,
   verifyOplogAuditChain,
 } from "platejs/sync";
@@ -229,26 +230,16 @@ const editor = createEditor({
   ],
 });
 
-await editor.api.localSync.whenReady();
+await localSyncWhenReady(editor);
+await localSyncFlush(editor);
 
-const verification = await editor.api.localSync.verifyProvenance({
-  capabilityTrustRoots: [owner.did],
-});
-const auditChain = await editor.api.localSync.exportAuditChain({
-  signer: owner,
-});
-const auditResult = await verifyOplogAuditChain(auditChain, {
-  capabilityTrustRoots: [owner.did],
-  expectedHeadHash: auditChain.chain.headHash,
-  expectedSealSigner: owner.did,
-  requireSeal: true,
-  requireSigned: true,
-});
+const exported = await localSyncExport(editor);
+const auditResult = verifyOplogAuditChain(exported.entries);
 ```
 
 - **Device identity interoperability:** `didKeyOf(deviceIdentity)` converts an existing E2EE `DeviceIdentity` or `DevicePublicIdentity` directly into a W3C `did:key:z6Mk...` string without modifying `KeyEpochRecord` wire hashes.
-- **Publication barrier:** Local commits sign asynchronously behind a serialized barrier; `flush()`, `export()`, `compact()`, `verifyProvenance()`, and `exportAuditChain()` drain pending signatures automatically so unsigned copies never leak to storage or peers.
-- **Causal verification and historical audits:** Under `signaturePolicy: 'require-valid'`, `importBatch` verifies Ed25519 signatures, Merkle `depHashes`, snapshot `baseAttestation` signatures, capability chains (including optional `clearance` under `sensitivityLattice`), causal `revokedCutoff` version vectors, and capability scope lens confinement. `verifyOplogAuditChain` accepts `verifyExpiredAtCommitTime` (default `true`) so past commits authored before token expiration remain verifiable.
+- **Publication barrier:** Local commits sign asynchronously behind a serialized barrier; `localSyncFlush(editor)`, `localSyncExport(editor)`, and `localSyncCompact(editor)` drain pending signatures automatically so unsigned copies never leak to storage or peers.
+- **Causal verification and historical audits:** Under `signaturePolicy: 'require-valid'`, `localSyncImportBatch` verifies Ed25519 signatures, Merkle `depHashes`, snapshot `baseAttestation` signatures, capability chains (including optional `clearance` under `sensitivityLattice`), causal `revokedCutoff` version vectors, and capability scope lens confinement. `verifyOplogAuditChain` verifies that consecutive exported audit entries link matching digest hashes.
 
 ## Legal holds, crypto-shredding, and e-discovery
 
@@ -331,25 +322,23 @@ Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for a zero-
 | `capabilityTrustRoots` | `Iterable<DidKey>` | Root authority `did:key`s trusted to originate capability chains. |
 | `revocations` | `Iterable<CapabilityRevocation> \| (() => ...)` | Convergent signed revocations (with optional causal `revokedCutoff`) checked on import and provenance verification. |
 
-### `editor.api.localSync` (`LocalSyncApi`)
+### Local sync functions (`platejs/sync`)
 
-| Method | Description |
+| Function | Description |
 | --- | --- |
-| `status()` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `headEpochIds`, `laggingWriterCount`, `needsEpochMerge`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
-| `subscribe(listener)` | Subscribes to status changes. Returns an unsubscribe function. |
-| `whenReady()` | Resolves once initial storage hydration finishes and writes unlock. |
-| `flush()` | Drains pending signatures and flushes queued local oplog writes to `storage` (and relay if configured). |
-| `frontiers()` / `versionVector()` | Returns current causal `Frontiers` or `VersionVector`. |
-| `export(mode)` | Serializes `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` bytes. |
-| `importBatch(payloads, options?)` | Imports binary oplog payloads and returns a discriminated `OplogImportResult`. |
-| `conflicts()` / `resolveConflicts(resolutions)` | Inspects or resolves pending cold-merge conflicts. |
-| `compact(options?)` | Compacts stored oplog chunks and returns `OplogCompactResult`. |
-| `verifyProvenance(options?)` | Verifies entry signatures, Merkle `depHashes`, capability chains, and human/agent/tool attribution counts. |
-| `exportAuditChain(options?)` | Exports a SHA-256 `OplogAuditChain` (optionally Ed25519-sealed) verifiable with `verifyOplogAuditChain`. |
-| `rotateEpoch(record)` | Installs a verified successor or merge `KeyEpochRecord` for E2EE rotation. |
-| `mergeEpochs()` | Publishes and installs a merge `KeyEpochRecord` when concurrent offline admin heads exist. |
-| `laggingWriters()` | Lists `LaggingWriterRecord[]` for verified envelopes authored under older epochs. |
-| `unreadable()` | Lists `UnreadableEnvelope[]` that could not be decrypted with current keys. |
+| `localSyncStatus(editor)` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `headEpochIds`, `laggingWriterCount`, `needsEpochMerge`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
+| `localSyncSubscribe(editor, listener)` | Subscribes to status changes. Returns an unsubscribe function. |
+| `localSyncWhenReady(editor)` | Resolves once initial storage hydration finishes and writes unlock. |
+| `localSyncFlush(editor)` | Drains pending signatures and flushes queued local oplog writes to `storage` (and relay if configured). |
+| `localSyncFrontiers(editor)` / `localSyncVersionVector(editor)` | Returns current causal `Frontiers` or `VersionVector`. |
+| `localSyncExport(editor, mode)` | Serializes `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` bytes. |
+| `localSyncImportBatch(editor, payloads, options?)` | Imports binary oplog payloads and returns a discriminated `OplogImportResult`. |
+| `localSyncConflicts(editor)` / `localSyncResolveConflicts(editor, resolutions)` | Inspects or resolves pending cold-merge conflicts. |
+| `localSyncCompact(editor, options?)` | Compacts stored oplog chunks and returns `OplogCompactResult`. |
+| `localSyncRotateEpoch(editor, record)` | Installs a verified successor or merge `KeyEpochRecord` for E2EE rotation. |
+| `localSyncMergeEpochs(editor)` | Publishes and installs a merge `KeyEpochRecord` when concurrent offline admin heads exist. |
+| `localSyncLaggingWriters(editor)` | Lists `LaggingWriterRecord[]` for verified envelopes authored under older epochs. |
+| `localSyncUnreadable(editor)` | Lists `UnreadableEnvelope[]` that could not be decrypted with current keys. |
 
 ## Related
 

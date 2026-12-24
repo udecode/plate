@@ -6,6 +6,10 @@ import {
   isElementNode,
   pathEquals,
   sameValue,
+  blockCount,
+  childrenGet,
+  fragmentGet,
+  selectionGet,
 } from '../../../core';
 import { useOptionalEditor } from '../../react/controller';
 import { useEditorSelector } from '../../react/selectors';
@@ -70,12 +74,12 @@ export function useDocumentStats(options?: {
   return useEditorSelector(
     editor,
     (ed) => {
-      const counts = countDocumentText(ed.read.children(), ed, cache);
+      const counts = countDocumentText(childrenGet(ed), ed, cache);
       const rate = options?.wordsPerMinute;
-      const selection = options?.includeSelection ? ed.read.selection() : null;
+      const selection = options?.includeSelection ? selectionGet(ed) : null;
       return {
         ...counts,
-        blocks: ed.read.blockCount(),
+        blocks: blockCount(ed),
         readingMinutes: Math.ceil(
           counts.words /
             (rate && rate > 0 && Number.isFinite(rate) ? rate : 200)
@@ -84,7 +88,7 @@ export function useDocumentStats(options?: {
           selection?.kind === 'text' &&
           (selection.anchor.offset !== selection.focus.offset ||
             !pathEquals(selection.anchor.path, selection.focus.path))
-            ? countDocumentText(ed.read.fragment(selection), ed, cache)
+            ? countDocumentText(fragmentGet(ed, selection), ed, cache)
             : null,
       };
     },

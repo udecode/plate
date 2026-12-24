@@ -1,7 +1,7 @@
 'use client';
 
-import type { NodeKey } from 'platejs';
-import { BaseBoardPlugin } from 'platejs/board';
+import { nodesGet, nodeKey } from 'platejs';
+import { BaseBoardPlugin, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -353,7 +353,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     if (plant === 'cull-endpoints') {
       const sees = meets(view.state().camera).point;
       const kept = [...viewport.mountedKeys].filter((key) => {
-        const node = editor.read.nodes.get(key)?.[0] as StoredNode | undefined;
+        const node = nodesGet(editor, key)?.[0] as StoredNode | undefined;
 
         if (node?.start && node.end && !sees(node.start) && !sees(node.end)) {
           plantWork.endpointCulls += 1;
@@ -380,7 +380,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     }
     if (plant === 'drag-members-unmount' && handle.dragFrame) {
       const kept = [...viewport.mountedKeys].filter((key) => {
-        const node = editor.read.nodes.get(key)?.[0] as StoredNode | undefined;
+        const node = nodesGet(editor, key)?.[0] as StoredNode | undefined;
 
         if (node?.place?.frame !== handle.dragFrame) return true;
         plantWork.unmountedMembers += 1;
@@ -643,17 +643,15 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     const mounted = useEditor();
 
     React.useLayoutEffect(() => {
-      const board = editor.read((state) => state.key(props.element));
+      const board = editor.read((state) => nodeKey(state, props.element));
       if (board === null) return undefined;
       const onKey = (event: KeyboardEvent) => {
         if (typeof event.key !== 'string' || event.key.length !== 1) return;
         plantWork.viewScans += 1;
         stats.geometryScans += 1;
-        const boardPlugin = mounted.plugin(BaseBoardPlugin) as {
-          readonly api?: { readonly shapes?: (id: NodeKey) => unknown };
-          readonly read?: { readonly shapes?: (id: NodeKey) => unknown };
-        };
-        (boardPlugin.read?.shapes ?? boardPlugin.api?.shapes)?.(board);
+        if (mounted.plugin(BaseBoardPlugin).installed) {
+          boardShapes(mounted, board);
+        }
       };
 
       window.addEventListener('keydown', onKey, true);

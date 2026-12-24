@@ -1,3 +1,4 @@
+import { rootGet, rootsReplace, valueGet } from '../../core';
 import {
   DEFAULT_TRANSCLUSION_ELEMENT_TYPE,
   DEFAULT_TRANSCLUSION_ROOT_PREFIX,
@@ -156,7 +157,7 @@ const findPortals = (
       if (n.type === type) out.push({ node: n as ElementNode, path, root });
       else if (Array.isArray(n.children)) walk(n.children, path, root);
     });
-  const val = ed.read.value();
+  const val = valueGet(ed);
   walk(val.children, []);
   if (named && val.roots) {
     for (const [k, nodes] of Object.entries(val.roots)) {
@@ -196,7 +197,7 @@ export function createWorkspaceTransclusionHost(
     const ed = b.ctx.editor;
     if (!validId(id, config) || !isTransclusionEditorMutable(ed)) return null;
     const key = toTransclusionRootKey(id, config);
-    const cur = ed.read.root(key);
+    const cur = rootGet(ed, key);
     if (!cur) return null;
     const norm = b.ctx.normalizeContent ?? options.normalizeContent;
     const content = norm ? norm(clone(raw)) : clone(raw);
@@ -207,12 +208,12 @@ export function createWorkspaceTransclusionHost(
     applyingRemote = true;
     try {
       ed.update({ history: 'skip', tags: ['transclusion-remote'] }, (tx) =>
-        tx.roots.replace(key, content)
+        rootsReplace(tx, key, content)
       );
     } finally {
       applyingRemote = false;
     }
-    const applied = ed.read.root(key) ?? content;
+    const applied = rootGet(ed, key) ?? content;
     b.tracked.set(id, applied);
     return applied;
   };
@@ -328,7 +329,7 @@ export function createWorkspaceTransclusionHost(
   const reconcileBinding = async (b: Binding): Promise<void> => {
     const { scope } = b.ctx;
     if (destroyed || active !== b || !b.ctx.syncConnected || !scope) return;
-    b.tracked = readRoots(b.ctx.editor.read.value().roots, config);
+    b.tracked = readRoots(valueGet(b.ctx.editor).roots, config);
     if (b.tracked.size === 0) return;
     let changed = false;
     for (const [id, room] of b.tracked) {
@@ -365,7 +366,7 @@ export function createWorkspaceTransclusionHost(
               b,
               id,
               prev,
-              b.ctx.editor.read.root(toTransclusionRootKey(id, config)),
+              rootGet(b.ctx.editor, toTransclusionRootKey(id, config)),
               srv
             )
           ) {
@@ -401,7 +402,7 @@ export function createWorkspaceTransclusionHost(
     } finally {
       applyingRemote = false;
     }
-    b.tracked = readRoots(b.ctx.editor.read.value().roots, config);
+    b.tracked = readRoots(valueGet(b.ctx.editor).roots, config);
     announce();
     rebuild();
   };
@@ -507,12 +508,12 @@ export function createWorkspaceTransclusionHost(
         },
         inFlight: new Set(),
         serverIds: new Set(),
-        tracked: readRoots(input.editor.read.value().roots, config),
+        tracked: readRoots(valueGet(input.editor).roots, config),
         unsub: () => {},
       };
       b.unsub = input.editor.subscribeCommit((commit) => {
         if (destroyed || active !== b) return;
-        const cur = readRoots(b.ctx.editor.read.value().roots, config);
+        const cur = readRoots(valueGet(b.ctx.editor).roots, config);
         if (applyingRemote) {
           b.tracked = cur;
           return;
@@ -587,7 +588,7 @@ export function createWorkspaceTransclusionHost(
     },
     registerPortalAttached: (id: string, content: Value) => {
       if (!active || !validId(id, config)) return;
-      active.tracked = readRoots(active.ctx.editor.read.value().roots, config);
+      active.tracked = readRoots(valueGet(active.ctx.editor).roots, config);
       if (active.ctx.scope) {
         cache.upsertLive(active.ctx.scope, id, content, active.ctx.documentId);
       }

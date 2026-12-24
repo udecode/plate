@@ -1,5 +1,6 @@
 'use client';
 
+import { isEditorFocused } from 'platejs';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -785,7 +786,7 @@ export function useMenuRoot(
           keepEditorFocus:
             touchPressRef.current &&
             !!toolbar &&
-            !!editor?.api.dom.isFocused() &&
+            !!(editor ? isEditorFocused(editor) : undefined) &&
             softKeyboardUp(
               toolbar.ownerDocument ?? triggerRef.current?.ownerDocument
             ),

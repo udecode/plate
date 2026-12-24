@@ -48,9 +48,11 @@ export type NodesSetOpts = {
   readonly match?: (node: Descendant, path: Path) => boolean;
   readonly root?: string;
   readonly split?: boolean;
-  readonly type?: string;
+  readonly type?: unknown;
+  readonly voids?: boolean;
 };
 
+/** Replaces a targeted node with new node(s) in a transaction. */
 export const nodesReplace = (
   tx: Transaction,
   nodes: Descendant | readonly Descendant[],
@@ -133,6 +135,7 @@ export const nodesReplace = (
   }
 };
 
+/** Replaces all children of a targeted element node in a transaction. */
 export const nodesReplaceChildren = (
   tx: Transaction,
   nodes: Parameters<TxNodesHelper['replaceChildren']>[0],
@@ -231,7 +234,7 @@ export const nodesReplaceChildren = (
       (indices.length <= 1 ||
         indices.every((ri, k) => k === 0 || indices[k - 1] - ri === 1))
     ) {
-      rawTx.nodes.replaceChildren(preparedNodes, {
+      nodesReplaceChildren(rawTx, preparedNodes, {
         ...opts,
         at: parentPath,
         count: indices.length,
@@ -242,7 +245,7 @@ export const nodesReplaceChildren = (
     }
     for (const ri of indices) {
       if (intercepted) {
-        rawTx.nodes.replaceChildren([], {
+        nodesReplaceChildren(rawTx, [], {
           at: parentPath,
           count: 1,
           index: ri,
@@ -258,7 +261,7 @@ export const nodesReplaceChildren = (
       );
       const insertIdx = (indices.at(-1) ?? initialIdx) + kept;
       if (intercepted) {
-        rawTx.nodes.replaceChildren(preparedNodes, {
+        nodesReplaceChildren(rawTx, preparedNodes, {
           at: parentPath,
           count: 0,
           index: insertIdx,
@@ -328,6 +331,7 @@ const setPropsAndMerge = (
   }
 };
 
+/** Sets properties on targeted or matching nodes in a transaction. */
 export const nodesSet = (
   tx: Transaction,
   props: Readonly<Record<string, unknown>>,
@@ -430,6 +434,7 @@ export const nodesSet = (
   if (loc) setPropsAndMerge(rawTx, draft, loc.path, props, loc.root);
 };
 
+/** Unsets named properties on targeted or matching nodes in a transaction. */
 export const nodesUnset = (
   tx: Transaction,
   keys: string | readonly string[],

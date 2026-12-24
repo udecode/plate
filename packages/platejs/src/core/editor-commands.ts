@@ -1,29 +1,37 @@
 import type { Command } from './command';
-import { runNormalizedCommandMiddleware } from './command-middleware';
 import {
+  type CommandLocation,
   Delete,
   DeleteSlice,
   InitializeSelection,
-  type InitializeSelectionInput,
   InsertBreak,
+  InsertData,
+  InsertNodes,
   InsertText,
-  type InsertTextInput,
   MoveSelection,
+  RemoveNodes,
   ReplaceSlice,
   type ReplaceSliceInput,
+  SetNodes,
   ToggleMark,
 } from './commands';
 import { getEditorPluginRuntime, resolveCommandName } from './editor-plugins';
 import type { Editor } from './editor-types';
+import { isString } from './plugin-utils';
 import { isPlainRecord } from './step-validate';
 import type { Transaction } from './tx-types';
+import { marksAdd, marksRemove } from './verbs/marks';
 
-const TX_COMMAND_HANDLER = Symbol.for('platejs.txCommand');
 const SIMPLE_CMDS: Readonly<Record<string, Command<any>>> = {
   delete: Delete,
   deleteSlice: DeleteSlice,
+  initializeSelection: InitializeSelection,
   insertBreak: InsertBreak,
+  insertData: InsertData,
+  insertNodes: InsertNodes,
   moveSelection: MoveSelection,
+  removeNodes: RemoveNodes,
+  setNodes: SetNodes,
 };
 
 export function dispatchTransactionCommand(
@@ -32,110 +40,56 @@ export function dispatchTransactionCommand(
   cmd: unknown,
   rawInput?: unknown
 ): boolean {
-  const cmdName = resolveCommandName(cmd);
-  if (!cmdName) return false;
-
-  for (const entry of editor.kit?.pluginsOrdered ?? []) {
-    const handler = (
-      editor.plugin(entry.handle)?.api as
-        | Record<PropertyKey, unknown>
-        | undefined
-    )?.[TX_COMMAND_HANDLER];
-    if (typeof handler === 'function') {
-      const handled = handler(tx, cmdName, rawInput);
-      if (handled !== undefined) return handled;
-    }
-  }
-
-  const runtime = getEditorPluginRuntime(editor);
+  const name = resolveCommandName(cmd);
+  if (!name) return false;
   const input = (
     typeof rawInput === 'string' ? { text: rawInput } : (rawInput ?? {})
   ) as Readonly<Record<string, unknown>>;
-  const runMw = (
-    fn: (resolved: unknown) => boolean,
-    norm = false,
-    arg: unknown = input
-  ): boolean =>
-    runtime
-      ? norm
-        ? runNormalizedCommandMiddleware(
-            runtime.runWithCommandMiddleware,
-            cmdName,
-            arg,
-            fn,
-            editor
-          )
-        : Boolean(runtime.runWithCommandMiddleware(cmdName, arg, fn, editor))
-      : fn(arg);
-
-  switch (cmdName) {
-    case 'addMark':
-    case 'toggleMark':
-    case 'removeMark': {
-      const { key } = input;
-      if (typeof key !== 'string' || !key) return false;
-      if (cmdName === 'toggleMark') {
-        return tx.run(
-          ToggleMark,
-          input.value !== undefined ? { key, value: input.value } : { key }
-        );
-      }
-      if (cmdName === 'removeMark') tx.marks.remove(key);
-      else tx.marks.add(key, input.value ?? true);
-      return true;
-    }
-    case 'insertBreak':
-    case 'deleteSlice':
-    case 'delete':
-    case 'moveSelection': {
-      return runMw(
-        (resolved) =>
-          tx.run(
-            SIMPLE_CMDS[cmdName],
-            isPlainRecord(resolved) ? resolved : input
-          ),
-        true
-      );
-    }
-    case 'insertData': {
-      tx.tags.add('paste');
-      return Boolean(editor.update.command(cmdName, rawInput));
-    }
-    case 'insertText': {
-      return runMw((resolved) => {
-        const r = isPlainRecord(resolved) ? resolved : input;
-        const text =
-          typeof resolved === 'string'
-            ? resolved
-            : typeof r.text === 'string'
-              ? r.text
-              : '';
-        const opts = isPlainRecord(r.options) ? r.options : undefined;
-        return tx.run(InsertText, {
-          ...opts,
-          ...(r.at !== undefined ? { at: r.at } : {}),
-          ...(typeof r.root === 'string' ? { root: r.root } : {}),
-          text,
-        } as InsertTextInput);
-      }, true);
-    }
-    case 'initializeSelection': {
-      return runMw(
-        (v) =>
-          tx.run(InitializeSelection, (v ?? null) as InitializeSelectionInput),
-        false,
-        rawInput ?? null
-      );
-    }
-    case 'replaceSlice': {
-      return runMw((v) =>
-        isPlainRecord(v) && v.slice !== undefined
-          ? tx.run(ReplaceSlice, v as unknown as ReplaceSliceInput)
-          : false
-      );
-    }
-    default: {
-      return runMw(() => false);
-    }
+  const simple = SIMPLE_CMDS[name];
+  if (simple) {
+    return tx.run(
+      simple,
+      name === 'insertData'
+        ? rawInput
+        : name === 'initializeSelection'
+          ? (rawInput ?? null)
+          : input
+    );
   }
+  if (name === 'addMark' || name === 'toggleMark' || name === 'removeMark') {
+    const { key } = input;
+    if (!isString(key) || !key) return false;
+    if (name === 'toggleMark') {
+      return tx.run(
+        ToggleMark,
+        input.value !== undefined ? { key, value: input.value } : { key }
+      );
+    }
+    if (name === 'removeMark') marksRemove(tx, key);
+    else marksAdd(tx, key, input.value ?? true);
+    return true;
+  }
+  if (name === 'insertText') {
+    return tx.run(InsertText, {
+      ...(isPlainRecord(input.options) ? input.options : undefined),
+      ...(input.at !== undefined
+        ? { at: input.at as CommandLocation }
+        : undefined),
+      ...(isString(input.root) ? { root: input.root } : undefined),
+      text: isString(input.text) ? input.text : '',
+    });
+  }
+  if (name === 'replaceSlice') {
+    return isPlainRecord(input) && input.slice !== undefined
+      ? tx.run(ReplaceSlice, input as unknown as ReplaceSliceInput)
+      : false;
+  }
+  return Boolean(
+    getEditorPluginRuntime(editor)?.runWithCommandMiddleware(
+      name,
+      input,
+      () => false,
+      editor
+    )
+  );
 }

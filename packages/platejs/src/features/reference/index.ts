@@ -2,6 +2,7 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  type Editor,
   type ElementNode,
   isElementNode,
   isTextNode,
@@ -9,6 +10,8 @@ import {
   pluginNodeType,
   type TextNode,
   type Transaction,
+  nodesInsert,
+  textInsert,
 } from '../../core';
 import {
   encodeReferenceComponent,
@@ -552,9 +555,9 @@ const insertReferenceInTx = (
     ...(isValidReferenceString(input.root) ? { root: input.root } : {}),
     type,
   };
-  tx.nodes.insert(reference, insertOptions);
+  nodesInsert(tx, reference, insertOptions);
   if (trailingSpace && insertOptions.at === undefined) {
-    tx.text.insert(' ');
+    textInsert(tx, ' ');
   }
   return true;
 };
@@ -1069,3 +1072,19 @@ export const BaseReferencePlugin = Object.freeze({
   ...rawBaseReferencePlugin,
   name: 'reference' as const,
 });
+
+/** Inserts an inline document reference element on `target` (`Editor` or `Transaction`). */
+export function referenceInsert(
+  target: Editor | Transaction,
+  input: ReferenceInsertInput,
+  options?: Readonly<Record<string, unknown>>
+): boolean {
+  if ('tx' in target) {
+    let inserted = false;
+    target.update((tx) => {
+      inserted = insertReferenceInTx(tx, 'reference', input, options);
+    });
+    return inserted;
+  }
+  return insertReferenceInTx(target, 'reference', input, options);
+}

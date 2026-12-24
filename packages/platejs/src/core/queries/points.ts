@@ -65,23 +65,41 @@ const locationRoot = (t: unknown) =>
       ? (t.root ?? trySelectionRoot(t))
       : undefined;
 
-/** Returns the first text point inside `target` (or the root when omitted). */
-export function pointsStart(
+const resolveEdgeLocation = (
   reader: Reader,
-  target?: Path | Descendant,
-  root?: string
-): Point | null {
-  return resolveEdgePoint(reader, false, target, root);
-}
+  end: boolean,
+  target?: QueryLocation | null,
+  root?: string | null
+): Point | null =>
+  isPointLike(target)
+    ? resolveEdgePoint(reader, end, target.path, root ?? target.root)
+    : isRangeLike(target)
+      ? resolveEdgePoint(
+          reader,
+          end,
+          target.anchor.path,
+          root ?? locationRoot(target)
+        )
+      : resolveEdgePoint(
+          reader,
+          end,
+          (target ?? undefined) as Path | Descendant | undefined,
+          root ?? undefined
+        );
+
+/** Returns the first text point inside `target` (or the root when omitted). */
+export const pointsStart = (
+  reader: Reader,
+  target?: QueryLocation | null,
+  root?: string | null
+): Point | null => resolveEdgeLocation(reader, false, target, root);
 
 /** Returns the last text point inside `target` (or the root when omitted). */
-export function pointsEnd(
+export const pointsEnd = (
   reader: Reader,
-  target?: Path | Descendant,
-  root?: string
-): Point | null {
-  return resolveEdgePoint(reader, true, target, root);
-}
+  target?: QueryLocation | null,
+  root?: string | null
+): Point | null => resolveEdgeLocation(reader, true, target, root);
 
 function stepPoint(
   reader: Reader,

@@ -180,16 +180,17 @@ By default, `getPrompt` builds a bounded Fill-In-the-Middle prompt (`<prefix>...
 ```tsx
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import { nodesBlock } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     getPrompt: ({ editor }) => {
-      const contextEntry = editor.read.nodes.block();
+      const contextEntry = nodesBlock(editor);
 
       if (!contextEntry) return '';
 
-      const result = editor.plugin(MarkdownPlugin).api.serialize({
+      const result = markdownSerialize(editor, {
         document: { children: [contextEntry[0]] },
         lossPolicy: 'allow',
         ...(editor.plugin(AuthoredPlugin).installed
@@ -360,27 +361,27 @@ CopilotPlugin.configure({
 Control when suggestions are automatically triggered:
 
 ```tsx
-import { BaseParagraphPlugin } from 'platejs';
+import { BaseParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
-      const block = editor.read.nodes.block();
+      const block = nodesBlock(editor);
       const paragraph = editor.plugin(BaseParagraphPlugin);
 
       if (!block || block[0].type !== paragraph.schema.type) return false;
 
       return (
-        editor.read.selection.isCollapsed() &&
-        editor.read.selection.isAtBlockEnd()
+        selectionIsCollapsed(editor) &&
+        selectionIsAtBlockEnd(editor)
       );
     },
     autoTriggerQuery: ({ editor }) => {
-      const block = editor.read.nodes.block();
+      const block = nodesBlock(editor);
 
       if (!block) return false;
 
-      const text = editor.read.text.string(block[1]);
+      const text = textString(editor, block[1]);
 
       return /\b(what|how|why|when|where)\s*$/i.test(text);
     },
@@ -424,11 +425,10 @@ import {
   openSpeculativeLane,
   speculativePromotion,
   subscribeSpeculativeLanes,
-  type Editor,
-} from 'platejs';
+  type Editor, selectionGet } from 'platejs';
 
 export function startDictation(editor: Editor) {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (!selection) return null;
 
@@ -579,25 +579,27 @@ Plugin for streaming inline AI text completions.
 
 ## Updates
 
-### `editor.plugin(CopilotPlugin).update.accept()`
+Import standalone Copilot update helpers from `platejs/ai/react`.
+
+### `copilotAccept(editor)`
 
 Inserts all active `suggestionNodes` in one undoable transaction and aborts any in-flight completion request.
 
 Default shortcut: `Tab`
 
-### `editor.plugin(CopilotPlugin).update.acceptNextWord()`
+### `copilotAcceptNextWord(editor)`
 
 Inserts the next confirmed word or atomic inline element (`inlineEquation`, `date`, `mention`, `link`) with marks preserved in one undoable transaction while keeping any in-flight stream alive for the remainder.
 
 Example shortcut: `Cmd+→`
 
-### `editor.plugin(CopilotPlugin).update.reject()`
+### `copilotReject(editor)`
 
 Clears the active ghost suggestion without writing to undo history and aborts any in-flight completion request.
 
 Default shortcut: `Escape`
 
-### `editor.plugin(CopilotPlugin).update.setBlockSuggestion()`
+### `copilotSetBlockSuggestion(editor, options)`
 
 Parses inline Markdown and sets the ghost suggestion for a writable block without writing to undo history.
 
@@ -605,17 +607,20 @@ Parses inline Markdown and sets the ghost suggestion for a writable block withou
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `options` | `{ key?: NodeKey \| null; text: string }` | Target block key (defaults to the current block) and inline Markdown text to parse into `suggestionNodes`. |
 
 ## API Reference
 
-### `editor.plugin(CopilotPlugin).api.triggerSuggestion()`
+Import standalone Copilot helpers from `platejs/ai/react`.
+
+### `copilotTriggerSuggestion(editor)`
 
 Requests a completion via `completeOptions.api` or `completeOptions.complete` using `getPrompt`, debounced by `debounceDelay`.
 
 Example shortcut: `Ctrl+Space`
 
-### `editor.plugin(CopilotPlugin).api.stop()`
+### `copilotStop(editor)`
 
 Cancels any debounced trigger, aborts the active completion request, and clears loading state.
 

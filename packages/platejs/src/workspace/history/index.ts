@@ -4,7 +4,13 @@ import {
   createKit,
   type DocumentValue,
   type Editor,
+  persistedGet,
   sameValue,
+  childrenGet,
+  valueGet,
+  valueReplace,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
 import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type {
@@ -206,7 +212,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       const parentEd = workspace
         .doc(docId)
         .editor() as unknown as Editor | null;
-      if (parentEd?.read?.value) return parentEd.read.value();
+      if (parentEd) return valueGet(parentEd);
       const stored = workspace.getDocument(docId);
       if (stored) return stored;
     }
@@ -244,7 +250,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       if (createdIds.has(docId) || deletedIds.has(docId)) continue;
       const base = baseSnapshots.get(docId) ?? emptyDoc();
       const ed = staged as unknown as Editor | undefined;
-      const head = ed?.read?.value ? cloneValue(ed.read.value()) : base;
+      const head = ed ? cloneValue(valueGet(ed)) : base;
       const liveParent = readLiveParentDoc(docId);
       const parentChanged = liveParent !== null && !sameValue(base, liveParent);
       if (parentChanged) anyParentChanged = true;
@@ -339,8 +345,8 @@ export function createWorkspaceBranch<TEditor = Editor>(
           const staged = stagedEditors.get(docId) as unknown as
             | Editor
             | undefined;
-          const initialValue = staged?.read?.value
-            ? cloneValue(staged.read.value())
+          const initialValue = staged
+            ? cloneValue(valueGet(staged))
             : emptyDoc();
           workspace.create({ id: docId, initialValue });
         }
@@ -352,9 +358,15 @@ export function createWorkspaceBranch<TEditor = Editor>(
           if (parentEd?.tx) {
             parentEd.tx(
               (tx) => {
-                const curLen = parentEd.read.children().length;
-                if (curLen > 0) tx.removeNodes([], 0, curLen);
-                tx.insertNodes([], 0, nextDoc.children);
+                const curLen = childrenGet(parentEd).length;
+                if (curLen > 0) {
+                  nodesReplaceChildren(tx, [], {
+                    at: [],
+                    count: curLen,
+                    index: 0,
+                  });
+                }
+                nodesInsert(tx, nextDoc.children, { at: [0] });
               },
               {
                 ...(options?.author ? { author: options.author } : {}),
@@ -514,7 +526,7 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
 
   const readDocVal = (docId: DocId): DocumentValue | null => {
     const ed = workspace?.doc(docId).editor() as unknown as Editor | null;
-    return ed?.read?.value ? cloneValue(ed.read.value()) : null;
+    return ed ? cloneValue(valueGet(ed)) : null;
   };
 
   const applyDocMap = (
@@ -539,7 +551,7 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
         }
         const commit = ed.tx(
           (tx) => {
-            tx.value.replace(cloned);
+            valueReplace(tx, cloned);
           },
           { merge: false, origin, save: false, txid }
         );
@@ -940,11 +952,9 @@ function readEditorSchemaIdentity(
   editor: Editor | null | undefined
 ): CheckpointSchemaIdentity | undefined {
   if (!editor) return undefined;
-  const persisted = (
-    editor.read as unknown as {
-      readonly persisted?: () => { readonly schema?: CheckpointSchemaIdentity };
-    }
-  )?.persisted?.();
+  const persisted = persistedGet(editor) as
+    | { readonly schema?: CheckpointSchemaIdentity }
+    | undefined;
   return persisted?.schema;
 }
 
@@ -1076,8 +1086,8 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
 
       for (const docId of targetDocIds) {
         const ed = workspace.doc(docId).editor() as unknown as Editor | null;
-        if (ed?.read?.value) {
-          documents[docId] = cloneValue(ed.read.value());
+        if (ed) {
+          documents[docId] = cloneValue(valueGet(ed));
           schema ??= readEditorSchemaIdentity(ed);
         } else {
           const docVal =
@@ -1166,7 +1176,7 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
         if (ed?.tx) {
           ed.tx(
             (tx) => {
-              tx.value.replace(cloned);
+              valueReplace(tx, cloned);
             },
             { merge: false, origin: 'workspace:checkpoint-restore' }
           );
@@ -1227,7 +1237,7 @@ export function createDocumentCheckpoints(
       const envelope: StoredCheckpointEnvelope = {
         createdAt: Date.now(),
         docIds: [docId],
-        documents: { [docId]: cloneValue(editor.read.value()) },
+        documents: { [docId]: cloneValue(valueGet(editor)) },
         id,
         label,
         ...(schema ? { schema } : {}),
@@ -1296,7 +1306,7 @@ export function createDocumentCheckpoints(
       if (!doc) return { status: 'not-found' as const };
       editor.tx(
         (tx) => {
-          tx.value.replace(cloneValue(doc));
+          valueReplace(tx, cloneValue(doc));
         },
         { merge: false, origin: 'document:checkpoint-restore' }
       );

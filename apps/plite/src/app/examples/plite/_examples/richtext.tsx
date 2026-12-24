@@ -22,6 +22,17 @@ import {
   pathNext,
   pointEquals,
   rangeIsCollapsed,
+  blocksSet,
+  marksRemove,
+  nodesUnwrap,
+  nodesWrap,
+  selectionGet,
+  sliceReplace,
+  ToggleMark,
+  marksGet,
+  nodesBlock,
+  nodesSome,
+  pointsEnd,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
@@ -236,14 +247,14 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
   const isList = isListType(format);
   const alignBlockPath = isAlignType(format)
     ? editor.read((state) => {
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (!selection || !rangeIsCollapsed(selection)) {
           return null;
         }
 
         return (
-          state.nodes.block({
+          nodesBlock(state, {
             at: selection,
           })?.[1] ?? null
         );
@@ -253,29 +264,30 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
   editor.update((tx) => {
     if (isAlignType(format)) {
       if (alignBlockPath) {
-        tx.blocks.set(
+        blocksSet(
+          tx,
           { align: isActive ? undefined : format },
           { at: alignBlockPath }
         );
         return;
       }
 
-      tx.blocks.set({ align: isActive ? undefined : format });
+      blocksSet(tx, { align: isActive ? undefined : format });
       return;
     }
 
-    tx.nodes.unwrap({
+    nodesUnwrap(tx, {
       match: (n: Descendant) =>
         isElementNode(n) && isListType(n.type as RichTextElementFormat),
       split: true,
     });
 
-    tx.blocks.set({
+    blocksSet(tx, {
       type: isActive ? 'paragraph' : isList ? 'list-item' : format,
     });
 
     if (!isActive && isList) {
-      tx.nodes.wrap({ type: format, children: [] });
+      nodesWrap(tx, { type: format, children: [] });
     }
   });
 };
@@ -283,10 +295,10 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
 const clearRichTextFormatting = (editor: Editor) => {
   editor.update((tx) => {
     for (const mark of TEXT_MARK_TYPES) {
-      tx.marks.remove(mark);
+      marksRemove(tx, mark);
     }
 
-    tx.blocks.set({ align: undefined });
+    blocksSet(tx, { align: undefined });
   });
 };
 
@@ -392,14 +404,14 @@ const RichTextPlugin = definePlugin('richtext', {
       const fragment = normalizeRichTextHtmlFragment(deserialize(parsed.body));
 
       return state.transaction((tx) => {
-        tx.slice.replace(ContentSlice.closed(fragment));
+        sliceReplace(tx, ContentSlice.closed(fragment));
       });
     }),
     around(editorCommands.insertBreak, ({ state, next }) => {
-      const selection = state.selection();
+      const selection = selectionGet(state);
 
       if (selection && rangeIsCollapsed(selection)) {
-        const blockEntry = state.nodes.block({
+        const blockEntry = nodesBlock(state, {
           at: selection,
         });
 
@@ -411,7 +423,7 @@ const RichTextPlugin = definePlugin('richtext', {
             isExitOnEnterType(block.type as RichTextElementType)
           ) {
             const blockText = nodeText(block);
-            const end = state.points.end(blockPath);
+            const end = pointsEnd(state, blockPath);
 
             if (
               blockText === '' ||
@@ -423,7 +435,7 @@ const RichTextPlugin = definePlugin('richtext', {
               if (result === false) return false;
 
               return state.transaction.extend(result, (tx) => {
-                tx.blocks.set({ type: 'paragraph' }, { at: paragraphPath });
+                blocksSet(tx, { type: 'paragraph' }, { at: paragraphPath });
               });
             }
           }
@@ -454,7 +466,9 @@ const handleRichTextKeyDown = (
 
   for (const [hotkey, mark] of MARK_HOTKEYS) {
     if (isHotkey(hotkey, event)) {
-      editor.update.marks.toggle(mark);
+      editor.update((tx) => {
+        tx.run(ToggleMark, { key: mark });
+      });
       return true;
     }
   }
@@ -467,10 +481,10 @@ const isBlockActive = (
   format: RichTextElementFormat,
   blockType: 'type' | 'align' = 'type'
 ) => {
-  if (!editor.read.selection()) return false;
+  if (!selectionGet(editor)) return false;
 
   return editor.read((state) =>
-    state.nodes.some({
+    nodesSome(state, {
       match: (n) => {
         if (isElementNode(n)) {
           if (blockType === 'align' && typeof n.align === 'string') {
@@ -564,10 +578,12 @@ const MarkButton = ({
 }) => {
   const editor = useEditor();
   const active = useEditorSelector(
-    (innerEditor2) => innerEditor2.read.marks()?.[format] === true
+    (innerEditor2) => marksGet(innerEditor2)?.[format] === true
   );
   const runCommand = () => {
-    editor.update.marks.toggle(format);
+    editor.update((tx) => {
+      tx.run(ToggleMark, { key: format });
+    });
   };
   return (
     <Button

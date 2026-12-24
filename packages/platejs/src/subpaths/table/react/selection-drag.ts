@@ -8,6 +8,12 @@ import {
   type Selection,
   pathCompare,
   pathEquals,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  pointsEnd,
+  pointsStart,
+  selectionGet,
 } from '../../../core';
 import type { TableElement } from '../../../features/table';
 import {
@@ -80,7 +86,7 @@ export function useTablePointerDragSelection(
         { origin: 'table:selection', save: false }
       );
       clearNativeSelectionPreservingFocus(editable);
-      if (editor.read.selection()?.kind !== 'grid') {
+      if (selectionGet(editor)?.kind !== 'grid') {
         editor.tx(
           (tx) => {
             tx.setSelection(gridSel);
@@ -98,7 +104,7 @@ export function useTablePointerDragSelection(
       if (!activeDrag || !commitNodeSelection) return;
 
       if (activeDrag.currentCellKey !== activeDrag.anchorCellKey) {
-        const tableNode = editor.read.node(activeDrag.tablePath);
+        const tableNode = nodeGet(editor, activeDrag.tablePath);
         if (
           tableNode &&
           isElementNode(tableNode) &&
@@ -127,7 +133,7 @@ export function useTablePointerDragSelection(
         }
       }
 
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (sel?.kind === 'text') {
         const tableSel = readActiveTableSelection(editor);
         if (tableSel && tableSel.cells.length > 1) {
@@ -135,12 +141,12 @@ export function useTablePointerDragSelection(
           const anchorEntry =
             tableSel.cells.find(
               ([cell]) =>
-                editor.read.key(cell, tableSel.root) === tableSel.anchor
+                nodeKey(editor, cell, tableSel.root) === tableSel.anchor
             ) ?? tableSel.cells[0];
           const focusEntry =
             tableSel.cells.find(
               ([cell]) =>
-                editor.read.key(cell, tableSel.root) === tableSel.focus
+                nodeKey(editor, cell, tableSel.root) === tableSel.focus
             ) ??
             tableSel.cells.at(-1) ??
             anchorEntry;
@@ -167,7 +173,7 @@ export function useTablePointerDragSelection(
       if (!hoveredCell) return;
       const hoveredKey = hoveredCell.getAttribute('data-editor-node-key');
       if (!hoveredKey || hoveredKey === drag.currentCellKey) return;
-      const hoveredEntry = editor.read.nodes.get(hoveredKey);
+      const hoveredEntry = nodesGet(editor, hoveredKey);
       if (!hoveredEntry || hoveredEntry[1].length < 3) return;
       const hoveredPath = hoveredEntry[1];
       if (!pathEquals(hoveredPath.slice(0, -2), drag.tablePath)) return;
@@ -179,18 +185,18 @@ export function useTablePointerDragSelection(
         drag.crossedCell = true;
         const backward = pathCompare(drag.anchorCellPath, hoveredPath) > 0;
         const anchor = backward
-          ? editor.read.points.end(drag.anchorCellPath)
-          : editor.read.points.start(drag.anchorCellPath);
+          ? pointsEnd(editor, drag.anchorCellPath)
+          : pointsStart(editor, drag.anchorCellPath);
         const focus = backward
-          ? editor.read.points.start(hoveredPath)
-          : editor.read.points.end(hoveredPath);
+          ? pointsStart(editor, hoveredPath)
+          : pointsEnd(editor, hoveredPath);
         if (anchor && focus) {
           editor.tx((tx) => {
             tx.setSelection({ anchor, focus, kind: 'text' });
           });
         }
       } else if (drag.crossedCell) {
-        const originPt = editor.read.points.start(drag.anchorCellPath);
+        const originPt = pointsStart(editor, drag.anchorCellPath);
         if (originPt) {
           editor.tx((tx) => {
             tx.setSelection({
@@ -231,11 +237,11 @@ export function useTablePointerDragSelection(
       if (!cellEl || !editable.contains(cellEl)) return;
       const cellKey = cellEl.getAttribute('data-editor-node-key');
       if (!cellKey) return;
-      const cellEntry = editor.read.nodes.get(cellKey);
+      const cellEntry = nodesGet(editor, cellKey);
       if (!cellEntry || cellEntry[1].length < 3) return;
       const cellPath = cellEntry[1];
       const tablePath = cellPath.slice(0, -2);
-      const tableNode = editor.read.node(tablePath);
+      const tableNode = nodeGet(editor, tablePath);
       if (
         !tableNode ||
         !isElementNode(tableNode) ||
@@ -244,9 +250,9 @@ export function useTablePointerDragSelection(
         return;
       }
 
-      const curSel = editor.read.selection();
+      const curSel = selectionGet(editor);
       if (curSel?.kind === 'grid') {
-        const startPt = editor.read.points.start(cellPath, curSel.root);
+        const startPt = pointsStart(editor, cellPath, curSel.root);
         if (startPt) {
           editor.tx(
             (tx) => {

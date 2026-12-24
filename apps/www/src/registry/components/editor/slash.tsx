@@ -67,24 +67,88 @@ import {
   pathNext,
   pointEquals,
   rangeEquals,
+  rangeIsCollapsed,
   rangeStart,
   selectionRoot,
+  blocksDuplicate,
+  blocksInsert,
+  blocksReset,
+  focusEditor as plateFocusEditor,
+  getEditableElement,
+  marksAdd,
+  marksGet,
+  marksRemove,
+  nodesAbove,
+  nodesBlock,
+  nodesGet,
+  nodesRemove,
+  nodesSet,
+  nodesSome,
+  rangesGet,
+  resolveDOMPoint,
+  resolveRangeRect,
+  schemaCanPlace,
+  selectionGet,
+  selectionSet,
+  textDelete,
+  textInsert,
+  textString,
+  blockquoteToggle,
+  blockquoteUpsert,
+  codeBlockToggle,
+  codeBlockUpsert,
+  fontBackgroundColorValue,
+  fontColorValue,
+  horizontalRuleUpsert,
+  listClear,
+  listUpsert,
+  paragraphUpsert,
+  codeIsActive,
+  headingSetLevel,
+  headingUpsert,
 } from 'platejs';
-import { AIPlugin } from 'platejs/ai/react';
-import { BaseBoardPlugin } from 'platejs/board';
-import { BaseCalloutPlugin } from 'platejs/callout';
-import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
-import { BaseDatePlugin } from 'platejs/date';
-import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
-import { BaseFieldPlugin, type FieldKind } from 'platejs/field';
-import { BaseFootnotePlugin } from 'platejs/footnote';
-import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
+import { AIPlugin, aiShow } from 'platejs/ai/react';
+import { BaseBoardPlugin, boardInsert } from 'platejs/board';
+import {
+  BaseCalloutPlugin,
+  calloutToggle,
+  calloutUpsert,
+} from 'platejs/callout';
+import {
+  BaseColumnGroupPlugin,
+  BaseColumnItemPlugin,
+  columnGroupToggle,
+  columnGroupUpsert,
+} from 'platejs/column';
+import { BaseDatePlugin, dateInsert } from 'platejs/date';
+import {
+  BaseDetailsPlugin,
+  BaseDetailsSummaryPlugin,
+  detailsToggle,
+  detailsUpsert,
+  detailsWrap,
+} from 'platejs/details';
+import {
+  BaseFieldPlugin,
+  type FieldKind,
+  fieldInsert,
+  fieldList,
+} from 'platejs/field';
+import { BaseFootnotePlugin, footnoteInsert } from 'platejs/footnote';
+import {
+  BaseEquationPlugin,
+  BaseInlineEquationPlugin,
+  equationUpsert,
+  inlineEquationInsert,
+} from 'platejs/math';
 import {
   BaseAudioPlugin,
   BaseFilePlugin,
   BaseImagePlugin,
   BaseMediaEmbedPlugin,
   BaseVideoPlugin,
+  imageInsert,
+  imageNormalizeUrl,
 } from 'platejs/media';
 import {
   type EditableSiblingProps,
@@ -95,9 +159,13 @@ import {
   usePluginStore,
   useViewStore,
 } from 'platejs/react';
-import { BaseTablePlugin } from 'platejs/table';
-import { BaseTocPlugin } from 'platejs/toc';
-import { BaseUploadPlugin, type UploadKind } from 'platejs/upload';
+import { BaseTablePlugin, tableUpsert } from 'platejs/table';
+import { BaseTocPlugin, tocUpsert } from 'platejs/toc';
+import {
+  BaseUploadPlugin,
+  type UploadKind,
+  uploadUpsert,
+} from 'platejs/upload';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -123,7 +191,7 @@ import {
   type LeafFormat,
 } from '@/registry/lib/turn-into-block';
 
-import { BaseAiBlockPlugin } from './ai-block-plugin';
+import { BaseAiBlockPlugin, insertAiBlock } from './ai-block-plugin';
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
   type CommandArgument,
@@ -141,14 +209,18 @@ import {
   useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
-import { MediaUrlPlugin, type MediaUrlTarget } from './media-url-dialog';
+import {
+  MediaUrlPlugin,
+  type MediaUrlTarget,
+  openMediaUrlDialog,
+} from './media-url-dialog';
 
 const WEB_BOOKMARK_TYPE = 'web_bookmark';
 const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';
 const INLINE_TAB_GROUP_TYPE = 'inline_tab_group';
 const INLINE_TAB_ITEM_TYPE = 'inline_tab_item';
 
-type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
+type CanTransaction = PluginTransaction;
 
 export type SlashMenuItem = {
   arguments?: readonly CommandArgument[];
@@ -205,11 +277,11 @@ const columnsItem = (columns: 2 | 3): Item =>
       // Column groups do not nest, so the insert is a no-op inside a column.
       isAvailable: (editor) =>
         editor.plugin(BaseColumnGroupPlugin).installed &&
-        !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
+        !nodesAbove(editor, { type: BaseColumnItemPlugin }),
       keywords: ['col', 'layout'],
       label: `${columns} columns`,
       onSelect: (_editor, tx) =>
-        tx.plugin(BaseColumnGroupPlugin).upsert({ columns }, { select: true }),
+        columnGroupUpsert(tx, { columns }, { select: true }),
     },
     {
       kind: 'insert',
@@ -252,7 +324,7 @@ const resolveImageFallbackUrl = (
 
   if (!media.installed || !trimmed) return null;
 
-  const normalized = media.api.normalizeUrl(trimmed);
+  const normalized = imageNormalizeUrl(editor, trimmed);
 
   if (normalized) {
     return { kind: 'normalized', url: normalized.url };
@@ -331,9 +403,9 @@ const mediaUrlBlock = (
 const openMediaUrl = (editor: Editor, plugin: MediaUrlTarget) => {
   const mediaUrl = editor.plugin(MediaUrlPlugin);
 
-  if (!mediaUrl.installed || editor.read.view.isReadOnly()) return;
+  if (!mediaUrl.installed || editor.state.readOnly) return;
 
-  mediaUrl.api.open(plugin, { replaceEmpty: true, select: true });
+  openMediaUrlDialog(editor, plugin, { replaceEmpty: true, select: true });
 };
 
 const builtInImageItem = (): Item => {
@@ -356,19 +428,17 @@ const builtInImageItem = (): Item => {
         const slash = editor.plugin(SlashPlugin);
 
         if (slash.installed) {
-          slash.api.openImageFallback({ replaceEmpty: true });
+          openSlashImageFallback(editor, { replaceEmpty: true });
         } else {
           openMediaUrl(editor, BaseImagePlugin);
         }
-      } else if (!editor.read.view.isReadOnly()) {
-        editor.api.dom.focus();
+      } else if (!editor.state.readOnly) {
+        plateFocusEditor(editor);
       }
     },
     onSelect: (editor, tx) =>
       acceptsUpload(editor, 'image')
-        ? tx
-            .plugin(BaseUploadPlugin)
-            .upsert({ kind: 'image' }, { select: true })
+        ? uploadUpsert(tx, { kind: 'image' }, { select: true })
         : undefined,
   };
 
@@ -414,13 +484,13 @@ const mediaItem = ({
       onClick: (editor) => {
         if (!acceptsUpload(editor, kind)) {
           openMediaUrl(editor, plugin);
-        } else if (!editor.read.view.isReadOnly()) {
-          editor.api.dom.focus();
+        } else if (!editor.state.readOnly) {
+          plateFocusEditor(editor);
         }
       },
       onSelect: (editor, tx) =>
         acceptsUpload(editor, kind)
-          ? tx.plugin(BaseUploadPlugin).upsert({ kind }, { select: true })
+          ? uploadUpsert(tx, { kind }, { select: true })
           : undefined,
     },
     {
@@ -449,9 +519,7 @@ export type SlashItem = Omit<Item, 'icon'> & {
 const isTitle = (editor: Editor, tx: CanTransaction) => {
   const summary = editor.plugin(BaseDetailsSummaryPlugin);
 
-  return (
-    summary.installed && tx.nodes.block()?.[0].type === summary.schema.type
-  );
+  return summary.installed && nodesBlock(tx)?.[0].type === summary.schema.type;
 };
 
 type SlashHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -466,13 +534,10 @@ const upsertHeading = (
   editor: Editor,
   tx: CanTransaction,
   level: SlashHeadingLevel
-) => {
-  const heading = tx.plugin(BaseHeadingPlugin);
-
-  return isTitle(editor, tx)
-    ? heading.setLevel(level)
-    : heading.upsert({ level }, { select: true });
-};
+) =>
+  isTitle(editor, tx)
+    ? headingSetLevel(tx, level)
+    : headingUpsert(tx, { level }, { select: true });
 
 const hasToggleHeading = (editor: Editor, level: SlashHeadingLevel) =>
   editor.plugin(BaseDetailsPlugin).installed &&
@@ -481,7 +546,7 @@ const hasToggleHeading = (editor: Editor, level: SlashHeadingLevel) =>
 
 const summaryLevelAtSelection = (editor: Editor) => {
   const summary = editor.plugin(BaseDetailsSummaryPlugin);
-  const block = editor.read.selection() ? editor.read.nodes.block() : undefined;
+  const block = selectionGet(editor) ? nodesBlock(editor) : undefined;
 
   return summary.installed && block?.[0].type === summary.schema.type
     ? ((block[0].level as number | undefined) ?? 0)
@@ -501,12 +566,12 @@ export const applyToggleHeading = (
   mode: 'insert' | 'turn-into'
 ): boolean => {
   const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
-  const block = tx.nodes.block();
+  const block = nodesBlock(tx);
 
   if (block?.[0].type === summaryType) {
     if (block[0].level === level) return false;
 
-    tx.nodes.set({ level }, { at: block[1] });
+    nodesSet(tx, { level }, { at: block[1] });
 
     return true;
   }
@@ -517,20 +582,21 @@ export const applyToggleHeading = (
     before && isNodeSelection(before)
       ? [...before.paths].sort(pathCompare)[0]
       : undefined;
-  const details = tx.plugin(BaseDetailsPlugin);
   const applied =
-    mode === 'insert' ? details.upsert({}, { select: true }) : details.wrap();
+    mode === 'insert'
+      ? detailsUpsert(tx, {}, { select: true })
+      : detailsWrap(tx);
 
   if (!applied) return false;
 
   const detailsType = editor.plugin(BaseDetailsPlugin).schema.type;
   const after = tx.selection();
   const detailsPath = firstSelectedPath
-    ? isElementType(tx.nodes.get(firstSelectedPath)?.[0], detailsType)
+    ? isElementType(nodesGet(tx, firstSelectedPath)?.[0], detailsType)
       ? firstSelectedPath
       : undefined
     : after && !isNodeSelection(after)
-      ? tx.nodes.above({
+      ? nodesAbove(tx, {
           at: rangeStart(after),
           type: BaseDetailsPlugin,
         })?.[1]
@@ -540,11 +606,11 @@ export const applyToggleHeading = (
 
   const summaryPath: Path = [...detailsPath, 0];
 
-  if (!isElementType(tx.nodes.get(summaryPath)?.[0], summaryType)) {
+  if (!isElementType(nodesGet(tx, summaryPath)?.[0], summaryType)) {
     return false;
   }
 
-  tx.nodes.set({ level }, { at: summaryPath });
+  nodesSet(tx, { level }, { at: summaryPath });
 
   return true;
 };
@@ -654,7 +720,7 @@ const turnIntoLeafItem = ({
           isLeafFormatActive(editor, format) &&
           (format !== 'text' ||
             !editor.plugin(BaseCodeBlockPlugin).installed ||
-            !editor.read.nodes.some({ type: BaseCodeBlockPlugin }))
+            !nodesSome(editor, { type: BaseCodeBlockPlugin }))
         ),
       keywords: ['convert', ...keywords],
       label: `${TURN_INTO_PREFIX}${target}`,
@@ -682,7 +748,7 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
       icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
       isAvailable: (editor) =>
         editor.plugin(BaseColumnGroupPlugin).installed &&
-        !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
+        !nodesAbove(editor, { type: BaseColumnItemPlugin }),
       keywords: [
         'convert',
         `turn ${columns} col`,
@@ -692,8 +758,7 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
         'turncol',
       ],
       label: `${TURN_INTO_PREFIX}${columns} columns`,
-      onSelect: (_editor, tx) =>
-        tx.plugin(BaseColumnGroupPlugin).toggle({ columns }),
+      onSelect: (_editor, tx) => columnGroupToggle(tx, { columns }),
     },
     {
       kind: 'turn-into',
@@ -727,14 +792,9 @@ const fieldSlashItem = ({
       keywords: ['field', 'form', ...keywords],
       label,
       onSelect: (editor, tx) => {
-        const role =
-          editor.plugin(BaseFieldPlugin).read.fields()[0]?.node.role ??
-          'signer';
+        const role = fieldList(editor)[0]?.node.role ?? 'signer';
 
-        tx.plugin(BaseFieldPlugin).insert(
-          { kind, label: defaultLabel, role },
-          { select: true }
-        );
+        fieldInsert(tx, { kind, label: defaultLabel, role }, { select: true });
       },
     },
     {
@@ -772,34 +832,34 @@ const applyBlockMarkColor = (
   key: 'backgroundColor' | 'color',
   value?: string
 ) => {
-  const entry = tx.nodes.block();
+  const entry = nodesBlock(tx);
 
   if (!entry) return false;
 
   const [, blockPath] = entry;
   const savedSelection = tx.selection();
-  const hasText = tx.text.string(blockPath).length > 0;
+  const hasText = textString(tx, blockPath).length > 0;
 
   if (hasText) {
-    const blockRange = tx.ranges.get(blockPath);
+    const blockRange = rangesGet(tx, blockPath);
 
     if (blockRange) {
-      tx.selection.set(blockRange);
+      selectionSet(tx, blockRange);
       if (value) {
-        tx.marks.add(key, value);
+        marksAdd(tx, key, value);
       } else {
-        tx.marks.remove(key);
+        marksRemove(tx, key);
       }
       if (savedSelection) {
-        tx.selection.set(savedSelection);
+        selectionSet(tx, savedSelection);
       }
     }
   }
 
   if (value) {
-    tx.marks.add(key, value);
+    marksAdd(tx, key, value);
   } else {
-    tx.marks.remove(key);
+    marksRemove(tx, key);
   }
 
   return true;
@@ -904,7 +964,13 @@ export const recordSlashColor = (
     isText ? BaseFontColorPlugin : BaseFontBackgroundColorPlugin
   );
 
-  if (!plugin.installed || plugin.read.value() !== probe.value) return;
+  if (
+    !plugin.installed ||
+    (isText ? fontColorValue(editor) : fontBackgroundColorValue(editor)) !==
+      probe.value
+  ) {
+    return;
+  }
 
   recordRecentEditorColor(modelEditor, {
     kind: isText ? 'text' : 'background',
@@ -927,9 +993,9 @@ const groups: Group[] = [
         onClick: (editor) => {
           const ai = editor.plugin(AIPlugin);
 
-          if (!ai.installed || editor.read.view.isReadOnly()) return;
+          if (!ai.installed || editor.state.readOnly) return;
 
-          ai.api.show();
+          aiShow(editor);
         },
       },
       withProbe(
@@ -939,9 +1005,7 @@ const groups: Group[] = [
           keywords: ['grid'],
           label: 'Table',
           onSelect: (_editor, tx) =>
-            tx
-              .plugin(BaseTablePlugin)
-              .upsert({ header: true }, { select: true }),
+            tableUpsert(tx, { header: true }, { select: true }),
         },
         {
           kind: 'insert',
@@ -954,8 +1018,7 @@ const groups: Group[] = [
           isAvailable: (editor) => editor.plugin(BaseCalloutPlugin).installed,
           keywords: ['note', 'info', 'alert', 'tip'],
           label: 'Callout',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseCalloutPlugin).upsert({}, { select: true }),
+          onSelect: (_editor, tx) => calloutUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -975,8 +1038,8 @@ const groups: Group[] = [
           label: 'Text',
           onSelect: (editor, tx) =>
             isTitle(editor, tx)
-              ? tx.blocks.reset({ unset: ['level'] })
-              : tx.plugin(BaseParagraphPlugin).upsert({}, { select: true }),
+              ? blocksReset(tx, { unset: ['level'] })
+              : paragraphUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -995,9 +1058,7 @@ const groups: Group[] = [
           label: 'Bulleted list',
           shortcut: '-',
           onSelect: (_editor, tx) =>
-            tx
-              .plugin(BaseListPlugin)
-              .upsert({ type: 'bulleted' }, { select: true }),
+            listUpsert(tx, { type: 'bulleted' }, { select: true }),
         },
         {
           kind: 'insert',
@@ -1015,9 +1076,7 @@ const groups: Group[] = [
           label: 'Numbered list',
           shortcut: '1.',
           onSelect: (_editor, tx) =>
-            tx
-              .plugin(BaseListPlugin)
-              .upsert({ type: 'numbered' }, { select: true }),
+            listUpsert(tx, { type: 'numbered' }, { select: true }),
         },
         {
           kind: 'insert',
@@ -1035,9 +1094,7 @@ const groups: Group[] = [
           label: 'To-do list',
           shortcut: '[]',
           onSelect: (_editor, tx) =>
-            tx
-              .plugin(BaseListPlugin)
-              .upsert({ type: 'task' }, { select: true }),
+            listUpsert(tx, { type: 'task' }, { select: true }),
         },
         {
           kind: 'insert',
@@ -1053,8 +1110,7 @@ const groups: Group[] = [
           isAvailable: (editor) => editor.plugin(BaseDetailsPlugin).installed,
           keywords: ['toggle', 'collapsible', 'expandable', 'accordion'],
           label: 'Details',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseDetailsPlugin).upsert({}, { select: true }),
+          onSelect: (_editor, tx) => detailsUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1068,8 +1124,7 @@ const groups: Group[] = [
           keywords: ['codeblock', '```'],
           label: 'Code block',
           shortcut: '```',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseCodeBlockPlugin).upsert({}, { select: true }),
+          onSelect: (_editor, tx) => codeBlockUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1084,8 +1139,7 @@ const groups: Group[] = [
           keywords: ['citation', 'blockquote', 'quote', '>'],
           label: 'Blockquote',
           shortcut: '>',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseBlockquotePlugin).upsert({}, { select: true }),
+          onSelect: (_editor, tx) => blockquoteUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1101,7 +1155,7 @@ const groups: Group[] = [
           label: 'Divider',
           shortcut: '---',
           onSelect: (_editor, tx) =>
-            tx.plugin(BaseHorizontalRulePlugin).upsert({}, { select: true }),
+            horizontalRuleUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1165,16 +1219,17 @@ const groups: Group[] = [
           focusEditor: false,
           icon: <BookmarkIcon />,
           isAvailable: (editor) =>
-            Boolean(editor.read.schema.element(WEB_BOOKMARK_TYPE)),
+            Boolean(editor.state.schema.element(WEB_BOOKMARK_TYPE)),
           keywords: ['bookmark', 'web', 'link', 'card', 'preview', 'url'],
           label: 'Web bookmark',
           onSelect: (_editor, tx) => {
-            const block = tx.nodes.block();
+            const block = nodesBlock(tx);
 
             if (!block) return false;
 
             return (
-              tx.blocks.insert(
+              blocksInsert(
+                tx,
                 { children: [{ text: '' }], type: WEB_BOOKMARK_TYPE },
                 { after: block[1], replaceEmpty: true, select: true }
               ) !== undefined
@@ -1197,8 +1252,7 @@ const groups: Group[] = [
           isAvailable: (editor) => editor.plugin(BaseTocPlugin).installed,
           keywords: ['toc'],
           label: 'Table of contents',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseTocPlugin).upsert({}, { select: true }),
+          onSelect: (_editor, tx) => tocUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1209,7 +1263,7 @@ const groups: Group[] = [
         {
           icon: <ChevronsRightIcon />,
           isAvailable: (editor) =>
-            Boolean(editor.read.schema.element(BREADCRUMB_BLOCK_TYPE)),
+            Boolean(editor.state.schema.element(BREADCRUMB_BLOCK_TYPE)),
           keywords: [
             'breadcrumb',
             'path',
@@ -1221,18 +1275,19 @@ const groups: Group[] = [
           // A page keeps one breadcrumb; choosing it again just closes the menu.
           onSelect: (_editor, tx) => {
             if (
-              tx.nodes.some({
+              nodesSome(tx, {
                 at: [],
                 match: (node) => isElementType(node, BREADCRUMB_BLOCK_TYPE),
               })
             ) {
               return;
             }
-            const block = tx.nodes.block();
+            const block = nodesBlock(tx);
 
             if (!block) return;
 
-            tx.blocks.insert(
+            blocksInsert(
+              tx,
               { children: [{ text: '' }], type: BREADCRUMB_BLOCK_TYPE },
               { after: block[1], replaceEmpty: true, select: true }
             );
@@ -1250,16 +1305,16 @@ const groups: Group[] = [
           icon: <Columns2Icon />,
           // Tab groups never nest, even through a details or a callout.
           isAvailable: (editor) =>
-            Boolean(editor.read.schema.element(INLINE_TAB_GROUP_TYPE)) &&
-            !editor.read.nodes.above({ type: INLINE_TAB_ITEM_TYPE }),
+            Boolean(editor.state.schema.element(INLINE_TAB_GROUP_TYPE)) &&
+            !nodesAbove(editor, { type: INLINE_TAB_ITEM_TYPE }),
           keywords: ['tabs', 'tabbed', 'segmented'],
           label: 'Inline tabs',
           onSelect: (editor, tx) => {
-            const block = tx.nodes.block();
+            const block = nodesBlock(tx);
 
             if (
               !block ||
-              tx.nodes.above({ at: block[1], type: INLINE_TAB_ITEM_TYPE })
+              nodesAbove(tx, { at: block[1], type: INLINE_TAB_ITEM_TYPE })
             ) {
               return false;
             }
@@ -1268,7 +1323,8 @@ const groups: Group[] = [
               editor.plugin(BaseParagraphPlugin).schema.type;
 
             return (
-              tx.blocks.insert(
+              blocksInsert(
+                tx,
                 {
                   children: [
                     {
@@ -1305,11 +1361,10 @@ const groups: Group[] = [
           icon: <PlateAiIcon still />,
           isAvailable: (editor) =>
             editor.plugin(BaseAiBlockPlugin).installed &&
-            !editor.read.nodes.above({ type: BaseAiBlockPlugin }),
+            !nodesAbove(editor, { type: BaseAiBlockPlugin }),
           keywords: ['ai', 'ai block', 'prompt', 'refresh', 'summary'],
           label: 'AI block',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseAiBlockPlugin).insert({}, { select: true }),
+          onSelect: (_editor, tx) => insertAiBlock(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1323,8 +1378,7 @@ const groups: Group[] = [
           isAvailable: (editor) => editor.plugin(BaseEquationPlugin).installed,
           keywords: ['math', 'latex', 'katex', 'formula', '$$'],
           label: 'Equation',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseEquationPlugin).upsert({}, { select: true }),
+          onSelect: (_editor, tx) => equationUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
@@ -1338,8 +1392,7 @@ const groups: Group[] = [
           keywords: ['draw', 'diagram', 'sketch', 'whiteboard', 'canvas'],
           label: 'Board',
           onSelect: (_editor, tx) =>
-            tx.plugin(BaseBoardPlugin).insert({}, { select: true }) !==
-            undefined,
+            boardInsert(tx, {}, { select: true }) !== undefined,
         },
         {
           kind: 'insert',
@@ -1357,8 +1410,7 @@ const groups: Group[] = [
           isAvailable: (editor) => editor.plugin(BaseDatePlugin).installed,
           keywords: ['time'],
           label: 'Date',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseDatePlugin).insert({}, { select: true }),
+          onSelect: (_editor, tx) => dateInsert(tx, {}, { select: true }),
         },
         {
           kind: 'inline',
@@ -1371,7 +1423,7 @@ const groups: Group[] = [
           isAvailable: (editor) => editor.plugin(BaseFootnotePlugin).installed,
           keywords: ['citation', 'fn', 'footnote', '[^]'],
           label: 'Footnote',
-          onSelect: (_editor, tx) => tx.plugin(BaseFootnotePlugin).insert(),
+          onSelect: (_editor, tx) => footnoteInsert(tx),
         },
         {
           kind: 'inline',
@@ -1387,7 +1439,7 @@ const groups: Group[] = [
           keywords: ['math', 'latex', 'katex', 'formula', '$'],
           label: 'Inline Equation',
           onSelect: (_editor, tx) =>
-            tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
+            inlineEquationInsert(tx, {}, { select: true }),
         },
         {
           kind: 'inline',
@@ -1561,7 +1613,7 @@ const groups: Group[] = [
           icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
           isAvailable: (editor) =>
             editor.plugin(BaseDetailsPlugin).installed &&
-            !editor.read.nodes.above({ type: BaseDetailsPlugin }),
+            !nodesAbove(editor, { type: BaseDetailsPlugin }),
           keywords: [
             'convert',
             'turn toggle',
@@ -1570,7 +1622,7 @@ const groups: Group[] = [
             'turn collapsible',
           ],
           label: `${TURN_INTO_PREFIX}Details`,
-          onSelect: (_editor, tx) => tx.plugin(BaseDetailsPlugin).toggle(),
+          onSelect: (_editor, tx) => detailsToggle(tx),
         },
         {
           kind: 'turn-into',
@@ -1586,7 +1638,7 @@ const groups: Group[] = [
           icon: <Code2 />,
           isAvailable: (editor) =>
             editor.plugin(BaseCodeBlockPlugin).installed &&
-            !editor.read.nodes.some({ type: BaseCodeBlockPlugin }),
+            !nodesSome(editor, { type: BaseCodeBlockPlugin }),
           keywords: [
             'convert',
             'turn code',
@@ -1596,7 +1648,7 @@ const groups: Group[] = [
           ],
           label: `${TURN_INTO_PREFIX}Code block`,
           onSelect: (_editor, tx) => {
-            tx.plugin(BaseCodeBlockPlugin).toggle();
+            codeBlockToggle(tx);
           },
         },
         {
@@ -1609,7 +1661,7 @@ const groups: Group[] = [
           icon: <Quote />,
           isAvailable: (editor) =>
             editor.plugin(BaseBlockquotePlugin).installed &&
-            !editor.read.nodes.above({ type: BaseBlockquotePlugin }),
+            !nodesAbove(editor, { type: BaseBlockquotePlugin }),
           keywords: [
             'convert',
             'turn quote',
@@ -1619,10 +1671,10 @@ const groups: Group[] = [
           ],
           label: `${TURN_INTO_PREFIX}Blockquote`,
           onSelect: (editor, tx) => {
-            const toggled = tx.plugin(BaseBlockquotePlugin).toggle();
+            const toggled = blockquoteToggle(tx);
 
             if (toggled && editor.plugin(BaseListPlugin).installed) {
-              tx.plugin(BaseListPlugin).clear();
+              listClear(tx);
             }
 
             return toggled;
@@ -1638,10 +1690,10 @@ const groups: Group[] = [
           icon: <LightbulbIcon />,
           isAvailable: (editor) =>
             editor.plugin(BaseCalloutPlugin).installed &&
-            !editor.read.nodes.above({ type: BaseCalloutPlugin }),
+            !nodesAbove(editor, { type: BaseCalloutPlugin }),
           keywords: ['convert', 'turn callout', 'turncallout', 'turn note'],
           label: `${TURN_INTO_PREFIX}Callout`,
-          onSelect: (_editor, tx) => tx.plugin(BaseCalloutPlugin).toggle(),
+          onSelect: (_editor, tx) => calloutToggle(tx),
         },
         {
           kind: 'turn-into',
@@ -1661,11 +1713,11 @@ const groups: Group[] = [
           keywords: ['dup', 'clone', 'copy block'],
           label: 'Duplicate',
           onSelect: (_editor, tx) => {
-            const entry = tx.nodes.block();
+            const entry = nodesBlock(tx);
 
             if (!entry) return false;
 
-            tx.blocks.duplicate({ at: entry[1], select: true });
+            blocksDuplicate(tx, { at: entry[1], select: true });
 
             return true;
           },
@@ -1678,11 +1730,11 @@ const groups: Group[] = [
           keywords: ['del', 'remove', 'trash'],
           label: 'Delete',
           onSelect: (_editor, tx) => {
-            const entry = tx.nodes.block();
+            const entry = nodesBlock(tx);
 
             if (!entry) return false;
 
-            tx.nodes.remove({ at: entry[1] });
+            nodesRemove(tx, { at: entry[1] });
 
             return true;
           },
@@ -1703,8 +1755,8 @@ export const isNotInCode = (editor: Editor) => {
 
   return (
     (!codeBlock.installed ||
-      !editor.read.nodes.some({ type: BaseCodeBlockPlugin })) &&
-    (!code.installed || !code.read.isActive())
+      !nodesSome(editor, { type: BaseCodeBlockPlugin })) &&
+    (!code.installed || !codeIsActive(editor))
   );
 };
 
@@ -1742,7 +1794,7 @@ const FORMATTING_MARKS = [
 export const canTriggerSlash = (editor: Editor) => {
   if (!isNotInCode(editor)) return false;
 
-  const marks = editor.read.marks();
+  const marks = marksGet(editor);
 
   return !marks || !SLASH_BLOCKING_MARKS.some((key) => Boolean(marks[key]));
 };
@@ -1804,12 +1856,12 @@ const isBlockEmptyAfterDelete = (
     return false;
   }
 
-  const blockTextLength = editor.read.text.string(blockPath).length;
+  const blockTextLength = textString(editor, blockPath).length;
 
   if (blockTextLength === 0) return true;
   if (!matchRange) return false;
 
-  const matchTextLength = editor.read.text.string(matchRange).length;
+  const matchTextLength = textString(editor, matchRange).length;
 
   return blockTextLength <= matchTextLength;
 };
@@ -1819,9 +1871,9 @@ const computeRefusedSlashLabels = (
   editor: Editor,
   matchRange?: Range | null
 ) => {
-  const selection = editor.read.selection();
-  const entry = selection ? editor.read.nodes.block() : undefined;
-  const readOnly = editor.read.view.isReadOnly();
+  const selection = selectionGet(editor);
+  const entry = selection ? nodesBlock(editor) : undefined;
+  const { readOnly } = editor.state;
   const refused = new Set<string>();
 
   if (readOnly) {
@@ -1848,9 +1900,9 @@ const computeRefusedSlashLabels = (
     !selection ||
     editor.can((tx) => {
       if (!isNodeSelection(selection)) {
-        tx.text.insert(' ', { at: rangeStart(selection) });
+        textInsert(tx, ' ', { at: rangeStart(selection) });
       } else {
-        tx.nodes.remove({ at: entry[1] });
+        nodesRemove(tx, { at: entry[1] });
       }
     });
 
@@ -1892,7 +1944,8 @@ const computeRefusedSlashLabels = (
 
     if (cached !== undefined) return cached;
 
-    const allowed = editor.read.schema.canPlace(
+    const allowed = schemaCanPlace(
+      editor,
       [{ children: [{ text: '' }], type }],
       {
         at: mode === 'replace' ? blockPath : nextPath,
@@ -1920,7 +1973,7 @@ const computeRefusedSlashLabels = (
 
     canResetToList =
       canPlaceType(paragraphType, 'replace') &&
-      editor.read.schema.createDefaultChild({
+      editor.state.schema.createDefaultChild({
         at: blockPath,
         ...(root ? { root } : {}),
       }) !== null;
@@ -1940,9 +1993,9 @@ const computeRefusedSlashLabels = (
       if (placeholder) {
         if (!blockNode) {
           refused.add(label);
-        } else if (editor.read.schema.isInline(placeholder)) {
+        } else if (editor.state.schema.isInline(placeholder)) {
           if (
-            !editor.read.schema.allowsElementType(
+            !editor.state.schema.allowsElementType(
               blockNode.type,
               placeholder.type
             )
@@ -1988,7 +2041,7 @@ const computeRefusedSlashLabels = (
         } else if (probe.kind === 'turn-into-list') {
           allowed = inSummary ? true : checkTurnIntoList();
         } else if (probe.kind === 'inline') {
-          allowed = editor.read.schema.allowsElementType(
+          allowed = editor.state.schema.allowsElementType(
             blockNode.type,
             probe.type(editor)
           );
@@ -2001,14 +2054,14 @@ const computeRefusedSlashLabels = (
 
           allowed =
             editor.plugin(plugin).installed &&
-            !editor.read.schema.isVoid(blockNode) &&
+            !editor.state.schema.isVoid(blockNode) &&
             (!codeBlock.installed ||
               (blockNode.type !== codeBlock.schema.type &&
-                !editor.read.nodes.some({ type: BaseCodeBlockPlugin })));
+                !nodesSome(editor, { type: BaseCodeBlockPlugin })));
         } else if (probe.kind === 'duplicate') {
           canDuplicate ??= inSummary
             ? true
-            : editor.read.schema.canPlace([blockNode], {
+            : schemaCanPlace(editor, [blockNode], {
                 at: nextPath,
                 replace: false,
                 ...(root ? { root } : {}),
@@ -2018,7 +2071,7 @@ const computeRefusedSlashLabels = (
           canDelete ??=
             inSummary ||
             blockPath.length === 1 ||
-            editor.read.schema.canPlace([], {
+            schemaCanPlace(editor, [], {
               at: blockPath,
               replace: true,
               ...(root ? { root } : {}),
@@ -2096,7 +2149,7 @@ type SlashImageFallbackOptions = {
 };
 
 const captureSelectionAnchor = (editor: Editor): Anchor<Range> | null => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   return selection
     ? editor.anchor(selection, { association: 'inward', deletion: 'nearest' })
@@ -2115,10 +2168,7 @@ const insertImageFallback = (
   request: SlashImageFallbackRequest,
   rawUrl: string
 ): boolean => {
-  if (
-    editor.read.view.isReadOnly() ||
-    !editor.plugin(BaseImagePlugin).installed
-  ) {
+  if (editor.state.readOnly || !editor.plugin(BaseImagePlugin).installed) {
     return false;
   }
 
@@ -2138,14 +2188,14 @@ const insertImageFallback = (
         const queryRange = request.queryAnchor.resolve(editor);
 
         if (queryRange) {
-          tx.text.delete({ at: queryRange });
-          tx.selection.set(rangeStart(queryRange));
+          textDelete(tx, { at: queryRange });
+          selectionSet(tx, rangeStart(queryRange));
         }
       } else if (request.selectionAnchor) {
         const selectionRange = request.selectionAnchor.resolve(editor);
 
         if (selectionRange) {
-          tx.selection.set(selectionRange);
+          selectionSet(tx, selectionRange);
         }
       }
 
@@ -2158,10 +2208,9 @@ const insertImageFallback = (
 
       const inserted =
         resolved.kind === 'normalized'
-          ? tx
-              .plugin(BaseImagePlugin)
-              .insert({ url: rawUrl.trim() }, insertOptions)
-          : tx.blocks.insert(
+          ? imageInsert(tx, { url: rawUrl.trim() }, insertOptions)
+          : blocksInsert(
+              tx,
               {
                 children: [{ text: '' }],
                 type: editor.plugin(BaseImagePlugin).schema.type,
@@ -2209,7 +2258,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
   const openParameterized = React.useCallback(
     (item: SlashMenuItem, matchRange: Range, inlineArg: string) => {
       const anchorRect =
-        editor.api.dom.resolveRangeRect(matchRange) ??
+        resolveRangeRect(editor, matchRange) ??
         editableRef.current?.getBoundingClientRect() ??
         new DOMRect(0, 0, 0, 0);
       const anchor = editor.anchor(matchRange, { deletion: 'drop' });
@@ -2223,7 +2272,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
   const cancelPending = React.useCallback(() => {
     pendingRef.current?.anchor.release();
     setPending(null);
-    editor.api.dom.focus();
+    plateFocusEditor(editor);
   }, [editor]);
 
   return (
@@ -2254,11 +2303,11 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
             const range = current.anchor.resolve(editor);
 
             current.anchor.release();
-            if (range && !editor.read.view.isReadOnly()) {
+            if (range && !editor.state.readOnly) {
               try {
                 editor.update({ history: 'new-batch' }, (tx) => {
-                  tx.text.delete({ at: range });
-                  tx.selection.set(rangeStart(range));
+                  textDelete(tx, { at: range });
+                  selectionSet(tx, rangeStart(range));
 
                   if (current.item.onRun?.(editor, tx, values) === false) {
                     throw SLASH_RUN_REFUSED;
@@ -2269,7 +2318,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
               }
             }
             if (current.item.focusEditor !== false) {
-              editor.api.dom.focus();
+              plateFocusEditor(editor);
             }
           }}
         />
@@ -2288,7 +2337,6 @@ function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
       state.imageFallback?.host != null &&
       editableRef.current === state.imageFallback.host
   );
-  const { api } = editor.plugin(SlashPlugin);
   const restoreFocusRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -2302,14 +2350,14 @@ function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
         current.installed &&
         current.viewStore.get('imageFallback')?.host === mounted
       ) {
-        current.api.closeImageFallback();
+        closeSlashImageFallback(editor);
       }
     };
   }, [editableRef, editor]);
 
   const handleOpenChange = (value: boolean) => {
     restoreFocusRef.current = !value;
-    if (!value) api.closeImageFallback();
+    if (!value) closeSlashImageFallback(editor);
   };
 
   const restoreEditorFocus = React.useCallback(() => {
@@ -2320,7 +2368,7 @@ function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
 
       restoreFocusRef.current = false;
 
-      if (!editor.read.view.isReadOnly()) editor.api.dom.focus();
+      if (!editor.state.readOnly) plateFocusEditor(editor);
     });
   }, [editor]);
 
@@ -2334,7 +2382,7 @@ function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
           onCloseUnmount={restoreEditorFocus}
           onSubmit={(url) => {
             restoreFocusRef.current = true;
-            if (api.submitImageFallback(url)) {
+            if (submitSlashImageFallback(editor, url)) {
               handleOpenChange(false);
             } else {
               restoreFocusRef.current = false;
@@ -2499,7 +2547,7 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
     let retryFrame: number | undefined;
     let retried = false;
     const measure = () => {
-      const rect = editor.api.dom.resolveRangeRect(range);
+      const rect = resolveRangeRect(editor, range);
 
       if (!rect) {
         setHint(null);
@@ -2522,7 +2570,15 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
         retryFrame = undefined;
       }
 
-      const anchorNode = editor.api.dom.resolveDOMPoint(range.anchor)?.[0];
+      const domPoint = resolveDOMPoint(editor, range.anchor) as
+        | readonly [Node, number]
+        | { readonly node: Node; readonly offset: number }
+        | null;
+      const anchorNode = domPoint
+        ? 'node' in domPoint
+          ? domPoint.node
+          : domPoint[0]
+        : undefined;
       const typographyElement =
         anchorNode instanceof view.Element
           ? anchorNode
@@ -2856,7 +2912,7 @@ function SlashComboboxContentView({
                     const queryRange = match?.range ?? null;
 
                     dismiss();
-                    editor.plugin(SlashPlugin).api.openImageFallback({
+                    openSlashImageFallback(editor, {
                       queryRange,
                       replaceEmpty: true,
                     });
@@ -2905,6 +2961,60 @@ function SlashComboboxContentView({
   );
 }
 
+/** Closes the slash image fallback dialog in `editor`'s active view. */
+export function closeSlashImageFallback(editor: Editor): void {
+  const portal = editor.plugin(SlashPlugin);
+  if (!portal.installed) return;
+  releaseImageFallbackAnchors(portal.viewStore.get('imageFallback'));
+  portal.viewStore.set({ imageFallback: null });
+}
+
+/** Opens the slash image fallback dialog in `editor`'s active view. */
+export function openSlashImageFallback(
+  editor: Editor,
+  options: SlashImageFallbackOptions = {}
+): boolean {
+  if (editor.state.readOnly || !editor.plugin(BaseImagePlugin).installed) {
+    return false;
+  }
+  const portal = editor.plugin(SlashPlugin);
+  if (!portal.installed) return false;
+
+  closeSlashImageFallback(editor);
+  const queryAnchor = options.queryRange
+    ? editor.anchor(options.queryRange, { deletion: 'drop' })
+    : null;
+
+  portal.viewStore.set({
+    imageFallback: {
+      host: getEditableElement(editor),
+      queryAnchor,
+      replaceEmpty: options.replaceEmpty ?? true,
+      selectionAnchor: queryAnchor ? null : captureSelectionAnchor(editor),
+    },
+  });
+
+  return true;
+}
+
+/** Submits a URL for the open slash image fallback dialog. */
+export function submitSlashImageFallback(
+  editor: Editor,
+  rawUrl: string
+): boolean {
+  const portal = editor.plugin(SlashPlugin);
+  if (!portal.installed) return false;
+  const request = portal.viewStore.get('imageFallback');
+
+  if (!request || !insertImageFallback(editor, request, rawUrl)) {
+    return false;
+  }
+
+  closeSlashImageFallback(editor);
+
+  return true;
+}
+
 export const SlashPlugin = definePlugin('slashCommand', {
   editOnly: true,
   initialState: (): { items: readonly SlashItem[] } => ({
@@ -2917,60 +3027,13 @@ export const SlashPlugin = definePlugin('slashCommand', {
   }),
   slots: { afterEditable: SlashCombobox },
 }).extend(({ editor }) => ({
-  api: ({ viewStore }) => {
-    const closeImageFallback = () => {
-      releaseImageFallbackAnchors(viewStore.get('imageFallback'));
-      viewStore.set({ imageFallback: null });
-    };
-
-    return {
-      closeImageFallback,
-      openImageFallback: (options: SlashImageFallbackOptions = {}) => {
-        if (
-          editor.read.view.isReadOnly() ||
-          !editor.plugin(BaseImagePlugin).installed
-        ) {
-          return false;
-        }
-
-        closeImageFallback();
-        const queryAnchor = options.queryRange
-          ? editor.anchor(options.queryRange, { deletion: 'drop' })
-          : null;
-
-        viewStore.set({
-          imageFallback: {
-            host: editor.api.dom.editable(),
-            queryAnchor,
-            replaceEmpty: options.replaceEmpty ?? true,
-            selectionAnchor: queryAnchor
-              ? null
-              : captureSelectionAnchor(editor),
-          },
-        });
-
-        return true;
-      },
-      submitImageFallback: (rawUrl: string) => {
-        const request = viewStore.get('imageFallback');
-
-        if (!request || !insertImageFallback(editor, request, rawUrl)) {
-          return false;
-        }
-
-        closeImageFallback();
-
-        return true;
-      },
-    };
-  },
   commands: ({ around }) => [
     around(editorCommands.insertText, ({ input, next, state }) => {
       if (input.text !== '/') return next();
 
-      const selection = state.selection();
+      const selection = selectionGet(state);
 
-      if (!selection || !state.selection.isCollapsed()) {
+      if (!selection || !rangeIsCollapsed(selection)) {
         return next();
       }
 
@@ -2987,12 +3050,12 @@ export const SlashPlugin = definePlugin('slashCommand', {
       }
       if (
         editor.plugin(BaseCodeBlockPlugin).installed &&
-        state.nodes.some({ at: selection, type: BaseCodeBlockPlugin })
+        nodesSome(state, { at: selection, type: BaseCodeBlockPlugin })
       ) {
         return next();
       }
 
-      const block = state.nodes.block({ at: selection });
+      const block = nodesBlock(state, { at: selection });
 
       if (!block) return next();
 
@@ -3002,13 +3065,13 @@ export const SlashPlugin = definePlugin('slashCommand', {
       // when `/` starts an empty block, while keeping non-empty prose like
       // `**and/**` formatted and closed.
       if (
-        state.text.string(blockPath) !== '' ||
+        textString(state, blockPath) !== '' ||
         !blockNode.children.every((child) => isTextNode(child))
       ) {
         return next();
       }
 
-      const marks = state.marks();
+      const marks = marksGet(state);
       const activeMarks = marks
         ? FORMATTING_MARKS.filter((key) => Boolean(marks[key]))
         : [];
@@ -3017,7 +3080,7 @@ export const SlashPlugin = definePlugin('slashCommand', {
 
       const prefix = state.transaction((tx) => {
         for (const key of activeMarks) {
-          tx.marks.remove(key);
+          marksRemove(tx, key);
         }
       });
 

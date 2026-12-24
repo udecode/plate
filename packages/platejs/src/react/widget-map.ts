@@ -8,6 +8,8 @@ import {
   isElementNode,
   type NodeKey,
   type Path,
+  childrenGet,
+  nodeKey,
 } from '../core';
 import type { DOMSpec, WidgetHoleInfo } from '../dom';
 import {
@@ -184,13 +186,13 @@ export function renderInitialEditableHtml(
     () => widgetMap,
     () => predOpts
   );
-  const children = editor.read.children(root);
+  const children = childrenGet(editor, root);
   // The HTML and DOM backends can omit different compact leaves.
   const tokens = new Map<Descendant, string>();
   const visit = (n: Descendant) => {
     const t = `ssr-${tokens.size}`;
     tokens.set(n, t);
-    hydrationKeys.set(t, editor.read.key(n, root) ?? '0');
+    hydrationKeys.set(t, nodeKey(editor, n, root) ?? '0');
     if (isElementNode(n)) n.children.forEach(visit);
   };
   children.forEach(visit);
@@ -210,7 +212,7 @@ export function renderInitialEditableHtml(
             widgetTypes: () => types,
           }
         : undefined,
-      (n) => tokens.get(n) ?? editor.read.key(n, root) ?? '0',
+      (n) => tokens.get(n) ?? nodeKey(editor, n, root) ?? '0',
       editor.kit.schema,
       editor.kit,
       readOnly,

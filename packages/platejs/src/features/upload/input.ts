@@ -1,3 +1,4 @@
+import { blockAt, nodeKey } from '../../core';
 import type { FileDropContext } from '../../dom/input/features';
 
 export function handleDroppedFilesUpload(
@@ -36,9 +37,9 @@ export function handleDroppedFilesUpload(
   }
   let submitOpts: Record<string, unknown> = {};
   if (blockEl && typeof blockEl.__edBlockIdx === 'number') {
-    const targetBlock = ctx.editor.read.blockAt(blockEl.__edBlockIdx, ctx.root);
+    const targetBlock = blockAt(ctx.editor, blockEl.__edBlockIdx, ctx.root);
     const blockKey = targetBlock
-      ? ctx.editor.read.key(targetBlock, ctx.root)
+      ? nodeKey(ctx.editor, targetBlock, ctx.root)
       : null;
     if (blockKey !== null) {
       const rect = blockEl.getBoundingClientRect();

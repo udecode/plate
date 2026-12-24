@@ -3,8 +3,15 @@
 import {
   encodeInkStrokePayload,
   type InkStrokePlaybackPayload,
+  inkBindStrokeText,
 } from 'platejs/ink';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import {
+  InkContent,
+  InkPlugin,
+  inkRegisterStrokePayload,
+  inkSetStrokeBlobStore,
+  inkStoreStrokePayload,
+} from 'platejs/ink/react';
 import { type Editor, useViewStore } from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync';
 import {
@@ -55,13 +62,11 @@ export async function bindInkStrokeText(
   blobStore: BlobStore,
   input: InkStrokeTextInput
 ) {
-  const ink = editor.plugin(InkPlugin);
-
-  ink.api.setStrokeBlobStore(blobStore);
-  const blobUri = await ink.api.storeStrokePayload(blobStore, input.payload);
+  inkSetStrokeBlobStore(editor, blobStore);
+  const blobUri = await inkStoreStrokePayload(editor, blobStore, input.payload);
 
   editor.update((tx) => {
-    tx.plugin(InkPlugin).bindStrokeText({
+    inkBindStrokeText(tx, {
       blobUri,
       blockId: input.blockId,
       endMs: input.endMs,
@@ -84,21 +89,19 @@ export function bindInkStrokeTextSync(
   blobStore: BlobStore,
   inputs: readonly InkStrokeTextInput[]
 ) {
-  const ink = editor.plugin(InkPlugin);
-
-  ink.api.setStrokeBlobStore(blobStore);
+  inkSetStrokeBlobStore(editor, blobStore);
   const entries = inputs.map((input) => {
     const bytes = encodeInkStrokePayload(input.payload);
     const blobUri = `blob:${createSha256Hasher().update(bytes).digestHex()}`;
 
-    ink.api.registerStrokePayload(blobUri, input.payload);
+    inkRegisterStrokePayload(editor, blobUri, input.payload);
 
     return { blobUri, bytes, input };
   });
 
   editor.update({ history: 'skip' }, (tx) => {
     for (const { blobUri, input } of entries) {
-      tx.plugin(InkPlugin).bindStrokeText({
+      inkBindStrokeText(tx, {
         blobUri,
         blockId: input.blockId,
         endMs: input.endMs,

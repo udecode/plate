@@ -11,7 +11,33 @@ import {
   type DocumentValue,
   type Descendant,
   isElementNode,
+  childrenGet,
+  lastCommitGet,
+  nodeKey,
+  toDOMNode,
+  valueGet,
 } from '../../../core';
+import {
+  type ListActiveOptions,
+  type ListClearOptions,
+  type ListContinueOptions,
+  type ListInsertOptions,
+  type ListInsertProps,
+  type ListRestartOptions,
+  type ListSetProps,
+  type ListToggleOptions,
+  type ListUpsertProps,
+  listClear,
+  listContinue,
+  listInsert,
+  listIsActive,
+  listMarker,
+  listOrdinal,
+  listRestart,
+  listSet,
+  listToggle,
+  listUpsert,
+} from '../../../features/list/api';
 import { changedListMarkers } from '../../../features/list/lib/listNumbering.internal';
 import { useIsomorphicLayoutEffect } from '../../react/dom-state';
 import type { EditableSiblingProps } from '../../react/elements';
@@ -43,7 +69,7 @@ const wrapListChildren =
         element: ElementNode;
       }) => {
         if (!element.listType && !element.listStyleType) return [];
-        const marker = editor.plugin(BaseListPlugin).read.marker(element);
+        const marker = listMarker(editor, element);
         const ordered = element.listType === 'numbered';
         const overflowPx = ordered
           ? getListMarkerOverflowPx(marker?.label, element.indent)
@@ -101,7 +127,7 @@ const findOwnListMarkerTarget = (
 };
 
 function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
-  const snapshot = () => editor?.read.version();
+  const snapshot = () => editor?.state.version;
   const version = useSyncExternalStore(
     editor?.subscribe ?? noopListStoreSubscribe,
     snapshot,
@@ -124,12 +150,12 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
   );
   const previous = useRef<DocumentValue | undefined>(undefined);
   const previousStyles = useRef<unknown>(defaultLevelStyles);
-  const projectedChildren = editor?.read.children();
+  const projectedChildren = editor ? childrenGet(editor) : undefined;
   useIsomorphicLayoutEffect(() => {
     const content = editableRef.current;
-    const commit = editor?.read.lastCommit();
+    const commit = editor ? lastCommitGet(editor) : undefined;
     if (!editor || !content) return;
-    const value = editor.read.value();
+    const value = valueGet(editor);
     const before = previous.current;
     const stylesChanged = defaultLevelStyles !== previousStyles.current;
     previous.current = value;
@@ -141,9 +167,9 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
         : undefined;
     const write = (node: ElementNode, root?: string) => {
       if (node.listType === 'task') return;
-      const key = editor.read.key(node, root);
+      const key = nodeKey(editor, node, root);
       if (!key) return;
-      const host = root ? null : editor.api.dom.toDOMNode(node);
+      const host = root ? null : toDOMNode(editor, node);
       const local =
         host && content.contains(host)
           ? host
@@ -156,7 +182,7 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
         node.listType === 'numbered'
       );
       if (!target) return;
-      const marker = editor.plugin(BaseListPlugin).read.marker(node, root);
+      const marker = listMarker(editor, node, root);
       if (!marker) return;
       if (target.tagName === 'OL') {
         if (marker.ordinal === undefined) target.removeAttribute('start');
@@ -206,3 +232,25 @@ export const ListPlugin =
       wrapNodeChildren: wrapListChildren,
     },
   });
+
+export {
+  type ListActiveOptions,
+  type ListClearOptions,
+  type ListContinueOptions,
+  type ListInsertOptions,
+  type ListInsertProps,
+  type ListRestartOptions,
+  type ListSetProps,
+  type ListToggleOptions,
+  type ListUpsertProps,
+  listClear,
+  listContinue,
+  listInsert,
+  listIsActive,
+  listMarker,
+  listOrdinal,
+  listRestart,
+  listSet,
+  listToggle,
+  listUpsert,
+};

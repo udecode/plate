@@ -8,14 +8,33 @@ import {
   rangeEquals,
   rangeStart,
   selectionRoot,
+  focusEditor as plateFocusEditor,
+  nodesBlock,
+  resolveDOMNode,
+  resolveDOMRange,
+  scrollEditorIntoView,
+  selectionGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredChanges,
+  authoredGroups,
+  authoredChange,
+  authoredGroupOf,
+  authoredViewBlocks,
+} from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
-  CommentsPlugin,
-  useActiveCommentIds,
-  usePendingComment,
-} from 'platejs/comments/react';
+  commentsActiveIds,
+  commentsAttachment,
+  commentsCancel,
+  commentsGetThread,
+  commentsPendingRange,
+  commentsSetActive,
+  commentsSubscribeAttachments,
+  commentsSubscribeThreads,
+} from 'platejs/comments';
+import { useActiveCommentIds, usePendingComment } from 'platejs/comments/react';
 import {
   type EditableSiblingProps,
   useEditableClip,
@@ -594,7 +613,7 @@ function DiscussionPopover({
   const editor = useEditor();
   const model = useModelEditor();
   const { isPrimaryForRoot, nestedView } = useEditorRootAreas(editor);
-  const viewRoot = useEditorSelector((current) => current.read.view.root(), {
+  const viewRoot = useEditorSelector((current) => current.state.root, {
     dependsOn: 'readOnly',
   });
   const presentationView = React.useMemo(
@@ -614,20 +633,25 @@ function DiscussionPopover({
   const store = useDiscussionStore();
   const threadIndex = useDiscussionThreadIndex();
   const popoverRef = React.useRef<HTMLDivElement>(null);
-  const { api: comments } = presentationView.plugin(CommentsPlugin);
   const [commentsVersion, bumpCommentsVersion] = React.useReducer(
     (count: number) => count + 1,
     0
   );
   React.useEffect(() => {
-    const stopAttachments = comments.subscribeAttachments(bumpCommentsVersion);
-    const stopThreads = comments.subscribeThreads(bumpCommentsVersion);
+    const stopAttachments = commentsSubscribeAttachments(
+      presentationView,
+      bumpCommentsVersion
+    );
+    const stopThreads = commentsSubscribeThreads(
+      presentationView,
+      bumpCommentsVersion
+    );
 
     return () => {
       stopAttachments();
       stopThreads();
     };
-  }, [comments]);
+  }, [presentationView]);
   const rawPending = usePendingComment();
   // React focus events bubble out of portals, so a menu opened from the
   // popover counts as a control inside it.
@@ -653,7 +677,7 @@ function DiscussionPopover({
       const authored = current.plugin(AuthoredPlugin);
 
       for (const id of activeCommentIds) {
-        const attachment = comments.attachment(id);
+        const attachment = commentsAttachment(presentationView, id);
         if (attachment?.type === 'range' && attachment.status === 'attached') {
           if (
             threadIndex.areaBlockIndexOf(rangeStart(attachment.range)) !==
@@ -683,7 +707,8 @@ function DiscussionPopover({
             attachment.locations.length === 0 &&
             attachment.activeChangeId !== null
           ) {
-            const activeChange = authored.read.change(
+            const activeChange = authoredChange(
+              current,
               attachment.activeChangeId
             );
             if (
@@ -718,14 +743,12 @@ function DiscussionPopover({
       if (!isPrimaryForRoot || !suggestions || suppressSuggestions) {
         return NO_GROUPS;
       }
-
-      const { read } = current.plugin(AuthoredPlugin);
       const activeGroup = activeSuggestionId
-        ? read.groupOf(activeSuggestionId)
+        ? authoredGroupOf(current, activeSuggestionId)
         : null;
 
       if (activeGroup) {
-        const range = read.changes({
+        const range = authoredChanges(current, {
           group: activeGroup.id,
           limit: 1,
         }).items[0]?.ranges[0];
@@ -738,7 +761,7 @@ function DiscussionPopover({
         }
       }
 
-      const commentGroup = changeId ? read.groupOf(changeId) : null;
+      const commentGroup = changeId ? authoredGroupOf(current, changeId) : null;
 
       return commentGroup ? [commentGroup] : NO_GROUPS;
     },
@@ -751,7 +774,7 @@ function DiscussionPopover({
   const activeSuggestionRange = useEditorSelector(
     (current) =>
       activeGroupId
-        ? (current.plugin(AuthoredPlugin).read.changes({
+        ? (authoredChanges(current, {
             group: activeGroupId,
             limit: 1,
           }).items[0]?.ranges[0] ?? null)
@@ -769,9 +792,10 @@ function DiscussionPopover({
 
       const targetPath = resolveBlockPath(current, targetKey);
 
-      return current
-        .plugin(AuthoredPlugin)
-        .read.groups({ anchored: true, at: targetPath ?? targetKey });
+      return authoredGroups(current, {
+        anchored: true,
+        at: targetPath ?? targetKey,
+      });
     },
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
@@ -784,7 +808,7 @@ function DiscussionPopover({
       return new Map(
         activeCommentIds.flatMap((id) => {
           const createdAt = threadIndex.threadBlocks.has(id)
-            ? comments.getThread(id)?.createdAt
+            ? commentsGetThread(presentationView, id)?.createdAt
             : undefined;
 
           return createdAt ? [[id, createdAt] as const] : [];
@@ -836,7 +860,7 @@ function DiscussionPopover({
     threads,
   ]);
   const targetOrderRevision = useEditorSelector(
-    (current) => (targetKey ? current.read.revision() : null),
+    (current) => (targetKey ? current.state.version : null),
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
   const blockThreadIds = targetKey
@@ -846,7 +870,7 @@ function DiscussionPopover({
     () =>
       new Map(
         blockThreadIds.flatMap((id) => {
-          const createdAt = comments.getThread(id)?.createdAt;
+          const createdAt = commentsGetThread(presentationView, id)?.createdAt;
 
           return createdAt ? [[id, createdAt] as const] : [];
         })
@@ -865,12 +889,14 @@ function DiscussionPopover({
     const authored = presentationView.plugin(AuthoredPlugin);
     const startOf = (item: DiscussionItem) => {
       if (item.kind === 'comment') {
-        return commentAttachmentStart(comments.attachment(item.id));
+        return commentAttachmentStart(
+          commentsAttachment(presentationView, item.id)
+        );
       }
 
       const range = authored.installed
-        ? authored.read.changes({ group: item.id, limit: 1 }).items[0]
-            ?.ranges[0]
+        ? authoredChanges(presentationView, { group: item.id, limit: 1 })
+            .items[0]?.ranges[0]
         : undefined;
 
       return range ? rangeStart(range) : null;
@@ -905,7 +931,6 @@ function DiscussionPopover({
       .map(({ item }) => item);
   }, [
     blockThreadIds,
-    comments,
     presentationView,
     targetGroups,
     targetKey,
@@ -918,7 +943,7 @@ function DiscussionPopover({
     () => {
       if (!rawPending || !isPrimaryForRoot) return null;
 
-      const range = comments.pendingRange();
+      const range = commentsPendingRange(presentationView);
 
       return range &&
         threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined
@@ -1005,14 +1030,14 @@ function DiscussionPopover({
       if (!authored.installed) return null;
 
       const openId = changeId
-        ? authored.read.groupOf(changeId)?.id
+        ? authoredGroupOf(current, changeId)?.id
         : activeGroupId;
 
       if (!openId) return null;
 
-      return authored.read
-        .viewBlocks({ groupId: openId })
-        .some((block) => block.key === key)
+      return authoredViewBlocks(current, { groupId: openId }).some(
+        (block) => block.key === key
+      )
         ? key
         : null;
     },
@@ -1044,17 +1069,17 @@ function DiscussionPopover({
     }
   );
   const focusEditor = React.useCallback(() => {
-    const selection = model.read.selection();
+    const selection = selectionGet(model);
     const root = selection ? selectionRoot(selection) : undefined;
 
-    if (!selection || root === editor.read.view.root()) {
-      if (!editor.api.dom.focus({ preventScroll: true })) {
+    if (!selection || root === editor.state.root) {
+      if (!plateFocusEditor(editor, { preventScroll: true })) {
         editableRef.current?.focus({ preventScroll: true });
       }
     } else {
-      (
+      plateFocusEditor(
         (root ? nestedView(root) : null) ?? createEditorView(editor, { root })
-      ).api.dom.focus();
+      );
     }
   }, [editableRef, editor, model, nestedView]);
   // Resolving or removing a thread unmounts the control that held focus.
@@ -1157,7 +1182,7 @@ function DiscussionPopover({
 
         return clearEnclosingBlock([triggerRect], null, {
           startFallback: targetBlockKey
-            ? editor.api.dom.resolveDOMNode(targetBlockKey)
+            ? resolveDOMNode(editor, targetBlockKey)
             : null,
         });
       };
@@ -1169,7 +1194,7 @@ function DiscussionPopover({
       if (!anchorBlockKey) return null;
 
       return () => {
-        const block = editor.api.dom.resolveDOMNode(anchorBlockKey);
+        const block = resolveDOMNode(editor, anchorBlockKey);
 
         return block ? [block.getBoundingClientRect()] : [];
       };
@@ -1186,10 +1211,10 @@ function DiscussionPopover({
         root === viewRoot
           ? editor
           : ((root ? nestedView(root) : null) ?? fallbackView);
-      const startBlock = rangeView.read.nodes.block({
+      const startBlock = nodesBlock(rangeView, {
         at: rangeStart(range),
       });
-      const endBlock = rangeView.read.nodes.block({
+      const endBlock = nodesBlock(rangeView, {
         at: rangeEnd(range),
       });
 
@@ -1197,13 +1222,13 @@ function DiscussionPopover({
         startBlock &&
         endBlock &&
         startBlock[0] === endBlock[0] &&
-        (rangeView.read.schema.isVoid(startBlock[0]) ||
-          rangeView.read.schema.isObject(startBlock[0]))
+        (rangeView.state.schema.isVoid(startBlock[0]) ||
+          rangeView.state.schema.isObject(startBlock[0]))
       ) {
         const blockEl =
-          rangeView.api.dom.resolveDOMNode(startBlock[0]) ??
+          resolveDOMNode(rangeView, startBlock[0]) ??
           (root === viewRoot && anchorBlockKey
-            ? editor.api.dom.resolveDOMNode(anchorBlockKey)
+            ? resolveDOMNode(editor, anchorBlockKey)
             : null);
         const blockRect = blockEl?.getBoundingClientRect();
 
@@ -1212,7 +1237,7 @@ function DiscussionPopover({
         }
       }
 
-      const domRange = rangeView.api.dom.resolveDOMRange(range);
+      const domRange = resolveDOMRange(rangeView, range);
       const lines = domRange
         ? Array.from(domRange.getClientRects()).filter(
             ({ height, width }) => height > 0 || width > 0
@@ -1233,11 +1258,11 @@ function DiscussionPopover({
         return clearEnclosingBlock(paintedRects, domRange, {
           endFallback:
             root === viewRoot && anchorRangeEndKey
-              ? editor.api.dom.resolveDOMNode(anchorRangeEndKey)
+              ? resolveDOMNode(editor, anchorRangeEndKey)
               : null,
           startFallback:
             root === viewRoot && anchorBlockKey
-              ? editor.api.dom.resolveDOMNode(anchorBlockKey)
+              ? resolveDOMNode(editor, anchorBlockKey)
               : null,
         });
       }
@@ -1337,7 +1362,7 @@ function DiscussionPopover({
           : ((start.root ? nestedView(start.root) : null) ??
             createEditorView(editor, { readOnly: true, root: start.root }));
 
-      rangeView.api.dom.scrollIntoView(start, {
+      scrollEditorIntoView(rangeView, start, {
         block: 'nearest',
         scrollMode: 'if-needed',
       });
@@ -1345,7 +1370,7 @@ function DiscussionPopover({
     }
 
     if (anchorBlockKey) {
-      const block = editor.api.dom.resolveDOMNode(anchorBlockKey);
+      const block = resolveDOMNode(editor, anchorBlockKey);
 
       if (block instanceof Element) {
         block.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1458,8 +1483,10 @@ function DiscussionPopover({
         anchor.isConnected;
       clearHandoff();
       setPlacedAnchor(null);
-      if (effectivePending) comments.cancel();
-      if (!commentsPanel.open && activeItems.length > 0) comments.setActive([]);
+      if (effectivePending) commentsCancel(presentationView);
+      if (!commentsPanel.open && activeItems.length > 0) {
+        commentsSetActive(presentationView, []);
+      }
       if (!suppressSuggestions) setActiveSuggestionId?.(null);
       return wasShowingBlock ? 'toggle' : 'open';
     });
@@ -1468,9 +1495,9 @@ function DiscussionPopover({
   }, [
     activeItems.length,
     clearHandoff,
-    comments,
     commentsPanel.open,
     effectivePending,
+    presentationView,
     setActiveSuggestionId,
     store,
     suppressSuggestions,
@@ -1541,7 +1568,7 @@ function DiscussionPopover({
 
       if (commentEl && editableElement.contains(commentEl)) {
         const ids = collectCommentIds(commentEl, editableElement).filter((id) =>
-          Boolean(comments.getThread(id))
+          Boolean(commentsGetThread(presentationView, id))
         );
 
         if (ids.length > 0) {
@@ -1557,7 +1584,7 @@ function DiscussionPopover({
             .getAttribute('data-editor-authored-groups')
             ?.split(' ')[0];
 
-          if (groupId && editor.plugin(AuthoredPlugin).read.groupOf(groupId)) {
+          if (groupId && authoredGroupOf(editor, groupId)) {
             return { groupId, kind: 'suggestion' };
           }
         }
@@ -1645,10 +1672,12 @@ function DiscussionPopover({
         editableElement.blur();
       }
       if (tap.annotation.kind === 'comment') {
-        comments.setActive(tap.annotation.ids);
+        commentsSetActive(presentationView, tap.annotation.ids);
         setActiveSuggestionId?.(null);
       } else {
-        if (comments.activeIds().length > 0) comments.setActive([]);
+        if (commentsActiveIds(presentationView).length > 0) {
+          commentsSetActive(presentationView, []);
+        }
         setActiveSuggestionId?.(tap.annotation.groupId);
       }
     };
@@ -1688,12 +1717,12 @@ function DiscussionPopover({
     };
   }, [
     coarsePointer,
-    comments,
     commentsPanel.open,
     editableElement,
     editor,
     isPrimaryForRoot,
     narrow,
+    presentationView,
     setActiveSuggestionId,
     suggestions,
     suppressSuggestions,
@@ -1704,9 +1733,9 @@ function DiscussionPopover({
     clearHandoff();
     setPlacedAnchor(null);
     store.clearTarget();
-    if (effectivePending) comments.cancel();
+    if (effectivePending) commentsCancel(presentationView);
     if (!commentsPanel.open && activeItems.length > 0) {
-      comments.setActive([]);
+      commentsSetActive(presentationView, []);
     }
     if (!suppressSuggestions) setActiveSuggestionId?.(null);
   };
@@ -1760,30 +1789,29 @@ function DiscussionPopover({
                 }
                 onDecisionApplied={() => {
                   if (item.kind === 'suggestion') {
-                    const remainingActiveIds = comments
-                      .activeIds()
-                      .filter((id) => {
-                        const attachment = comments.attachment(id);
+                    const remainingActiveIds = commentsActiveIds(
+                      presentationView
+                    ).filter((id) => {
+                      const attachment = commentsAttachment(
+                        presentationView,
+                        id
+                      );
 
-                        if (attachment?.type === 'range') {
-                          return attachment.status === 'attached';
-                        }
-                        if (attachment?.type === 'change' && suggestions) {
-                          return attachment.status === 'pending';
-                        }
+                      if (attachment?.type === 'range') {
+                        return attachment.status === 'attached';
+                      }
+                      if (attachment?.type === 'change' && suggestions) {
+                        return attachment.status === 'pending';
+                      }
 
-                        return false;
-                      });
+                      return false;
+                    });
 
-                    comments.setActive(remainingActiveIds);
+                    commentsSetActive(presentationView, remainingActiveIds);
 
                     const activeGroupStillPending =
                       activeSuggestionId !== null &&
-                      Boolean(
-                        editor
-                          .plugin(AuthoredPlugin)
-                          .read.groupOf(activeSuggestionId)
-                      );
+                      Boolean(authoredGroupOf(editor, activeSuggestionId));
 
                     if (!activeGroupStillPending) {
                       setActiveSuggestionId?.(null);

@@ -45,7 +45,7 @@ const editor = createEditor({
 获取元素的 `NodeKey`，然后传入本次操作的样式：
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { useEditor } from 'platejs/react';
+import { useEditor, navigationFeedbackFlashTarget } from 'platejs/react';
 
 export function FlashFirstBlock() {
   const editor = useEditor();
@@ -57,7 +57,7 @@ export function FlashFirstBlock() {
         const key = editor.key([0]);
         if (!key) return;
 
-        editor.api.navigation.flashTarget({
+        navigationFeedbackFlashTarget(editor, {
           key,
           attributes: { className: 'rounded-md bg-yellow-100' },
           duration: 1200,
@@ -97,7 +97,7 @@ export function FlashFirstBlock() {
 ### 清除反馈
 
 ```tsx
-editor.api.navigation.clear();
+navigationFeedbackClear(editor);
 ```
 
 清除操作取消当前视图的计时器，并返回该视图是否存在活动目标。
@@ -117,12 +117,17 @@ editor.api.navigation.clear();
 
 ## API 参考
 
-### `editor.api.navigation.flashTarget`
+从 `platejs/react` 导入独立导航反馈辅助函数。
 
-在发起调用的已挂载视图中高亮一个元素，替换该视图当前的目标并重新计时。
+### `navigationFeedbackFlashTarget`
 
-<API name="flashTarget">
+调用 `navigationFeedbackFlashTarget(editor, options)` 在发起调用的已挂载视图中高亮一个元素，替换该视图当前的目标并重新计时。
+
+<API name="navigationFeedbackFlashTarget">
 <APIParameters>
+  <APIItem name="editor" type="Editor">
+    发起调用的已挂载编辑器视图。
+  </APIItem>
   <APIItem name="options" type="NavigationFlashTargetOptions">
     <APIList>
       <APISubListItem parent="options" name="key" type="NodeKey">
@@ -144,9 +149,16 @@ editor.api.navigation.clear();
 </APIReturns>
 </API>
 
-### `editor.api.navigation.clear`
+### `navigationFeedbackClear`
 
-<API name="clear">
+调用 `navigationFeedbackClear(editor)` 取消当前定时器并清除该视图的高亮状态。
+
+<API name="navigationFeedbackClear">
+<APIParameters>
+  <APIItem name="editor" type="Editor">
+    发起调用的已挂载编辑器视图。
+  </APIItem>
+</APIParameters>
 <APIReturns>
   <APIItem name="return" type="boolean">
     当前已挂载视图是否存在需要清除的活动目标。

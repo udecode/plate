@@ -33,8 +33,7 @@ the editable host.
 
 import {
   PaginationPlugin,
-  usePageLayout,
-} from 'platejs/pagination/react';
+  usePageLayout, paginationToggle } from 'platejs/pagination/react';
 import {
   EditorContent,
   EditorRoot,
@@ -49,7 +48,7 @@ function PageModeButton() {
   return (
     <button
       data-editor-keep-selection-visible=""
-      onClick={() => editor.plugin(PaginationPlugin).api.toggle()}
+      onClick={() => paginationToggle(editor)}
       onMouseDown={(event) => event.preventDefault()}
       type="button"
     >
@@ -158,7 +157,7 @@ Each entry in `page.sections` (`PageSectionSettings`) can override `orientation`
 `breakType` (`"nextPage"`, `"continuous"`, `"oddPage"`, or `"evenPage"`):
 
 ```ts
-editor.plugin(PaginationPlugin).api.setPage({
+paginationSetPage(editor, {
   margins: 72,
   preset: 'letter',
   sections: [

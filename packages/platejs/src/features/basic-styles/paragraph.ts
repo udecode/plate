@@ -3,7 +3,9 @@ import {
   type ElementNode,
   type Editor,
   type Path,
+  type Transaction,
   isElementNode,
+  nodeGet,
 } from '../../core';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import {
@@ -255,55 +257,157 @@ export function normalizeParagraphTabStops(
   return merged.slice(0, PARAGRAPH_TAB_STOP_MAX).map(({ stop }) => stop);
 }
 
+/** Clears paragraph line height on the targeted or selected blocks of `target`. */
+export const lineHeightClear = (
+  target: Editor | Transaction,
+  opts?: BlockStyleTarget
+): boolean => setBlockProps(target, { lineHeight: undefined }, opts);
+
+/** Clears paragraph before/after spacing on the targeted or selected blocks of `target`. */
+export const lineHeightClearSpacing = (
+  target: Editor | Transaction,
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(
+    target,
+    { spaceAfter: undefined, spaceBefore: undefined },
+    opts
+  );
+
+/** Sets paragraph line height on the targeted or selected blocks of `target`. */
+export const lineHeightSet = (
+  target: Editor | Transaction,
+  lineHeight: number | string | undefined,
+  opts?: BlockStyleTarget
+): boolean => setBlockProps(target, { lineHeight }, opts);
+
+/** Sets paragraph before/after spacing (in px) on the targeted or selected blocks of `target`. */
+export const lineHeightSetSpacing = (
+  target: Editor | Transaction,
+  spacing: {
+    readonly after?: number | null;
+    readonly before?: number | null;
+  },
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(
+    target,
+    {
+      ...('after' in spacing
+        ? {
+            spaceAfter:
+              typeof spacing.after === 'number' &&
+              Number.isFinite(spacing.after)
+                ? spacing.after
+                : undefined,
+          }
+        : {}),
+      ...('before' in spacing
+        ? {
+            spaceBefore:
+              typeof spacing.before === 'number' &&
+              Number.isFinite(spacing.before)
+                ? spacing.before
+                : undefined,
+          }
+        : {}),
+    },
+    opts
+  );
+
+/** Reads the active paragraph line height value on `editor`'s selection. */
+export const lineHeightValue = (editor: Editor): number | string | undefined =>
+  readSelectionBlockValue<number | string>(editor, 'lineHeight');
+
+/** Clears paragraph border styling on the targeted or selected blocks of `target`. */
+export const paragraphBorderClear = (
+  target: Editor | Transaction,
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(
+    target,
+    { border: undefined, paragraphBorder: undefined },
+    opts
+  );
+
+/** Sets paragraph border styling on the targeted or selected blocks of `target`. */
+export const paragraphBorderSet = (
+  target: Editor | Transaction,
+  border: ParagraphBorder | null | undefined,
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(
+    target,
+    {
+      paragraphBorder:
+        border == null ? undefined : normalizeParagraphBorder(border),
+    },
+    opts
+  );
+
+/** Clears paragraph background shading on the targeted or selected blocks of `target`. */
+export const paragraphShadingClear = (
+  target: Editor | Transaction,
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(
+    target,
+    { paragraphShading: undefined, shading: undefined },
+    opts
+  );
+
+/** Sets paragraph background shading color on the targeted or selected blocks of `target`. */
+export const paragraphShadingSet = (
+  target: Editor | Transaction,
+  shading: string | null | undefined,
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(
+    target,
+    {
+      paragraphShading: isParagraphShading(shading)
+        ? shading.trim()
+        : undefined,
+    },
+    opts
+  );
+
+/** Clears block text alignment on the targeted or selected blocks of `target`. */
+export const textAlignClear = (
+  target: Editor | Transaction,
+  opts?: BlockStyleTarget
+): boolean =>
+  setBlockProps(target, { align: undefined, textAlign: undefined }, opts);
+
+/** Sets block horizontal text alignment on the targeted or selected blocks of `target`. */
+export const textAlignSet = (
+  target: Editor | Transaction,
+  align: string | undefined,
+  opts?: BlockStyleTarget
+): boolean => setBlockProps(target, { textAlign: align }, opts);
+
+/** Reads the active block text alignment value on `editor`'s selection. */
+export const textAlignValue = (editor: Editor): string | undefined =>
+  readSelectionBlockValue<string>(editor, 'textAlign') ??
+  readSelectionBlockValue<string>(editor, 'align');
+
 /** Core plugin for paragraph line height and before/after spacing. */
 export const BaseLineHeightPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: (opts?: BlockStyleTarget) =>
-        setBlockProps(editor, { lineHeight: undefined }, opts),
+      clear: (opts?: BlockStyleTarget) => lineHeightClear(editor, opts),
       clearSpacing: (opts?: BlockStyleTarget) =>
-        setBlockProps(
-          editor,
-          {
-            spaceAfter: undefined,
-            spaceBefore: undefined,
-          },
-          opts
-        ),
+        lineHeightClearSpacing(editor, opts),
       set: (lineHeight: number | string | undefined, opts?: BlockStyleTarget) =>
-        setBlockProps(editor, { lineHeight }, opts),
+        lineHeightSet(editor, lineHeight, opts),
       setSpacing: (
         spacing: {
           readonly after?: number | null;
           readonly before?: number | null;
         },
         opts?: BlockStyleTarget
-      ) =>
-        setBlockProps(
-          editor,
-          {
-            ...('after' in spacing
-              ? {
-                  spaceAfter:
-                    typeof spacing.after === 'number' &&
-                    Number.isFinite(spacing.after)
-                      ? spacing.after
-                      : undefined,
-                }
-              : {}),
-            ...('before' in spacing
-              ? {
-                  spaceBefore:
-                    typeof spacing.before === 'number' &&
-                    Number.isFinite(spacing.before)
-                      ? spacing.before
-                      : undefined,
-                }
-              : {}),
-          },
-          opts
-        ),
+      ) => lineHeightSetSpacing(editor, spacing, opts),
     }),
     schema: {
       properties: {
@@ -339,8 +443,7 @@ export const BaseLineHeightPlugin =
     key: 'lineHeight',
     options: { defaultLineHeight: 1.5 },
     read: ({ editor }) => ({
-      value: () =>
-        readSelectionBlockValue<number | string>(editor, 'lineHeight'),
+      value: () => lineHeightValue(editor),
     }),
   });
 
@@ -349,27 +452,11 @@ export const BaseParagraphBorderPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: (opts?: BlockStyleTarget) =>
-        setBlockProps(
-          editor,
-          {
-            border: undefined,
-            paragraphBorder: undefined,
-          },
-          opts
-        ),
+      clear: (opts?: BlockStyleTarget) => paragraphBorderClear(editor, opts),
       set: (
         border: ParagraphBorder | null | undefined,
         opts?: BlockStyleTarget
-      ) =>
-        setBlockProps(
-          editor,
-          {
-            paragraphBorder:
-              border == null ? undefined : normalizeParagraphBorder(border),
-          },
-          opts
-        ),
+      ) => paragraphBorderSet(editor, border, opts),
     }),
     inject: {
       nodeProps: {
@@ -403,7 +490,7 @@ export const BaseParagraphBorderPlugin =
             if (!editor || !path?.length) return false;
             const index = (path.at(-1) ?? 0) + offset;
             if (index < 0) return false;
-            const other = editor.read.node([...path.slice(0, -1), index]);
+            const other = nodeGet(editor, [...path.slice(0, -1), index]);
             if (
               !other ||
               !isElementNode(other) ||
@@ -449,25 +536,9 @@ export const BaseParagraphShadingPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: (opts?: BlockStyleTarget) =>
-        setBlockProps(
-          editor,
-          {
-            paragraphShading: undefined,
-            shading: undefined,
-          },
-          opts
-        ),
+      clear: (opts?: BlockStyleTarget) => paragraphShadingClear(editor, opts),
       set: (shading: string | null | undefined, opts?: BlockStyleTarget) =>
-        setBlockProps(
-          editor,
-          {
-            paragraphShading: isParagraphShading(shading)
-              ? shading.trim()
-              : undefined,
-          },
-          opts
-        ),
+        paragraphShadingSet(editor, shading, opts),
     }),
     inject: {
       nodeProps: {
@@ -488,10 +559,9 @@ export const BaseTextAlignPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
     commands: ({ editor }) => ({
-      clear: (opts?: BlockStyleTarget) =>
-        setBlockProps(editor, { align: undefined, textAlign: undefined }, opts),
+      clear: (opts?: BlockStyleTarget) => textAlignClear(editor, opts),
       set: (align: string | undefined, opts?: BlockStyleTarget) =>
-        setBlockProps(editor, { textAlign: align }, opts),
+        textAlignSet(editor, align, opts),
     }),
     schema: ({
       targetElementTypes,
@@ -536,8 +606,6 @@ export const BaseTextAlignPlugin =
     key: 'textAlign',
     options: { defaultAlign: 'left' },
     read: ({ editor }) => ({
-      value: () =>
-        readSelectionBlockValue<string>(editor, 'textAlign') ??
-        readSelectionBlockValue<string>(editor, 'align'),
+      value: () => textAlignValue(editor),
     }),
   });

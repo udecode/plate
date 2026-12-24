@@ -20,8 +20,17 @@ import {
   isTextNode,
   nodeAt,
   nodeTexts,
+  findEventRange,
+  selectionGet,
+  valueGet,
 } from 'platejs';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import { inkCopy, inkMarks } from 'platejs/ink';
+import {
+  InkContent,
+  InkPlugin,
+  inkSetTool,
+  inkSetFingerDraws,
+} from 'platejs/ink/react';
 import {
   EditorLeaf,
   type EditorLeafProps,
@@ -228,7 +237,7 @@ const BlackoutScanHighlightPlugin = definePlugin('blackoutScanHighlight', {
         return [];
       }
       const block =
-        path.length >= 2 ? editor.read.value().children[path[0]] : null;
+        path.length >= 2 ? valueGet(editor).children[path[0]] : null;
       if (!block || !('id' in block) || typeof block.id !== 'string') return [];
 
       const blockSpans = store
@@ -574,7 +583,7 @@ function BlackoutRedactionEditor({ onReset }: { onReset: () => void }) {
 
 function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
-  const value = useEditorSelector((current) => current.read.value(), {
+  const value = useEditorSelector((current) => valueGet(current), {
     dependsOn: 'document',
   });
   const marking = useViewStore(InkPlugin, (state) => state.tool !== null);
@@ -621,10 +630,9 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   const showingScan = scanOpen && view === 'author';
 
   const handleMarkerCommit = React.useEffectEvent(() => {
-    const ink = editor.plugin(InkPlugin);
     const seen = seenMarksRef.current ?? new Set<string>();
     seenMarksRef.current = seen;
-    const added = ink.read.marks().filter((mark) => !seen.has(mark.id));
+    const added = inkMarks(editor).filter((mark) => !seen.has(mark.id));
     for (const mark of added) seen.add(mark.id);
 
     const [mark] = added;
@@ -635,7 +643,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
       return;
     }
 
-    const targets = resolveBlackoutTargets(mark, (id) => ink.read.copy(id));
+    const targets = resolveBlackoutTargets(mark, (id) => inkCopy(editor, id));
     queueMicrotask(() => {
       if (applyBlackoutTargets(editor, mark.id, targets) > 0) {
         setInteracted(true);
@@ -646,10 +654,9 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   // Arm the marker on first paint so a drag blacks out text on first contact,
   // and turn each committed black stroke directly into redacted marks.
   React.useEffect(() => {
-    const ink = editor.plugin(InkPlugin);
-    ink.api.setTool(BLACKOUT_MARKER_TOOL);
-    ink.api.setFingerDraws(true);
-    seenMarksRef.current = new Set(ink.read.marks().map((mark) => mark.id));
+    inkSetTool(editor, BLACKOUT_MARKER_TOOL);
+    inkSetFingerDraws(editor, true);
+    seenMarksRef.current = new Set(inkMarks(editor).map((mark) => mark.id));
     return editor.subscribeCommit(handleMarkerCommit);
   }, [editor]);
 
@@ -662,7 +669,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   }, [active, editor, hoveredSpanId, showingScan]);
 
   const setMarker = (on: boolean) => {
-    editor.plugin(InkPlugin).api.setTool(on ? BLACKOUT_MARKER_TOOL : null);
+    inkSetTool(editor, on ? BLACKOUT_MARKER_TOOL : null);
   };
 
   const handleEditorClick = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -671,13 +678,13 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
     }
     if (!event.target.closest('[data-redacted="true"]')) return;
 
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     for (const path of [
-      editor.api.dom.findEventRange(event.nativeEvent)?.anchor.path,
+      findEventRange(editor, event.nativeEvent)?.anchor.path,
       sel?.kind === 'text' ? sel.anchor.path : undefined,
     ]) {
-      const leaf =
-        path && path.length >= 2 ? nodeAt(editor.read.value(), path) : null;
+      if (!path || path.length < 2) continue;
+      const leaf = nodeAt(valueGet(editor), path);
       if (leaf && clearRedactionAt(editor, path.slice(0, -1), leaf)) return;
     }
   };

@@ -44,9 +44,7 @@ Use a synchronous initializer when decoding requires the compiled plugin model:
 const editor = createEditor({
   plugins: [HtmlPlugin, BoldPlugin, ItalicPlugin],
   initialValue: ({ editor }) => {
-    const result = editor.api.html.parse(
-      "<p>This is <b>bold</b> and <i>italic</i> text!</p>"
-    );
+    const result = htmlParse(editor, "<p>This is <b>bold</b> and <i>italic</i> text!</p>");
 
     if (!result.ok) throw new Error(result.diagnostics[0].message);
 
@@ -85,7 +83,7 @@ alone. See [Controlled Editor Value](/docs/controlled) and
 ### Schema identity
 
 Plate compiles the document schema from the installed plugins. Omit `schema`
-for ordinary editors. `editor.read.schema.identity()` returns a derived
+for ordinary editors. `editor.state.schema.identity()` returns a derived
 identity with the exact compiled fingerprint:
 
 ```ts
@@ -93,7 +91,7 @@ const editor = createEditor({
   plugins: [HeadingPlugin],
 });
 
-editor.read.schema.identity();
+editor.state.schema.identity();
 // { kind: 'derived', fingerprint: '...' }
 ```
 
@@ -108,7 +106,7 @@ const editor = createEditor({
   schema: { id: "acme-document", version: 3 },
 });
 
-editor.read.schema.identity();
+editor.state.schema.identity();
 // { kind: 'named', id: 'acme-document', version: 3, fingerprint: '...' }
 ```
 
@@ -153,7 +151,7 @@ root variant; `min` and `max` remain runtime validation rules.
 ### Document migrations
 
 Persist the complete `{ document, schema, selection? }` envelope with
-`editor.read.persisted()` (pass `{ selection: true }` to keep the caret), check
+`persistedGet(editor)` (pass `{ selection: true }` to keep the caret), check
 unknown storage values with `isPersistedDocument(value)` from `platejs`, and
 declare one application-owned migration chain. Convert stored input before
 creating or replacing an editor value. Target-version steps run in ascending
@@ -430,6 +428,7 @@ import { createEditor, EditorRoot, useCreateEditor } from "platejs/react";
 
 import type { Value } from "./editor.generated";
 import { EditorKit, EditorSchema } from "./editor";
+import { headingToggle } from 'platejs';
 
 export const createDocumentEditor = (initialValue?: Value) =>
   createEditor({ plugins: EditorKit, schema: EditorSchema, initialValue });
@@ -437,7 +436,7 @@ export const createDocumentEditor = (initialValue?: Value) =>
 export type DocumentEditorInstance = ReturnType<typeof createDocumentEditor>;
 
 export function insertDocumentContent(editor: DocumentEditorInstance) {
-  editor.update.heading.toggle({ level: 1 });
+  headingToggle(editor, { level: 1 });
 }
 
 export function DocumentEditor({ initialValue }: { initialValue: Value }) {
@@ -566,9 +565,9 @@ path lookup.
 
 ```ts
 const nodeKey = editor.key(element);
-const path = editor.read.nodes.path(nodeKey);
+const path = nodesPath(editor, nodeKey);
 
-editor.update.nodes.remove({ at: nodeKey });
+editor.update((tx) => { nodesRemove(tx, { at: nodeKey }); });
 ```
 
 Node keys can target nodes across one editor's document roots. Path lookup is
@@ -582,11 +581,11 @@ No plugin is required, and schemas cannot declare an element property named
 `id`.
 
 ```ts
-const block = editor.read.children()[0];
-const entry = editor.read.nodes.byId(block.id);
+const block = childrenGet(editor)[0];
+const entry = nodesById(editor, block.id);
 ```
 
-`editor.read.nodes.byId(id)`, or `tx.nodes.byId(id)` inside an update, returns
+`nodesById(editor, id)`, or `nodesById(tx, id)` inside an update, returns
 the element's `key`, `node` and `path`, with `root` when the element lives in
 a named root, or `null` when no element holds the ID. A stored ID addresses an
 element; the element's live identity stays its key. Node reads and node
@@ -595,10 +594,10 @@ transforms take an `{ id }` target, such as `nodes.path({ id })` or
 
 ```ts
 // A command looks the ID up in the document it runs in.
-editor.update.nodes.move({ at: { id: "intro" }, to: [0] });
+      editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
 
-// A raw update looks the ID up in the stored draft.
-editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
+      // A raw update looks the ID up in the stored draft.
+      editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
 ```
 
 An `{ id }` target names the element that holds the ID. Text,
@@ -610,7 +609,7 @@ ID, a write changes nothing and a read returns its empty result.
 The route decides which document the ID is looked up in:
 
 - A command, a plugin update method and every one-shot on `editor.update`, such
-  as `editor.update.nodes.wrap`, look it up in the command's document. So do
+  as `nodesWrap`, look it up in the command's document. So do
   the one-shots and plugin update methods of a writable view, in the view's
   root. Over another author's pending suggestions, the ID of a moved element
   reaches the moved copy, and an ID that only a struck original holds changes
@@ -710,7 +709,7 @@ written-default storage, reserved element `id` spare blocks, and `contentRoots`
 structure), which changes the fingerprint the same way.
 
 Find the element that holds a unique value with
-`editor.read.unique.holder(property, value)`, or `tx.unique.holder` inside an
+`uniqueHolder(editor, property, value)`, or `uniqueHolder` inside an
 update. It reads the unique index instead of scanning, in every root, and
 returns the holder's `key`, `path` and `root`, or `null` when no element holds
 the value. Inside an update it also finds an element that took the value
@@ -718,10 +717,10 @@ earlier in that update. `holder("id", value)` throws: find an element by its ID
 with `nodes.byId(id)`.
 
 ```ts
-const holder = editor.read.unique.holder("anchorId", anchorId);
+const holder = uniqueHolder(editor, "anchorId", anchorId);
 
 if (holder) {
-  editor.update((tx) => tx.nodes.remove({ at: holder.key }));
+  editor.update((tx) => nodesRemove(tx, { at: holder.key }));
 }
 ```
 
@@ -768,7 +767,7 @@ Run schema repair after creation when existing content may not match the current
 ```ts
 const editor = createEditor({ initialValue });
 
-editor.update.value.repair();
+editor.update((tx) => { valueRepair(tx); });
 ```
 
 Repair may take a few dozen milliseconds for large documents, such as the playground value.
@@ -867,6 +866,7 @@ editor's type, because the document changes with the first edit.
 ```ts
 import { createEditor, LinkPlugin } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
+import { tableInsertRow } from 'platejs/table';
 
 const AppKit = [TablePlugin, LinkPlugin] as const;
 const editor = createEditor({
@@ -875,7 +875,7 @@ const editor = createEditor({
 
 // Usage
 editor.update((tx) => {
-  tx.plugin(TablePlugin).insertRow();
+  tableInsertRow(tx);
 });
 ```
 
@@ -907,7 +907,7 @@ export type MyEditor = typeof editor;
 Read a node by its plugin to get its exact type:
 
 ```ts
-const table = editor.read.nodes.get([0], { type: TablePlugin })?.[0];
+const table = nodesGet(editor, [0], { type: TablePlugin })?.[0];
 ```
 
 A helper that takes this editor uses `MyEditor`. A helper that needs only core

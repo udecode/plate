@@ -19,18 +19,18 @@ HTML 转换包含两个方向：
 安装 `HtmlPlugin` 后，editor API 会复用已编译的 plugin、schema 与 plugin state。
 
 ```ts
-import { BaseBoldPlugin, BaseParagraphPlugin, createEditor } from 'platejs';
-import { HtmlPlugin } from 'platejs/html';
+import { BaseBoldPlugin, BaseParagraphPlugin, createEditor, valueReplace } from 'platejs';
+import { HtmlPlugin, htmlParse } from 'platejs/html';
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, BaseBoldPlugin, HtmlPlugin],
 });
 
-const result = editor.api.html.parse('<p>Hello <strong>world</strong>.</p>');
+const result = htmlParse(editor, '<p>Hello <strong>world</strong>.</p>');
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
 
-editor.update((tx) => tx.value.replace(result.document));
+editor.update((tx) => valueReplace(tx, result.document));
 ```
 
 `parse` 读取一份完整 HTML document。source 中恰好有一个
@@ -42,10 +42,10 @@ editor marker 当成完整 document 的权限。只有当某个 element 的 mapp
 [content root](#content-root) 时，slice 才携带 `roots`。
 
 ```ts
-const result = editor.api.html.parseSlice('<p>Paste me</p>');
+const result = htmlParseSlice(editor, '<p>Paste me</p>');
 
 if (result.ok) {
-  editor.update.slice.replace(result.slice);
+  editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
   showDiagnostics(result.diagnostics);
 }
 ```
@@ -66,7 +66,7 @@ const documentResult = parseHtml(source, { plugins: EditorKit });
 
 Standalone function 只为本次调用编译 declaration，完成后丢弃临时 target。它
 不会激活 handler、effect 或 React hook。Slice 属于 insertion target，因此使用已
-安装的 `editor.api.html.parseSlice` 解析。
+安装的 `htmlParseSlice` 解析。
 
 ### Node.js
 
@@ -106,7 +106,7 @@ load 与不安全 foreign content。
 ### 已安装的 editor
 
 ```ts
-const result = editor.api.html.serialize({ projection: 'proposed' });
+const result = htmlSerialize(editor, { projection: 'proposed' });
 
 showDiagnostics(result.diagnostics);
 if (result.ok) downloadHtml(result.data);
@@ -115,8 +115,8 @@ if (result.ok) downloadHtml(result.data);
 要通过已安装 target 序列化已捕获的 document，请传入 `document`：
 
 ```ts
-const result = editor.api.html.serialize({
-  document: editor.read.value(),
+const result = htmlSerialize(editor, {
+  document: valueGet(editor),
   projection: 'accepted',
 });
 ```
@@ -146,7 +146,7 @@ Semantic HTML 只支持可见的 `accepted` 与 `proposed` projection。它不�
 Plate document，也不会从 HTML 恢复 review state。
 
 含有待处理建议的 document 需要 `projection: 'accepted'` 或 `'proposed'`。
-省略时，`editor.api.html.serialize` 与 `serializeHtml` 抛出 `TypeError`。
+省略时，`htmlSerialize` 与 `serializeHtml` 抛出 `TypeError`。
 没有待处理建议的 document 在省略 `projection` 时按原样序列化。其他任何
 `projection` 值都会抛出 `TypeError`。
 
@@ -354,9 +354,9 @@ attribute 的自定义 decoder 用 `preserve` 声明它。
 | `serializeHtml(document, options)` | `platejs/html` | 序列化 detached document。 |
 | `parseHtml(source, options)` | `platejs/html/server` | 在 Node.js 解析完整 document。 |
 | `serializeHtml(document, options)` | `platejs/html/server` | 在 Node.js 序列化 detached document。 |
-| `editor.api.html.parse(source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 document。 |
-| `editor.api.html.parseSlice(source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 slice。 |
-| `editor.api.html.serialize(options?)` | `HtmlPlugin` | 序列化当前或指定 document。 |
+| `htmlParse(editor, source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 document。 |
+| `htmlParseSlice(editor, source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 slice。 |
+| `htmlSerialize(editor, options?)` | `HtmlPlugin` | 序列化当前或指定 document。 |
 | `decodeHtmlDataTransfer(context)` | `platejs/html` | 在 `DataTransferFormat` 中按已安装 HTML format 的方式解码 transfer payload。当 `context.mimeType` 为 `'text/html'` 且 `context.data` 大于 5 MiB 并与非空 snapshot `'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer HTML，node 与 depth 上限仍作用于 `context.data`。HTML 解析失败，或它就是 transfer 自身的 `text/html` 且只重复 `text/plain` 时，返回 `null`。没有可插入内容时返回空 slice。 |
 
 直接 parse 的 options 必须包含 `plugins`，并可包含 `schema`、`limits`、

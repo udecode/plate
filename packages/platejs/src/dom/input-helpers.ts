@@ -109,27 +109,27 @@ export function findEnclosingBlockEl(
   node: Node | null,
   hintIdx?: number
 ): EditorDomElement | null {
+  const isVSlot = (e: Element) => getAttr(e, 'data-virtual-slot') === 'true';
   let cur: Node | null = node;
   let directChild: EditorDomElement | null = null;
   while (cur && cur !== editable) {
     const parent = cur.parentNode;
     if (cur.nodeType === 1) {
       const el = cur as EditorDomElement;
+      const idx = el.__edBlockIdx;
       if (parent === editable) {
         directChild = el;
         if (
-          typeof el.__edBlockIdx === 'number' &&
-          (editable.children[el.__edBlockIdx] === el ||
-            getAttr(el, 'data-virtual-slot') === 'true')
+          typeof idx === 'number' &&
+          (editable.children[idx] === el || isVSlot(el))
         ) {
           return el;
         }
       } else if (
-        typeof el.__edBlockIdx === 'number' &&
-        parent !== null &&
-        parent.parentNode === editable &&
+        typeof idx === 'number' &&
+        parent?.parentNode === editable &&
         parent.nodeType === 1 &&
-        getAttr(parent as Element, 'data-virtual-slot') === 'true'
+        isVSlot(parent as Element)
       ) {
         return el;
       }
@@ -201,18 +201,19 @@ export function isInteractiveExternalTarget(
   while (cur) {
     if (cur.nodeType === 1) {
       const el = cur as HTMLElement;
+      const tag = el.tagName;
       const ce = getAttr(el, 'contenteditable')?.toLowerCase();
-      const tabIndexAttr = getAttr(el, 'tabindex');
+      const ti = getAttr(el, 'tabindex');
       if (
-        FORM_TAGS.has(el.tagName) ||
-        el.tagName === 'A' ||
-        el.tagName === 'BUTTON' ||
+        FORM_TAGS.has(tag) ||
+        tag === 'A' ||
+        tag === 'BUTTON' ||
         el.isContentEditable ||
         ce === '' ||
         ce === 'true' ||
         ce === 'plaintext-only' ||
         hasAttr(el, 'data-editor-root') ||
-        (tabIndexAttr !== null && Number.parseInt(tabIndexAttr, 10) >= 0)
+        (ti !== null && Number.parseInt(ti, 10) >= 0)
       ) {
         return true;
       }

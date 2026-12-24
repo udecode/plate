@@ -11,6 +11,8 @@ import type {
   EditorDocumentValue,
   PluginReference,
 } from 'platejs';
+import { valueGet } from 'platejs';
+import { boardNoteInsert, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -26,7 +28,7 @@ import {
   BoardSurface,
   BoardTextPlugin,
 } from 'platejs/board/react';
-import { InkPlugin } from 'platejs/ink/react';
+import { inkSetHidden, inkSetTool } from 'platejs/ink/react';
 import {
   type EditorElementProps,
   EditorRoot,
@@ -287,9 +289,9 @@ function WhiteboardShell({
 }>) {
   const hasBoard = useEditorSelector(
     (current) =>
-      current.read
-        .value()
-        .children.some((node) => 'type' in node && node.type === 'board'),
+      valueGet(current).children.some(
+        (node) => 'type' in node && node.type === 'board'
+      ),
     { dependsOn: 'document' }
   );
 
@@ -355,14 +357,15 @@ export function ArtifactWhiteboardWorkspace({
     editor.update((tx) => {
       // A synced room seeds its board under a generated id, so look up the
       // first board block instead of the starter id.
-      const index = editor.read
-        .value()
-        .children.findIndex((node) => 'type' in node && node.type === 'board');
+      const index = valueGet(editor).children.findIndex(
+        (node) => 'type' in node && node.type === 'board'
+      );
       const boardKey = index === -1 ? undefined : tx.key([index]);
       if (!boardKey) return;
 
-      const n = tx.plugin(BoardPlugin).shapes(boardKey).length + 1;
-      tx.plugin(BoardNotePlugin).insert(
+      const n = boardShapes(tx, boardKey).length + 1;
+      boardNoteInsert(
+        tx,
         {
           children: [p(`New launch idea #${n}`)],
           fill: NOTE_FILLS[n % NOTE_FILLS.length],
@@ -379,13 +382,12 @@ export function ArtifactWhiteboardWorkspace({
   const toggleInk = () => {
     const next = !inkEnabled;
     setInkEnabled(next);
-    const ink = editor.plugin(InkPlugin).api;
     if (!next) {
-      ink.setTool(null);
+      inkSetTool(editor, null);
       return;
     }
-    ink.setHidden(false);
-    ink.setTool(toolForInkKind(getInkBrushPrefs(editor), 'pen'));
+    inkSetHidden(editor, false);
+    inkSetTool(editor, toolForInkKind(getInkBrushPrefs(editor), 'pen'));
   };
 
   const headerActions = (

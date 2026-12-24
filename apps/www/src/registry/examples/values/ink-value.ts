@@ -5,18 +5,33 @@ import {
   type Value,
   isElementNode,
   isTextNode,
+  nodesById,
+  textDelete,
+  textInsert,
+  valueGet,
+  schemaGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { authoredPropose } from 'platejs/authored';
 import type { SavedComments } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
 import {
-  BaseInkPlugin,
+  commentsAnchors,
+  commentsGetThreads,
+  commentsSubscribeAnchors,
+  commentsSubscribeThreads,
+} from 'platejs/comments';
+import {
   type InkBrush,
   type InkRun,
   type InkSample,
+  inkAdd,
+  inkMarks,
 } from 'platejs/ink';
 import type { InkAnchoredSample } from 'platejs/ink/react';
-import { InkPlugin } from 'platejs/ink/react';
+import {
+  inkSetTool,
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+} from 'platejs/ink/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
@@ -122,7 +137,7 @@ export const seedInkDemoSuggestion = (
 
   try {
     const phrase = 'rises';
-    const value = probe.read.value();
+    const value = valueGet(probe);
     const nodes = Array.isArray(value) ? value : value.children;
     const opener = nodes[2];
     const firstLeaf =
@@ -137,14 +152,14 @@ export const seedInkDemoSuggestion = (
 
     if (start !== -1) {
       probe.update({ history: 'skip' }, (tx) => {
-        tx.plugin(AuthoredPlugin).propose({
+        authoredPropose(tx, {
           changeId: 'ink-demo-opener-tighten',
           data: { reason: 'Sharpen the opener closing verb per redline' },
         });
-        tx.text.insert('lifts', {
+        textInsert(tx, 'lifts', {
           at: { offset: start + phrase.length, path: [2, 0] },
         });
-        tx.text.delete({
+        textDelete(tx, {
           at: {
             anchor: { offset: start, path: [2, 0] },
             focus: { offset: start + phrase.length, path: [2, 0] },
@@ -155,7 +170,7 @@ export const seedInkDemoSuggestion = (
 
     return {
       comments: INITIAL_INK_DEMO_STATE.comments,
-      document: probe.read.value(),
+      document: valueGet(probe),
     };
   } finally {
     probe.destroy();
@@ -212,18 +227,21 @@ export const saveInkDemo = (state: SavedInkDemoState) =>
 export const clearSavedInkDemo = () => localStorage.removeItem(VALUE_KEY);
 
 export const persistInkDemo = (editor: Editor) => {
-  const { api } = editor.plugin(CommentsPlugin);
-
   saveInkDemo({
-    comments: { anchors: api.anchors(), threads: api.getThreads() },
-    document: editor.read.value(),
+    comments: {
+      anchors: commentsAnchors(editor),
+      threads: commentsGetThreads(editor),
+    },
+    document: valueGet(editor),
   });
 };
 
 export const subscribeInkDemo = (editor: Editor) => {
-  const { api } = editor.plugin(CommentsPlugin);
   const save = () => persistInkDemo(editor);
-  const stops = [api.subscribeThreads(save), api.subscribeAnchors(save)];
+  const stops = [
+    commentsSubscribeThreads(editor, save),
+    commentsSubscribeAnchors(editor, save),
+  ];
 
   return () => stops.forEach((stop) => stop());
 };
@@ -271,7 +289,7 @@ export const setupInkDemoEditor = (
   editor: Editor,
   { onSeeded, seedInitial }: { onSeeded: () => void; seedInitial: boolean }
 ) => {
-  editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+  inkSetTool(editor, EDITORIAL_PEN);
   const stopPersist = subscribeInkDemo(editor);
   const stopSeed = seedInitial
     ? scheduleInkDemoSeed(editor, onSeeded)
@@ -404,7 +422,7 @@ const INK_VOID = '\uFFFC';
 const roundCoord = (value: number) => Math.round(value * 100) / 100;
 
 const readBlockInkText = (editor: Editor, block: Descendant): string => {
-  const { schema } = editor.read;
+  const schema = schemaGet(editor);
   let text = '';
 
   const walk = (node: Descendant) => {
@@ -449,13 +467,12 @@ const addSeededPhraseMark = ({
   samples: readonly InkAnchoredSample[];
   text: string;
 }) => {
-  const ink = editor.plugin(InkPlugin);
-  const layout = ink.api.measureAnchor({ blockId, kind: 'text', text });
+  const layout = inkMeasureAnchor(editor, { blockId, kind: 'text', text });
 
   if (!layout || layout.segmentBoxes.length === 0) return null;
 
   if (layout.segmentBoxes.length === 1) {
-    ink.api.addAnchoredMark({
+    inkAddAnchoredMark(editor, {
       at,
       brush,
       history: 'skip',
@@ -513,9 +530,9 @@ const addSeededPhraseMark = ({
   );
 
   editor.update({ history: 'skip' }, (tx) => {
-    if (!tx.nodes.byId(blockId)) return;
+    if (!nodesById(tx, blockId)) return;
 
-    tx.plugin(BaseInkPlugin).add({
+    inkAdd(tx, {
       at,
       blocks: [
         {
@@ -548,11 +565,9 @@ const addSeededPhraseMark = ({
 
 /** Seeds initial 1D + margin AI-redline markup using layout-relative anchors without polluting undo history. */
 export const seedInkDemoMarkup = (editor: Editor): boolean => {
-  const ink = editor.plugin(InkPlugin);
+  if (inkMarks(editor).length > 0) return true;
 
-  if (ink.read.marks().length > 0) return true;
-
-  const value = editor.read.value();
+  const value = valueGet(editor);
   const nodes = Array.isArray(value) ? value : value.children;
   const openerNode = nodes[2];
   const mentionNode = nodes[3];
@@ -561,11 +576,11 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
 
   if (!openerId || !mentionId || !openerNode || !mentionNode) return false;
 
-  const openerBlock = ink.api.measureAnchor({
+  const openerBlock = inkMeasureAnchor(editor, {
     blockId: openerId,
     kind: 'block',
   });
-  const mentionBlock = ink.api.measureAnchor({
+  const mentionBlock = inkMeasureAnchor(editor, {
     blockId: mentionId,
     kind: 'block',
   });
@@ -621,7 +636,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
     text: 'arcade detail belongs higher up.',
   });
 
-  ink.api.addAnchoredMark({
+  inkAddAnchoredMark(editor, {
     at: now + 30_000,
     brush,
     history: 'skip',
@@ -632,7 +647,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
 
   const cueAnchor =
     mentionCircleLayout ??
-    ink.api.measureAnchor({
+    inkMeasureAnchor(editor, {
       blockId: mentionId,
       kind: 'text',
       text: 'wants the',
@@ -649,7 +664,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
       : marginEditCueSamples(midV, lineV);
     const rightReach = wideMargins ? 50 : 20;
 
-    ink.api.addAnchoredMark({
+    inkAddAnchoredMark(editor, {
       at: mentionCircleAt + 60,
       brush,
       history: 'skip',
@@ -657,7 +672,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
       samples: strokeA,
       target: { blockId: mentionId, kind: 'block' },
     });
-    ink.api.addAnchoredMark({
+    inkAddAnchoredMark(editor, {
       at: mentionCircleAt + 120,
       brush,
       history: 'skip',
@@ -667,7 +682,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
     });
   }
 
-  return ink.read.marks().length > 0;
+  return inkMarks(editor).length > 0;
 };
 
 const INK_DEMO_COLUMN = {

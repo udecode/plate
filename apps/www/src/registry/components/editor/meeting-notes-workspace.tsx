@@ -16,8 +16,16 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  nodesById,
+  nodesGet,
+  nodesInsert,
+  nodesSet,
+  pointsEnd,
+  textDelete,
+  textInsert,
+  valueGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { authoredPropose } from 'platejs/authored';
 import {
   type MeetingConsentMode,
   type MeetingSpeaker,
@@ -226,10 +234,10 @@ export function MeetingNotesWorkspace({
   wikilinkTargets,
 }: MeetingNotesWorkspaceProps) {
   const editor = useEditor();
-  const [baseline] = React.useState(() => editor.read.value());
+  const [baseline] = React.useState(() => valueGet(editor));
   const anchors = useEditorSelector(
     (current) => {
-      const result = verifyBoldAnchorsPreserved(baseline, current.read.value());
+      const result = verifyBoldAnchorsPreserved(baseline, valueGet(current));
 
       return `${result.beforeAnchorCount - result.missingAnchors.length}/${result.missingAnchors.length}`;
     },
@@ -282,7 +290,7 @@ export function MeetingNotesWorkspace({
 
   const enhance = () => {
     const plan = planBoldAnchoredEnhancement({
-      document: editor.read.value(),
+      document: valueGet(editor),
       meetingId,
       segments,
       speakers,
@@ -293,19 +301,20 @@ export function MeetingNotesWorkspace({
     // One update per block keeps one propose() and one provenance per card.
     for (const item of plan.enhancements) {
       editor.update((tx) => {
-        const entry = tx.nodes.byId(item.blockId);
+        const entry = nodesById(tx, item.blockId);
         if (!entry || !isElementNode(entry.node)) return;
         const cited = entry.node.children.some(
           (child) =>
             isElementNode(child) && child.type === MEETING_CITATION_TYPE
         );
-        const end = tx.points.end(entry.path);
+        const end = pointsEnd(tx, entry.path);
         if (cited || !end) return;
 
-        tx.plugin(AuthoredPlugin).propose({
+        authoredPropose(tx, {
           data: buildMeetingAuthoredData(item.provenance),
         });
-        tx.nodes.insert(
+        nodesInsert(
+          tx,
           [
             { text: ` — ${item.expandedDetail} ` },
             {
@@ -346,7 +355,7 @@ export function MeetingNotesWorkspace({
     let applied = 0;
 
     for (const action of parseSpokenFeedback(transcript, COMMAND_TARGET)) {
-      const blocks = editor.read.value().children;
+      const blocks = valueGet(editor).children;
       commandSeqRef.current += 1;
       const data = buildMeetingAuthoredData({
         citationLabel: `Voice · ${actorName}`,
@@ -369,8 +378,9 @@ export function MeetingNotesWorkspace({
         const previous = blocks[index];
         if (!previous) continue;
         editor.update((tx) => {
-          tx.plugin(AuthoredPlugin).propose({ data });
-          tx.nodes.insert(
+          authoredPropose(tx, { data });
+          nodesInsert(
+            tx,
             {
               children: [{ text: capitalize(action.text) }],
               indent: previous.indent,
@@ -410,9 +420,10 @@ export function MeetingNotesWorkspace({
         const anchor = pointAt(block, [index], start);
         const focus = pointAt(block, [index], span.end);
         if (!anchor || !focus) return;
-        tx.plugin(AuthoredPlugin).propose({ data });
+        authoredPropose(tx, { data });
         if (action.kind === 'format') {
-          tx.nodes.set(
+          nodesSet(
+            tx,
             action.mark === 'bold' ? { bold: true } : { italic: true },
             {
               at: { anchor, focus },
@@ -422,11 +433,11 @@ export function MeetingNotesWorkspace({
           );
           return;
         }
-        tx.text.delete({ at: { anchor, focus } });
+        textDelete(tx, { at: { anchor, focus } });
         if (action.kind === 'replace') {
-          const updated = tx.nodes.get([index])?.[0];
+          const updated = nodesGet(tx, [index])?.[0];
           const at = updated && pointAt(updated, [index], span.start);
-          if (at) tx.text.insert(action.replacement, { at });
+          if (at) textInsert(tx, action.replacement, { at });
         }
       });
       applied += 1;

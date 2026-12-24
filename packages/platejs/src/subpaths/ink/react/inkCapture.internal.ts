@@ -1,6 +1,11 @@
-import { pathCompare, pathIsAncestor } from '../../../core';
 import {
-  BaseInkPlugin,
+  pathCompare,
+  pathIsAncestor,
+  nodesById,
+  nodesGet,
+} from '../../../core';
+import {
+  inkAdd,
   type InkBox,
   type InkBrush,
   type InkRulerState,
@@ -414,21 +419,23 @@ export const createInkCaptureController = ({
 
       try {
         if (detached || tool() !== by) return;
-        const tracked = editor.plugin(HistoryPlugin).installed;
-        const joins = tracked && savedAt === editor.read.version();
+        const tracked = Boolean(
+          editor.kit?.pluginsByKey?.has(HistoryPlugin.key)
+        );
+        const joins = tracked && savedAt === editor.state.version;
 
         editor.update(joins ? { merge: true } : {}, (tx) => {
           if (
             !input.blocks.every((block) =>
-              tx.nodes.byId(block.block, view.read.view.root())
+              nodesById(tx, block.block, view.state.root)
             )
           ) {
             return;
           }
-          addedId = tx.plugin(BaseInkPlugin).add(input) ?? null;
+          addedId = inkAdd(tx, input) ?? null;
         });
         if (addedId !== null) {
-          savedAt = tracked ? editor.read.version() : undefined;
+          savedAt = tracked ? editor.state.version : undefined;
           if (pendingPreview) pendingMarkId = addedId;
           if (isEnclosure && flashRects.length > 0) onAnchorFlash?.(flashRects);
         }
@@ -694,7 +701,7 @@ export const createInkCaptureController = ({
 
       return;
     }
-    const paths = readCommitPaths(commit, view.read.view.root());
+    const paths = readCommitPaths(commit, view.state.root);
 
     if (paths.length === 0) return;
     const heldBlocks: ReadonlyArray<Readonly<{ key: NodeKey }>> =
@@ -706,7 +713,7 @@ export const createInkCaptureController = ({
 
     if (
       heldBlocks.some((block) => {
-        const path = view.read.nodes.get(block.key)?.[1];
+        const path = nodesGet(view, block.key)?.[1];
 
         return (
           !path ||

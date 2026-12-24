@@ -14,6 +14,11 @@ import {
   pluginNodeType,
   type Selection,
   type Transaction,
+  nodesGet,
+  nodesReplace,
+  nodesInsert,
+  nodesSet,
+  nodesReplaceChildren,
 } from '../../core';
 import { isDeletedTableRow, isTableGridLocked } from './presentation.internal';
 import { readTableSelectionInfo } from './queries-selection';
@@ -223,9 +228,12 @@ function repairOrphanTableNode({
   } else {
     collectOrphanBlockReplacements(editor, node.children, replacements);
   }
-  tx.removeNodes(parentPath, index, 1, root);
+  nodesReplaceChildren(tx, [], { at: parentPath, count: 1, index, root });
   if (replacements.length > 0) {
-    tx.insertNodes(parentPath, index, cloneValue(replacements), root);
+    nodesInsert(tx, cloneValue(replacements), {
+      at: [...parentPath, index],
+      root,
+    });
   }
 }
 
@@ -246,7 +254,7 @@ export function repairTableGrid({
   if (isTableRowNode(node)) {
     const parent =
       path.length > 1
-        ? (tx.nodes.get(path.slice(0, -1), root)?.[0] ?? null)
+        ? (nodesGet(tx, path.slice(0, -1), root)?.[0] ?? null)
         : null;
     if (!isTableContainerNode(parent)) {
       repairOrphanTableNode({
@@ -263,13 +271,14 @@ export function repairTableGrid({
   if (isCellNode(node)) {
     const parent =
       path.length > 1
-        ? (tx.nodes.get(path.slice(0, -1), root)?.[0] ?? null)
+        ? (nodesGet(tx, path.slice(0, -1), root)?.[0] ?? null)
         : null;
     if (isTableRowNode(parent)) return;
     if (isTableContainerNode(parent)) {
       const rowType =
         node.type === 'td' || node.type === 'th' ? 'tr' : 'tableRow';
-      tx.nodes.replace(
+      nodesReplace(
+        tx,
         { children: [cloneValue(node)], type: rowType },
         {
           at: path,
@@ -321,13 +330,13 @@ export function repairTableGrid({
       const colSpan = map.cellColSpans[ordinal];
       const rowSpan = map.cellRowSpans[ordinal];
       if (getColSpan(cell) !== colSpan || getRowSpan(cell) !== rowSpan) {
-        tx.setNodeProps(
-          [...rowPath, cellIndex],
+        nodesSet(
+          tx,
           {
             colSpan: colSpan > 1 ? colSpan : undefined,
             rowSpan: rowSpan > 1 ? rowSpan : undefined,
           },
-          root
+          { at: [...rowPath, cellIndex], root }
         );
       }
       ordinal += 1;
@@ -337,11 +346,10 @@ export function repairTableGrid({
       if (map.ordinalAt(rowIndex, col) < 0) missing += 1;
     }
     if (missing) {
-      tx.insertNodes(
-        rowPath,
-        row.children.length,
+      nodesInsert(
+        tx,
         Array.from({ length: missing }, () => createEmptyCell('', cellType)),
-        root
+        { at: [...rowPath, row.children.length], root }
       );
     }
   }
@@ -463,7 +471,7 @@ export function vetoTableTransfer({
   ) {
     return true;
   }
-  const table = from.read.nodes.get(parent)?.[0];
+  const table = nodesGet(from, parent)?.[0];
   const row = path.at(-1);
   if (
     !isElementNode(table) ||
@@ -474,7 +482,7 @@ export function vetoTableTransfer({
   }
   const { rowIndex, spannedRows, spannedGaps } = getTableSpanIndex(
     table,
-    from.read.revision()
+    from.state.version
   );
   return (
     spannedGaps.has(row + (edge === 'after' ? 1 : 0)) ||

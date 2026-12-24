@@ -1,6 +1,15 @@
 'use client';
 
-import { type DecorationAttributes, definePlugin } from 'platejs';
+import {
+  type DecorationAttributes,
+  definePlugin,
+  blocksDuplicate,
+  getEditableElement,
+  nodesSome,
+  selectionGet,
+  selectionIsExpanded,
+  selectionNodeEntries,
+} from 'platejs';
 import {
   EditorElement,
   type EditorElementProps,
@@ -125,11 +134,11 @@ export const BlockDuplicateShortcutPlugin = definePlugin(
     shortcuts: {
       duplicateBlock: {
         handler: ({ editor }) => {
-          if (editor.read.view.isReadOnly()) return true;
-          if (!editor.read.selection()) return false;
+          if (editor.state.readOnly) return true;
+          if (!selectionGet(editor)) return false;
 
           editor.update((tx) => {
-            tx.blocks.duplicate();
+            blocksDuplicate(tx);
           });
 
           return true;
@@ -158,8 +167,8 @@ export function createTableActiveOverlayGuard(
             onStoreChange();
           }
         }),
-      () => editor.read.nodes.some({ at: [], type: TablePlugin }),
-      () => editor.read.nodes.some({ at: [], type: TablePlugin })
+      () => nodesSome(editor, { at: [], type: TablePlugin }),
+      () => nodesSome(editor, { at: [], type: TablePlugin })
     );
     const activated = useLatch(hasTable);
 
@@ -228,8 +237,8 @@ export function createFloatingToolbarGuard(
     const readOnly = useEditorReadOnly();
     const hasEditorSelection = useEditorSelector(
       (current) =>
-        current.read.selection.isExpanded() ||
-        current.read.selection.nodes().length > 0,
+        selectionIsExpanded(current) ||
+        selectionNodeEntries(current).length > 0,
       { dependsOn: 'selection' }
     );
     const coarsePointer = React.useSyncExternalStore(
@@ -240,13 +249,13 @@ export function createFloatingToolbarGuard(
     const readOnlySelected = React.useSyncExternalStore(
       (onStoreChange) => {
         if (!readOnly || typeof document === 'undefined') return () => {};
-        const doc = editor.api.dom.editable()?.ownerDocument ?? document;
+        const doc = getEditableElement(editor)?.ownerDocument ?? document;
         doc.addEventListener('selectionchange', onStoreChange);
         return () => {
           doc.removeEventListener('selectionchange', onStoreChange);
         };
       },
-      () => readOnly && hasDomSelectionInside(editor.api.dom.editable()),
+      () => readOnly && hasDomSelectionInside(getEditableElement(editor)),
       () => false
     );
     const activated = useLatch(

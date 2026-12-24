@@ -202,23 +202,23 @@ LinkPlugin.configure({
 `LinkPlugin` installs link updates on the editor. Types are inferred from the configured editor, so no editor argument or transaction helper is required.
 
 ```tsx
-editor.update.link.upsert({
+linkUpsert(editor, {
   target: '_blank',
   text: 'Plate',
   url: 'https://platejs.org',
 });
-editor.update.link.unwrap({ split: true });
+linkUnwrap(editor, { split: true });
 ```
 
 | Update | Description |
 | --- | --- |
-| `editor.update.link.upsert(options)` | Prepares URL input, then inserts, wraps, or updates a link at `options.at ?? selection`. Takes `{ url, text?, target?, at? }`. Passing `target: null` or `target: undefined` unsets `target`, while omitting `target` keeps an existing link's `target`. Passing `at` preserves the live selection. Over selected text crossing or covering links, existing links are replaced atomically per block so refused blocks (such as code blocks or ranges holding mentions) stay untouched. Returns `true` when the document changed, or `undefined` on no-op or refusal. |
-| `editor.update.link.unwrap(options?)` | Unwraps matching links (`{ at?, mode?, split? }`). With `split`, unlinks only the selected text, or the whole link at a caret. Returns `true`, or `undefined` when no link was removed. |
+| `linkUpsert(tx, options)` | Prepares URL input, then inserts, wraps, or updates a link at `options.at ?? selection`. Takes `{ url, text?, target?, at? }`. Passing `target: null` or `target: undefined` unsets `target`, while omitting `target` keeps an existing link's `target`. Passing `at` preserves the live selection. Over selected text crossing or covering links, existing links are replaced atomically per block so refused blocks (such as code blocks or ranges holding mentions) stay untouched. Returns `true` when the document changed, or `undefined` on no-op or refusal. |
+| `linkUnwrap(tx, options?)` | Unwraps matching links (`{ at?, mode?, split? }`). With `split`, unlinks only the selected text, or the whole link at a caret. Returns `true`, or `undefined` when no link was removed. |
 
 `upsert` encodes unescaped URI characters and checks the result against `allowedSchemes` before changing the document. It keeps valid percent escapes, stores a scheme-less URL as a relative link, and skips scheme admission when updating only `text` or `target` on an existing link whose URL is unchanged.
 
 ```tsx
-if (!editor.update.link.upsert({ url })) {
+if (!linkUpsert(editor, { url })) {
   // The URL is not allowed, there is no selection, or a link cannot go there.
 }
 ```
@@ -290,18 +290,22 @@ The copied `link` item owns floating UI state (`ui: closed | view | form`), posi
 
 <ComponentSource name="link" />
 
-Use that exact descriptor when another copied UI surface opens or closes the toolbar.
+Use the exported helper functions when another copied UI surface opens, submits, or closes the link toolbar.
 
 ```tsx
-import { linkPlugin } from '@/components/editor/link';
+import {
+  submitLinkForm,
+  triggerLink,
+  triggerLinkEdit,
+  triggerLinkInsert,
+  unlinkLink,
+} from '@/components/editor/link';
 
-const link = editor.plugin(linkPlugin);
-
-link.api.trigger({ focused: true });
-link.api.triggerEdit();
-link.api.triggerInsert({ focused: true });
-link.api.submit();
-link.api.unlink();
+triggerLink(editor, { focused: true });
+triggerLinkEdit(editor);
+triggerLinkInsert(editor, { focused: true });
+submitLinkForm(editor);
+unlinkLink(editor);
 ```
 
 

@@ -1,10 +1,15 @@
 import * as React from 'react';
 
-import { BaseInkPlugin, type InkMark } from '../../../features/ink';
+import {
+  inkCanRemoveMark,
+  inkCopy,
+  type InkMark,
+  inkRemove,
+} from '../../../features/ink';
 import { afterDelay, hitTestPlacedMark, listen } from './inkInput.internal';
 import { inkLayerOriginOf, inkPointIn } from './inkMeasure.internal';
 import type { InkPlaced } from './inkPlacement.internal';
-import { InkPlugin } from './inkPlugin.internal';
+import { inkSetPicked, inkSetTool } from './inkPlugin.internal';
 import type { Editor } from './vnextCompat.internal';
 
 type HoveredMark = Readonly<{
@@ -31,11 +36,10 @@ const formatRelativeTime = (at: number, now: number) => {
 
 const excerptOfMark = (editor: Editor, mark: InkMark) => {
   if (mark.margin) return 'Margin note';
-  const readInk = editor.plugin(BaseInkPlugin).read;
   const parts: string[] = [];
 
   for (const block of mark.blocks) {
-    const copy = readInk.copy(block.copy);
+    const copy = inkCopy(editor, block.copy);
 
     if (!copy) continue;
     if (copy.lines.length === 0) return 'Media mark';
@@ -123,9 +127,7 @@ export function InkHoverCard({
             setHovered({
               author: mark.author || 'Unknown',
               canRemove:
-                !readOnly &&
-                !digitized &&
-                view.plugin(BaseInkPlugin).read.canRemoveMark(mark.id),
+                !readOnly && !digitized && inkCanRemoveMark(view, mark.id),
               excerpt: excerptOfMark(view, mark),
               id: mark.id,
               left: Math.max(4, hit.left),
@@ -158,8 +160,8 @@ export function InkHoverCard({
           e.preventDefault();
           e.stopPropagation();
           setHovered(null);
-          view.plugin(InkPlugin).api.setTool({ type: 'lasso' });
-          view.plugin(InkPlugin).api.setPicked([hit.item.mark.id]);
+          inkSetTool(view, { type: 'lasso' });
+          inkSetPicked(view, [hit.item.mark.id]);
         },
         { capture: true },
       ],
@@ -207,8 +209,8 @@ export function InkHoverCard({
             const { id } = hovered;
 
             setHovered(null);
-            view.plugin(InkPlugin).api.setTool({ type: 'lasso' });
-            view.plugin(InkPlugin).api.setPicked([id]);
+            inkSetTool(view, { type: 'lasso' });
+            inkSetPicked(view, [id]);
           }}
           type="button"
         >
@@ -223,7 +225,7 @@ export function InkHoverCard({
 
             setHovered(null);
             editor.update((tx) => {
-              tx.plugin(BaseInkPlugin).remove([id]);
+              inkRemove(tx, [id]);
             });
           }}
           type="button"

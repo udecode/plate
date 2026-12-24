@@ -22,6 +22,13 @@ import {
   rangeEdges,
   rangeIntersection,
   rangeIsCollapsed,
+  nodesBlocks,
+  rangesGet,
+  resolveRange,
+  resolveWindow,
+  revealEditorTarget,
+  scrollEditorIntoView,
+  selectionGet,
 } from 'platejs';
 import {
   definePlugin,
@@ -30,6 +37,7 @@ import {
   type ReactDecoration,
   useEditor,
   useOptionalEditor,
+  navigationFeedbackFlashTarget,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -393,14 +401,14 @@ export const resolvePinnableRange = (
 ): Range | null => {
   const candidate =
     explicitRange ??
-    editor.read.selection() ??
+    selectionGet(editor) ??
     (() => {
-      const ownerWindow = editor.api.dom.resolveWindow();
+      const ownerWindow = resolveWindow(editor);
       const domSelection = ownerWindow?.getSelection();
 
       if (!domSelection || domSelection.rangeCount === 0) return null;
 
-      return editor.api.dom.resolveRange(domSelection, { exactMatch: false });
+      return resolveRange(editor, domSelection);
     })();
 
   if (!candidate) return null;
@@ -411,7 +419,7 @@ export const resolvePinnableRange = (
     return { anchor: start, focus: end };
   }
 
-  const blockEntry = editor.read.nodes.blocks({
+  const blockEntry = nodesBlocks(editor, {
     at: candidate,
     mode: 'lowest',
   })[0];
@@ -422,12 +430,205 @@ export const resolvePinnableRange = (
 
   if (!nodeText(blockNode).trim()) return null;
 
-  const blockRange = editor.read.ranges.get(blockPath);
+  const blockRange = rangesGet(editor, blockPath);
 
   if (!blockRange || rangeIsCollapsed(blockRange)) return null;
 
   return blockRange;
 };
+
+const getPinRuntime = (editor: Editor): PinStoreRuntime | null => {
+  const portal = editor.plugin(PinsPlugin);
+  if (!portal.installed) return null;
+
+  return getOrCreatePinRuntime(editor, {
+    activePinId: portal.store.get('activePinId'),
+    initialPins: portal.store.get('initialPins'),
+    onPinsChange: portal.store.get('onPinsChange'),
+  });
+};
+
+/** Add an out-of-band pin and track it with a live inward drop anchor. */
+export function addDocumentPin(
+  editor: Editor,
+  pin: DocumentPin,
+  options?: Readonly<{ liveRange?: Range; status?: PinResolutionStatus }>
+): ResolvedDocumentPin {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) {
+    return { pin, range: null, status: 'orphaned' };
+  }
+
+  const existingIndex = runtime.entries.findIndex(
+    (item) => item.pin.id === pin.id
+  );
+
+  if (existingIndex !== -1) {
+    runtime.entries[existingIndex]?.anchor?.release();
+    runtime.entries.splice(existingIndex, 1);
+  }
+
+  const tracked = createTrackedPin(editor, pin, options);
+
+  runtime.entries.push(tracked);
+  runtime.activePinId = pin.id;
+  ensureCommitSubscription(runtime);
+  emitRuntimeChange(runtime, { notifyOwner: true });
+
+  return (
+    runtime.snapshot.find((item) => item.pin.id === pin.id) ?? {
+      pin,
+      range: null,
+      status: 'orphaned',
+    }
+  );
+}
+
+/** Get the currently focused pin ID, if any. */
+export function getActiveDocumentPinId(editor: Editor): string | null {
+  return getPinRuntime(editor)?.activePinId ?? null;
+}
+
+/** Get all pins with their live resolved ranges and statuses. */
+export function getDocumentPins(
+  editor: Editor
+): readonly ResolvedDocumentPin[] {
+  return getPinRuntime(editor)?.snapshot ?? [];
+}
+
+/** Explicitly attempt to re-locate an orphaned pin using its saved `TextQuoteAnchor`. */
+export function relocateDocumentPin(
+  editor: Editor,
+  pinId: string,
+  options?: Readonly<{ maxErrorRatio?: number }>
+): ResolvedDocumentPin | null {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) return null;
+
+  const index = runtime.entries.findIndex((item) => item.pin.id === pinId);
+
+  if (index === -1) return null;
+
+  const current = runtime.entries[index];
+
+  current.anchor?.release();
+  runtime.entries[index] = createTrackedPin(editor, current.pin, {
+    maxErrorRatio: options?.maxErrorRatio ?? 0.2,
+  });
+  ensureCommitSubscription(runtime);
+  emitRuntimeChange(runtime);
+
+  return runtime.snapshot[index] ?? null;
+}
+
+/** Remove a pin and release its live anchor. */
+export function removeDocumentPin(editor: Editor, pinId: string): boolean {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) return false;
+  const index = runtime.entries.findIndex((item) => item.pin.id === pinId);
+
+  if (index === -1) return false;
+
+  runtime.entries[index]?.anchor?.release();
+  runtime.entries.splice(index, 1);
+  if (runtime.activePinId === pinId) {
+    runtime.activePinId = null;
+  }
+  emitRuntimeChange(runtime, { notifyOwner: true });
+
+  return true;
+}
+
+/** Replace all pins from external storage without mutating the document. */
+export function replaceDocumentPins(
+  editor: Editor,
+  pins: readonly DocumentPin[],
+  options?: Readonly<{ notifyOwner?: boolean }>
+): void {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) return;
+
+  for (const entry of runtime.entries) {
+    entry.anchor?.release();
+  }
+  runtime.hydrated = true;
+  runtime.entries = pins.map((pin) => createTrackedPin(editor, pin));
+  if (runtime.entries.length > 0) {
+    ensureCommitSubscription(runtime);
+  }
+  if (
+    runtime.activePinId &&
+    !runtime.entries.some((item) => item.pin.id === runtime.activePinId)
+  ) {
+    runtime.activePinId = null;
+  }
+  emitRuntimeChange(runtime, {
+    notifyOwner: options?.notifyOwner ?? true,
+  });
+}
+
+/** Mark one pin active (or `null` to clear active state). */
+export function setActiveDocumentPin(
+  editor: Editor,
+  pinId: string | null
+): void {
+  const runtime = getPinRuntime(editor);
+  if (!runtime || runtime.activePinId === pinId) return;
+
+  runtime.activePinId = pinId;
+  emitRuntimeChange(runtime);
+}
+
+/** Highlight a pending quote or block while the Pin composer is open. */
+export function setDraftDocumentPin(
+  editor: Editor,
+  draft: DraftPinTarget | null
+): void {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) return;
+
+  runtime.draftPin = draft;
+  emitRuntimeChange(runtime);
+}
+
+/** Subscribe to pin list, status, or active-pin changes. */
+export function subscribeDocumentPins(
+  editor: Editor,
+  listener: () => void
+): () => void {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) return () => {};
+
+  runtime.listeners.add(listener);
+
+  return () => {
+    runtime.listeners.delete(listener);
+  };
+}
+
+/** Update a pin's color, label, or note without changing its anchor. */
+export function updateDocumentPin(
+  editor: Editor,
+  pinId: string,
+  patch: Readonly<{ color?: PinColor; label?: string; note?: string }>
+): boolean {
+  const runtime = getPinRuntime(editor);
+  if (!runtime) return false;
+
+  const entry = runtime.entries.find((item) => item.pin.id === pinId);
+
+  if (!entry) return false;
+
+  entry.pin = {
+    ...entry.pin,
+    ...(patch.color !== undefined ? { color: patch.color } : {}),
+    ...(patch.label !== undefined ? { label: patch.label } : {}),
+    ...(patch.note !== undefined ? { note: patch.note } : {}),
+  };
+  emitRuntimeChange(runtime, { notifyOwner: true });
+
+  return true;
+}
 
 /**
  * Out-of-band Pins plugin backed by Plite `TextQuoteAnchor`, live `editor.anchor`,
@@ -438,163 +639,6 @@ export const PinsPlugin = definePlugin('pins', {
     activePinId: null as string | null,
     initialPins: [] as readonly DocumentPin[],
     onPinsChange: null as ((pins: readonly DocumentPin[]) => void) | null,
-  },
-  api: ({ editor, store }) => {
-    const getRuntime = () =>
-      getOrCreatePinRuntime(editor, {
-        activePinId: store.get('activePinId'),
-        initialPins: store.get('initialPins'),
-        onPinsChange: store.get('onPinsChange'),
-      });
-
-    return {
-      /** Add an out-of-band pin and track it with a live inward drop anchor. */
-      addPin: (
-        pin: DocumentPin,
-        options?: Readonly<{ liveRange?: Range; status?: PinResolutionStatus }>
-      ): ResolvedDocumentPin => {
-        const runtime = getRuntime();
-        const existingIndex = runtime.entries.findIndex(
-          (item) => item.pin.id === pin.id
-        );
-
-        if (existingIndex !== -1) {
-          runtime.entries[existingIndex]?.anchor?.release();
-          runtime.entries.splice(existingIndex, 1);
-        }
-
-        const tracked = createTrackedPin(editor, pin, options);
-
-        runtime.entries.push(tracked);
-        runtime.activePinId = pin.id;
-        ensureCommitSubscription(runtime);
-        emitRuntimeChange(runtime, { notifyOwner: true });
-
-        return (
-          runtime.snapshot.find((item) => item.pin.id === pin.id) ?? {
-            pin,
-            range: null,
-            status: 'orphaned',
-          }
-        );
-      },
-      /** Get the currently focused pin ID, if any. */
-      getActivePinId: (): string | null => getRuntime().activePinId,
-      /** Get all pins with their live resolved ranges and statuses. */
-      getPins: (): readonly ResolvedDocumentPin[] => getRuntime().snapshot,
-      /** Explicitly attempt to re-locate an orphaned pin using its saved `TextQuoteAnchor`. */
-      relocatePin: (
-        pinId: string,
-        options?: Readonly<{ maxErrorRatio?: number }>
-      ): ResolvedDocumentPin | null => {
-        const runtime = getRuntime();
-        const index = runtime.entries.findIndex(
-          (item) => item.pin.id === pinId
-        );
-
-        if (index === -1) return null;
-
-        const current = runtime.entries[index];
-
-        current.anchor?.release();
-        runtime.entries[index] = createTrackedPin(editor, current.pin, {
-          maxErrorRatio: options?.maxErrorRatio ?? 0.2,
-        });
-        ensureCommitSubscription(runtime);
-        emitRuntimeChange(runtime);
-
-        return runtime.snapshot[index] ?? null;
-      },
-      /** Remove a pin and release its live anchor. */
-      removePin: (pinId: string): boolean => {
-        const runtime = getRuntime();
-        const index = runtime.entries.findIndex(
-          (item) => item.pin.id === pinId
-        );
-
-        if (index === -1) return false;
-
-        runtime.entries[index]?.anchor?.release();
-        runtime.entries.splice(index, 1);
-        if (runtime.activePinId === pinId) {
-          runtime.activePinId = null;
-        }
-        emitRuntimeChange(runtime, { notifyOwner: true });
-
-        return true;
-      },
-      /** Replace all pins from external storage without mutating the document. */
-      replacePins: (
-        pins: readonly DocumentPin[],
-        options?: Readonly<{ notifyOwner?: boolean }>
-      ): void => {
-        const runtime = getRuntime();
-
-        for (const entry of runtime.entries) {
-          entry.anchor?.release();
-        }
-        runtime.hydrated = true;
-        runtime.entries = pins.map((pin) => createTrackedPin(editor, pin));
-        if (runtime.entries.length > 0) {
-          ensureCommitSubscription(runtime);
-        }
-        if (
-          runtime.activePinId &&
-          !runtime.entries.some((item) => item.pin.id === runtime.activePinId)
-        ) {
-          runtime.activePinId = null;
-        }
-        emitRuntimeChange(runtime, {
-          notifyOwner: options?.notifyOwner ?? true,
-        });
-      },
-      /** Mark one pin active (or `null` to clear active state). */
-      setActivePin: (pinId: string | null): void => {
-        const runtime = getRuntime();
-
-        if (runtime.activePinId === pinId) return;
-
-        runtime.activePinId = pinId;
-        emitRuntimeChange(runtime);
-      },
-      /** Highlight a pending quote or block while the Pin composer is open. */
-      setDraftPin: (draft: DraftPinTarget | null): void => {
-        const runtime = getRuntime();
-
-        runtime.draftPin = draft;
-        emitRuntimeChange(runtime);
-      },
-      /** Subscribe to pin list, status, or active-pin changes. */
-      subscribe: (listener: () => void): (() => void) => {
-        const runtime = getRuntime();
-
-        runtime.listeners.add(listener);
-
-        return () => {
-          runtime.listeners.delete(listener);
-        };
-      },
-      /** Update a pin's color, label, or note without changing its anchor. */
-      updatePin: (
-        pinId: string,
-        patch: Readonly<{ color?: PinColor; label?: string; note?: string }>
-      ): boolean => {
-        const runtime = getRuntime();
-        const entry = runtime.entries.find((item) => item.pin.id === pinId);
-
-        if (!entry) return false;
-
-        entry.pin = {
-          ...entry.pin,
-          ...(patch.color !== undefined ? { color: patch.color } : {}),
-          ...(patch.label !== undefined ? { label: patch.label } : {}),
-          ...(patch.note !== undefined ? { note: patch.note } : {}),
-        };
-        emitRuntimeChange(runtime, { notifyOwner: true });
-
-        return true;
-      },
-    };
   },
   decorate: {
     observe: ({ editor: view, refresh, store }) => {
@@ -637,7 +681,7 @@ export const PinsPlugin = definePlugin('pins', {
         return EMPTY_DECORATIONS;
       }
 
-      const textRange = view.read.ranges.get(path);
+      const textRange = rangesGet(view, path);
 
       if (!textRange) return EMPTY_DECORATIONS;
 
@@ -726,7 +770,7 @@ export const capturePinAtSelection = (
     source: options?.source ?? 'reader',
   };
 
-  pins.api.addPin(pin, { liveRange: targetRange, status: 'exact' });
+  addDocumentPin(editor, pin, { liveRange: targetRange, status: 'exact' });
 
   return pin;
 };
@@ -773,7 +817,7 @@ export const pinQuoteFromText = (
     source: input.source ?? 'agent',
   };
 
-  pins.api.addPin(pin, {
+  addDocumentPin(editor, pin, {
     liveRange: relocated.range,
     status: relocated.status,
   });
@@ -783,14 +827,14 @@ export const pinQuoteFromText = (
 
 /**
  * Reveal, scroll to, and pulse the exact inline quote of a resolved pin using
- * `NavigationFeedbackPlugin.api.flashTarget({ range })`.
+ * `navigationFeedbackFlashTarget(editor, { range })`.
  */
 export const jumpToPin = (editor: Editor, pinId: string): boolean => {
-  const pins = editor.plugin(PinsPlugin);
+  if (!editor.plugin(PinsPlugin).installed) return false;
 
-  if (!pins.installed) return false;
-
-  const resolved = pins.api.getPins().find((item) => item.pin.id === pinId);
+  const resolved = getDocumentPins(editor).find(
+    (item) => item.pin.id === pinId
+  );
 
   if (!resolved || !resolved.range || rangeIsCollapsed(resolved.range)) {
     return false;
@@ -798,13 +842,15 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
 
   const targetRange = resolved.range;
 
-  pins.api.setActivePin(pinId);
+  setActiveDocumentPin(editor, pinId);
 
   const scrollAndFlash = () => {
-    const latest = pins.api.getPins().find((item) => item.pin.id === pinId);
+    const latest = getDocumentPins(editor).find(
+      (item) => item.pin.id === pinId
+    );
     const liveRange = latest?.range ?? targetRange;
 
-    editor.api.dom.scrollIntoView(liveRange, {
+    scrollEditorIntoView(editor, liveRange, {
       block: 'center',
       scrollMode: 'always',
     });
@@ -812,14 +858,14 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
     const navigation = editor.plugin(NavigationFeedbackPlugin);
 
     if (navigation.installed) {
-      navigation.api.flashTarget({ range: liveRange });
+      navigationFeedbackFlashTarget(editor, { range: liveRange });
     }
   };
 
-  const ownerWindow = editor.api.dom.resolveWindow();
+  const ownerWindow = resolveWindow(editor);
 
   if (
-    editor.api.dom.reveal(targetRange) &&
+    revealEditorTarget(editor, targetRange) &&
     typeof ownerWindow?.requestAnimationFrame === 'function'
   ) {
     ownerWindow.requestAnimationFrame(scrollAndFlash);
@@ -833,23 +879,15 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
 /** Subscribe a React component to live resolved pins and active pin ID. */
 export const useDocumentPins = () => {
   const editor = useEditor();
-  const portal = editor.plugin(PinsPlugin);
 
   const subscribe = React.useCallback(
-    (listener: () => void) =>
-      portal.installed ? portal.api.subscribe(listener) : () => {},
-    [portal]
+    (listener: () => void) => subscribeDocumentPins(editor, listener),
+    [editor]
   );
-  const getPins = React.useCallback(
-    () =>
-      portal.installed
-        ? portal.api.getPins()
-        : ([] as readonly ResolvedDocumentPin[]),
-    [portal]
-  );
+  const getPins = React.useCallback(() => getDocumentPins(editor), [editor]);
   const getActiveId = React.useCallback(
-    () => (portal.installed ? portal.api.getActivePinId() : null),
-    [portal]
+    () => getActiveDocumentPinId(editor),
+    [editor]
   );
 
   const pins = React.useSyncExternalStore(subscribe, getPins, getPins);
@@ -899,18 +937,18 @@ function MountedPinToolbarButton(
     if (!pinsPortal.installed) return undefined;
 
     if (open && capturedRangeRef.current && previewText) {
-      pinsPortal.api.setDraftPin({
+      setDraftDocumentPin(editor, {
         color,
         range: capturedRangeRef.current,
       });
     } else {
-      pinsPortal.api.setDraftPin(null);
+      setDraftDocumentPin(editor, null);
     }
 
     return () => {
-      pinsPortal.api.setDraftPin(null);
+      setDraftDocumentPin(editor, null);
     };
-  }, [color, open, pinsPortal, previewText]);
+  }, [color, editor, open, pinsPortal.installed, previewText]);
 
   if (!pinsPortal.installed) return null;
 
@@ -1180,7 +1218,7 @@ export function PinsDrawer({
   }, [activePinId, visiblePins.length]);
 
   const handleCopyLink = async (pinId: string) => {
-    const ownerWindow = editor.api.dom.resolveWindow();
+    const ownerWindow = resolveWindow(editor);
     const href = ownerWindow?.location?.href ?? '';
     const link = buildPinUrl(href, pinId);
 
@@ -1348,9 +1386,7 @@ export function PinsDrawer({
                       type="button"
                       variant="ghost"
                       onClick={() => {
-                        const relocated = editor
-                          .plugin(PinsPlugin)
-                          .api.relocatePin(pin.id);
+                        const relocated = relocateDocumentPin(editor, pin.id);
 
                         if (relocated?.range) {
                           jumpToPin(editor, pin.id);
@@ -1385,7 +1421,7 @@ export function PinsDrawer({
                     type="button"
                     variant="ghost"
                     onClick={() => {
-                      editor.plugin(PinsPlugin).api.removePin(pin.id);
+                      removeDocumentPin(editor, pin.id);
                     }}
                   >
                     <Trash2Icon className="size-3" />

@@ -791,7 +791,7 @@ export function checkUiOverlaySource(
         ) {
           violations.push({
             file: normalized,
-            fix: 'Resolve requestAnimationFrame via editor.api.dom.resolveWindow() instead of calling bare requestAnimationFrame.',
+            fix: 'Resolve requestAnimationFrame via resolveWindow(editor) instead of calling bare requestAnimationFrame.',
             invariant: 'link-owner-window-apis',
             line: lineOf(sourceFile, node),
           });
@@ -803,7 +803,7 @@ export function checkUiOverlaySource(
         ) {
           violations.push({
             file: normalized,
-            fix: 'Resolve window.open via editor.api.dom.resolveWindow() instead of calling bare window.open.',
+            fix: 'Resolve window.open via resolveWindow(editor) instead of calling bare window.open.',
             invariant: 'link-owner-window-apis',
             line: lineOf(sourceFile, node),
           });

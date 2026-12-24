@@ -17,18 +17,18 @@ Use `platejs/html` in the browser (powered by native inert `DOMParser` / `<templ
 Install `HtmlPlugin` to reuse the editor's compiled plugins, schema, and plugin state.
 
 ```ts
-import { BaseBoldPlugin, BaseParagraphPlugin, createEditor } from 'platejs';
-import { HtmlPlugin } from 'platejs/html';
+import { BaseBoldPlugin, BaseParagraphPlugin, createEditor, valueReplace } from 'platejs';
+import { HtmlPlugin, htmlParse } from 'platejs/html';
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, BaseBoldPlugin, HtmlPlugin],
 });
 
-const result = editor.api.html.parse('<p>Hello <strong>world</strong>.</p>');
+const result = htmlParse(editor, '<p>Hello <strong>world</strong>.</p>');
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
 
-editor.update((tx) => tx.value.replace(result.document));
+editor.update((tx) => valueReplace(tx, result.document));
 ```
 
 `parse` reads one complete HTML document. If the source contains one
@@ -41,10 +41,10 @@ treat an editor marker as complete-document authority. The slice carries
 [content root](#content-roots).
 
 ```ts
-const result = editor.api.html.parseSlice('<p>Paste me</p>');
+const result = htmlParseSlice(editor, '<p>Paste me</p>');
 
 if (result.ok) {
-  editor.update.slice.replace(result.slice);
+  editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
   showDiagnostics(result.diagnostics);
 }
 ```
@@ -68,7 +68,7 @@ const documentResult = parseHtml(source, {
 Detached functions compile the supplied declarations for this call and discard
 the temporary target afterward. They do not activate plugin handlers, effects,
 or React hooks. Slices belong to an insertion target, so parse them with the
-installed `editor.api.html.parseSlice`.
+installed `htmlParseSlice`.
 
 ### Strict `parse5` in the browser
 
@@ -123,7 +123,7 @@ mappings run.
 ### Installed editor
 
 ```ts
-const result = editor.api.html.serialize({
+const result = htmlSerialize(editor, {
   projection: 'proposed',
 });
 
@@ -134,8 +134,8 @@ if (result.ok) downloadHtml(result.data);
 Pass `document` to serialize a captured document through the installed target:
 
 ```ts
-const document = editor.read.value();
-const result = editor.api.html.serialize({ document, projection: 'accepted' });
+const document = valueGet(editor);
+const result = htmlSerialize(editor, { document, projection: 'accepted' });
 ```
 
 ### Detached conversion
@@ -164,13 +164,13 @@ Semantic HTML supports the visible `accepted` and `proposed` projections. It
 does not embed a hidden Plate document or restore review state from HTML.
 
 A document with pending suggestions needs `projection: 'accepted'` or
-`'proposed'`. Without it, `editor.api.html.serialize` and `serializeHtml` throw
+`'proposed'`. Without it, `htmlSerialize` and `serializeHtml` throw
 a `TypeError`. A document with no pending suggestion serializes as it is when
 `projection` is omitted. Any other `projection` value throws a `TypeError`.
 
 ```ts
-const proposed = editor.api.html.serialize({ projection: 'proposed' });
-const accepted = editor.api.html.serialize({ projection: 'accepted' });
+const proposed = htmlSerialize(editor, { projection: 'proposed' });
+const accepted = htmlSerialize(editor, { projection: 'accepted' });
 ```
 
 Persist exact proposals, decisions, roots, and metadata with authored JSON. Use
@@ -420,9 +420,9 @@ invalid values throw a `TypeError`. Plate enforces the byte limit before parsing
 | `serializeHtml(document, options)` | `platejs/html/server` | Serialize a detached document. |
 | `parseHtml(source, options)` | `platejs/html/server` | Parse one complete document in Node.js. |
 | `serializeHtml(document, options)` | `platejs/html/server` | Serialize a detached document in Node.js. |
-| `editor.api.html.parse(source, options?)` | `HtmlPlugin` | Parse with the installed target. |
-| `editor.api.html.parseSlice(source, options?)` | `HtmlPlugin` | Parse a slice with the installed target. |
-| `editor.api.html.serialize(options?)` | `HtmlPlugin` | Serialize the current or supplied document. |
+| `htmlParse(editor, source, options?)` | `HtmlPlugin` | Parse with the installed target. |
+| `htmlParseSlice(editor, source, options?)` | `HtmlPlugin` | Parse a slice with the installed target. |
+| `htmlSerialize(editor, options?)` | `HtmlPlugin` | Serialize the current or supplied document. |
 | `decodeHtmlDataTransfer(context)` | `platejs/html` | Decode a transfer payload as the installed HTML format does, inside a `DataTransferFormat`. When `context.mimeType` is `'text/html'` and `context.data` differs from a non-empty snapshot `'text/html'`, the 5 MiB byte limit applies to the raw transfer HTML if `context.data` exceeds 5 MiB, while node and depth limits still apply to `context.data`. Returns `null` when the HTML fails to parse, or when it is the transfer's own `text/html` and only repeats `text/plain`. Returns an empty slice when nothing is insertable. |
 
 Direct parse options require `plugins` and accept `schema`, `limits`,

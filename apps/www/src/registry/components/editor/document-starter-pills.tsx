@@ -6,8 +6,12 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  childrenGet,
+  getEditableElement,
+  rootGet,
+  rootsGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredGroups } from 'platejs/authored';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -24,18 +28,18 @@ export type DocumentStarterItem = Readonly<{
  * instead of the primary one.
  */
 export function isBlankDocumentEditor(editor: Editor, root?: string): boolean {
-  if (editor.read.view.isReadOnly()) return false;
+  if (editor.state.readOnly) return false;
 
   const authored = editor.plugin(AuthoredPlugin);
 
-  if (authored.installed && authored.read.groups().length > 0) return false;
+  if (authored.installed && authoredGroups(editor).length > 0) return false;
 
   const children =
     root && root !== 'main'
-      ? editor.read.roots().some((entry) => entry.root === root)
-        ? editor.read.root(root)
+      ? rootsGet(editor).some((entry) => entry.root === root)
+        ? rootGet(editor, root)
         : null
-      : editor.read.children();
+      : childrenGet(editor);
 
   if (children?.length !== 1) return false;
 
@@ -68,11 +72,11 @@ export function useBlankDocumentStarters(root?: string): boolean {
 
   React.useEffect(() => {
     const ownerDocument =
-      editor.api.dom.editable(root)?.ownerDocument ?? document;
+      getEditableElement(editor, root)?.ownerDocument ?? document;
     const ownerView = ownerDocument.defaultView;
     const insideEditable = (event: Event) =>
       event.target instanceof Node &&
-      Boolean(editor.api.dom.editable(root)?.contains(event.target));
+      Boolean(getEditableElement(editor, root)?.contains(event.target));
     let composing = false;
     let resetHandle: number | null = null;
 

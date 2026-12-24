@@ -7,6 +7,8 @@ import {
   type Path,
   type Point,
   type TextSelection,
+  blockAt,
+  selectionGet,
 } from '../core';
 import type { MountedEditorHandle } from '../dom';
 import type { DOMSelectionPoints } from '../dom/selection-writes';
@@ -218,7 +220,7 @@ export function createUnmountedBoundaryEnv(
     doc,
     findBoundary: (p) =>
       findHiddenBoundaryInRegistry(hiddenBoundaryRegistry, p),
-    getBlock: (i) => editor.read.blockAt(i, normViewRoot),
+    getBlock: (i) => blockAt(editor, i, normViewRoot),
     isDisposed,
     isVirtualized: () =>
       el.getAttribute('data-editor-virtualized') === 'true' ||
@@ -230,7 +232,7 @@ export function createUnmountedBoundaryEnv(
         signal: ac.signal,
       }),
     readSel: () => {
-      const s = editor.read.selection();
+      const s = selectionGet(editor);
       return s?.kind === 'text' && normalizeRoot(s.root) === normViewRoot
         ? s
         : null;

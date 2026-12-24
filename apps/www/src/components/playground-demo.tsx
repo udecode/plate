@@ -1,6 +1,12 @@
 'use client';
 
-import { type Descendant, isElementNode, isTextNode, nodeAt } from 'platejs';
+import {
+  type Descendant,
+  isElementNode,
+  isTextNode,
+  nodeAt,
+  valueGet,
+} from 'platejs';
 import type { AuthoredMark } from 'platejs/authored';
 import {
   type CommentThread,
@@ -265,7 +271,7 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         }),
       ],
       userId: 'alice',
-      initialValue: current.read.value(),
+      initialValue: valueGet(current),
     });
 
     return { dispose: browserUploads?.dispose, editor };

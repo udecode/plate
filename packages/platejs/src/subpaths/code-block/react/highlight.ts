@@ -7,6 +7,10 @@ import {
   type Descendant,
   isTextNode,
   type NodeKey,
+  childrenGet,
+  nodeGet,
+  selectionGet,
+  valueGet,
 } from '../../../core';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import { toReactPlugin } from '../../react/plugin';
@@ -227,7 +231,7 @@ function computeFastCodeBlockDecorations(
     FAST_CODE_HIGHLIGHT_BLOCK_CACHE.set(editor, editorCache);
   }
   const pathKey = blockPath.join(',');
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const selWindowKey = (() => {
     if (!sel || sel.kind !== 'text') return '';
     const aIn =
@@ -451,8 +455,8 @@ export const CodeHighlightPlugin =
               }
             }
           };
-          visit(editor.read.children());
-          const docRoots = editor.read.value().roots;
+          visit(childrenGet(editor));
+          const docRoots = valueGet(editor).roots;
           if (docRoots) {
             for (const rootNodes of Object.values(docRoots)) {
               if (Array.isArray(rootNodes)) visit(rootNodes);
@@ -525,7 +529,7 @@ export const CodeHighlightPlugin =
 
         for (let len = path.length - 1; len >= 1; len -= 1) {
           const ancPath = path.slice(0, len);
-          const anc = editor.read.node(ancPath);
+          const anc = nodeGet(editor, ancPath);
           if (!anc || !isElementNode(anc)) continue;
           if (isFastCodeBlockType(anc.type)) {
             const language =

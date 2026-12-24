@@ -97,7 +97,7 @@ export const editor = createEditor({
 Pass a resolver callback to `placeholder` to inspect the active block (`node`), its `type`, its `path`, and the root-scoped `editor`. Return `undefined`, `null`, or `''` to hide the placeholder on a block.
 
 ```tsx
-import { isElementNode } from 'platejs';
+import { isElementNode, nodesParent } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 BlockPlaceholderPlugin.configure({
@@ -116,7 +116,7 @@ BlockPlaceholderPlugin.configure({
       if (typeof node.listType === 'string') return 'List';
       if (path.length === 1) return 'Type something...';
 
-      const parent = editor.read.nodes.parent(path)?.[0];
+      const parent = nodesParent(editor, path)?.[0];
 
       if (isElementNode(parent) && parent.type === 'blockquote') {
         return 'Quote';
@@ -139,7 +139,7 @@ The plugin shows a placeholder only when every gate passes.
 | Editor mode | Not read-only and not composing. |
 | Focus | Editor is focused and has a selection. |
 | Selection | Selection is collapsed. |
-| Active block | `editor.read.nodes.block()` returns an empty block. |
+| Active block | `nodesBlock(editor)` returns an empty block. |
 | Whole editor | When `EditorContent` has a `placeholder`, single-block empty editors (including single empty containers such as a blockquote or callout) show only the editor placeholder. Without an editor `placeholder`, any focused active empty block qualifies, including the sole empty block of an empty editor. |
 | Resolver | `placeholder` resolves to a non-empty string. |
 

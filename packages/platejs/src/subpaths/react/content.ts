@@ -17,6 +17,9 @@ import {
   type Editor as CoreEditor,
   HistoryReplayPort,
   type Range,
+  blockCount,
+  pointsEnd,
+  selectionSet,
 } from '../../core';
 import { editOnly as isEditOnly } from '../../core/edit-only';
 import type { MountedEditorHandle } from '../../dom';
@@ -194,7 +197,7 @@ function EditorContentSurface({
   const [mountSeq, setMountSeq] = useState(0);
   const ro = Boolean(disabled || (readOnly ?? meta?.readOnly ?? ctxRo));
   const isPrimary = meta?.isPrimary ?? rootCtx?.primary ?? true;
-  const normParentRoot = normRoot(parentEd?.read?.view?.root?.());
+  const normParentRoot = normRoot(parentEd?.state.root);
   const contentRoot = root ?? rootCtx?.root ?? normParentRoot;
   const resolvedRoot = normRoot(contentRoot);
   const editor = isAreaOverride ? optEd : (area?.areaEditor ?? parentEd);
@@ -327,7 +330,7 @@ function EditorContentSurface({
         NAV_MOUNTS.delete(prev);
       }
       if (handle && editor) NAV_MOUNTS.set(handle.dom, { editor, handle });
-      if (editor && resolvedRoot === normRoot(editor.read.view.root())) {
+      if (editor && resolvedRoot === normRoot(editor.state.root)) {
         const targets = new Set<CoreEditor>([editor]);
         if (modelEd) targets.add(modelEd);
         if (parentEd && resolvedRoot === normParentRoot) targets.add(parentEd);
@@ -407,9 +410,13 @@ function EditorContentSurface({
     if (a === el || (a && el.contains(a))) return;
     if (autoFocusOnEditable && editor && !ro) {
       queueMicrotask(() => {
-        if (elRef.current !== el || editor.read.view.isReadOnly()) return;
-        const end = editor.read.points.end([], resolvedRoot);
-        if (end) editor.update.selection.set(end);
+        if (elRef.current !== el || editor.state.readOnly) return;
+        const end = pointsEnd(editor, [], resolvedRoot);
+        if (end) {
+          editor.update((tx) => {
+            selectionSet(tx, end);
+          });
+        }
         el.focus({ preventScroll: true });
       });
     } else el.focus();
@@ -505,7 +512,8 @@ function EditorContentSurface({
       virtualize:
         virtualize ??
         (typeof vOpts?.threshold === 'number'
-          ? (editor?.read.blockCount(contentRoot) ?? 0) >= vOpts.threshold
+          ? ((editor ? blockCount(editor, contentRoot) : undefined) ?? 0) >=
+            vOpts.threshold
           : Boolean(virtualized)),
     })
   );

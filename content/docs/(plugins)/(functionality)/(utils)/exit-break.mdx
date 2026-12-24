@@ -43,10 +43,11 @@ const editor = createEditor({
 
 ## Manual usage
 
-Bind keyboard shortcuts directly to [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions) with `definePlugin`:
+Bind keyboard shortcuts directly to [`breakExit(tx, options?)`](/docs/api/editor-transforms#breakexittx-options) with `definePlugin`:
 
 ```tsx showLineNumbers
 import { createEditor, definePlugin } from 'platejs/react';
+import { breakExit } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -56,14 +57,14 @@ const editor = createEditor({
       shortcuts: {
         insert: {
           handler: ({ editor }) =>
-            !editor.read.view.isReadOnly() &&
-            editor.update((tx) => tx.break.exit()) !== false,
+            !editor.state.readOnly &&
+            editor.update((tx) => breakExit(tx)) !== false,
           keys: 'mod+enter',
         },
         insertBefore: {
           handler: ({ editor }) =>
-            !editor.read.view.isReadOnly() &&
-            editor.update((tx) => tx.break.exit({ before: true })) !== false,
+            !editor.state.readOnly &&
+            editor.update((tx) => breakExit(tx, { before: true })) !== false,
           keys: 'mod+shift+enter',
         },
       },
@@ -72,7 +73,7 @@ const editor = createEditor({
 });
 ```
 
-`ExitBreakKit` leaves `Mod+Enter` unhandled in read-only mode or when `tx.break.exit()` returns `false` (for example, in a full container). When a locked container refuses the exit, the shortcut still consumes the key and announces the refusal.
+`ExitBreakKit` leaves `Mod+Enter` unhandled in read-only mode or when `breakExit(tx)` returns `false` (for example, in a full container). When a locked container refuses the exit, the shortcut still consumes the key and announces the refusal.
 
 ## Keyboard shortcuts
 
@@ -87,7 +88,7 @@ const editor = createEditor({
 
 ## Transform API
 
-Call [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions) inside `editor.update(...)` or directly via `editor.update.break.exit(options?)`. It returns `true` when it inserts the exit block and `false` otherwise.
+Call [`breakExit(tx, options?)`](/docs/api/editor-transforms#breakexittx-options) inside `editor.update((tx) => breakExit(tx, options?))`. It returns `true` when it inserts the exit block and `false` otherwise.
 
 - `before?: boolean`: Land before the exited structure instead of after it.
 - `match?: (node: ElementNode, path: Path) => boolean`: Filter which levels may be exited.

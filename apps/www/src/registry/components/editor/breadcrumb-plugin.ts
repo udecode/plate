@@ -4,6 +4,9 @@ import {
   type Descendant,
   txLocate,
   isElementType,
+  blocksInsert,
+  nodesBlock,
+  nodesSome,
 } from 'platejs';
 
 export const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';
@@ -34,11 +37,12 @@ export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
   },
   update: ({ tx }) => {
     const insert = (options: Readonly<{ select?: boolean }> = {}): boolean => {
-      const block = tx.nodes.block();
+      const block = nodesBlock(tx);
 
       if (!block) return false;
 
-      const inserted = tx.blocks.insert(
+      const inserted = blocksInsert(
+        tx,
         { children: [{ text: '' }], type: BREADCRUMB_BLOCK_TYPE },
         {
           after: block[1],
@@ -57,7 +61,7 @@ export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
       upsert: txLocate(
         false,
         (options: Readonly<{ select?: boolean }> = {}): boolean =>
-          !tx.nodes.some({
+          !nodesSome(tx, {
             at: [],
             match: (node: Descendant) =>
               isElementType(node, BREADCRUMB_BLOCK_TYPE),

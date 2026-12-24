@@ -1,14 +1,18 @@
 import type { Editor, ElementNode } from '../../core';
 import { BaseBoardImagePlugin } from './BaseBoardImagePlugin';
 import type { BoardSize } from './boardGeometry.internal';
+import { readInstalledBoardNodeType } from './vnextBoardCore.internal';
 
 export const MIN_SHAPE_SIZE = 8;
 
 export const keepsBoardRatio = (editor: Editor) => {
-  const image = editor.plugin(BaseBoardImagePlugin);
+  const imageType = readInstalledBoardNodeType(
+    editor,
+    BaseBoardImagePlugin.key
+  );
 
   return ({ type }: ElementNode) =>
-    image.installed && type === image.schema.type;
+    imageType !== undefined && type === imageType;
 };
 
 export const flooredSizeKeepingRatio = (

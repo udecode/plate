@@ -7,7 +7,13 @@ export {
   type ElementNode as ReadElement,
 } from '../../core';
 export * from '../../lens/sensitivity';
-export { HtmlPlugin } from '../../html';
+export {
+  HtmlPlugin,
+  htmlParse,
+  htmlParseDocument,
+  htmlParseSlice,
+  htmlSerialize,
+} from '../../html';
 export * from './base';
 export * from '../../core/fragment';
 export { createEditor } from './base';
@@ -86,4 +92,12 @@ export * from '../context';
 export * from '../../lens';
 export * from '../../features/non-printing';
 
-export { BaseFormatPainterPlugin } from '../../features/basic-styles/format-painter';
+export {
+  BaseFormatPainterPlugin,
+  formatPainterArm,
+  formatPainterCapture,
+  formatPainterCopy,
+  formatPainterDisarm,
+  formatPainterPaintFromPointer,
+  formatPainterPaste,
+} from '../../features/basic-styles/format-painter';

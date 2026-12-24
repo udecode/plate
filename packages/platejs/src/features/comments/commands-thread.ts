@@ -1,4 +1,4 @@
-import { cloneValue, isSafeObjectKey } from '../../core';
+import { cloneValue, isSafeObjectKey, recordGet } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
 import {
   getCommentBodyText,
@@ -147,7 +147,7 @@ function runThreadMutation<T>(
       sessionState.tombstones.set(cfg.threadId, decision.version);
     }
     const hasDocRecord =
-      ctx.ed.read.record('comments', cfg.threadId) !== undefined;
+      recordGet(ctx.ed, 'comments', cfg.threadId) !== undefined;
     const historyMode = resolveHistoryMode(ctx, cfg.opts?.history);
     if (isCrdtStorage(ctx) || hasDocRecord) {
       const committed = writeComments(

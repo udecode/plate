@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import type { Editor, Path } from '../../../core';
+import { blockCount, fieldGet } from '../../../core';
 import {
   type ChromeMarginInsets,
   DEFAULT_PAGE_GAP,
@@ -130,7 +131,7 @@ export function usePaginationSurfaceSettings(
   const readPageSettings = useCallback((): PageSettings => {
     let resolved: PageSettings | null | undefined;
     if (isPageSettingsStateField(pageProp)) {
-      resolved = editor ? editor.read.getField(pageProp) : pageProp.initial();
+      resolved = editor ? fieldGet(editor, pageProp) : pageProp.initial();
     } else if (typeof pageProp === 'function') {
       resolved = pageProp();
     } else {
@@ -527,10 +528,10 @@ export function useVirtualizedPaginationBridge({
     }
     const activeRoot =
       virtualizedChild.rootElement?.getAttribute('data-editor-root') ||
-      editor.read.view.root() ||
+      editor.state.root ||
       'main';
     const normRoot = activeRoot === 'main' ? undefined : activeRoot;
-    const count = editor.read.blockCount(normRoot);
+    const count = blockCount(editor, normRoot);
 
     if (count === 0) {
       return {
@@ -616,7 +617,7 @@ export function useVirtualizedPaginationBridge({
 
   const editableRootName =
     mountedHost?.getAttribute('data-editor-root') ||
-    editor?.read.view.root() ||
+    editor?.state.root ||
     'main';
 
   const paginationBridge = useMemo<PaginationViewportBridge>(

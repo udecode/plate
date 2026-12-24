@@ -4,6 +4,7 @@ import {
   isTextNode,
   type Path,
   type Point,
+  blockAt,
 } from '../../core';
 import type {
   CodeLineContext,
@@ -273,7 +274,7 @@ export function handleCodeBlockPointerDown(
     toDOMPoint: resolveDOMPoint,
   } = ctx;
   const doc = editable.ownerDocument;
-  const getBlock = (i: number) => editor.read.blockAt(i, root);
+  const getBlock = (i: number) => blockAt(editor, i, root);
   if (
     mouseEv.detail !== 1 ||
     mouseEv.shiftKey ||

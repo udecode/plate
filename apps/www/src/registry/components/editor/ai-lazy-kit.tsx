@@ -6,8 +6,18 @@ import {
   BaseParagraphPlugin,
   type ElementNode,
   rangeIsCollapsed,
+  nodesBlock,
+  nodesGet,
+  nodesIsEmpty,
+  selectionGet,
 } from 'platejs';
-import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
+import {
+  type AIPluginState,
+  AIPlugin,
+  aiShow,
+  aiToggleShowChanges,
+  aiHide,
+} from 'platejs/ai/react';
 import {
   type Editor,
   type WrapRootProps,
@@ -105,7 +115,7 @@ function PendingAIMenuFallback() {
         const state = ai.store.get();
 
         if (state.open && state.status === 'idle' && state.mode === null) {
-          ai.api.hide();
+          aiHide(editor);
         }
       }),
     [editor]
@@ -151,11 +161,11 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     const turnCount = usePluginStore(AIPlugin, 'turnCount');
     const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
     const replacesEmptyParagraph = useEditorSelector((current) => {
-      const paragraph = current.read.nodes.get(element, {
+      const paragraph = nodesGet(current, element, {
         type: current.plugin(BaseParagraphPlugin).schema.type,
       });
 
-      return !!paragraph && current.read.nodes.isEmpty(paragraph[0]);
+      return !!paragraph && nodesIsEmpty(current, paragraph[0]);
     });
 
     return (
@@ -184,7 +194,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
                     : 'border-border/80 bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
                 )}
                 data-slot="ai-show-changes"
-                onClick={() => editor.plugin(AIPlugin).api.toggleShowChanges()}
+                onClick={() => aiToggleShowChanges(editor)}
                 onMouseDown={(event) => event.preventDefault()}
                 type="button"
               >
@@ -294,19 +304,19 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     shortcuts: {
       show: {
         handler: ({ editor }) => {
-          editor.plugin(AIPlugin).api.show();
+          aiShow(editor);
         },
         keys: 'mod+j',
       },
       space: {
         handler: ({ editor }) => {
-          if (editor.read.view.isReadOnly()) return false;
+          if (editor.state.readOnly) return false;
 
-          const selection = editor.read.selection();
+          const selection = selectionGet(editor);
 
           if (!selection || !rangeIsCollapsed(selection)) return false;
 
-          const block = editor.read.nodes.block();
+          const block = nodesBlock(editor);
 
           if (!block) return false;
 
@@ -316,12 +326,12 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
           if (
             !paragraph.installed ||
             node.type !== paragraph.schema.type ||
-            !editor.read.nodes.isEmpty(node)
+            !nodesIsEmpty(editor, node)
           ) {
             return false;
           }
 
-          return editor.plugin(AIPlugin).api.show();
+          return aiShow(editor);
         },
         keys: 'space',
       },

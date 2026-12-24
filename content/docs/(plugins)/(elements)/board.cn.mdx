@@ -183,11 +183,10 @@ const editor = createEditor({
 要用代码添加图片，把图片元素作为图形唯一的子节点传入。除非 `width` 和 `height` 另有指定，图形大小为 320 × 240。
 
 ```ts
-import { BaseBoardImagePlugin } from 'platejs/board';
+import { BaseBoardImagePlugin, boardImageInsert } from 'platejs/board';
 
 editor.update((tx) => {
-  tx.plugin(BaseBoardImagePlugin).insert(
-    {
+  boardImageInsert(tx, {
       children: [
         {
           children: [{ text: '' }],
@@ -199,9 +198,7 @@ editor.update((tx) => {
       width: 480,
       x: 300,
       y: 40,
-    },
-    { board }
-  );
+    }, { board });
 });
 ```
 
@@ -464,28 +461,22 @@ import {
   BaseBoardArrowPlugin,
   BaseBoardGeoPlugin,
   BaseBoardNotePlugin,
-  BaseBoardPlugin,
-} from 'platejs/board';
+  BaseBoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/board';
 
 editor.update((tx) => {
-  const board = tx.plugin(BaseBoardPlugin).insert({ height: 480 }, { at: [1] });
+  const board = boardInsert(tx, { height: 480 }, { at: [1] });
 
   if (!board) return;
 
-  const note = tx.plugin(BaseBoardNotePlugin).insert(
-    {
+  const note = boardNoteInsert(tx, {
       children: [{ children: [{ text: 'Launch' }], type: 'paragraph' }],
       x: 120,
       y: 80,
-    },
-    { board }
-  );
-  const rect = tx
-    .plugin(BaseBoardGeoPlugin)
-    .insert({ geo: 'rectangle', x: 480, y: 80 }, { board });
+    }, { board });
+  const rect = boardGeoInsert(tx, { geo: 'rectangle', x: 480, y: 80 }, { board });
 
   if (note && rect) {
-    tx.plugin(BaseBoardArrowPlugin).insert({ end: rect, start: note });
+    boardArrowInsert(tx, { end: rect, start: note });
   }
 });
 ```
@@ -494,12 +485,10 @@ editor.update((tx) => {
 
 ```ts
 editor.update((tx) => {
-  const boards = tx.plugin(BaseBoardPlugin);
-
-  boards.move([noteId], { x: 40, y: 0 });
-  boards.resize(noteId, { height: 240, width: 240, x: 160, y: 80 });
-  boards.restack([noteId], 'front');
-  boards.remove([rectId]);
+  boardMove(tx, [noteId], { x: 40, y: 0 });
+  boardResize(tx, noteId, { height: 240, width: 240, x: 160, y: 80 });
+  boardRestack(tx, [noteId], 'front');
+  boardRemove(tx, [rectId]);
 });
 ```
 
@@ -507,10 +496,10 @@ editor.update((tx) => {
 
 ```ts
 editor.update((tx) => {
-  const shape = tx.plugin(BaseBoardPlugin).shape(rectId);
+  const shape = boardShape(tx, rectId);
 
   if (shape) {
-    tx.nodes.set({ fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
+    nodesSet(tx, { fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
   }
 });
 ```
@@ -640,11 +629,12 @@ export const EditorMigrations = defineDocumentMigrations({
 
 ```ts
 import { migrateDocument } from 'platejs/migrations';
+import { valueGet } from 'platejs';
 
 const current = migrateDocument(
   {
-    document: oldEditor.read.value(),
-    schema: oldEditor.read.schema.identity(),
+    document: valueGet(oldEditor),
+    schema: oldEditor.state.schema.identity(),
   },
   { migrations: EditorMigrations }
 ).output;

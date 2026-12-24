@@ -2,6 +2,7 @@ import type React from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
+import { blockCount } from '../../../core';
 import type { PagedFlowIndex } from '../../../features/footnote';
 import type {
   PageFlowSource,
@@ -810,15 +811,15 @@ export function attachPaginationController(
     runLayoutPass('full');
   }
 
-  const viewRoot = editor?.read.view.root() ?? 'main';
+  const viewRoot = editor?.state.root ?? 'main';
   let lastCommitBlockCount = editor
-    ? editor.read.blockCount(viewRoot)
+    ? blockCount(editor, viewRoot)
     : editable.children.length;
 
   const unsubscribeCommit = editor?.subscribe((commit) => {
     if (disposed || !commit.docChanged) return;
-    const activeRoot = editor.read.view.root() ?? 'main';
-    const nextBlockCount = editor.read.blockCount(activeRoot);
+    const activeRoot = editor.state.root ?? 'main';
+    const nextBlockCount = blockCount(editor, activeRoot);
     const lengthChanged = nextBlockCount !== lastCommitBlockCount;
     lastCommitBlockCount = nextBlockCount;
 

@@ -1,12 +1,31 @@
 'use client';
 
-import { type Anchor, PLUGINS, type Range } from 'platejs';
 import {
+  type Anchor,
+  PLUGINS,
+  type Range,
+  childrenGet,
+  focusEditor,
+  getEditableElement,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
+import {
+  audioInsert,
+  audioNormalizeUrl,
   BaseAudioPlugin,
   BaseFilePlugin,
   BaseImagePlugin,
   BaseMediaEmbedPlugin,
   BaseVideoPlugin,
+  fileInsert,
+  fileNormalizeUrl,
+  imageInsert,
+  imageNormalizeUrl,
+  mediaEmbedInsert,
+  mediaEmbedNormalizeUrl,
+  videoInsert,
+  videoNormalizeUrl,
 } from 'platejs/media';
 import {
   type EditableSiblingProps,
@@ -37,6 +56,22 @@ const MEDIA_URL_PLUGINS = [
   BaseMediaEmbedPlugin,
   BaseVideoPlugin,
 ] as const;
+
+const MEDIA_NORMALIZE_URL = {
+  [PLUGINS.audio]: audioNormalizeUrl,
+  [PLUGINS.file]: fileNormalizeUrl,
+  [PLUGINS.image]: imageNormalizeUrl,
+  [PLUGINS.mediaEmbed]: mediaEmbedNormalizeUrl,
+  [PLUGINS.video]: videoNormalizeUrl,
+} as const;
+
+const MEDIA_INSERT = {
+  [PLUGINS.audio]: audioInsert,
+  [PLUGINS.file]: fileInsert,
+  [PLUGINS.image]: imageInsert,
+  [PLUGINS.mediaEmbed]: mediaEmbedInsert,
+  [PLUGINS.video]: videoInsert,
+} as const;
 
 /** A media plugin the URL dialog can insert. */
 export type MediaUrlTarget = (typeof MEDIA_URL_PLUGINS)[number];
@@ -71,7 +106,7 @@ type MediaUrlRequest = {
 };
 
 const captureSelection = (editor: Editor) => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   return selection
     ? editor.anchor(selection, { association: 'inward', deletion: 'nearest' })
@@ -103,9 +138,11 @@ const insertMediaUrl = (
 
   const media = editor.plugin(target);
   const trimmed = url.trim();
+  const normalizeUrl = MEDIA_NORMALIZE_URL[target.name];
+  const insertMedia = MEDIA_INSERT[target.name];
 
-  if (!media.installed || editor.read.view.isReadOnly()) return false;
-  if (!trimmed || !media.api.normalizeUrl(trimmed)) {
+  if (!media.installed || editor.state.readOnly) return false;
+  if (!trimmed || !normalizeUrl?.(editor, trimmed)) {
     toast.error('Invalid URL');
 
     return false;
@@ -113,22 +150,22 @@ const insertMediaUrl = (
 
   const range = anchor?.resolve();
 
-  if (range) editor.update.selection.set(range);
+  if (range) {
+    editor.update((tx) => {
+      selectionSet(tx, range);
+    });
+  }
 
   const { replaceEmpty: _replaceEmpty, ...atOptions } = options;
-  const append = !range && !editor.read.selection();
+  const append = !range && !selectionGet(editor);
   const insertOptions = append
-    ? { ...atOptions, at: [editor.read.children().length] }
+    ? { ...atOptions, at: [childrenGet(editor).length] }
     : options;
 
   if (
     (append &&
-      !editor.read.schema.canInsert(
-        'root',
-        target.name,
-        editor.read.view.root()
-      )) ||
-    !media.update.insert({ url: trimmed }, insertOptions)
+      !editor.state.schema.canInsert('root', target.name, editor.state.root)) ||
+    !insertMedia?.(editor, { url: trimmed }, insertOptions)
   ) {
     toast.error('This media cannot be inserted here.');
 
@@ -137,6 +174,54 @@ const insertMediaUrl = (
 
   return true;
 };
+
+/** Closes the media URL dialog in `editor`'s active view without inserting. */
+export function closeMediaUrlDialog(editor: Editor): void {
+  const portal = editor.plugin(MediaUrlPlugin);
+  if (!portal.installed) return;
+  portal.viewStore.get('request')?.anchor?.release();
+  portal.viewStore.set({ request: null });
+}
+
+/**
+ * Opens the media URL dialog for `plugin` in `editor`'s active view.
+ */
+export function openMediaUrlDialog(
+  editor: Editor,
+  plugin: MediaUrlTarget,
+  options: MediaUrlOptions = {}
+): boolean {
+  if (editor.state.readOnly) return false;
+  const portal = editor.plugin(MediaUrlPlugin);
+  if (!portal.installed) return false;
+
+  closeMediaUrlDialog(editor);
+  portal.viewStore.set({
+    request: {
+      anchor: captureSelection(editor),
+      host: getEditableElement(editor),
+      options,
+      plugin: plugin.name,
+    },
+  });
+
+  return true;
+}
+
+/** Inserts `url` for the open media URL dialog request. */
+export function submitMediaUrlDialog(editor: Editor, url: string): boolean {
+  const portal = editor.plugin(MediaUrlPlugin);
+  if (!portal.installed) return false;
+  const request = portal.viewStore.get('request');
+
+  if (!request || !insertMediaUrl(editor, { ...request, url })) {
+    return false;
+  }
+
+  closeMediaUrlDialog(editor);
+
+  return true;
+}
 
 /**
  * Opens one URL dialog per view, mounted next to the Editable that asked for
@@ -148,49 +233,6 @@ export const MediaUrlPlugin = definePlugin('mediaUrl', {
   initialViewState: (): { request: MediaUrlRequest | null } => ({
     request: null,
   }),
-  api: ({ editor, viewStore }) => {
-    const settle = () => {
-      viewStore.get('request')?.anchor?.release();
-      viewStore.set({ request: null });
-    };
-
-    return {
-      /** Closes the dialog without inserting. */
-      close: settle,
-      /**
-       * Opens the dialog for `plugin`. Accept inserts with `options`, such as
-       * `{ select: true }`, at the selection held from this call or at the end
-       * of the active root when unfocused.
-       */
-      open: (plugin: MediaUrlTarget, options: MediaUrlOptions = {}) => {
-        if (editor.read.view.isReadOnly()) return false;
-
-        settle();
-        viewStore.set({
-          request: {
-            anchor: captureSelection(editor),
-            host: editor.api.dom.editable(),
-            options,
-            plugin: plugin.name,
-          },
-        });
-
-        return true;
-      },
-      /** Inserts `url` for the open request. Keeps it open on a refusal. */
-      submit: (url: string) => {
-        const request = viewStore.get('request');
-
-        if (!request || !insertMediaUrl(editor, { ...request, url })) {
-          return false;
-        }
-
-        settle();
-
-        return true;
-      },
-    };
-  },
   slots: { afterEditable: MediaUrlDialog },
 });
 
@@ -204,7 +246,6 @@ export function MediaUrlDialog({ editableRef }: EditableSiblingProps) {
     (state) =>
       state.request?.host != null && editableRef.current === state.request.host
   );
-  const { api } = editor.plugin(MediaUrlPlugin);
   // A request whose Editable unmounts can never show, so drop its anchor.
   React.useEffect(() => {
     const mounted = editableRef.current;
@@ -217,7 +258,7 @@ export function MediaUrlDialog({ editableRef }: EditableSiblingProps) {
         current.installed &&
         current.viewStore.get('request')?.host === mounted
       ) {
-        current.api.close();
+        closeMediaUrlDialog(editor);
       }
     };
   }, [editableRef, editor]);
@@ -225,9 +266,9 @@ export function MediaUrlDialog({ editableRef }: EditableSiblingProps) {
   return (
     <MediaUrlAlertDialog
       onOpenChange={(value) => {
-        if (!value) api.close();
+        if (!value) closeMediaUrlDialog(editor);
       }}
-      onSubmit={api.submit}
+      onSubmit={(url) => submitMediaUrlDialog(editor, url)}
       open={open}
       title={request ? getMediaUrlTitle(request.plugin) : ''}
     />
@@ -248,7 +289,7 @@ export function useLocalMediaUrlDialog() {
 
   return {
     open: (plugin: MediaUrlTarget, options: MediaUrlOptions = {}) => {
-      if (!editor.read.view.isReadOnly()) {
+      if (!editor.state.readOnly) {
         setRequest({ options, plugin: plugin.name });
       }
     },
@@ -296,7 +337,7 @@ export function MediaUrlAlertDialog({
 
       restoreFocusRef.current = false;
 
-      if (!editor.read.view.isReadOnly()) editor.api.dom.focus();
+      if (!editor.state.readOnly) focusEditor(editor);
     });
   }, [editor]);
 

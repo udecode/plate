@@ -9,16 +9,16 @@ Plate includes `DebugPlugin` automatically when you create an editor. Access its
 logging methods through `editor.api.debug` or `editor.plugin(DebugPlugin).api`:
 
 ```ts
-import { createEditor } from 'platejs';
+import { createEditor, debugError, debugInfo, debugLog, debugWarn } from 'platejs';
 
 const editor = createEditor({
   plugins: [],
 });
 
-editor.api.debug.log('This is a log message');
-editor.api.debug.info('This is an info message');
-editor.api.debug.warn('This is a warning');
-editor.api.debug.error('This is an error');
+debugLog(editor, 'This is a log message');
+debugInfo(editor, 'This is an info message');
+debugWarn(editor, 'This is a warning');
+debugError(editor, 'This is an error');
 ```
 
 ### Log levels
@@ -89,14 +89,14 @@ const editor = createEditor({
 
 ### Error handling
 
-By default, `editor.api.debug.error(...)` throws an `EditorError` whose message
+By default, `editor.plugin(DebugPlugin).api.error(...)` throws an `EditorError` whose message
 is formatted as `[<type>] <message>`:
 
 ```ts
-import { EditorError } from 'platejs';
+import { EditorError, debugError } from 'platejs';
 
 try {
-  editor.api.debug.error('An error occurred', 'CUSTOM_ERROR', {
+  debugError(editor, 'An error occurred', 'CUSTOM_ERROR', {
     details: 'Additional information',
   });
 } catch (error) {
@@ -168,7 +168,7 @@ or share the minimal reproduction on [Discord](https://discord.gg/mAZRuBzGM3).
 
 ## Debug error types
 
-`editor.api.debug.error(message, type, details)` uses the supplied `type`
+`editor.plugin(DebugPlugin).api.error(message, type, details)` uses the supplied `type`
 (`DebugErrorType`: `'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`) as a log
 prefix. When `throwErrors` is `true` (default), it throws an `EditorError` with
 default type `'DEFAULT'`. You can pass an application-specific string for your

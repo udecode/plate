@@ -23,6 +23,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
+import { nodesSet } from 'platejs';
 import {
   type BasesViewType,
   evaluateBasesQuery,
@@ -444,7 +445,7 @@ export function RecordsQueryElement(
     (nextSource: string) => {
       if (readOnly) return;
       editor.update((tx) => {
-        tx.nodes.set({ source: nextSource }, { at: props.element });
+        nodesSet(tx, { source: nextSource }, { at: props.element });
       });
     },
     [editor, props.element, readOnly]

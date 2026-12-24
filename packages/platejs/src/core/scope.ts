@@ -3,6 +3,7 @@ import {
   DESTROYED_DOC_VALUE,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
+  SURFACE_RUNTIMES,
   type EditorSurfaceRuntime,
   EMPTY_META,
   EMPTY_RECORDS,
@@ -55,6 +56,7 @@ import {
   AuthoredPolicyPort,
   DOMHostPort,
   type DOMHostPortApi,
+  EditorHtmlApiPort,
   HistoryReplayPort,
   type HistoryReplayPortApi,
   LockPolicyPort,
@@ -62,7 +64,13 @@ import {
   type PortToken,
 } from './ports';
 import { EDITOR_PRESENTATIONS } from './presentation-bindings';
-import { attachSurfaceReaderProps } from './reader';
+import {
+  isEditorFocused,
+  isEditorViewing,
+  runHistoryMeta,
+} from './queries/editor';
+import { nodeGet, valueGet } from './queries/roots';
+import { attachSurfaceReaderProps, readStateOf } from './reader';
 import {
   VIEW_LENS_ERROR_FACTORIES,
   wrapRootScopedTransaction,
@@ -71,6 +79,7 @@ import {
   clampSelectionForDoc,
   projectSelectionForLens,
 } from './scope-selection';
+import { resolveSelectionRoot } from './selection-root';
 import type {
   AnchorHandle,
   DocumentSession,
@@ -126,7 +135,6 @@ type OptRec = Record<string, unknown>;
 type ScopeProxyMode = 'guard' | 'refuse' | 'throw';
 type HistoryPort = HistoryReplayPortApi & HistoryReplayExtensions;
 
-const { freeze } = Object;
 const LIST_AWARE_HTML_KEY = Symbol.for('platejs.vnext.listAwareHtml');
 const NOOP = () => {};
 const INERT_ANCHOR: AnchorHandle & RangeAnchorHandle = Object.freeze({
@@ -134,17 +142,16 @@ const INERT_ANCHOR: AnchorHandle & RangeAnchorHandle = Object.freeze({
   id: 0,
   read: () => null,
 });
+const EMPTY_ARR: readonly never[] = Object.freeze([]);
 const EMPTY_ROOTS_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
-const EMPTY_STRS: readonly string[] = Object.freeze([]);
-const EMPTY_KEYS: readonly NodeKey[] = Object.freeze([]);
 const EMPTY_COMMIT_BASE = Object.freeze({
   changed: Object.freeze({
-    anchors: () => [],
+    anchors: () => EMPTY_ARR,
     document: false,
     has: (k: string) => k === 'state' || k === 'snapshot',
     hasAny: (...ks: string[]) =>
       ks.includes('state') || ks.includes('snapshot'),
-    nodeKeys: () => EMPTY_KEYS,
+    nodeKeys: () => EMPTY_ARR as readonly NodeKey[],
     selection: false,
   }),
   changes: Object.freeze({
@@ -156,30 +163,27 @@ const EMPTY_COMMIT_BASE = Object.freeze({
     toJSON: () =>
       Object.freeze({ empty: true, steps: EMPTY_STEPS, version: 4 }),
   }),
-  dirtyStateKeys: EMPTY_STRS,
+  dirtyStateKeys: EMPTY_ARR,
   docChanged: false,
-  effects: Object.freeze([] as readonly never[]),
+  effects: EMPTY_ARR,
   meta: Object.freeze({ origin: 'read:invalidate', save: false }),
   selectionChanged: false,
   steps: EMPTY_STEPS,
-  tags: EMPTY_STRS,
+  tags: EMPTY_ARR,
 });
 
-const AUTHORED_PASS = new Set<PropertyKey>([
-  'project',
-  'reviewOf',
-  'subscribeRefusals',
-  'withViewAuthored',
-]);
-const THROW_UPDATE_NS = new Set<PropertyKey>([
-  'blocks',
-  'inline',
-  'marks',
-  'nodes',
-  'slice',
-  'text',
-  'value',
-]);
+const AUTHORED_PASS =
+  /*#__PURE__*/
+  new Set<PropertyKey>(
+    /*#__PURE__*/
+    'project reviewOf subscribeRefusals withViewAuthored'.split(' ')
+  );
+const THROW_UPDATE_NS =
+  /*#__PURE__*/
+  new Set<PropertyKey>(
+    /*#__PURE__*/
+    'blocks inline marks nodes slice text value'.split(' ')
+  );
 const LAST_EXPLICIT_VIEW_AUTHORED = new WeakMap<
   Editor,
   Map<string, ViewAuthoredState>
@@ -238,6 +242,8 @@ export function aliasEditorViewAuthored(proxy: object, baseView: object): void {
   aliasViewCaret(proxyEd, baseEd);
   const internals = EDITOR_INTERNALS.get(baseEd);
   if (internals) EDITOR_INTERNALS.set(proxyEd, internals);
+  const baseSurface = SURFACE_RUNTIMES.get(baseEd);
+  if (baseSurface) SURFACE_RUNTIMES.set(proxyEd, baseSurface);
   const pluginRt =
     EDITOR_PLUGIN_RUNTIMES.get(baseEd) ??
     (internals?.parentEditor
@@ -247,10 +253,11 @@ export function aliasEditorViewAuthored(proxy: object, baseView: object): void {
 }
 
 function parseInitialViewAuthored(scope: CoreEditorViewScope) {
-  const raw = scope.rawOptions?.authored as Readonly<OptRec> | undefined;
+  const opts = scope.rawOptions;
+  const raw = opts?.authored as Readonly<OptRec> | undefined;
   const proposeOnly = Boolean(
-    scope.rawOptions?.writePolicy === 'propose-only' ||
-    scope.rawOptions?.proposeOnly ||
+    opts?.writePolicy === 'propose-only' ||
+    opts?.proposeOnly ||
     raw?.proposeOnly ||
     raw?.mode === 'propose-only'
   );
@@ -263,7 +270,7 @@ function parseInitialViewAuthored(scope: CoreEditorViewScope) {
     };
   }
   const intent =
-    raw?.intent === 'propose' || raw?.intent === 'suggest' || proposeOnly
+    proposeOnly || raw?.intent === 'propose' || raw?.intent === 'suggest'
       ? ('propose' as const)
       : raw?.intent === 'edit'
         ? ('edit' as const)
@@ -332,7 +339,7 @@ function createScopedProxy(
         });
       }
       cache.set(target, guarded);
-      return freeze(guarded);
+      return Object.freeze(guarded);
     }
     const proxy = new Proxy(target, {
       ...(mode !== 'guard'
@@ -386,8 +393,10 @@ function wrapHistoryPort(
   };
   const { restore, subscribe, toJSON } = raw;
   return guardPortProxy(raw, {
-    canRedo: () => allowed('redo') === true && raw.canRedo(),
-    canUndo: () => allowed('undo') === true && raw.canUndo(),
+    canRedo: (opts?: Readonly<OptRec>) =>
+      allowed('redo', opts) === true && raw.canRedo(opts),
+    canUndo: (opts?: Readonly<OptRec>) =>
+      allowed('undo', opts) === true && raw.canUndo(opts),
     clear: admin(raw.clear, undefined),
     record: (effect: unknown, value: unknown, opts?: Readonly<OptRec>) =>
       isBlocked() || Boolean(ctx.getActiveProjectionMode())
@@ -395,7 +404,8 @@ function wrapHistoryPort(
         : (runInWriteGate(() => raw.record?.(effect, value, opts)) ??
           ({ reason: 'unavailable', status: 'blocked' } as const)),
     recordEffect: admin(raw.recordEffect, undefined),
-    redo: () => allowed('redo') === true && runInWriteGate(() => raw.redo()),
+    redo: (opts?: Readonly<OptRec>) =>
+      allowed('redo', opts) === true && runInWriteGate(() => raw.redo(opts)),
     redoResult:
       raw.redoResult && ((opts?: Readonly<OptRec>) => replay('redo', opts)),
     register: admin(
@@ -423,7 +433,8 @@ function wrapHistoryPort(
               : toJSON(),
         }
       : {}),
-    undo: () => allowed('undo') === true && runInWriteGate(() => raw.undo()),
+    undo: (opts?: Readonly<OptRec>) =>
+      allowed('undo', opts) === true && runInWriteGate(() => raw.undo(opts)),
     undoResult:
       raw.undoResult && ((opts?: Readonly<OptRec>) => replay('undo', opts)),
   });
@@ -598,9 +609,7 @@ export function createCoreEditorView(
     }
     return parentControls?.isReadOnly
       ? parentControls.isReadOnly(ignoreHost)
-      : Boolean(
-          parentEditor.read.readOnly() || parentEditor.read.view.isReadOnly()
-        );
+      : Boolean(readStateOf(parentEditor).readOnly);
   };
   const isBlocked = (includeLens = true) =>
     isDead() ||
@@ -1012,7 +1021,7 @@ export function createCoreEditorView(
     if (
       token === (DOMHostPort as unknown as PortToken<T>) &&
       scopedRoot === undefined &&
-      parentEditor.read.view.root() !== undefined
+      readStateOf(parentEditor).root !== undefined
     ) {
       return rootEditor.getPort(token);
     }
@@ -1059,7 +1068,7 @@ export function createCoreEditorView(
     allowReadOnlyLensTx: anyReadOnlyLens,
     getDocValue: () => {
       if (isDead()) return DESTROYED_DOC_VALUE;
-      if (!hasReadProjection()) return parentEditor.read.value();
+      if (!hasReadProjection()) return readStateOf(parentEditor).doc;
       getProjectedRead();
       return cachedDocValue ?? DESTROYED_DOC_VALUE;
     },
@@ -1081,14 +1090,14 @@ export function createCoreEditorView(
         | undefined;
       return localDom
         ? Boolean(localDom.isFocused?.()) || localFocused
-        : localFocused || parentEditor.read.view.isFocused();
+        : localFocused || isEditorFocused(parentEditor);
     },
     isProjected: () =>
       hasReadProjection() ||
       Boolean(scopedRoot) ||
       hasActiveReadProjection(parentEditor.kit, parentEditor.getPort),
     isReadOnly: () => isReadOnly(),
-    isViewing: () => localViewing ?? parentEditor.read.view.isViewing(),
+    isViewing: () => localViewing ?? isEditorViewing(parentEditor),
     isWriteBlocked: () => isBlocked(),
     resolveInstalledPluginApi: (keys: readonly string[]) => {
       for (const key of keys) {
@@ -1097,10 +1106,9 @@ export function createCoreEditorView(
           entry && getOrResolveViewPlugin(key, entry.handle)?.access.api;
         if (!isObj(api)) continue;
         if (key === 'html') {
-          const rootHtml = Object.getOwnPropertyDescriptor(
-            rootEditor.api,
-            'html'
-          )?.value as Record<PropertyKey, unknown> | undefined;
+          const rootHtml = rootEditor.getPort(EditorHtmlApiPort) as
+            | Record<PropertyKey, unknown>
+            | undefined;
           if (rootHtml?.[LIST_AWARE_HTML_KEY]) {
             if (
               cachedViewHtml?.root !== rootHtml ||
@@ -1146,9 +1154,9 @@ export function createCoreEditorView(
     },
     tx: scopedTx,
     withoutMerging: (fn: () => void) =>
-      parentEditor.update.history.withoutMerging(fn),
+      runHistoryMeta(parentEditor, { merge: false }, fn),
     withoutSaving: (fn: () => void) =>
-      parentEditor.update.history.withoutSaving(fn),
+      runHistoryMeta(parentEditor, { save: false }, fn),
   };
 
   let surfaceKit = parentEditor.kit;
@@ -1268,7 +1276,7 @@ export function createCoreEditorView(
     get storedMarks() {
       return getRawSession()?.storedMarks ?? null;
     },
-    value: () => (destroyed ? DESTROYED_DOC_VALUE : scopedRead.value()),
+    value: () => (destroyed ? DESTROYED_DOC_VALUE : valueGet(scopedRead)),
   };
 
   const subscribeViewCommit = (
@@ -1324,7 +1332,7 @@ export function createCoreEditorView(
       if (!node || destroyed) return parentEditor.key.id;
       const rawSession = getRawSession();
       if (!rawSession) return parentEditor.key.id;
-      const target = Array.isArray(node) ? scopedRead.node(node) : node;
+      const target = Array.isArray(node) ? nodeGet(scopedRead, node) : node;
       return target
         ? String(rawSession.getNodeKey(target))
         : (null as unknown as string);
@@ -1613,7 +1621,12 @@ export function createCoreEditorView(
       )[SET_EXTENSIONS_SYMBOL]?.(next);
     },
     false,
-    () => scopedRead.selection()
+    () => {
+      const sel = surface.getProjectedRead().selection;
+      return (resolveSelectionRoot(sel) ?? 'main') === (scopedRoot ?? 'main')
+        ? sel
+        : null;
+    }
   );
 
   VIEW_REVIVERS.set(view, () => {
@@ -1626,6 +1639,7 @@ export function createCoreEditorView(
     return true;
   });
 
+  SURFACE_RUNTIMES.set(view, surface);
   EDITOR_INTERNALS.set(view, {
     admissionChecks: viewAdmissionChecks,
     getActiveProjectionMode,

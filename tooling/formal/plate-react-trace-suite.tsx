@@ -46,9 +46,14 @@ import type { MarkHostStoreLike } from '../../packages/platejs/src/react/plate-v
 import { useLiveNodePath } from '../../packages/platejs/src/react/widget-subscriptions';
 import { useEditorReadOnly } from '../../packages/platejs/src/subpaths/react/selectors';
 import {
+  childrenGet,
   createEditor,
   definePlugin,
+  nodeKey as plateNodeKey,
+  nodesInsert,
+  nodesSet,
   ParagraphPlugin,
+  textInsertAt,
 } from '../../packages/platejs/src/subpaths/root';
 
 GlobalRegistrator.register();
@@ -224,13 +229,13 @@ function checkF01(): string {
       'visible Activity PlateView must be editable'
     );
     assert.equal(
-      scoped.read.readOnly(),
+      scoped.state.readOnly,
       false,
       'visible Activity view must be editable'
     );
 
     act(() => {
-      editor.tx((tx) => tx.insertText([0, 0], 0, 'A'));
+      editor.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'A'));
     });
     assert.equal(
       state.commitCount,
@@ -243,7 +248,7 @@ function checkF01(): string {
     });
     const commitsWhileHidden = state.commitCount;
     act(() => {
-      editor.tx((tx) => tx.insertText([0, 0], 0, 'B'));
+      editor.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'B'));
     });
     assert.equal(
       state.commitCount,
@@ -255,7 +260,7 @@ function checkF01(): string {
       setMode('visible');
     });
     assert.equal(
-      scoped.read.readOnly(),
+      scoped.state.readOnly,
       false,
       'revealed Activity EditorRoot must not stay permanently readOnly'
     );
@@ -264,12 +269,12 @@ function checkF01(): string {
       'true',
       'revealed Activity PlateView must stay contenteditable="true"'
     );
-    const beforeRevealTx = scoped.read.docVersion();
+    const beforeRevealTx = scoped.state.docVersion;
     act(() => {
-      scoped.tx((tx) => tx.insertText([0, 0], 0, 'C'));
+      scoped.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'C'));
     });
     assert.ok(
-      scoped.read.docVersion() > beforeRevealTx,
+      scoped.state.docVersion > beforeRevealTx,
       'revealed Activity scoped view must still accept edits'
     );
     assert.equal(
@@ -284,7 +289,7 @@ function checkF01(): string {
 
   assert.ok(retiredScoped, 'first EditorRoot must have produced a scoped view');
   assert.equal(
-    retiredScoped.read.readOnly(),
+    retiredScoped.state.readOnly,
     true,
     'unmounted EditorRoot must retire its scoped view (readOnly=true)'
   );
@@ -332,12 +337,12 @@ function checkF01(): string {
       'remounted Activity PlateView must mount [data-editor="true"]'
     );
     assert.equal(
-      retiredScoped.read.readOnly(),
+      retiredScoped.state.readOnly,
       false,
       'EditorRoot remount must revive retired scoped view (not stay permanently readOnly)'
     );
     assert.equal(
-      revivedScoped.read.readOnly(),
+      revivedScoped.state.readOnly,
       false,
       'child scoped view over revived parent must be editable'
     );
@@ -358,13 +363,15 @@ function checkF01(): string {
       'true',
       'revealed Activity PlateView over revived view must stay contenteditable="true"'
     );
-    const verBefore = revivedScoped.read.docVersion();
+    const verBefore = revivedScoped.state.docVersion;
     const commitsBefore = reviveState.commitCount;
     act(() => {
-      revivedScoped.tx((tx) => tx.insertText([0, 0], 0, 'D'));
+      revivedScoped.tx((tx) =>
+        textInsertAt(tx, { offset: 0, path: [0, 0] }, 'D')
+      );
     });
     assert.ok(
-      revivedScoped.read.docVersion() > verBefore,
+      revivedScoped.state.docVersion > verBefore,
       'revived EditorRoot view must accept edits after Activity reveal'
     );
     assert.equal(
@@ -401,7 +408,9 @@ function checkF01(): string {
       );
     });
     act(() => {
-      strictEditor.tx((tx) => tx.insertText([0, 0], 0, '!'));
+      strictEditor.tx((tx) =>
+        textInsertAt(tx, { offset: 0, path: [0, 0] }, '!')
+      );
     });
     assert.equal(
       strictCommits,
@@ -422,7 +431,7 @@ function checkF01(): string {
     0,
     'unmounted StrictMode EditorRoot must leak 0 mounted views'
   );
-  strictEditor.tx((tx) => tx.insertText([0, 0], 0, '?'));
+  strictEditor.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, '?'));
   assert.equal(
     strictCommits,
     1,
@@ -832,7 +841,7 @@ function checkF03(): string {
     // Verify SSR DOM identity + hk adoption survived StrictMode Attach 1 -> Cleanup 1 -> Attach 2:
     // the original SSR paragraph node must remain connected (NOT wiped by Cleanup 1) with its
     // key remapped from "ssr-0" to live clientEditor key.
-    const liveParaKey = clientEditor.read.key([0]);
+    const liveParaKey = plateNodeKey(clientEditor, [0]);
     assert.ok(liveParaKey, 'paragraph block must have a live node key');
     assert.equal(
       ssrParaBefore.isConnected && editable.contains(ssrParaBefore),
@@ -844,7 +853,7 @@ function checkF03(): string {
       liveParaKey,
       'StrictMode SSR hydration must preserve hk-remapped node key across Attach 1 -> Cleanup 1 -> Attach 2'
     );
-    const liveCardKey = clientEditor.read.key([1]);
+    const liveCardKey = plateNodeKey(clientEditor, [1]);
     assert.ok(liveCardKey, 'card block must have a live node key');
     const liveCardHost = editable.querySelector<HTMLElement>(
       `[data-editor-node-key="${liveCardKey}"], [data-widget-key="${liveCardKey}"]`
@@ -869,8 +878,8 @@ function checkF03(): string {
     // Verify subscriptions remain alive after StrictMode hydration (no dropped subscriptions)
     act(() => {
       clientEditor.tx((tx) => {
-        tx.setNodeProps([1], { label: 'v2' });
-        tx.insertText([1, 0], 9, '-updated');
+        nodesSet(tx, { label: 'v2' }, { at: [1] });
+        textInsertAt(tx, { offset: 9, path: [1, 0] }, '-updated');
       });
     });
     const widgetAfter = editable.querySelector<HTMLElement>(
@@ -1204,7 +1213,7 @@ function checkF04(traces: StoreTraceRecord[]): string {
     assert.equal(
       portalsRemoved.length,
       0,
-      `removing mark must unmount ReactMarkPortals host (leaf=${JSON.stringify(editor.read.children()[0])}, html=${editable.innerHTML})`
+      `removing mark must unmount ReactMarkPortals host (leaf=${JSON.stringify(childrenGet(editor)[0])}, html=${editable.innerHTML})`
     );
 
     // Re-add mark via doc commit
@@ -1445,10 +1454,12 @@ function checkF06(): string {
     // (dirtyStruct=true + changed key) and must notify existing PortalSlot via holeStore[1](k).
     act(() => {
       slowEditor.tx((tx) => {
-        tx.setNodeProps([0], { tag: 't2' });
-        tx.insertNodes([], 1, [
-          { children: [{ text: 'added' }], type: 'paragraph' },
-        ]);
+        nodesSet(tx, { tag: 't2' }, { at: [0] });
+        nodesInsert(
+          tx,
+          [{ children: [{ text: 'added' }], type: 'paragraph' }],
+          { at: [1] }
+        );
       });
     });
     const badgeAfter = slowContainer.querySelector<HTMLElement>(
@@ -1574,7 +1585,7 @@ function checkF06(): string {
       '[data-editor="true"]'
     );
     assert.ok(editable);
-    const cardKey = progEditor.read.key([1]);
+    const cardKey = plateNodeKey(progEditor, [1]);
     assert.ok(cardKey);
     const cardHost = editable.querySelector<HTMLElement>(
       `[data-widget-key="${cardKey}"]`
@@ -1833,8 +1844,8 @@ function checkF07(): string {
     ],
     plugins: [ParagraphPlugin],
   });
-  const node = editor.read.children()[1];
-  const nodeKey = editor.read.key([1]);
+  const node = childrenGet(editor)[1];
+  const nodeKey = plateNodeKey(editor, [1]);
   if (!nodeKey) {
     throw new Error('target block must have a live node key');
   }
@@ -1954,9 +1965,11 @@ function checkF07(): string {
 
     act(() => {
       editor.tx((tx) => {
-        tx.insertNodes([], 0, [
-          { children: [{ text: 'prepended' }], type: 'paragraph' },
-        ]);
+        nodesInsert(
+          tx,
+          [{ children: [{ text: 'prepended' }], type: 'paragraph' }],
+          { at: [0] }
+        );
       });
     });
     assert.equal(

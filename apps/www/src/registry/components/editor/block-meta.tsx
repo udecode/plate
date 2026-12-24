@@ -1,7 +1,15 @@
 'use client';
 
-import { type ElementNode, type NodeEntry, nodeText } from 'platejs';
-import { BaseDndPlugin } from 'platejs/dnd';
+import {
+  type ElementNode,
+  type NodeEntry,
+  nodeText,
+  nodesBlocks,
+  selectionGet,
+  selectionNodeEntries,
+  selectionNodeMode,
+} from 'platejs';
+import { BaseDndPlugin, dndMenuBlocks } from 'platejs/dnd';
 import {
   copyBlockLink as copyNativeBlockLink,
   DndPlugin as BaseReactDndPlugin,
@@ -123,11 +131,11 @@ export const copyBlockLink = (editor: Editor, element: ElementNode) =>
 export const readMenuBlocks = (editor: Editor) => {
   const dnd = editor.plugin(BaseDndPlugin);
 
-  if (dnd.installed) return dnd.read.menuBlocks();
-  if (editor.read.selection.nodeMode()) return editor.read.selection.nodes();
-  if (!editor.read.selection()) return [];
+  if (dnd.installed) return dndMenuBlocks(editor);
+  if (selectionNodeMode(editor)) return selectionNodeEntries(editor);
+  if (!selectionGet(editor)) return [];
 
-  return editor.read.nodes.blocks({ mode: 'highest' });
+  return nodesBlocks(editor, { mode: 'highest' });
 };
 
 const countLabel = (count: number, noun: string) =>

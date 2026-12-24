@@ -4,6 +4,11 @@ import {
   type Path,
   type Point,
   isElementNode,
+  childrenGet,
+  pointsStart,
+  textDeleteAt,
+  selectionGet,
+  nodesSet,
 } from '../../core';
 import { prepareListReleases, applyListReleases } from './commands';
 import {
@@ -29,12 +34,12 @@ function listPrefixRule(
       if (
         !entry ||
         !pattern.test(prefix) ||
-        !context.editor.read.selection() ||
+        !selectionGet(context.editor) ||
         context.point.offset !== prefix.length
       ) {
         return undefined;
       }
-      const selection = context.editor.read.selection();
+      const selection = selectionGet(context.editor);
       if (
         selection?.kind !== 'text' ||
         !pathEquals(selection.anchor.path, selection.focus.path) ||
@@ -58,8 +63,7 @@ function listPrefixRule(
         point,
       }: { entry: readonly [ElementNode, Path]; prefix: string; point: Point }
     ) => {
-      const root =
-        tx.selection()?.root ?? point.root ?? editor.read.view.root();
+      const root = tx.selection()?.root ?? point.root ?? editor.state.root;
       const [node, path] = entry;
       if (lockedIndentTarget(node)) {
         decline();
@@ -105,7 +109,7 @@ function listPrefixRule(
         if (
           i === index - 1 ||
           (start !== undefined &&
-            readListMarker(editor.read.children(root), previous)?.ordinal ===
+            readListMarker(childrenGet(editor, root), previous)?.ordinal ===
               start - 1)
         ) {
           ({ listId } = previous);
@@ -115,7 +119,7 @@ function listPrefixRule(
         break;
       }
       if (!joined) listId = crypto.randomUUID();
-      tx.deleteText(point.path, 0, prefix.length, root);
+      textDeleteAt(tx, { offset: 0, path: point.path }, prefix.length, root);
       applyListReleases(
         tx,
         releases,
@@ -123,8 +127,8 @@ function listPrefixRule(
         () => (typeof listId === 'string' ? listId : crypto.randomUUID()),
         root
       );
-      tx.setNodeProps(
-        at,
+      nodesSet(
+        tx,
         {
           listId,
           listType,
@@ -133,9 +137,9 @@ function listPrefixRule(
           listStart: start,
           checked: listType === 'task' ? /^\[x/i.test(prefix) : undefined,
         },
-        root
+        { at, root }
       );
-      const caret = tx.points.start(at, root);
+      const caret = pointsStart(tx, at, root);
       if (caret) {
         tx.setSelection({
           kind: 'text',

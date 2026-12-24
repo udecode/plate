@@ -5,10 +5,19 @@ import {
   definePlugin,
   locateAt,
   property,
+  type Transaction,
   txLocate,
   isElementNode,
   isTextNode,
   pathEquals,
+  nodesAbove,
+  nodesGet,
+  nodesInsert,
+  nodesSet,
+  pointsAfter,
+  pointsEnd,
+  selectionSet,
+  textInsert,
 } from 'platejs';
 import {
   type DropdownChipNodeData,
@@ -156,6 +165,67 @@ const decodeUriComponentSafe = (value: string): string | null => {
  * or ad-hoc `{ label?, options, selectedValue }`. It never stores `locked`,
  * which belongs to `BaseLockPlugin`.
  */
+/** Inserts a dropdown chip inline node inside `tx`. */
+export function insertDropdownChip(
+  tx: Transaction,
+  input: DropdownChipNodeData,
+  options: DropdownChipInsertOptions = {},
+  type: string = DROPDOWN_CHIP_TYPE
+): boolean {
+  const data = parseDropdownChipNodeData(input);
+  if (!data) return false;
+  const { trailingSpace, ...insertOptions } = options;
+  nodesInsert(tx, { ...data, children: [{ text: '' }], type }, insertOptions);
+
+  if (insertOptions.at !== undefined || insertOptions.select === false) {
+    return true;
+  }
+  const caret = tx.selection();
+  const chip = caret && nodesAbove(tx, { at: caret.focus, type });
+  const after = chip && pointsAfter(tx, chip[0]);
+  if (!after) return true;
+  selectionSet(tx, after);
+
+  const block = nodesAbove(tx, {
+    at: after,
+    match: (node) => isElementNode(node) && tx.schema.isBlock(node),
+  });
+  const blockEnd = block && pointsEnd(tx, block[0]);
+  if (
+    trailingSpace &&
+    blockEnd &&
+    pathEquals(after.path, blockEnd.path) &&
+    after.offset === blockEnd.offset
+  ) {
+    textInsert(tx, ' ');
+  }
+
+  return true;
+}
+
+/** Updates the selected value of a dropdown chip node inside `tx`. */
+export function setDropdownChipValue(
+  tx: Transaction,
+  selectedValue: string,
+  options: Readonly<{ at: Path }>,
+  type: string = DROPDOWN_CHIP_TYPE
+): boolean {
+  const entry = nodesGet(tx, options.at, { type });
+  if (!entry) return false;
+  const [node] = entry;
+  const data = readChipData(node);
+  if (!data || data.selectedValue === selectedValue) return false;
+  if (
+    !isPresetBoundDropdownChip(data) &&
+    !data.options.some((o) => o.value === selectedValue)
+  ) {
+    return false;
+  }
+  nodesSet(tx, { selectedValue }, { at: options.at });
+
+  return true;
+}
+
 export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
@@ -265,62 +335,13 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
   update: ({ schema: { type }, tx }) => ({
     insertDropdownChip: txLocate(
       locateAt(1),
-      (
-        input: DropdownChipNodeData,
-        options: DropdownChipInsertOptions = {}
-      ) => {
-        const data = parseDropdownChipNodeData(input);
-        if (!data) return false;
-        const { trailingSpace, ...insertOptions } = options;
-        tx.nodes.insert(
-          { ...data, children: [{ text: '' }], type },
-          insertOptions
-        );
-
-        if (insertOptions.at !== undefined || insertOptions.select === false) {
-          return true;
-        }
-        const caret = tx.selection();
-        const chip = caret && tx.nodes.above({ at: caret.focus, type });
-        const after = chip && tx.points.after(chip[0]);
-        if (!after) return true;
-        tx.selection.set(after);
-
-        const block = tx.nodes.above({
-          at: after,
-          match: (node) => isElementNode(node) && tx.schema.isBlock(node),
-        });
-        const blockEnd = block && tx.points.end(block[0]);
-        if (
-          trailingSpace &&
-          blockEnd &&
-          pathEquals(after.path, blockEnd.path) &&
-          after.offset === blockEnd.offset
-        ) {
-          tx.text.insert(' ');
-        }
-
-        return true;
-      }
+      (input: DropdownChipNodeData, options: DropdownChipInsertOptions = {}) =>
+        insertDropdownChip(tx, input, options, type)
     ),
     setDropdownChipValue: txLocate(
       locateAt(1),
-      (selectedValue: string, options: Readonly<{ at: Path }>) => {
-        const entry = tx.nodes.get(options.at, { type });
-        if (!entry) return false;
-        const [node] = entry;
-        const data = readChipData(node);
-        if (!data || data.selectedValue === selectedValue) return false;
-        if (
-          !isPresetBoundDropdownChip(data) &&
-          !data.options.some((o) => o.value === selectedValue)
-        ) {
-          return false;
-        }
-        tx.nodes.set({ selectedValue }, { at: options.at });
-
-        return true;
-      }
+      (selectedValue: string, options: Readonly<{ at: Path }>) =>
+        setDropdownChipValue(tx, selectedValue, options, type)
     ),
   }),
 });

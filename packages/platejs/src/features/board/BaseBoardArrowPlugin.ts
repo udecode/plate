@@ -6,6 +6,7 @@ import {
   isElementNode,
   type NodeKey,
   type Transaction,
+  nodesSet,
 } from '../../core';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import {
@@ -39,7 +40,9 @@ import {
   boardNanoid as nanoid,
   createBoardNode,
   findUniqueShapeHolder,
+  readInstalledBoardNodeType,
   readTxRootChildren,
+  resolveBoardTarget,
 } from './vnextBoardCore.internal';
 
 export type {
@@ -90,9 +93,8 @@ const storedOf = (input: BoardArrowEndInput): BoardArrowEnd =>
       : { x: input.x, y: input.y };
 
 const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
-  const framePlugin = editor.plugin(BaseBoardFramePlugin);
   const frameType = () =>
-    framePlugin.installed ? framePlugin.schema.type : undefined;
+    readInstalledBoardNodeType(editor, BaseBoardFramePlugin.key);
 
   const endsToWrite = (
     ends: Readonly<Record<BoardArrowSide, BoardArrowEnd>>,
@@ -189,7 +191,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
       );
 
       if (!written) return false;
-      tx.setNodeProps(holder.path, written, holder.root);
+      nodesSet(tx, written, { at: holder.path, root: holder.root });
 
       return true;
     },
@@ -264,3 +266,38 @@ export const BaseBoardArrowPlugin = definePlugin<
     return makeArrowTxOps(editor as Editor, tx as Transaction, type);
   },
 });
+
+/** Inserts a connector arrow onto a board in `target` and returns its `shapeId`. */
+export const boardArrowInsert = (
+  target: Editor | Transaction,
+  input: BoardArrowInsertInput,
+  opts?: Readonly<{ board?: NodeKey | string }>
+): string | undefined => {
+  const { editor, tx } = resolveBoardTarget(target);
+  const type =
+    readInstalledBoardNodeType(editor, BOARD_ARROW_TYPE) ?? BOARD_ARROW_TYPE;
+  if (tx) return makeArrowTxOps(editor, tx, type).insert(input, opts);
+  let id: string | undefined;
+  editor.tx((innerTx) => {
+    id = makeArrowTxOps(editor, innerTx, type).insert(input, opts);
+  });
+  return id;
+};
+
+/** Rebinds or repositions one endpoint (`start` or `end`) of board arrow `id` in `target`. */
+export const boardArrowSetEnd = (
+  target: Editor | Transaction,
+  id: string,
+  side: BoardArrowSide,
+  input: BoardArrowEndInput
+): boolean => {
+  const { editor, tx } = resolveBoardTarget(target);
+  const type =
+    readInstalledBoardNodeType(editor, BOARD_ARROW_TYPE) ?? BOARD_ARROW_TYPE;
+  if (tx) return makeArrowTxOps(editor, tx, type).setEnd(id, side, input);
+  let ok = false;
+  editor.tx((innerTx) => {
+    ok = makeArrowTxOps(editor, innerTx, type).setEnd(id, side, input);
+  });
+  return ok;
+};

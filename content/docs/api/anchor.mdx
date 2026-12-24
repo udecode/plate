@@ -12,7 +12,7 @@ persistent, while `tx.anchor` is limited to one transaction callback.
 #### `editor.anchor(value, options) => Anchor`
 
 ```typescript
-const selection = editor.read.selection();
+const selection = selectionGet(editor);
 
 if (!selection) return;
 
@@ -30,7 +30,7 @@ const target = editor.anchor(selection, {
   restore the exact value recorded on each side of the history batch.
 
 A `"nearest"` range whose text is deleted still spans the place where the text
-was. [`editor.read.ranges.isEmpty`](/docs/api/range#editor-reads)
+was. [`rangesIsEmpty`](/docs/api/range#editor-reads)
 tells whether it still covers anything, and undo brings the text back inside it.
 
 When a drag, or a paste that directly follows its cut, moves all of a
@@ -90,11 +90,11 @@ editor.update((tx) => {
     deletion: "nearest",
   });
 
-  tx.text.delete({ at: range });
+  textDelete(tx, { at: range });
 
   const mapped = target.resolve();
 
-  if (mapped) tx.selection.set(mapped);
+  if (mapped) selectionSet(tx, mapped);
 });
 ```
 

@@ -9,6 +9,24 @@ import {
   type Point,
   type TextNode,
   type Transaction,
+  breakInsert,
+  nodeGet,
+  nodesBlocks,
+  nodesGet,
+  nodesWrap,
+  pointsStart,
+  rangesGet,
+  selectionGet,
+  selectionIsCollapsed,
+  sliceDelete,
+  textDelete,
+  textDeleteAt,
+  textInsert,
+  textInsertAt,
+  valueGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
 import {
   defineInputRule,
@@ -27,10 +45,16 @@ import type {
 import { optRoot, parentAndIndex } from '../../core/tx-utils';
 import { getLinkHref } from '../../interchange/link-url';
 import { sanitizeInterchangeUrl } from '../../interchange/policy';
+import {
+  getHeadingNodeType,
+  headingCanSetLevel,
+  headingSetLevel,
+} from './heading';
+import { linkUpsert, readLinkPluginStateValue } from './link';
 
 function canReplaceAt(editor: Editor, path: Path, root?: string) {
   if (path.length > 1) {
-    const parent = editor.read.node(path.slice(0, -1), root);
+    const parent = nodeGet(editor, path.slice(0, -1), root);
     return (
       parent &&
       isElementNode(parent) &&
@@ -63,30 +87,33 @@ function makeBlockPrefixRule(
       }
       const blockPath = point.path.slice(0, -1);
       const props = getProps(m);
-      const current = editor.read.node(blockPath, point.root);
+      const current = nodeGet(editor, blockPath, point.root);
       if (!current || !isElementNode(current)) return false;
       const isHeading = props.type === 'heading';
+      const headingType = getHeadingNodeType(editor);
       if (
         isHeading &&
-        (current.type === 'summary' ||
-          current.type === editor.plugin({ key: 'heading' }).schema.type)
+        (current.type === 'summary' || current.type === headingType)
       ) {
         if (current.level === props.level) return false;
       } else if (!canReplaceAt(editor, blockPath, point.root)) {
         return false;
       }
-      if (
-        isHeading &&
-        !editor.plugin({ key: 'heading' }).read.canSetLevel(props.level)
-      ) {
+      if (isHeading && !headingCanSetLevel(editor, Number(props.level ?? 1))) {
         return false;
       }
       let applied = true;
       const committed = editor.tx((tx) => {
-        tx.deleteText(point.path, start, full.length, point.root);
+        textDeleteAt(
+          tx,
+          { offset: start, path: point.path },
+          full.length,
+          point.root
+        );
         if (props.type === 'blockquote') {
           applied = Boolean(
-            tx.nodes.wrap(
+            nodesWrap(
+              tx,
               { children: [], type: 'blockquote' },
               { at: blockPath, ...optRoot(point.root) }
             )
@@ -101,12 +128,12 @@ function makeBlockPrefixRule(
           return;
         }
         if (isHeading) {
-          tx.plugin({ key: 'heading' }).setLevel(props.level, {
+          headingSetLevel(tx, Number(props.level ?? 1), {
             at: blockPath,
             root: point.root,
           });
         } else {
-          tx.setNodeProps(blockPath, props, point.root);
+          nodesSet(tx, props, { at: blockPath, root: point.root });
         }
         selectCaret(tx, {
           offset: start,
@@ -129,7 +156,7 @@ function makeInlineLinkRule(): BaseInputRule {
       }
       const path = point.path.slice(0, -1);
       const parent =
-        ctx?.getBlockEntry()?.[0] ?? editor.read.node(path, point.root);
+        ctx?.getBlockEntry()?.[0] ?? nodeGet(editor, path, point.root);
       const end = point.path.at(-1) ?? -1;
       const last =
         parent && isElementNode(parent) ? parent.children[end] : null;
@@ -147,9 +174,10 @@ function makeInlineLinkRule(): BaseInputRule {
       const match = /\[([^[\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/.exec(text);
       if (!match || text[match.index - 1] === '!') return false;
       const url = getLinkHref(match[2], {
-        allowedSchemes: editor
-          .plugin({ key: 'link' })
-          .state.get('allowedSchemes'),
+        allowedSchemes: readLinkPluginStateValue<readonly string[]>(
+          editor,
+          'allowedSchemes'
+        ),
       });
       const start = parent.children[first];
       if (!url || !isTextNode(start)) return false;
@@ -169,16 +197,20 @@ function makeInlineLinkRule(): BaseInputRule {
       }
       return (
         editor.tx((tx) => {
-          tx.removeNodes(path, first, end - first + 1, point.root);
-          tx.insertNodes(
-            path,
-            first,
+          nodesReplaceChildren(tx, [], {
+            at: path,
+            count: end - first + 1,
+            index: first,
+            root: point.root,
+          });
+          nodesInsert(
+            tx,
             [
               { ...start, text: start.text.slice(0, match.index) },
               { children, type: 'link', url },
               { ...last, text: last.text.slice(point.offset) },
             ],
-            point.root
+            { at: [...path, first], root: point.root }
           );
           selectCaret(tx, { ...point, offset: 0, path: [...path, first + 2] });
         }) !== null
@@ -314,7 +346,7 @@ export const HorizontalRuleRules =
         )?.default;
         const variant = full.startsWith('—') ? '-' : full[0];
         const block =
-          ctx?.getBlockEntry()?.[0] ?? editor.read.node(blockPath, point.root);
+          ctx?.getBlockEntry()?.[0] ?? nodeGet(editor, blockPath, point.root);
         if (
           (!parentPath.length &&
             fallback &&
@@ -336,27 +368,32 @@ export const HorizontalRuleRules =
             const suggesting =
               editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
             if (suggesting) {
-              tx.removeNodes(parentPath, blockIdx, 1, point.root);
+              nodesReplaceChildren(tx, [], {
+                at: parentPath,
+                count: 1,
+                index: blockIdx,
+                root: point.root,
+              });
             } else {
               for (let i = block.children.length - 1; i >= 0; i--) {
                 const leaf = block.children[i];
                 if (isTextNode(leaf)) {
-                  tx.deleteText(
-                    [...blockPath, i],
-                    0,
+                  textDeleteAt(
+                    tx,
+                    { offset: 0, path: [...blockPath, i] },
                     leaf.text.length,
                     point.root
                   );
                 }
               }
-              tx.setNodeProps(
-                blockPath,
+              nodesSet(
+                tx,
                 { type: 'horizontalRule' },
-                point.root
+                { at: blockPath, root: point.root }
               );
             }
             const parent = parentPath.length
-              ? tx.nodes.get(parentPath, point.root)?.[0]
+              ? nodesGet(tx, parentPath, point.root)?.[0]
               : undefined;
             const type =
               parent && isElementNode(parent)
@@ -364,15 +401,15 @@ export const HorizontalRuleRules =
                 : (tx.schema.rootConstraint?.remainderDefault?.type ??
                   fallback?.type);
             const following = tx.schema.create(type ?? 'paragraph');
-            tx.insertNodes(
-              parentPath,
-              blockIdx + 1,
+            nodesInsert(
+              tx,
               suggesting
                 ? [tx.schema.create('horizontalRule'), following]
                 : [following],
-              point.root
+              { at: [...parentPath, blockIdx + 1], root: point.root }
             );
-            const nextPoint = tx.points.start(
+            const nextPoint = pointsStart(
+              tx,
               [...parentPath, blockIdx + (suggesting ? 2 : 1)],
               point.root
             );
@@ -403,11 +440,16 @@ export const CodeBlockRules =
         }
         return (
           editor.tx((tx) => {
-            tx.deleteText(point.path, start, full.length, point.root);
-            tx.setNodeProps(
-              point.path.slice(0, -1),
-              { alt: m[1] ?? '', type: 'image', url: safeUrl },
+            textDeleteAt(
+              tx,
+              { offset: start, path: point.path },
+              full.length,
               point.root
+            );
+            nodesSet(
+              tx,
+              { alt: m[1] ?? '', type: 'image', url: safeUrl },
+              { at: point.path.slice(0, -1), root: point.root }
             );
           }) !== null
         );
@@ -440,8 +482,11 @@ export const CodeBlockRules =
       if (opts?.on === 'break') {
         return defineInputRule({
           apply: ({ tx }, match) => {
-            tx.text.delete({ at: match.range });
-            tx.setNodeProps(match.path, match.props, match.range.root);
+            textDelete(tx, { at: match.range });
+            nodesSet(tx, match.props, {
+              at: match.path,
+              root: match.range.root,
+            });
           },
           priority: 100,
           resolve: (ctx) => {
@@ -470,12 +515,12 @@ export const CodeBlockRules =
         priority: 100,
         run(editor: Editor, m: RegExpMatchArray, point: Point) {
           if (
-            !isPlainPara(editor.read.node(point.path.slice(0, -1), point.root))
+            !isPlainPara(nodeGet(editor, point.path.slice(0, -1), point.root))
           ) {
             return false;
           }
           if (point.root) {
-            for (const node of editor.read.value().children) {
+            for (const node of valueGet(editor).children) {
               for (const [slot, root] of Object.entries(
                 node.childRoots ?? {}
               )) {
@@ -514,7 +559,6 @@ export const LinkRules =
           : undefined;
       const resolveUrl = (editor: Editor, token: string) => {
         if (customIsUrl && !customIsUrl(token)) return undefined;
-        const { state } = editor.plugin({ key: 'link' });
         const parse = (value: string) => {
           const www = /^www\./i.test(value);
           const url = www ? `https://${value}` : value;
@@ -537,9 +581,17 @@ export const LinkRules =
           }
           return url;
         };
-        const custom = state.get('parseUrl');
+        const custom = readLinkPluginStateValue<
+          (
+            value: string,
+            fallback: (value: string) => string | undefined
+          ) => string | undefined
+        >(editor, 'parseUrl');
         return getLinkHref(custom ? custom(token, parse) : parse(token), {
-          allowedSchemes: state.get('allowedSchemes'),
+          allowedSchemes: readLinkPluginStateValue<readonly string[]>(
+            editor,
+            'allowedSchemes'
+          ),
         });
       };
 
@@ -548,11 +600,11 @@ export const LinkRules =
           match: /^(\S+)(\r\n?|\n)?$/,
           on: 'paste',
           run: (editor, m, point) => {
-            const sel = editor.read.selection();
+            const sel = selectionGet(editor);
             const [, text, trailingBreak] = m;
             if (
               trailingBreak &&
-              (sel?.kind !== 'text' || !editor.read.selection.isCollapsed())
+              (sel?.kind !== 'text' || !selectionIsCollapsed(editor))
             ) {
               return false;
             }
@@ -560,8 +612,8 @@ export const LinkRules =
             if (
               !url ||
               isInsideCodeBlock(editor, point) ||
-              editor.read.readOnly() ||
-              editor.read.view.isReadOnly() ||
+              editor.state.readOnly ||
+              editor.state.readOnly ||
               editor
                 .getPort(LockPolicyPort)
                 ?.isPathLocked(point.path, point.root)
@@ -573,7 +625,8 @@ export const LinkRules =
               sel.mode === 'block' &&
               sel.paths.length === 1
             ) {
-              const range = editor.read.ranges.get(
+              const range = rangesGet(
+                editor,
                 sel.paths[0],
                 undefined,
                 sel.root ?? undefined
@@ -586,14 +639,14 @@ export const LinkRules =
                     kind: 'text',
                     root: sel.root ?? undefined,
                   });
-                  tx.text.insert(text);
+                  textInsert(tx, text);
                   tx.tags.add('paste');
                 })
               );
             }
             if (sel?.kind !== 'text') return false;
-            const leaf = editor.read.node(point.path, point.root);
-            const collapsed = editor.read.selection.isCollapsed();
+            const leaf = nodeGet(editor, point.path, point.root);
+            const collapsed = selectionIsCollapsed(editor);
             if (
               !leaf ||
               !isTextNode(leaf) ||
@@ -609,13 +662,14 @@ export const LinkRules =
                 ));
             if (literal && trailingBreak) return false;
             const replace =
-              editor
-                .plugin({ key: 'link' })
-                .state.get('keepSelectedTextOnPaste') === false;
+              readLinkPluginStateValue<boolean>(
+                editor,
+                'keepSelectedTextOnPaste'
+              ) === false;
             let handled = false;
             editor.tx((tx) => {
               if (literal) {
-                tx.text.insert(text);
+                textInsert(tx, text);
                 handled = true;
               } else {
                 const replacingBlocks =
@@ -623,25 +677,25 @@ export const LinkRules =
                   replace &&
                   sel.anchor.path[0] !== sel.focus.path[0];
                 if (replacingBlocks) {
-                  const first = tx.nodes.blocks({ at: sel, root: sel.root })[0];
+                  const first = nodesBlocks(tx, { at: sel, root: sel.root })[0];
                   if (!first || !tx.schema.canInsert(first[0].type, 'link')) {
                     return;
                   }
-                  tx.slice.delete();
+                  sliceDelete(tx);
                 }
                 handled = Boolean(
-                  tx.plugin({ key: 'link' }).upsert({
+                  linkUpsert(tx, {
                     url,
                     ...(replace || collapsed ? { text } : {}),
                   })
                 );
                 if (!handled && replacingBlocks) {
-                  tx.text.insert(text);
+                  textInsert(tx, text);
                   handled = true;
                 }
               }
               if (handled) {
-                if (trailingBreak) tx.break.insert();
+                if (trailingBreak) breakInsert(tx);
                 tx.tags.add('paste');
               }
             });
@@ -700,16 +754,29 @@ export const LinkRules =
         const { offset, path, root } = point;
         const [parent, index] = parentAndIndex(path);
         const link = { children: [{ text: label }], type: 'link', url };
-        tx.deleteText(path, start, offset - start, root);
+        textDeleteAt(tx, { offset: start, path }, offset - start, root);
         if (offset === length) {
-          tx.insertNodes(parent, index + 1, [link, { text: tail }], root);
+          nodesInsert(tx, [link, { text: tail }], {
+            at: [...parent, index + 1],
+            root,
+          });
         } else if (start > 0) {
           tx.splitLeaf(path, start, root);
-          if (tail) tx.insertText([...parent, index + 1], 0, tail, root);
-          tx.insertNodes(parent, index + 1, [link], root);
+          if (tail) {
+            textInsertAt(
+              tx,
+              { offset: 0, path: [...parent, index + 1] },
+              tail,
+              root
+            );
+          }
+          nodesInsert(tx, [link], { at: [...parent, index + 1], root });
         } else {
-          if (tail) tx.insertText(path, 0, tail, root);
-          tx.insertNodes(parent, index, [{ text: '' }, link], root);
+          if (tail) textInsertAt(tx, { offset: 0, path }, tail, root);
+          nodesInsert(tx, [{ text: '' }, link], {
+            at: [...parent, index],
+            root,
+          });
         }
         selectCaret(tx, {
           ...point,
@@ -751,13 +818,13 @@ export const LinkRules =
         run: (editor, m, point, ctx) => {
           const leaf =
             ctx?.getBlockEntry()?.[0].children[point.path.at(-1) ?? 0] ??
-            editor.read.node(point.path, point.root);
+            nodeGet(editor, point.path, point.root);
           const match = resolve(editor, point, m[1], leaf);
           return Boolean(
             match &&
             editor.tx((tx) => {
               apply(tx, match);
-              if (onBreak) tx.break.insert();
+              if (onBreak) breakInsert(tx);
             })
           );
         },

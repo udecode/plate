@@ -10,8 +10,22 @@ import {
   isMultiRangeSelection,
   isRange,
   rangeIsExpanded,
+  nodesGet,
+  nodeKey,
+  nodesAbove,
+  nodesBlocks,
+  schemaGet,
+  selectionGet,
+  selectionGridCells,
+  selectionNodeEntries,
 } from 'platejs';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  BaseLockPlugin,
+  isLocked,
+  isOwnLocked,
+  lockNodes,
+  unlockNodes,
+} from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
   EditorRoot,
@@ -62,7 +76,7 @@ function LockToolbar() {
       }
 
       const targetKeys = currentEditor.read((view) => {
-        const selection = view.selection.value();
+        const selection = selectionGet(view);
 
         if (!selection) return [] as NodeKey[];
 
@@ -73,17 +87,17 @@ function LockToolbar() {
           blockNode: ElementNode,
           blockPath: readonly number[]
         ) => {
-          const blockKey = view.key(blockNode);
+          const blockKey = nodeKey(view, blockNode);
           const cellEntry =
             blockNode.type === 'tableCell'
               ? ([blockNode, blockPath] as const)
-              : view.nodes.above({
+              : nodesAbove(view, {
                   at: blockPath,
                   match: (node): node is ElementNode =>
                     isElementNode(node) && node.type === 'tableCell',
                   mode: 'lowest',
                 });
-          const cellKey = cellEntry ? view.key(cellEntry[0]) : null;
+          const cellKey = cellEntry ? nodeKey(view, cellEntry[0]) : null;
 
           if ((blockNode as { locked?: boolean }).locked === true) {
             if (blockKey) keys.add(blockKey);
@@ -95,7 +109,7 @@ function LockToolbar() {
           }
 
           if (cellEntry) {
-            const lockingAncestor = view.nodes.above({
+            const lockingAncestor = nodesAbove(view, {
               at: blockPath,
               match: (node): node is ElementNode =>
                 isElementNode(node) &&
@@ -124,10 +138,10 @@ function LockToolbar() {
           if (blockKey) keys.add(blockKey);
         };
         const addBlock = (at: Location) => {
-          const entry = view.nodes.above({
+          const entry = nodesAbove(view, {
             at,
             match: (node): node is ElementNode =>
-              isElementNode(node) && view.schema.isBlock(node),
+              isElementNode(node) && schemaGet(view).isBlock(node),
             mode: 'lowest',
           });
 
@@ -135,19 +149,19 @@ function LockToolbar() {
         };
 
         if (isGridSelection(selection)) {
-          const grid = view.selection.grid(selection);
+          const grid = selectionGridCells(view, selection);
 
           if (!grid) return [] as NodeKey[];
 
           for (const cellPath of grid.cellPaths) {
-            const entry = view.nodes.get(cellPath);
+            const entry = nodesGet(view, cellPath);
 
             if (
               entry &&
               isElementNode(entry[0]) &&
-              view.schema.isBlock(entry[0])
+              schemaGet(view).isBlock(entry[0])
             ) {
-              const key = view.key(entry[0]);
+              const key = nodeKey(view, entry[0]);
 
               if (key) keys.add(key);
             }
@@ -156,12 +170,12 @@ function LockToolbar() {
           return [...keys];
         }
 
-        const selectedNodes = view.selection.nodes();
+        const selectedNodes = selectionNodeEntries(view);
 
         if (selectedNodes.length > 0) {
           for (const [node, path] of selectedNodes) {
-            if (isElementNode(node) && view.schema.isBlock(node)) {
-              const key = view.key(node);
+            if (isElementNode(node) && schemaGet(view).isBlock(node)) {
+              const key = nodeKey(view, node);
 
               if (key) keys.add(key);
             } else {
@@ -174,7 +188,7 @@ function LockToolbar() {
 
         const addRangeBlocks = (range: Location) => {
           if (isRange(range) && rangeIsExpanded(range)) {
-            for (const [node, path] of view.nodes.blocks({
+            for (const [node, path] of nodesBlocks(view, {
               at: range,
               mode: 'lowest',
             })) {
@@ -204,7 +218,7 @@ function LockToolbar() {
       let inheritedCount = 0;
 
       for (const key of targetKeys) {
-        if (lock.read.isOwnLocked(key) || !lock.read.isLocked(key)) {
+        if (isOwnLocked(currentEditor, key) || !isLocked(currentEditor, key)) {
           eligibleKeys.push(key);
         } else {
           inheritedCount += 1;
@@ -213,11 +227,11 @@ function LockToolbar() {
 
       const allOwnLocked =
         eligibleKeys.length > 0 &&
-        eligibleKeys.every((key) => lock.read.isOwnLocked(key));
+        eligibleKeys.every((key) => isOwnLocked(currentEditor, key));
       const allCells =
         eligibleKeys.length > 0 &&
         eligibleKeys.every((key) => {
-          const entry = currentEditor.read.nodes.get(key);
+          const entry = nodesGet(currentEditor, key);
 
           return (
             entry !== undefined &&
@@ -279,11 +293,9 @@ function LockToolbar() {
           if (disabled) return;
 
           editor.update((tx) => {
-            const lockTx = tx.plugin(BaseLockPlugin);
-
             for (const key of eligibleKeys) {
-              if (allOwnLocked) lockTx.unlock({ at: key });
-              else lockTx.lock({ at: key });
+              if (allOwnLocked) unlockNodes(tx, { at: key });
+              else lockNodes(tx, { at: key });
             }
           });
         }}

@@ -4,6 +4,8 @@ import {
   definePlugin,
   defineRecordSet,
   property,
+  recordGet,
+  valueGet,
 } from 'platejs';
 import {
   DECK_THEMES,
@@ -449,13 +451,10 @@ export function readDeckDesignFromEditor(
   editor: Editor
 ): DeckDesignRecord | undefined {
   if (!editor.plugin(DeckDesignPlugin).installed) {
-    return readDeckDesignRecord(editor.read.value());
+    return readDeckDesignRecord(valueGet(editor));
   }
 
-  const raw = editor.read.records.get(
-    deckDesignRecordSet,
-    DECK_DESIGN_RECORD_ID
-  );
+  const raw = recordGet(editor, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
 
   if (raw === undefined) return undefined;
 
@@ -1015,7 +1014,7 @@ export function applyDeckDesignUpdate(
 
   if (Object.keys(cleanPatch).length === 0) return false;
 
-  const existing = readDeckDesignRecord(editor.read.value());
+  const existing = readDeckDesignRecord(valueGet(editor));
   const nextRecord: DeckDesignRecord = { ...existing, ...cleanPatch };
 
   editor.update((tx) => {
@@ -1036,7 +1035,7 @@ export function applyDeckDesignUpdate(
 export function resetDeckDesign(editor: Editor): boolean {
   if (!editor.plugin(DeckDesignPlugin).installed) return false;
 
-  const existing = readDeckDesignRecord(editor.read.value());
+  const existing = readDeckDesignRecord(valueGet(editor));
 
   if (!existing) return true;
 
@@ -1056,7 +1055,7 @@ export function applyDeckThemePreset(
   editor: Editor,
   theme: DeckThemeName
 ): DeckDesignRecord {
-  const existing = readDeckDesignRecord(editor.read.value());
+  const existing = readDeckDesignRecord(valueGet(editor));
   const nextRecord: DeckDesignRecord = {
     ...(existing?.accentStyle ? { accentStyle: existing.accentStyle } : {}),
     ...(existing?.aspectRatio ? { aspectRatio: existing.aspectRatio } : {}),
@@ -1117,7 +1116,7 @@ export function shuffleDeckDesign(
   editor: Editor,
   current?: DeckDesignRecord
 ): DeckDesignRecord {
-  const active = current ?? readDeckDesignRecord(editor.read.value());
+  const active = current ?? readDeckDesignRecord(valueGet(editor));
   const currentIndex = DECK_DESIGN_SHUFFLE_PRESETS.findIndex(
     (preset) =>
       preset.bg.toLowerCase() === active?.bg?.toLowerCase() &&

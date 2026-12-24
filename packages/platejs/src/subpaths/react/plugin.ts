@@ -99,6 +99,7 @@ type ShortcutCtx = Omit<BaseCtx<any>, 'options' | 'plugin' | 'state'> & {
 type LeafAttr = Rec | ((props: EditorLeafProps) => Rec);
 
 type CmdState = {
+  readonly '~state': import('../../core').ReadState;
   readonly marks: () => Readonly<Rec> | null;
   readonly nodes: ReadNodesHelper & {
     readonly block: (opts?: any) => readonly [ElementNode, Path] | undefined;

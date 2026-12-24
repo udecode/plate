@@ -1,3 +1,4 @@
+import { childrenGet, valueGet } from '../core';
 import type { Editor } from '../core/editor-types';
 import type { CompiledKit } from '../core/plugins';
 import {
@@ -341,7 +342,7 @@ function renderStaticDescendant(
               Object.hasOwn(ctx.docForRead.roots, rootKey)
                 ? ctx.docForRead.roots[rootKey]
                 : undefined) ??
-              ctx.readEditor.read?.children?.(rootKey) ??
+              childrenGet(ctx.readEditor, rootKey) ??
               [];
             if (!Array.isArray(rootNodes) || rootNodes.length === 0) {
               return null;
@@ -428,7 +429,7 @@ export function EditorStatic({
   if (fragment && docProp) {
     throw new TypeError('Pass either fragment or document');
   }
-  const rootName = root ?? editor?.read.view?.root?.() ?? 'main';
+  const rootName = root ?? editor?.state?.root ?? 'main';
   let nodes: readonly Descendant[] = [];
   let activeKit = kitProp ?? editor?.kit;
   let docForRead: DocumentValue = { children: [] };
@@ -443,9 +444,9 @@ export function EditorStatic({
     'kit' in source
   ) {
     const ed = source;
-    nodes = ed.read.children(root);
+    nodes = childrenGet(ed, root);
     activeKit ??= ed.kit;
-    docForRead = ed.read.value();
+    docForRead = valueGet(ed);
   } else if (source && typeof source === 'object' && 'children' in source) {
     const doc = source;
     docForRead = doc;

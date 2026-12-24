@@ -4,13 +4,17 @@ import {
   getNodeAt,
   isSafeObjectKey,
 } from '../clone';
-import { findElement } from '../commit-pipeline';
+import { findElement, getSurfaceRuntime } from '../commit-pipeline';
+import type { Editor } from '../editor-types';
+import { readMiddleware } from '../kernel-read';
 import { fitNodesToParent } from '../node-query';
 import { isObj, isString } from '../plugin-utils';
 import { type Reader, readStateOf } from '../reader';
 import { extractSlice } from '../schema';
 import { explicitRootOf } from '../selection-root';
 import type { ContentSlice } from '../tree-api';
+import { getTxDraft, TX_DRAFT } from '../tx-internal';
+import type { Transaction } from '../tx-types';
 import type { Descendant, ElementNode, Path, Selection } from '../types';
 import { childrenGet, nodeGet } from './nodes';
 import { selectionGet } from './selection';
@@ -63,26 +67,38 @@ export function sliceExport(
     at && !at.kind
       ? { ...at, kind: 'text' as const }
       : (at ?? selectionGet(reader));
-  const slice = buildSelectionSlice(reader, selection);
-  const source = state.doc.roots ?? {};
-  const roots: Record<string, readonly Descendant[]> = { ...slice.roots };
-  const collect = (nodes: readonly Descendant[]) => {
-    findElement(nodes, (node) => {
-      for (const key of Object.values(node.childRoots ?? {})) {
-        if (
-          isString(key) &&
-          isSafeObjectKey(key) &&
-          Object.hasOwn(source, key) &&
-          !Object.hasOwn(roots, key)
-        ) {
-          collect((roots[key] = cloneValue(source[key])));
+  const raw = (): ContentSlice => {
+    const slice = buildSelectionSlice(reader, selection);
+    const source = state.doc.roots ?? {};
+    const roots: Record<string, readonly Descendant[]> = { ...slice.roots };
+    const collect = (nodes: readonly Descendant[]) => {
+      findElement(nodes, (node) => {
+        for (const key of Object.values(node.childRoots ?? {})) {
+          if (
+            isString(key) &&
+            isSafeObjectKey(key) &&
+            Object.hasOwn(source, key) &&
+            !Object.hasOwn(roots, key)
+          ) {
+            collect((roots[key] = cloneValue(source[key])));
+          }
         }
-      }
-      return null;
-    });
+        return null;
+      });
+    };
+    collect(slice.content);
+    return Object.keys(roots).length ? { ...slice, roots } : slice;
   };
-  collect(slice.content);
-  return Object.keys(roots).length ? { ...slice, roots } : slice;
+  const ed =
+    TX_DRAFT in reader
+      ? state.isProjected
+        ? undefined
+        : (getTxDraft(reader as unknown as Transaction)?.params.editor as
+            | Editor
+            | undefined)
+      : (reader as Editor);
+  const rt = getSurfaceRuntime(ed);
+  return rt ? readMiddleware(rt)('slice.export', { selection }, raw) : raw();
 }
 
 /** Fits slice/fragment nodes to the allowed content model of `parent` / `parentType`. */

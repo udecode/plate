@@ -2,6 +2,7 @@
 
 import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
 import type { EditorApplicationSchema, PluginReference, Value } from 'platejs';
+import { valueGet } from 'platejs';
 import {
   createMemoryDatabaseStore,
   type DatabaseAutofillAdapter,
@@ -555,13 +556,10 @@ function SheetsShell({
 }>) {
   const hasSheetContent = useEditorSelector(
     (current) =>
-      current.read
-        .value()
-        .children.some(
-          (node) =>
-            'type' in node &&
-            (node.type === 'table' || node.type === 'database')
-        ),
+      valueGet(current).children.some(
+        (node) =>
+          'type' in node && (node.type === 'table' || node.type === 'database')
+      ),
     { dependsOn: 'document' }
   );
 

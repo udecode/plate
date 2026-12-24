@@ -121,6 +121,7 @@ if (specId && indexId) {
 
 ```ts
 import { createWorkspaceBranch } from "platejs/workspace";
+import { textInsert } from 'platejs';
 
 const branch = createWorkspaceBranch(workspace);
 
@@ -129,11 +130,11 @@ try {
   const specDoc = await branch.open(specId);
 
   indexDoc.editor.update((tx) => {
-    tx.text.insert(" (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
+    textInsert(tx, " (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
   });
 
   specDoc.editor.update((tx) => {
-    tx.text.insert(" v2", { at: { offset: 12, path: [0, 0] } });
+    textInsert(tx, " v2", { at: { offset: 12, path: [0, 0] } });
   });
 
   const merged = branch.merge();

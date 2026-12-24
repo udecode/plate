@@ -10,7 +10,7 @@ description: 保存完整 Plate document，并与 text、HTML、Markdown 或 DOC
 
 | 任务 | Surface |
 | --- | --- |
-| 持久化完整 editor document，包括待处理 proposal | `editor.read.value()` |
+| 持久化完整 editor document，包括待处理 proposal | `valueGet(editor)` |
 | 导出 clean accepted 或 proposed document | `platejs/authored` 的 `projectAuthoredDocument` |
 | 提取 plain text | `platejs` 或 `platejs/react` 的 `serializePlainText` |
 | 转换 semantic HTML | `platejs/html`；Node parsing 使用 `platejs/html/server` |
@@ -24,11 +24,11 @@ loss policy、limit 与 retained source。
 
 ## 保存 Plate JSON
 
-`editor.read.value()` 包含主 children、named root 与持久化 metadata。
+`valueGet(editor)` 包含主 children、named root 与持久化 metadata。
 
 ```ts
-const document = editor.read.value();
-const schema = editor.read.schema.identity();
+const document = valueGet(editor);
+const schema = editor.state.schema.identity();
 
 await saveDocument({ document, schema });
 ```
@@ -43,8 +43,9 @@ await saveDocument({ document, schema });
 
 ```ts
 import { projectAuthoredDocument } from 'platejs/authored';
+import { valueGet } from 'platejs';
 
-const accepted = projectAuthoredDocument(editor.read.value(), {
+const accepted = projectAuthoredDocument(valueGet(editor), {
   projection: 'accepted',
 });
 ```
@@ -135,7 +136,7 @@ const output = serializeHtml(document, {
 Node.js 从 `platejs/html/server` import `parseHtml`，并安装 server-only DOM
 adapter `linkedom`。
 
-配置好的 editor 安装 `HtmlPlugin` 后，可使用 `editor.api.html.parse`、
+配置好的 editor 安装 `HtmlPlugin` 后，可使用 `htmlParse`、
 `parseSlice` 与 `serialize`。参阅 [HTML](/docs/html)。
 
 ## 转换 Markdown
@@ -150,9 +151,9 @@ const output = serializeMarkdown(document, {
 });
 ```
 
-安装 `MarkdownPlugin` 后，可使用 `editor.api.markdown.parse`、`parseSlice`、
+安装 `MarkdownPlugin` 后，可使用 `markdownParse`、`parseSlice`、
 `parseInline`、`parsePlaceholders`、`stream` 与 `serialize`。流式 Markdown 预览与严格最终对齐使用
-`editor.api.markdown.stream()`。参阅 [Markdown](/docs/markdown)。
+`markdownStream(editor)`。参阅 [Markdown](/docs/markdown)。
 
 ## 转换 DOCX
 
@@ -161,11 +162,12 @@ DOCX import 是 detached operation。Operation 开始前传入完整 plugin targ
 
 ```ts
 import { importDocx } from 'platejs/docx';
+import { valueReplace } from 'platejs';
 
 const result = await importDocx(file, { plugins: EditorKit });
 
 if (result.ok) {
-  editor.update((tx) => tx.value.replace(result.document));
+  editor.update((tx) => valueReplace(tx, result.document));
 }
 ```
 
@@ -215,7 +217,7 @@ HTML、Markdown 与 DOCX 使用格式自己的 diagnosed result。Success 包含
 diagnostic tuple，且没有可发布 carrier。
 
 ```ts
-const result = editor.api.markdown.serialize({ projection: 'accepted' });
+const result = markdownSerialize(editor, { projection: 'accepted' });
 
 showDiagnostics(result.diagnostics);
 if (!result.ok) return;
@@ -245,9 +247,9 @@ detached root。参阅 [Plugin Methods](/docs/plugin-methods) 与
 该 slice。
 
 ```ts
-const result = editor.api.markdown.parseSlice(source);
+const result = markdownParseSlice(editor, source);
 
-if (result.ok) editor.update.slice.replace(result.slice);
+if (result.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
 ```
 
 不要在 replacement 前把完整 document 缩成 `children`；这会丢失 named root

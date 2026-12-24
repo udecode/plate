@@ -7,6 +7,11 @@ import {
   isElementNode,
   pointEquals,
   rangeIsCollapsed,
+  nodesSet,
+  selectionSet,
+  nodesFind,
+  pointsStart,
+  selectionGet,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -144,27 +149,28 @@ const checklist = () =>
       handle(editorCommands.delete, ({ input, state }) => {
         if (input.direction !== 'backward') return false;
 
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (selection && rangeIsCollapsed(selection)) {
-          const match = state.nodes.find({
+          const match = nodesFind(state, {
             match: (n) => isElementNode(n) && n.type === 'check-list-item',
           });
 
           if (match) {
             const [, path] = match;
-            const start = state.points.start(path);
+            const start = pointsStart(state, path);
 
             if (start && pointEquals(selection.anchor, start)) {
               return state.transaction((tx) => {
-                tx.nodes.set(
+                nodesSet(
+                  tx,
                   { type: 'paragraph' } satisfies Partial<ElementNode>,
                   {
                     match: (n: Descendant) =>
                       isElementNode(n) && n.type === 'check-list-item',
                   }
                 );
-                tx.selection.set(start);
+                selectionSet(tx, start);
               });
             }
           }
@@ -189,7 +195,7 @@ const CheckListItemElement = ({
           checked={checked}
           onChange={(event: ChangeEvent<HTMLInputElement>) => {
             editor.update({ history: 'new-batch' }, (tx) => {
-              tx.nodes.set({ checked: event.target.checked }, { at: element });
+              nodesSet(tx, { checked: event.target.checked }, { at: element });
             });
           }}
           type="checkbox"

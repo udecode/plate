@@ -1,9 +1,11 @@
 import type { PluginReference } from 'platejs';
+import { selectionGet, valueGet, valueReplace } from 'platejs';
 import {
   type ArtifactReviewComment,
   describeDocumentTarget,
   targetAtPath,
 } from 'platejs/ai/artifacts';
+import { commentsBegin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { parseHtml } from 'platejs/html';
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
@@ -140,7 +142,7 @@ export const exportArtifact = async (
 
   try {
     if (format === 'markdown') {
-      const result = serializeMarkdown(editor.read.value(), {
+      const result = serializeMarkdown(valueGet(editor), {
         lossPolicy: 'allow',
         plugins,
         projection: 'proposed',
@@ -224,7 +226,7 @@ export const importArtifactFile = async (
     }
     editor.update((tx) => {
       tx.history.newBatch();
-      tx.value.replace(result.document);
+      valueReplace(tx, result.document);
     });
     toastOutcome(`Imported ${file.name}`, result.diagnostics);
   } catch (error) {
@@ -246,13 +248,13 @@ export const commentOnArtifactCaret = (
 ) => {
   const inlineComments = editor.plugin(CommentsPlugin);
   if (inlineComments.installed) {
-    if (!inlineComments.api.begin()) {
+    if (!commentsBegin(editor)) {
       options.onNotice('Click into a block, then comment on it.');
     }
     return;
   }
-  const selection = editor.read.selection();
-  const docValue = editor.read.value();
+  const selection = selectionGet(editor);
+  const docValue = valueGet(editor);
   const target = selection
     ? targetAtPath(docValue, selection.anchor.path)
     : null;

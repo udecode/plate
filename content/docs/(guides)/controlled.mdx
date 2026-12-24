@@ -11,7 +11,7 @@ reset, and externally owned loading.
 ## Value ownership
 
 <Callout type="warning" title="Do not control every keystroke">
-  Do not mirror `editor.read.children()` into React state and pass it back on every
+  Do not mirror `childrenGet(editor)` into React state and pass it back on every
   change. That fights Plate selection/history and turns normal typing into a
   full-document replacement loop.
 </Callout>
@@ -108,7 +108,7 @@ export function MyEditor() {
     <EditorRoot
       editor={editor}
       onValueChange={({ editor, value }) =>
-        saveValue(value, editor.read.schema.identity())
+        saveValue(value, editor.state.schema.identity())
       }
     >
       <EditorContainer>
@@ -124,7 +124,7 @@ serializable document. Durable storage should persist `{ document, schema }`
 so primary `children`, named `roots`, persisted `meta`, and source schema
 identity stay together. Validate unknown JSON from storage with
 `isPersistedDocument(value)` from `platejs` before passing it to `initialValue`,
-`tx.value.replace(...)`, or `migrateDocument`.
+`valueReplace(tx, ...)`, or `migrateDocument`.
 
 ```tsx title="components/editor.tsx"
 <EditorRoot
@@ -171,6 +171,7 @@ import type { Value } from 'platejs';
 import { useEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
+import { valueReplace } from 'platejs';
 
 const initialValue: Value = [
   {
@@ -194,7 +195,7 @@ export function ReplaceControls() {
       <Button
         onClick={() => {
           editor.update((tx) => {
-            tx.value.replace({ children: replacementValue });
+            valueReplace(tx, { children: replacementValue });
           });
         }}
       >
@@ -203,7 +204,7 @@ export function ReplaceControls() {
       <Button
         onClick={() => {
           editor.update((tx) => {
-            tx.value.replace({ children: initialValue });
+            valueReplace(tx, { children: initialValue });
           });
         }}
       >
@@ -215,7 +216,7 @@ export function ReplaceControls() {
 ```
 
 <Callout type="info">
-  `tx.value.replace(...)` replaces the complete serializable document. A
+  `valueReplace(tx, ...)` replaces the complete serializable document. A
   children-only input removes named roots and resets persisted meta, while
   keeping existing plugin records unless `{ records: 'replace' }` is passed. Use
   it for explicit outside-editor changes, not for every `onValueChange`.
@@ -284,6 +285,7 @@ import * as React from 'react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
+import { pointsEnd, selectionSet, valueReplace } from 'platejs';
 
 export function ManualInitEditor() {
   const editor = useCreateEditor();
@@ -293,10 +295,10 @@ export function ManualInitEditor() {
       .then((response) => response.json())
       .then((data) => {
         editor.update((tx) => {
-          tx.value.replace(data.persistedDocument);
-          const end = tx.points.end([]);
+          valueReplace(tx, data.persistedDocument);
+          const end = pointsEnd(tx, []);
 
-          if (end) tx.selection.set(end);
+          if (end) selectionSet(tx, end);
         });
       });
   }, [editor]);

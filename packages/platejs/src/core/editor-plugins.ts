@@ -84,6 +84,10 @@ import {
   type Selection,
 } from './types';
 
+export const CMD_STATE_TX =
+  /*#__PURE__*/
+  Symbol('platejs.cmdStateTx');
+
 type AnyFn = (...args: any[]) => any;
 type HandleLike = {
   readonly handle?: { readonly key: string };
@@ -837,13 +841,16 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
 
   const mwFor = (isRead: boolean, name: string) =>
     (isRead ? getDerived().readMw : getDerived().cmdMw).get(name);
-  const findMwKey = (isRead: boolean, key: string, prop: string) =>
-    mwFor(isRead, `${key}.${prop}`)?.length
-      ? `${key}.${prop}`
+  const findMwKey = (isRead: boolean, key: string, prop: string) => {
+    const full = `${key}.${prop}`;
+    return mwFor(isRead, full)?.length
+      ? full
       : mwFor(isRead, prop)?.length
         ? prop
         : null;
+  };
 
+  const activeCmdMw = new Map<string, Set<AnyFn>>();
   const runMw = <T>(
     isRead: boolean,
     name: string,
@@ -852,69 +859,86 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     invokingEditor?: Editor,
     probe?: (fn: (tx: Transaction) => void) => boolean
   ): T => {
-    const list = mwFor(isRead, name);
-    if (!list?.length) return baseFn(initialInput);
+    const rawList = mwFor(isRead, name);
+    if (!rawList?.length) return baseFn(initialInput);
+    const activeSet = isRead
+      ? undefined
+      : getOrInit(activeCmdMw, name, () => new Set());
+    const list = activeSet?.size
+      ? rawList.filter((fn) => !activeSet.has(fn))
+      : rawList;
+    if (!list.length) return baseFn(initialInput);
     const editor = invokingEditor ?? host.getEditor();
     const execTx = probe ?? (invokingEditor ? invokingEditor.tx : host.tx);
+    const stateTx = Object.assign(
+      (fn: (t: Transaction) => void, meta?: CommitMeta) =>
+        execTx((tx) => {
+          const prev = commandTransactions.get(tx.effects);
+          commandTransactions.set(tx.effects, fn);
+          try {
+            fn(tx);
+          } finally {
+            if (prev) commandTransactions.set(tx.effects, prev);
+            else commandTransactions.delete(tx.effects);
+          }
+        }, meta),
+      {
+        extend: (
+          base: unknown,
+          fn: (t: Transaction) => void,
+          meta?: CommitMeta
+        ) => {
+          const bm: CommitMeta | undefined =
+            asObject(asObject(base)?.meta) ?? editor.lastCommit()?.meta;
+          return execTx(fn, {
+            ...(bm?.origin !== undefined && { origin: bm.origin }),
+            ...(bm?.userId !== undefined && { userId: bm.userId }),
+            ...meta,
+            merge: true,
+          });
+        },
+      }
+    );
     const state = isRead
       ? editor.read
       : Object.assign(Object.create(editor.read), {
-          transaction: Object.assign(
-            (fn: (t: Transaction) => void, meta?: CommitMeta) =>
-              execTx((tx) => {
-                const prev = commandTransactions.get(tx.effects);
-                commandTransactions.set(tx.effects, fn);
-                try {
-                  fn(tx);
-                } finally {
-                  if (prev) commandTransactions.set(tx.effects, prev);
-                  else commandTransactions.delete(tx.effects);
-                }
-              }, meta),
-            {
-              extend: (
-                base: unknown,
-                fn: (t: Transaction) => void,
-                meta?: CommitMeta
-              ) => {
-                const bm: CommitMeta | undefined =
-                  asObject(asObject(base)?.meta) ?? editor.lastCommit()?.meta;
-                return execTx(fn, {
-                  ...(bm?.origin !== undefined && { origin: bm.origin }),
-                  ...(bm?.userId !== undefined && { userId: bm.userId }),
-                  ...meta,
-                  merge: true,
-                });
-              },
-            }
-          ),
+          [CMD_STATE_TX]: stateTx,
+          transaction: stateTx,
         });
     const isInsertData = !isRead && name === 'insertData';
     const dispatch = (i: number, input: unknown): unknown => {
       if (i >= list.length) return baseFn(input);
-      const next = (...a: unknown[]) =>
-        dispatch(
-          i + 1,
-          a.length
-            ? isInsertData
-              ? normalizeInsertData(a[0], input)
-              : a[0]
-            : input
-        );
-      return list[i](
-        isRead
-          ? { editor, input, next, state }
-          : {
-              editor,
-              input,
-              next: Object.assign(next, {
+      const fn = list[i];
+      const next = (...a: unknown[]) => {
+        const v = a.length
+          ? isInsertData
+            ? normalizeInsertData(a[0], input)
+            : a[0]
+          : input;
+        const wasActive = activeSet?.delete(fn);
+        try {
+          return dispatch(i + 1, v);
+        } finally {
+          if (wasActive) activeSet?.add(fn);
+        }
+      };
+      activeSet?.add(fn);
+      try {
+        return fn({
+          editor,
+          input,
+          next: isRead
+            ? next
+            : Object.assign(next, {
                 after: (cb?: unknown, v?: unknown) =>
                   isFn(cb) ? cb(next()) : v !== undefined ? next(v) : next(),
               }),
-              state,
-              tx: host.getActiveUpdateTx(),
-            }
-      );
+          state,
+          ...(isRead ? undefined : { tx: host.getActiveUpdateTx() }),
+        });
+      } finally {
+        activeSet?.delete(fn);
+      }
     };
     return dispatch(0, initialInput) as T;
   };

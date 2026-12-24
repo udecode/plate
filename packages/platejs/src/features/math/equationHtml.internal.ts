@@ -7,10 +7,13 @@ import {
 import {
   type Descendant,
   type Editor,
+  EditorHtmlApiPort,
+  type EditorHtmlPortApi,
   type ElementNode,
   escapeHtmlText,
   HtmlCodecPort,
   type HtmlCodecPortApi,
+  htmlSerialize,
   isElementNode,
   isTextNode,
   sanitizeUrl,
@@ -2405,7 +2408,10 @@ export function resolveEquationEditorFromTransfer(
 
 /** Installs equation-aware HTML parse/parseSlice/HtmlCodecPort runtime on an editor once. */
 export function installEquationHtmlRuntime(editor: Editor): () => void {
-  READ_TO_EDITOR.set(editor.read, editor);
+  READ_TO_EDITOR.set(editor, editor);
+  editor.read((state) => {
+    READ_TO_EDITOR.set(state, editor);
+  });
   for (const entry of editor.kit.pluginsOrdered) {
     if (entry && typeof entry === 'object') {
       PLUGIN_ENTRY_TO_EDITOR.set(entry, editor);
@@ -2415,16 +2421,16 @@ export function installEquationHtmlRuntime(editor: Editor): () => void {
   EQUATION_HTML_INSTALLED.add(editor);
 
   type PortHost = {
-    readonly getPort?: (
-      token: typeof HtmlCodecPort
-    ) => HtmlCodecPortApi | undefined;
-    readonly replacePort?: (
-      token: typeof HtmlCodecPort,
-      impl: HtmlCodecPortApi
+    readonly getPort?: <T>(
+      token: import('../../core').PortToken<T>
+    ) => T | undefined;
+    readonly replacePort?: <T>(
+      token: import('../../core').PortToken<T>,
+      impl: T
     ) => void;
-    readonly unregisterPort?: (
-      token: typeof HtmlCodecPort,
-      impl: HtmlCodecPortApi
+    readonly unregisterPort?: <T>(
+      token: import('../../core').PortToken<T>,
+      impl: T
     ) => void;
   };
   const editorAsHost = editor as unknown as PortHost;
@@ -2454,7 +2460,8 @@ export function installEquationHtmlRuntime(editor: Editor): () => void {
         if (priorCodec) return priorCodec.serialize(nodes);
         portHost.unregisterPort?.(HtmlCodecPort, eqHtmlCodec);
         try {
-          return editor.api.html.serialize({ children: nodes }).data;
+          const res = htmlSerialize(editor, { children: nodes });
+          return res.ok ? res.data : '';
         } finally {
           portHost.replacePort?.(HtmlCodecPort, eqHtmlCodec);
         }
@@ -2472,77 +2479,86 @@ export function installEquationHtmlRuntime(editor: Editor): () => void {
     };
   }
 
-  if (editor.api.html) {
-    const htmlApi: Record<string, unknown> = { ...editor.api.html };
-    Object.defineProperty(editor.api, 'html', {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: htmlApi,
-    });
-    (htmlApi as Record<symbol, unknown>)[
-      Symbol.for('platejs.vnext.listAwareHtml')
-    ] = true;
+  const priorHtmlPort = editor.getPort(EditorHtmlApiPort);
+  const htmlApi: Record<string | symbol, unknown> = {
+    ...priorHtmlPort,
+  };
+  htmlApi[Symbol.for('platejs.vnext.listAwareHtml')] = true;
 
-    htmlApi.deserialize = (html = '') => [
-      ...parseForHtmlCodec(typeof html === 'string' ? html : ''),
-    ];
+  htmlApi.deserialize = (html = '') => [
+    ...parseForHtmlCodec(typeof html === 'string' ? html : ''),
+  ];
 
-    htmlApi.parse = (html = '', options?: EquationHtmlParseOptions) => {
-      const parsed = parseEquationHtml(
-        typeof html === 'string' ? html : '',
-        editor,
-        options
-      );
-      if (!parsed.ok) {
-        return {
-          diagnostics: parsed.diagnostics,
-          ok: false as const,
-        };
-      }
-      const document = { children: parsed.nodes };
+  htmlApi.parse = (html = '', options?: EquationHtmlParseOptions) => {
+    const parsed = parseEquationHtml(
+      typeof html === 'string' ? html : '',
+      editor,
+      options
+    );
+    if (!parsed.ok) {
       return {
-        data: document,
         diagnostics: parsed.diagnostics,
-        document,
-        ok: true as const,
+        ok: false as const,
       };
+    }
+    const document = { children: parsed.nodes };
+    return {
+      data: document,
+      diagnostics: parsed.diagnostics,
+      document,
+      ok: true as const,
     };
+  };
 
-    htmlApi.parseDocument = (html = '', options?: EquationHtmlParseOptions) =>
-      (htmlApi.parse as (h: string, o?: EquationHtmlParseOptions) => unknown)(
-        html,
-        options
-      );
+  htmlApi.parseDocument = (html = '', options?: EquationHtmlParseOptions) =>
+    (htmlApi.parse as (h: string, o?: EquationHtmlParseOptions) => unknown)(
+      html,
+      options
+    );
 
-    htmlApi.parseSlice = (html = '', options?: EquationHtmlParseOptions) => {
-      const parsed = parseEquationHtml(
-        typeof html === 'string' ? html : '',
-        editor,
-        options
-      );
-      if (!parsed.ok) {
-        return {
-          diagnostics: parsed.diagnostics,
-          ok: false as const,
-        };
-      }
-      const slice = {
-        content: parsed.nodes,
-        openEnd: 0,
-        openStart: 0,
-      };
+  htmlApi.parseSlice = (html = '', options?: EquationHtmlParseOptions) => {
+    const parsed = parseEquationHtml(
+      typeof html === 'string' ? html : '',
+      editor,
+      options
+    );
+    if (!parsed.ok) {
       return {
-        data: slice,
         diagnostics: parsed.diagnostics,
-        ok: true as const,
-        slice,
+        ok: false as const,
       };
+    }
+    const slice = {
+      content: parsed.nodes,
+      openEnd: 0,
+      openStart: 0,
+    };
+    return {
+      data: slice,
+      diagnostics: parsed.diagnostics,
+      ok: true as const,
+      slice,
+    };
+  };
+
+  const typedHtmlApi = htmlApi as unknown as EditorHtmlPortApi;
+  let unregisterHtmlPort: () => void = () => {};
+  if (typeof portHost.replacePort === 'function') {
+    portHost.replacePort(EditorHtmlApiPort, typedHtmlApi);
+    unregisterHtmlPort = () => {
+      if (portHost.getPort?.(EditorHtmlApiPort) === typedHtmlApi) {
+        if (priorHtmlPort) {
+          portHost.replacePort?.(EditorHtmlApiPort, priorHtmlPort);
+        } else {
+          portHost.unregisterPort?.(EditorHtmlApiPort, typedHtmlApi);
+        }
+      }
     };
   }
 
   return () => {
     EQUATION_HTML_INSTALLED.delete(editor);
+    unregisterHtmlPort();
     unregisterCodec();
   };
 }

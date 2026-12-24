@@ -77,8 +77,11 @@ export function SpecEditor() {
 To insert a pill from code, call `insertDropdownChip`. To change its value, call `setDropdownChipValue`:
 
 ```tsx
+import { insertDropdownChip } from '@/components/editor/dropdown-chip-plugin';
+
 editor.update((tx) => {
-  tx.plugin(BaseDropdownChipPlugin).insertDropdownChip(
+  insertDropdownChip(
+    tx,
     { presetId: 'project-status', selectedValue: 'in-progress' },
     { trailingSpace: true }
   );

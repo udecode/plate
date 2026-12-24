@@ -484,7 +484,7 @@ export const decodeListContainer = (
         const marks = ctx.decodeMatchedMarkCodecs(ch);
         for (const d of decoded) {
           if (isElementNode(d)) {
-            const block = ctx.editor.read.schema.isInline(d.type)
+            const block = ctx.editor.state.schema.isInline(d.type)
               ? {
                   children: [{ text: '' }, d, { text: '' }],
                   type: 'paragraph',

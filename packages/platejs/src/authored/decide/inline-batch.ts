@@ -32,7 +32,7 @@ export function decideInlineBatch(
 } {
   const getPort = () =>
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  if (editor.read.readOnly()) {
+  if (editor.state.readOnly) {
     return { appliedIds: [], outcomeById: new Map() };
   }
   const targetEditor = EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor;

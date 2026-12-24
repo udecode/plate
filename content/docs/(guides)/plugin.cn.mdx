@@ -84,10 +84,10 @@ const RowPlugin = definePlugin("row", {
 通过 Plate schema API 读取编译结果：
 
 ```ts
-editor.read.schema.isBlockContent(element);
+editor.state.schema.isBlockContent(element);
 ```
 
-该分类独立于 `editor.read.nodes.isSelectable(element)`。内容容器通过
+该分类独立于 `nodesIsSelectable(editor, element)`。内容容器通过
 `plugins.blockContent(...)` 声明可接受的普通文档流块。
 
 ### 行内元素、Void 元素和文本属性
@@ -171,7 +171,7 @@ const ExamplePlugin = definePlugin("example", {
 您可能希望向具有特定属性的任何节点注入类名或 CSS 属性。例如，以下插件为具有 `textAlign` 属性的段落设置 `textAlign` CSS 属性。
 
 ```ts showLineNumbers
-import { PLUGINS, property, schema, target, txLocate } from "platejs";
+import { PLUGINS, property, schema, target, txLocate, nodesSet } from "platejs";
 
 const TextAlignPlugin = definePlugin("textAlign", {
   formats: ({ defineFormats }) =>
@@ -205,7 +205,7 @@ const TextAlignPlugin = definePlugin("textAlign", {
   targetPlugins: [PLUGINS.paragraph],
   update: ({ tx }) => ({
     set: txLocate(false, (value: string) =>
-      tx.nodes.set({ textAlign: value })
+      nodesSet(tx, { textAlign: value })
     ),
   }),
 });
@@ -244,35 +244,38 @@ state-bound query 放在 `read`，immutable service 放在 `api`，文档变更�
 `.configure({ initialState })` 可以只覆盖部分默认值。
 
 ```ts
+import { type Editor, textInsert } from "platejs";
+import { definePlugin } from "platejs/react";
+
 export type CustomPluginState = {
   prefix: string;
 };
 
-const CustomPlugin = definePlugin("custom", {
-  api: ({ store }) => ({
-    getPrefix: () => store.get("prefix"),
-  }),
+export const CustomPlugin = definePlugin("custom", {
   initialState: {
     prefix: "Note: ",
   } satisfies CustomPluginState,
-  update: ({ store, tx }) => ({
-    insertPrefix: () => {
-      tx.text.insert(store.get("prefix"));
-    },
-  }),
 });
+
+export function getCustomPrefix(editor: Editor): string {
+  return editor.plugin(CustomPlugin).store.get("prefix");
+}
+
+export function insertCustomPrefix(editor: Editor): void {
+  const prefix = getCustomPrefix(editor);
+
+  editor.update((tx) => {
+    textInsert(tx, prefix);
+  });
+}
 ```
 
-插件解析后，具体 editor 会在 root API 推断其 service；一次性 write 使用
-name-scoped update helper：
+在拥有 `editor` 实例的任意位置直接调用这些独立辅助函数（在 React 控件中通过 `useEditor()` 获取当前挂载的编辑器）：
 
 ```ts
-editor.api.custom.getPrefix();
-editor.update.custom.insertPrefix();
+getCustomPrefix(editor);
+insertCustomPrefix(editor);
 ```
-
-通用包代码可以通过 `editor.plugin(CustomPlugin).api.getPrefix()` 访问同一个
-immutable API object。
 
 ### 编辑器能力
 
@@ -477,7 +480,7 @@ list 即是如此。运行时在 block 容器上下文中解码该元素的子�
 推断后的 definition 会携带插件 name、state、API、read 和 update：
 
 ```ts
-import { property, schema } from "platejs";
+import { type Editor, nodesInsert, property, schema } from "platejs";
 import { definePlugin } from "platejs/react";
 
 export type SnippetPluginState = {
@@ -487,10 +490,6 @@ export type SnippetPluginState = {
 };
 
 export const SnippetPlugin = definePlugin("snippet", {
-  api: ({ store }) => ({
-    getLanguage: () => store.get("language"),
-    getSyntaxState: () => store.get("syntax"),
-  }),
   initialState: {
     language: "typescript",
     syntax: true,
@@ -501,21 +500,32 @@ export const SnippetPlugin = definePlugin("snippet", {
       properties: { language: property.string() },
     }),
   },
-  update: ({ schema: { type }, store, tx }) => ({
-    insertCurrentLanguage: () => {
-      tx.nodes.insert({
-        type,
-        language: store.get("language"),
-        children: [{ text: "" }],
-      });
-    },
-  }),
 });
+
+export function getSnippetLanguage(editor: Editor): string {
+  return editor.plugin(SnippetPlugin).store.get("language");
+}
+
+export function getSnippetSyntaxState(editor: Editor): boolean {
+  return editor.plugin(SnippetPlugin).store.get("syntax");
+}
+
+export function insertCurrentSnippetLanguage(editor: Editor): void {
+  const { schema: pluginSchema, store } = editor.plugin(SnippetPlugin);
+
+  editor.update((tx) => {
+    nodesInsert(tx, {
+      type: pluginSchema.type,
+      language: store.get("language"),
+      children: [{ text: "" }],
+    });
+  });
+}
 ```
 
 ### 使用类型化插件
 
-使用类型化插件时，您将获得完整的类型检查和自动补全功能 ✨
+使用类型化插件时，您可以在 store 访问与独立辅助函数之间获得完整的类型检查和自动补全功能：
 
 ```ts
 const editor = createEditor({
@@ -528,12 +538,10 @@ state.language;
 state.syntax;
 state.syntaxPopularFirst;
 
-// 类型安全的API
-editor.api.snippet.getSyntaxState();
-editor.api.snippet.getLanguage();
-
-// 类型安全的更新
-editor.update.snippet.insertCurrentLanguage();
+// 类型安全的独立辅助函数
+getSnippetSyntaxState(editor);
+getSnippetLanguage(editor);
+insertCurrentSnippetLanguage(editor);
 ```
 
 ### 参数化插件工厂

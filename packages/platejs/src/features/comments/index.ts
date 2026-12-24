@@ -4,6 +4,7 @@ export {
   isValidCommentThread,
 } from './admission';
 export { encodeCommentAnchor } from './anchors';
+export * from './api';
 export { fitCommentBody } from './body';
 export {
   decideCommentCommand,

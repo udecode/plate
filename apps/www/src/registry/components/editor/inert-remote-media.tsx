@@ -1,7 +1,7 @@
 import { cn } from 'cn';
 import { EyeOffIcon } from 'lucide-react';
 import { type Editor, type ElementNode, definePlugin } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
 
 /**
  * Marks an editor whose rendered remote media stays inert: images, embeds,
@@ -107,13 +107,11 @@ export const isPendingRemoteMediaNode = (
 
   if (!authored.installed) return false;
 
-  const authors = authored.read
-    .reviewOf(node)
-    .marks.flatMap((mark) =>
-      mark.kind === 'insert' || (mark.kind === 'format' && mark.key === 'url')
-        ? [mark.author]
-        : []
-    );
+  const authors = authoredReviewOf(editor, node).marks.flatMap((mark) =>
+    mark.kind === 'insert' || (mark.kind === 'format' && mark.key === 'url')
+      ? [mark.author]
+      : []
+  );
 
   return hasUntrustedAuthor(authors, localUserId);
 };

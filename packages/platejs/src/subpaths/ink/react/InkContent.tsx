@@ -1,6 +1,11 @@
 import * as React from 'react';
 
-import type { InkDigitizedMode, InkTool } from '../../../features/ink';
+import { focusEditor } from '../../../core';
+import {
+  inkMark,
+  type InkDigitizedMode,
+  type InkTool,
+} from '../../../features/ink';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { InkHoverCard } from './InkHoverCard.internal';
 import {
@@ -24,7 +29,12 @@ import {
   type InkPlaced,
   NOTHING_PLACED,
 } from './inkPlacement.internal';
-import { InkPlugin } from './inkPlugin.internal';
+import {
+  getInkViewStore,
+  InkPlugin,
+  inkSetPicked,
+  inkSetTool,
+} from './inkPlugin.internal';
 import { attachInkPresence } from './inkPresence.internal';
 import {
   createInkReplayController,
@@ -277,7 +287,7 @@ export function InkContent({ children, className, style }: InkContentProps) {
   const readOnly = useEditorSelector(
     view,
     (current) =>
-      current.read.view.isReadOnly() || readShownPreview(current) !== undefined,
+      current.state.readOnly || readShownPreview(current) !== undefined,
     { dependsOn: ['readOnly', 'authored'] }
   );
   const activeTool = tool && !readOnly && !hidden ? tool : null;
@@ -451,7 +461,7 @@ function InkLayer({
         editable?.isConnected &&
         !editable.contains(doc.activeElement)
       ) {
-        view.api.dom.focus();
+        focusEditor(view);
       }
     }
   }, [activeTool, editableRef, layer, readOnly, view]);
@@ -476,7 +486,7 @@ function InkLayer({
     const editable = editableRef.current;
 
     if (!activeTool || !layer || !editable) return undefined;
-    const ink = view.plugin(InkPlugin);
+    const inkViewStore = getInkViewStore(view);
 
     return listen(layer.ownerDocument, [
       [
@@ -487,13 +497,13 @@ function InkLayer({
             editor,
             event: e as KeyboardEvent,
             getPainted: () => paintedRef.current.ink,
-            getState: () => ink.viewStore.get(),
+            getState: () => inkViewStore.get(),
             layer,
             onAnchorFlash: surface?.flashAnchors,
             onAnnounce: setAnnouncement,
             onCancelPicker: () => routerCancelRef.current?.(),
-            setPicked: ink.api.setPicked,
-            setTool: ink.api.setTool,
+            setPicked: (ids) => inkSetPicked(view, ids),
+            setTool: (tool) => inkSetTool(view, tool),
             view,
           });
         },
@@ -503,7 +513,7 @@ function InkLayer({
   }, [activeTool, editableRef, editor, layer, surface, view]);
 
   React.useEffect(() => {
-    if (readOnly) view.plugin(InkPlugin).api.setTool(null);
+    if (readOnly) inkSetTool(view, null);
   }, [readOnly, view]);
 
   React.useEffect(() => {
@@ -521,7 +531,7 @@ function InkLayer({
       );
     }
 
-    const tools = view.plugin(InkPlugin).viewStore;
+    const tools = getInkViewStore(view);
     const presence = attachInkPresence({ editor, remoteGroup });
     const router = attachInkRouter({
       brushCursor: () => brushCursorRef.current,
@@ -776,11 +786,11 @@ function InkLayer({
     });
     const stopViewState = subscribeEditorViewState(view, (change) => {
       if (
-        (change === 'readOnly' && view.read.view.isReadOnly()) ||
+        (change === 'readOnly' && view.state.readOnly) ||
         (change === 'authored' && readShownPreview(view) !== undefined)
       ) {
         end();
-        view.plugin(InkPlugin).api.setTool(null);
+        inkSetTool(view, null);
       }
     });
 
@@ -810,10 +820,7 @@ function InkLayer({
     surface?.setLook(hidden, picked, digitizedMode);
   }, [digitizedMode, hidden, picked, surface]);
 
-  const singleMark =
-    picked.length === 1
-      ? view.plugin(InkPlugin).read.mark(picked[0])
-      : undefined;
+  const singleMark = picked.length === 1 ? inkMark(view, picked[0]) : undefined;
   const pickedStatus =
     picked.length === 1
       ? `Selected 1 ink mark${singleMark?.author ? ` by ${singleMark.author}` : ''}`

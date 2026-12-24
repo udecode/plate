@@ -184,7 +184,7 @@ function DiscussionBlockTriggerButton({
     (current) =>
       !current.plugin(AuthoredReactPlugin).installed &&
       current.plugin(AuthoredPlugin).installed &&
-      current.read.view.isReadOnly(),
+      current.state.readOnly,
     { dependsOn: ['configuration', 'readOnly'] }
   );
   const subscribe = React.useCallback(

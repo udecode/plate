@@ -7,7 +7,7 @@
   "maxGzipKiB": {
     "coreMin": 64,
     "historyLinear": 5.5,
-    "domMin": 108,
+    "domMin": 109,
     "reactMinPeer": 122,
     "publicDom": 165,
     "publicReactPeer": 198

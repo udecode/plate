@@ -108,11 +108,14 @@ export const editor = createEditor({
 
 ### Insert a reference or pinned citation
 
-Call `update.insert` inside a transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the reference lands at the end of a block.
+Call `referenceInsert` inside a transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the reference lands at the end of a block.
 
 ```tsx
+import { referenceInsert } from 'platejs/reference';
+
 editor.update((tx) => {
-  tx.plugin(BaseReferencePlugin).insert(
+  referenceInsert(
+    tx,
     {
       blockId: 'clause-4',
       label: 'Security Policy # Clause 4',

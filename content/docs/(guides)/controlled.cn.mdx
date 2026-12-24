@@ -6,7 +6,7 @@ description: 控制初始值、持久化、替换和异步初始化。
 Plate 不是普通的受控文本输入。编辑器拥有内容、选择、历史、插件状态和规范化。本指南关注安全的控制点：初始值、变更持久化、显式替换、重置和延迟初始化。
 
 <Callout type="warning" title="不要控制每一次按键">
-  不要把 `editor.read.children()` 镜像到 React state 后在每次变更时再传回编辑器。
+  不要把 `childrenGet(editor)` 镜像到 React state 后在每次变更时再传回编辑器。
   这会和 Plate 的选择、历史和规范化相冲突，把普通输入变成整篇文档替换。
 </Callout>
 
@@ -66,10 +66,10 @@ function AsyncControlledEditor() {
   React.useEffect(() => {
     if (!loading && initialValue) {
       editor.update((tx) => {
-        tx.value.replace({ children: initialValue });
-        const end = tx.points.end([]);
+        valueReplace(tx, { children: initialValue });
+        const end = pointsEnd(tx, []);
 
-        if (end) tx.selection.set(end);
+        if (end) selectionSet(tx, end);
       });
     }
   }, [loading, initialValue, editor]);

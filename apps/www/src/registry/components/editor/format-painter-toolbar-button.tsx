@@ -7,6 +7,8 @@ import {
   useEditorReadOnly,
   useOptionalEditor,
   useViewStore,
+  formatPainterArm,
+  formatPainterDisarm,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -66,20 +68,20 @@ function MountedFormatPainterToolbarButton(
         props.onClick?.(event);
         if (event.defaultPrevented) return;
         if (event.detail >= 2) {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
-          painter.api.arm({ sticky: true });
+          formatPainterArm(editor, { sticky: true });
 
           return;
         }
         if (armed !== 'off') {
-          painter.api.disarm();
+          formatPainterDisarm(editor);
 
           return;
         }
-        if (editor.read.view.isReadOnly()) return;
+        if (editor.state.readOnly) return;
 
-        painter.api.arm();
+        formatPainterArm(editor);
       }}
     >
       <PaintbrushIcon />

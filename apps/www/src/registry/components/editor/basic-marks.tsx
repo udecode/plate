@@ -18,6 +18,7 @@ import {
   ScriptPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
+  scriptToggle,
 } from 'platejs/react';
 
 import { CodeLeaf } from '@/registry/components/editor/code';
@@ -68,13 +69,13 @@ export const BasicMarksKit = [
           'mod+,',
         ],
         handler: ({ editor }) => {
-          editor.plugin(ScriptPlugin).update.toggle('sub');
+          scriptToggle(editor, 'sub');
         },
       },
       superscript: {
         keys: ['mod+period', 'mod+.'],
         handler: ({ editor }) => {
-          editor.plugin(ScriptPlugin).update.toggle('sup');
+          scriptToggle(editor, 'sup');
         },
       },
     },

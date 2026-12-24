@@ -3,7 +3,9 @@ import {
   isTextNode,
   type Point,
   type Transaction,
+  textInsertAt,
 } from '../../core';
+import { pathInsertChildren } from '../../core/verbs/path-ops';
 import { sameTextLeafMarks } from '../input-helpers';
 
 export function insertMarkedText(
@@ -30,7 +32,7 @@ export function insertMarkedText(
       }
       tx.setLeafMarks(pt.path, patch, root);
     }
-    tx.insertText(pt.path, pt.offset, text, root);
+    textInsertAt(tx, pt, text, root);
     return { path: pt.path, offset: pt.offset + text.length };
   }
   const parent = pt.path.slice(0, -1);
@@ -38,6 +40,6 @@ export function insertMarkedText(
   if (pt.offset && pt.offset < leaf.text.length) {
     tx.splitLeaf(pt.path, pt.offset, root);
   }
-  tx.insertNodes(parent, index, [next], root);
+  pathInsertChildren(tx, parent, index, [next], root);
   return { path: [...parent, index], offset: text.length };
 }

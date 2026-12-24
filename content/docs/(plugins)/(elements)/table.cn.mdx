@@ -117,15 +117,14 @@ pnpm dlx shadcn@latest add @plate/row-automations
 ```tsx
 import { createEditor } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
+import { tableCanMerge, tableInsert, tableInsertColumn, tableMerge } from 'platejs/table';
 
 const editor = createEditor({ plugins: [TablePlugin] });
-const table = editor.plugin(TablePlugin);
+tableInsert(editor, { rows: 3, columns: 4, header: true }, { select: true });
+tableInsertColumn(editor, { before: true });
 
-table.update.insert({ rows: 3, columns: 4, header: true }, { select: true });
-table.update.insertColumn({ before: true });
-
-if (table.read.canMerge()) {
-  table.update.merge();
+if (tableCanMerge(editor)) {
+  tableMerge(editor);
 }
 ```
 
@@ -136,7 +135,7 @@ if (table.read.canMerge()) {
 省略 `at` 时，操作使用调用方编辑器视图的选区。传入 `at` 可指定独立于当前选区的目标：
 
 ```tsx
-const selected = table.read.selection();
+const selected = selectionGet(table);
 
 if (selected) {
   table.update.insertRow({ at: selected.focus, before: true });
@@ -158,10 +157,8 @@ if (selected) {
 
 ```tsx
 editor.update((tx) => {
-  const table = tx.plugin(TablePlugin);
-
-  table.setCellBackground({ color: '#fef9c3' });
-  table.setBorders({
+  tableSetCellBackground(tx, { color: '#fef9c3' });
+  tableSetBorders(tx, {
     border: 'outer',
     value: { color: '#334155', style: 'solid', width: 2 },
   });
@@ -251,15 +248,16 @@ const editor = createEditor({
 
 ```tsx
 import { TablePlugin } from 'platejs/table/react';
+import { tableCreateResize, tableResize, tableSelection } from 'platejs/table';
 
-const selected = editor.plugin(TablePlugin).read.selection();
+const selected = tableSelection(editor);
 
 if (selected) {
-  const preview = editor.plugin(TablePlugin).api.createResize(selected.table[0], {
+  const preview = tableCreateResize(editor, selected.table[0], {
     colIndex: 0,
   });
 
-  editor.plugin(TablePlugin).update.resize({
+  tableResize(editor, {
     at: selected.tableKey,
     ...preview(24),
   });
@@ -303,27 +301,27 @@ if (selected) {
 
 ## API 参考
 
-以下 `table` 指 `editor.plugin(TablePlugin)`。公开的表格类型从 `platejs/table` 导出。
+直接从 `platejs/table` 导入独立的表格查询函数、转换函数和类型。
 
 | 纯计算 API | 返回值 | 用途 |
 | --- | --- | --- |
-| `table.api.columnWidths(tableElement)` | `readonly number[]` | 解析每个逻辑列的宽度；数组长度即列数。 |
-| `table.api.createResize(tableElement, target)` | `(delta: number) => TableResize` | 计算受尺寸约束的预览；当 `read.authored.gridLocked(tableElement)` 为 `true` 时，所有边缘都会抛出 `RangeError`。 |
+| `tableColumnWidths(editor, tableElement)` | `readonly number[]` | 解析每个逻辑列的宽度；数组长度即列数。 |
+| `tableCreateResize(editor, tableElement, target)` | `(delta: number) => TableResize` | 计算受尺寸约束的预览；当 `authoredGridLocked(editor, tableElement)` 为 `true` 时，所有边缘都会抛出 `RangeError`。 |
 
 | 读取方法 | 返回值 | 用途 |
 | --- | --- | --- |
-| `table.read.selection(options?)` | `TableSelection \| null` | 精确的单元格成员、方向、表格身份与边界。 |
-| `table.read.cell(options?)` | `TableCellInfo \| null` | 单个单元格的节点条目、逻辑坐标、跨度、边框与尺寸。 |
-| `table.read.borders(options?)` | `TableBorderStates \| null` | 将 `top`、`right`、`bottom`、`left`、`none`、`outer` 汇总为 `true \| false \| 'mixed'`。 |
-| `table.read.header(options)` | `boolean \| 'mixed' \| null` | 读取目标 `cell`、`row` 或 `column` 范围内的表头状态；不在表格内时返回 `null`。 |
-| `table.read.canMerge(options?)` | `boolean` | 当前策略与视图权限是否允许合并完整覆盖跨度的矩形多单元格目标。 |
-| `table.read.canSplit(options?)` | `boolean` | 当前策略与视图权限是否允许拆分一个跨行或跨列单元格。 |
-| `table.read.canMoveColumn(options)` | `boolean` | 当前是否允许在不跨越 `colSpan > 1` 单元格且符合审核限制的前提下移动逻辑列 `from`（或当前单列选区）到 `to`（锁定插件在更新时单独校验）。 |
-| `table.read.canMoveRow(options)` | `boolean` | 当前是否允许在不跨越 `rowSpan > 1` 单元格且符合审核限制的前提下移动逻辑行 `from`（或当前单行选区）到 `to`（锁定插件在更新时单独校验）。 |
-| `table.read.canSortColumn(options?)` | `boolean` | 当前是否允许在不跨越 `rowSpan > 1`、不重叠 `colSpan > 1` 且符合审核限制的前提下按列 `colIndex`（或当前单列选区）对正文行排序。 |
-| `table.read.serialize(options)` | `string \| null` | 将目标表格或矩形多单元格选区序列化为 `'csv'`（RFC 4180）、`'markdown'`（GFM 管道表）或 `'tsv'`；不在表格内或非矩形选区时返回 `null`。 |
+| `tableSelection(editor, options?)` | `TableSelection \| null` | 精确的单元格成员、方向、表格身份与边界。 |
+| `tableCell(editor, options?)` | `TableCellInfo \| null` | 单个单元格的节点条目、逻辑坐标、跨度、边框与尺寸。 |
+| `tableBorders(editor, options?)` | `TableBorderStates \| null` | 将 `top`、`right`、`bottom`、`left`、`none`、`outer` 汇总为 `true \| false \| 'mixed'`。 |
+| `tableHeader(editor, options)` | `boolean \| 'mixed' \| null` | 读取目标 `cell`、`row` 或 `column` 范围内的表头状态；不在表格内时返回 `null`。 |
+| `tableCanMerge(editor, options?)` | `boolean` | 当前策略与视图权限是否允许合并完整覆盖跨度的矩形多单元格目标。 |
+| `tableCanSplit(editor, options?)` | `boolean` | 当前策略与视图权限是否允许拆分一个跨行或跨列单元格。 |
+| `tableCanMoveColumn(editor, options)` | `boolean` | 当前是否允许在不跨越 `colSpan > 1` 单元格且符合审核限制的前提下移动逻辑列 `from`（或当前单列选区）到 `to`（锁定插件在更新时单独校验）。 |
+| `tableCanMoveRow(editor, options)` | `boolean` | 当前是否允许在不跨越 `rowSpan > 1` 单元格且符合审核限制的前提下移动逻辑行 `from`（或当前单行选区）到 `to`（锁定插件在更新时单独校验）。 |
+| `tableCanSortColumn(editor, options?)` | `boolean` | 当前是否允许在不跨越 `rowSpan > 1`、不重叠 `colSpan > 1` 且符合审核限制的前提下按列 `colIndex`（或当前单列选区）对正文行排序。 |
+| `tableSerialize(editor, options)` | `string \| null` | 将目标表格或矩形多单元格选区序列化为 `'csv'`（RFC 4180）、`'markdown'`（GFM 管道表）或 `'tsv'`；不在表格内或非矩形选区时返回 `null`。 |
 
-读取选项使用 `TableTargetOptions`，但 `cell` 使用 `TableCellReadOptions`，`header` 使用 `TableHeaderOptions`，`canMoveColumn` 与 `canMoveRow` 使用 `TableAxisMoveOptions`，`canSortColumn` 使用 `TableSortColumnTargetOptions`，`serialize` 使用 `TableSerializeOptions`。
+读取选项使用 `TableTargetOptions`，但 `tableCell` 使用 `TableCellReadOptions`，`tableHeader` 使用 `TableHeaderOptions`，`tableCanMoveColumn` 与 `tableCanMoveRow` 使用 `TableAxisMoveOptions`，`tableCanSortColumn` 使用 `TableSortColumnTargetOptions`，`tableSerialize` 使用 `TableSerializeOptions`。
 
 `TableSelection` 包含 `table`、`tableKey`、`cells`、`anchor`、`focus`、`bounds`、`rectangular` 和可选的 `root`。`table` 与 `cells` 是当前文档中的元素条目；`tableKey`、`anchor` 和 `focus` 为 `NodeKey`。`rectangular` 表示选区完整覆盖一个矩形区域及其单元格跨度。
 
@@ -331,34 +329,34 @@ if (selected) {
 
 ## 转换操作
 
-所有表格更新均返回 `boolean`：接受变更返回 `true`；目标不可用、操作被拒绝或内容不变时返回 `false`。整行、整列、整个表格，以及表格、行和单元格的格式更新都会在建议模式下记录，每张表格同时保留一条待处理建议。通过 `editor.update.table` 或插件的 `update` 调用时，若编辑器预先拒绝该 update（例如同一表格上的第二条待处理行、列或格式建议、已调整列宽表格上的第二条建议列、建议模式下的合并、拆分、行移动或包含合并单元格表格的编辑、编辑模式下对已锁定表格的结构或属性写入，或跨越另一位作者待处理行或列变更的撤销或重做），则返回 `undefined`。无效尺寸和数值选项会在提交前抛出错误。即使已经读取过可用性，执行命令时仍会重新检查。复制的表格组件通过 `read.authored.gridLocked(element)` 在表格持有待处理行、列或格式建议或作为待处理删除等待时隐藏尺寸调整手柄。
+所有表格转换均接受 `editor` 或活动事务 `tx` 并返回 `boolean`：接受变更返回 `true`；目标不可用、操作被拒绝或内容不变时返回 `false`。整行、整列、整个表格，以及表格、行和单元格的格式更新都会在建议模式下记录，每张表格同时保留一条待处理建议。当编辑器预先拒绝更新（例如同一表格上的第二条待处理行、列或格式建议、已调整列宽表格上的第二条建议列、建议模式下的合并、拆分、行移动或包含合并单元格表格的编辑、编辑模式下对已锁定表格的结构或属性写入，或跨越另一位作者待处理行或列变更的撤销或重做）时，不会提交任何变更。无效尺寸和数值选项会在提交前抛出错误。即使已经读取过可用性，执行命令时仍会重新检查。复制的表格组件通过 `authoredGridLocked(editor, element)` 在表格持有待处理行、列或格式建议或作为待处理删除等待时隐藏尺寸调整手柄。
 
-| 更新方法 | 选项 | 用途 |
+| 转换函数 | 选项 | 用途 |
 | --- | --- | --- |
-| `table.update.insert(options?, placement?)` | `TableCreateOptions`、`BlockInsertOptions` | 插入表格，默认为两行两列。 |
-| `table.update.upsert(options?, placement?)` | `TableCreateOptions`、`BlockUpsertOptions` | 插入表格或替换空目标块。 |
-| `table.update.select(options)` | `TableSelectOptions` | 按 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置标准单元格 `NodeSelection` 并自动补全跨度。 |
-| `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | 在逻辑列边界插入列。 |
-| `table.update.insertRow(options?)` | `TableAxisInsertOptions` | 在逻辑行边界插入行。 |
-| `table.update.duplicateColumn(options?)` | `TableAxisDuplicateOptions` | 在目标列之后复制列并原子扩展 `columnWidths`。 |
-| `table.update.duplicateRow(options?)` | `TableAxisDuplicateOptions` | 在目标行之后复制行。 |
-| `table.update.moveColumn(options)` | `TableAxisMoveOptions` | 移动单个逻辑列（`from?`、`to: 'previous' \| 'next' \| number`）并原子重排 `columnWidths`。 |
-| `table.update.moveRow(options)` | `TableAxisMoveOptions` | 在不跨越 `rowSpan > 1` 单元格的前提下移动单个逻辑行（`from?`、`to: 'previous' \| 'next' \| number`）。 |
-| `table.update.removeColumn(options?)` | `TableTargetOptions` | 删除目标列；没有剩余列时删除表格。 |
-| `table.update.removeRow(options?)` | `TableTargetOptions` | 删除目标行；没有剩余行时删除表格。 |
-| `table.update.remove(options?)` | `TableTargetOptions` | 删除所在表格。 |
-| `table.update.clearCells(options?)` | `TableTargetOptions` | 将目标单元格重置为空默认段落而不抢占选区。 |
-| `table.update.toggleHeader(options)` | `TableToggleHeaderOptions` | 切换或设置目标 `cell`、`row` 或 `column` 范围内的 `header` 状态。 |
-| `table.update.distributeColumns(options?)` | `TableDistributeColumnsOptions` | 按 `width` 平均分配列宽，或通过 `width: null` 清除 `columnWidths` 恢复流式自适应。 |
-| `table.update.merge(options?)` | `TableTargetOptions` | 合并完整的矩形选区。 |
-| `table.update.split(options?)` | `TableTargetOptions` | 拆分一个跨行或跨列单元格。 |
-| `table.update.setCellBackground(options)` | `TableCellBackgroundOptions` | 为精确选中的单元格设置或清除背景。 |
-| `table.update.setCellVerticalAlign(options)` | `TableCellVerticalAlignOptions` | 为精确选中的单元格设置或清除垂直对齐（`'top' \| 'middle' \| 'bottom' \| null`）。 |
-| `table.update.setStyle(options)` | `TableStyleOptions` | 更新可选的表格级样式属性（`borderStyle`、`density`、`layout`、`striped`、`stickyHeader`、`stickyColumn`），省略的默认值会被移除。 |
-| `table.update.sortColumn(options?)` | `TableSortColumnOptions` | 按指定列升序或降序排列正文内容行，同时固定顶部表头行、将空单元格置底并保持非内容行位置不变。 |
-| `table.update.setBorders(options)` | `TableSetBordersOptions` | 替换或清除边框格式。 |
-| `table.update.toggleBorders(options)` | `TableToggleBordersOptions` | 统一切换边框状态，同时保留自定义颜色与样式。 |
-| `table.update.resize(options)` | `TableResizeOptions` | 调整列宽（`{ at?, columns }`）或单行高度（`{ at?, rowIndex, height }`）。 |
+| `tableInsert(target, options?, placement?)` | `TableCreateOptions`、`BlockInsertOptions` | 插入表格，默认为两行两列。 |
+| `tableUpsert(target, options?, placement?)` | `TableCreateOptions`、`BlockUpsertOptions` | 插入表格或替换空目标块。 |
+| `tableSelect(target, options)` | `TableSelectOptions` | 按 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置标准单元格 `NodeSelection` 并自动补全跨度。 |
+| `tableInsertColumn(target, options?)` | `TableAxisInsertOptions` | 在逻辑列边界插入列。 |
+| `tableInsertRow(target, options?)` | `TableAxisInsertOptions` | 在逻辑行边界插入行。 |
+| `tableDuplicateColumn(target, options?)` | `TableAxisDuplicateOptions` | 在目标列之后复制列并原子扩展 `columnWidths`。 |
+| `tableDuplicateRow(target, options?)` | `TableAxisDuplicateOptions` | 在目标行之后复制行。 |
+| `tableMoveColumn(target, options)` | `TableAxisMoveOptions` | 移动单个逻辑列（`from?`、`to: 'previous' \| 'next' \| number`）并原子重排 `columnWidths`。 |
+| `tableMoveRow(target, options)` | `TableAxisMoveOptions` | 在不跨越 `rowSpan > 1` 单元格的前提下移动单个逻辑行（`from?`、`to: 'previous' \| 'next' \| number`）。 |
+| `tableRemoveColumn(target, options?)` | `TableTargetOptions` | 删除目标列；没有剩余列时删除表格。 |
+| `tableRemoveRow(target, options?)` | `TableTargetOptions` | 删除目标行；没有剩余行时删除表格。 |
+| `tableRemove(target, options?)` | `TableTargetOptions` | 删除所在表格。 |
+| `tableClearCells(target, options?)` | `TableTargetOptions` | 将目标单元格重置为空默认段落而不抢占选区。 |
+| `tableToggleHeader(target, options)` | `TableToggleHeaderOptions` | 切换或设置目标 `cell`、`row` 或 `column` 范围内的 `header` 状态。 |
+| `tableDistributeColumns(target, options?)` | `TableDistributeColumnsOptions` | 按 `width` 平均分配列宽，或通过 `width: null` 清除 `columnWidths` 恢复流式自适应。 |
+| `tableMerge(target, options?)` | `TableTargetOptions` | 合并完整的矩形选区。 |
+| `tableSplit(target, options?)` | `TableTargetOptions` | 拆分一个跨行或跨列单元格。 |
+| `tableSetCellBackground(target, options)` | `TableCellBackgroundOptions` | 为精确选中的单元格设置或清除背景。 |
+| `tableSetCellVerticalAlign(target, options)` | `TableCellVerticalAlignOptions` | 为精确选中的单元格设置或清除垂直对齐（`'top' \| 'middle' \| 'bottom' \| null`）。 |
+| `tableSetStyle(target, options)` | `TableStyleOptions` | 更新可选的表格级样式属性（`borderStyle`、`density`、`layout`、`striped`、`stickyHeader`、`stickyColumn`），省略的默认值会被移除。 |
+| `tableSortColumn(target, options?)` | `TableSortColumnOptions` | 按指定列升序或降序排列正文内容行，同时固定顶部表头行、将空单元格置底并保持非内容行位置不变。 |
+| `tableSetBorders(target, options)` | `TableSetBordersOptions` | 替换或清除边框格式。 |
+| `tableToggleBorders(target, options)` | `TableToggleBordersOptions` | 统一切换边框状态，同时保留自定义颜色与样式。 |
+| `tableResize(target, options)` | `TableResizeOptions` | 调整列宽（`{ at?, columns }`）或单行高度（`{ at?, rowIndex, height }`）。 |
 
 `TableCreateOptions` 包含 `rows`、`columns` 和 `header`。行列数必须为正安全整数；`header: true` 将首行设为表头。位置参数为 `BlockInsertOptions`：`at` 指定精确插入位置，`after` 或 `before` 指定当前文档中的块，三者只能选一个；可加 `select`，`replaceEmpty` 只能与 `after` 一起使用或在不指定位置时使用。省略位置时，表格插入在当前所在的表格或块之后。
 
@@ -366,7 +364,7 @@ if (selected) {
 
 背景与边框更新接受 `TableTargetOptions.at`，包括精确的非矩形单元格选区。`setBorders.border` 可以是 `'top'`、`'right'`、`'bottom'`、`'left'`、`'all'` 或 `'outer'`；`toggleBorders.border` 接受四个方向、`'none'` 或 `'outer'`。`TableCellBorder` 包含可选的 `color`、`style`，以及非负有限数值 `width`。
 
-尺寸更新接受 `at?: TableNodeTarget`。在 `editor.update` 回调中，直接通过 `tx.plugin(TablePlugin)` 调用相同的更新方法。
+尺寸更新接受 `at?: TableNodeTarget`。在 `editor.update` 回调中，直接将 `tx` 作为第一个参数传给对应的独立转换函数。
 
 `TablePlugin` 会在渲染后的单元格宿主上绘制结构化单元格选区。自定义 `TableCellPlugin` 组件必须将 `props.attributes`（包括其中的 `ref`）绑定到唯一的标准 `<td>` 或 `<th>` 元素。
 

@@ -20,6 +20,7 @@ import { coversWholeRoot, resetWholeRootBlock } from './delete';
 import { collapseExpandedRange } from './insert';
 import { nodesReplace, nodesReplaceChildren } from './set';
 import { insertTextAtSelection } from './text';
+import { textInsertAt } from './text-at';
 import { insertInlineAtPoint, splitForInsertion } from './text-helpers';
 
 const insertInlineSliceAtPoint = (
@@ -91,7 +92,12 @@ export const replaceTextSelectionSlice = (
         rawTx.setStoredMarks(activeStoredMarks);
         insertTextAtSelection(draft, combined, { root });
       } else {
-        rawTx.insertText(pt.path, pt.offset, combined, root);
+        textInsertAt(
+          rawTx,
+          { offset: pt.offset, path: pt.path },
+          combined,
+          root
+        );
         setCollapsedSelection(
           draft,
           { offset: pt.offset + combined.length, path: pt.path },

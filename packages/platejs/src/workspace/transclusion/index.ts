@@ -7,6 +7,12 @@ import {
   type ElementNode,
   isElementNode,
   sameValue,
+  nodesInsert,
+  nodesRemove,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+  valueGet,
 } from '../../core';
 import {
   type DocUrl,
@@ -652,15 +658,15 @@ export function attachTransclusionPortal(
       : {}),
     type: cfg.elementType,
   };
-  const existingRoots = editor.read.value().roots;
+  const existingRoots = valueGet(editor).roots;
   const commit = editor.update((tx) => {
     if (!existingRoots || !Object.hasOwn(existingRoots, rootKey)) {
-      tx.roots.create(rootKey, bodyNodes);
+      rootsCreate(tx, rootKey, bodyNodes);
     }
     if (input.at) {
-      tx.nodes.insert(portalNode, { at: input.at });
+      nodesInsert(tx, portalNode, { at: input.at });
     } else {
-      tx.nodes.insert(portalNode);
+      nodesInsert(tx, portalNode);
     }
   });
   return commit !== null;
@@ -679,7 +685,7 @@ export function detachTransclusionPortal(
     ...options?.config,
     ...(options?.paragraphType ? { paragraphType: options.paragraphType } : {}),
   });
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const targetNode = getNodeAtLocation(doc, location);
   if (!targetNode || !isElementNode(targetNode)) return false;
   const id = readTransclusionId(targetNode, cfg);
@@ -701,14 +707,14 @@ export function detachTransclusionPortal(
   const runDetach = (
     tx: Parameters<Parameters<Editor['update']>[0] & ((tx: any) => any)>[0]
   ) => {
-    tx.nodes.remove({ at: atSpec });
-    tx.nodes.insert(finalBody, { at: atSpec });
+    nodesRemove(tx, { at: atSpec });
+    nodesInsert(tx, finalBody, { at: atSpec });
     if (
       remainingPortals <= 0 &&
       doc.roots &&
       Object.hasOwn(doc.roots, rootKey)
     ) {
-      tx.roots.delete(rootKey);
+      rootsDelete(tx, rootKey);
     }
   };
   const commit = options?.skipHistory
@@ -1025,7 +1031,7 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
     for (const summary of workspace.list()) {
       const ed = getEditor(summary.id);
       if (!ed) continue;
-      const doc = ed.read.value();
+      const doc = valueGet(ed);
       const visitNodes = (nodes: readonly Descendant[]) => {
         for (const node of nodes) {
           if (!isElementNode(node)) continue;
@@ -1066,13 +1072,13 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
               let baselineContent: readonly ElementNode[] = [];
               if (parsedUrl?.blockId && editedDocId !== parsedUrl.id) {
                 const srcEd = getEditor(parsedUrl.id);
-                const srcBlock = srcEd?.read
-                  .value()
-                  .children.find(
-                    (c) =>
-                      isElementNode(c) &&
-                      (c as Record<string, unknown>).id === parsedUrl.blockId
-                  );
+                const srcBlock = srcEd
+                  ? valueGet(srcEd).children.find(
+                      (c) =>
+                        isElementNode(c) &&
+                        (c as Record<string, unknown>).id === parsedUrl.blockId
+                    )
+                  : undefined;
                 if (srcBlock && isElementNode(srcBlock)) {
                   baselineContent = [cloneValue(srcBlock)];
                 }
@@ -1127,11 +1133,11 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
       if (host.documentId === sourceDocId) continue;
       const hostEd = getEditor(host.documentId);
       if (!hostEd) continue;
-      const hostDoc = hostEd.read.value();
+      const hostDoc = valueGet(hostEd);
       if (hostDoc.roots && Object.hasOwn(hostDoc.roots, rootKey)) {
         if (!sameValue(hostDoc.roots[rootKey], cloned)) {
           hostEd.update((tx) => {
-            tx.roots.replace(rootKey, cloneValue(cloned));
+            rootsReplace(tx, rootKey, cloneValue(cloned));
           });
           updatedDocs.push(host.documentId);
         }
@@ -1147,8 +1153,8 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
           );
           if (!sameValue(hostDoc.children[blockIdx], replacement[0])) {
             hostEd.update((tx) => {
-              tx.nodes.remove({ at: [blockIdx] });
-              tx.nodes.insert(replacement, { at: [blockIdx] });
+              nodesRemove(tx, { at: [blockIdx] });
+              nodesInsert(tx, replacement, { at: [blockIdx] });
             });
             updatedDocs.push(host.documentId);
           }
@@ -1204,7 +1210,7 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
         if (!targetEd) {
           return { ok: false as const, reason: 'target-unavailable' as const };
         }
-        const sourceDoc = sourceEd.read.value();
+        const sourceDoc = valueGet(sourceEd);
         const sourceChildren = sourceDoc.children;
         if (input.blockId) {
           const found = sourceChildren.find(
@@ -1302,7 +1308,7 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
       discoverFromWorkspace(docId);
       const ed = getEditor(docId);
       if (!ed) return;
-      const doc = ed.read.value();
+      const doc = valueGet(ed);
       for (const entry of [...map.values()]) {
         const rootKey = toTransclusionRootKey(entry.id, cfg);
         const rootNodes =

@@ -118,9 +118,9 @@ const rewriteDomEditorCall = (
         'dom-editor-unsupported',
         target.isClipboard
           ? `DOMEditor.clipboard.${target.propName}(...) cannot be rewritten 1:1.`
-          : `DOMEditor.${target.propName}(...) cannot be rewritten 1:1 to editor.api.dom.${target.propName}(...).`,
+          : `DOMEditor.${target.propName}(...) cannot be rewritten 1:1 to a platejs DOM helper.`,
         target.isClipboard
-          ? 'Rewrite manually using editor.api.dom.clipboard.'
+          ? 'Rewrite manually using platejs clipboard helpers.'
           : 'Rewrite manually or verify receiver and arguments.'
       )
     );

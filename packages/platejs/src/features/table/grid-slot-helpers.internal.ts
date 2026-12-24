@@ -7,6 +7,8 @@ import {
   isTextNode,
   type Path,
   type Transaction,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
 import { isRowNode, withSpans } from './grid-layout.internal';
 
@@ -130,16 +132,16 @@ export function replaceTableRowsInTx(
   root?: string,
   nextWidths?: ReadonlyArray<number | null> | null
 ): void {
-  tx.nodes.replaceChildren(nextRows, {
+  nodesReplaceChildren(tx, nextRows, {
     at: tablePath,
     count: table.children.length,
     root,
   });
   if (nextWidths) {
-    tx.setNodeProps(
-      tablePath,
+    nodesSet(
+      tx,
       { colSizes: [...nextWidths], columnWidths: [...nextWidths] },
-      root
+      { at: tablePath, root }
     );
   }
 }

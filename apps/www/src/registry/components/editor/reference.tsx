@@ -1,7 +1,13 @@
 'use client';
 
 import { cn } from 'cn';
-import { type EditorDocumentValue, type ElementNode, IS_APPLE } from 'platejs';
+import {
+  type EditorDocumentValue,
+  type ElementNode,
+  IS_APPLE,
+  nodesBlock,
+  nodesSet,
+} from 'platejs';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
@@ -17,6 +23,7 @@ import {
   BaseReferencePlugin,
   evaluateReferenceDrift,
   extractDocumentReferences,
+  referenceInsert,
 } from 'platejs/reference';
 import * as React from 'react';
 
@@ -735,7 +742,7 @@ export function ReferenceElement(
   const handleUpdatePin = () => {
     if (!pinUpdatePatch || !path) return;
     editor.update((tx) => {
-      tx.nodes.set(pinUpdatePatch, { at: path });
+      nodesSet(tx, pinUpdatePatch, { at: path });
     });
   };
 
@@ -978,7 +985,7 @@ function ReferenceComboboxContent() {
   const workspaceDocs = useWorkspaceDocuments(workspace?.store);
   const activeBlockId = useEditorSelector(
     (current) => {
-      const block = current.read.nodes.block();
+      const block = nodesBlock(current);
       if (!block) return undefined;
       const candidate = block[0] as ElementNode & { id?: unknown };
       return typeof candidate.id === 'string' ? candidate.id : undefined;
@@ -1061,7 +1068,7 @@ function ReferenceComboboxContent() {
         key={item.key}
         className="h-auto min-h-10 items-start px-2.5 py-2"
         onSelect={(tx) => {
-          tx.plugin(ReferencePlugin).insert(buildInsertPayload(item), {
+          referenceInsert(tx, buildInsertPayload(item), {
             trailingSpace: true,
           });
         }}
@@ -1081,7 +1088,7 @@ function ReferenceComboboxContent() {
         key={item.key}
         className="h-auto min-h-8 px-2.5 py-1.5"
         onSelect={(tx) => {
-          tx.plugin(ReferencePlugin).insert(buildInsertPayload(item), {
+          referenceInsert(tx, buildInsertPayload(item), {
             trailingSpace: true,
           });
         }}

@@ -8,6 +8,7 @@ import {
   snapshotThread,
 } from './admission';
 import { commentRevision, readStream, storedStream } from './anchors';
+import { getCommentsEditorRuntime } from './plugin';
 import { deleteSharedThread, storeSharedThread } from './shared-threads';
 import {
   COMMENT_CREATION_HISTORY_EFFECT,
@@ -428,7 +429,7 @@ export function ensureHistoryRegistered(
   ctx: CommentsApiContext
 ): HistoryPortWithEffects | null {
   if (ctx.ed !== ctx.rootEd) {
-    ctx.rootEd.plugin({ key: 'comments' });
+    getCommentsEditorRuntime(ctx.rootEd);
     return getHistoryPort(ctx);
   }
   const port = getHistoryPort(ctx);

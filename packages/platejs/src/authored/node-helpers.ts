@@ -15,6 +15,7 @@ import {
   type TextNode,
   pathHasPrevious,
   pathPrevious,
+  nodeGet,
 } from '../core';
 import { isPlainRecord, isReviewMarkKey } from './verdict-helpers';
 
@@ -47,12 +48,12 @@ export function compositionPoint(
 ) {
   if (
     !pathHasPrevious(point.path) ||
-    !isStruckNode(editor.read.node(point.path, root))
+    !isStruckNode(nodeGet(editor, point.path, root))
   ) {
     return point;
   }
   const path = pathPrevious(point.path);
-  const before = editor.read.node(path, root);
+  const before = nodeGet(editor, path, root);
   if (!isTextNode(before) || isStruckNode(before)) return point;
   const source = before.text + text;
   return editor.kit.inputRules.some(

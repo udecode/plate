@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import type { CompiledKit, Editor as CoreEditor } from '../../core';
+import { getEditableElement } from '../../core';
 import { unwrapParentEditor } from '../../core/commit-pipeline';
 import { isObj } from '../../core/plugin-utils';
 import type { MountedEditorHandle } from '../../dom';
@@ -195,7 +196,7 @@ export function getEditorOwnerDocument(
 ): Document | undefined {
   const own =
     EDITOR_DOM_RUNTIME.get(editor)?.editableElement?.ownerDocument ??
-    (editor.api?.dom?.editable?.() as HTMLElement | null | undefined)
+    (getEditableElement(editor) as HTMLElement | null | undefined)
       ?.ownerDocument;
   if (own) return own;
   const model = unwrapParentEditor(editor);

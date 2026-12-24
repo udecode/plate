@@ -1,11 +1,13 @@
 import type * as React from 'react';
 import { useCallback, useRef } from 'react';
 
+import { nodeGet, nodeKey } from '../../../core';
 import {
-  BaseTablePlugin,
   type TableElement,
   TableMap,
   type TableResize,
+  tableCreateResize,
+  tableResize,
 } from '../../../features/table';
 import { isTableGridLocked } from '../../../features/table/presentation.internal';
 import {
@@ -40,7 +42,7 @@ export function useResizeGesture({
 }: Omit<TableResizeOptions, 'element'> & { element: TableElement | null }) {
   const editor = useOptionalEditor();
   const readOnly = useEditorReadOnly();
-  const key = element && editor?.read.key(element);
+  const key = element && (editor ? nodeKey(editor, element) : undefined);
   const intent = useEditorSelector(
     (ed) => {
       const state = readAuthoredViewState(ed);
@@ -62,7 +64,7 @@ export function useResizeGesture({
         !editor ||
         !key ||
         readOnly ||
-        editor.read.view.isReadOnly() ||
+        editor.state.readOnly ||
         event.defaultPrevented ||
         !event.isPrimary ||
         event.button !== 0 ||
@@ -81,7 +83,6 @@ export function useResizeGesture({
         return false;
       }
       const [current, path] = entry;
-      const plugin = editor.plugin(BaseTablePlugin);
       const isRow = handle.rowIndex !== undefined;
       const scale = getElementTransformScale(table);
       const rawHeight = isRow
@@ -107,7 +108,8 @@ export function useResizeGesture({
               : Math.max(1, Math.round(width));
           })
         : null;
-      const resize = plugin.api.createResize(
+      const resize = tableCreateResize(
+        editor,
         current,
         isRow
           ? { height, rowIndex: handle.rowIndex }
@@ -139,8 +141,8 @@ export function useResizeGesture({
       const valid = () =>
         tableRef.current === table &&
         table.isConnected &&
-        !editor.read.view.isReadOnly() &&
-        editor.read.node(path) === current &&
+        !editor.state.readOnly &&
+        nodeGet(editor, path) === current &&
         !readAuthoredViewState(editor).authoredPreview;
       const { pointerId } = event;
       const move = (ev: PointerEvent) => {
@@ -170,7 +172,7 @@ export function useResizeGesture({
         cancel.current = null;
         try {
           if (ev && valid() && (isRow ? ev.clientY : ev.clientX) !== start) {
-            plugin.update.resize({ at: path, ...value(ev) });
+            tableResize(editor, { at: path, ...value(ev) });
           }
         } finally {
           onResizeEnd();

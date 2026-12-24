@@ -96,7 +96,7 @@ export const commaSpacing: LintRule = {
 通过 `initialState` 设置规则，或把新规则传给 `api.run`：
 
 ```ts
-editor.plugin(BaseLintPlugin).api.run([commaSpacing, fillerWords]);
+lintRun(editor, [commaSpacing, fillerWords]);
 ```
 
 ## 服务端规则
@@ -123,46 +123,56 @@ const terminology: LintRule = {
 
 ## 问题列表
 
-`api.findings()` 按文档顺序返回问题，在 store 的 `version` 变化前始终返回同一个数组。
+`lintFindings(editor)` 按文档顺序返回问题，在 store 的 `version` 变化前始终返回同一个数组。
 在 React 中订阅 store 来读取它：
 
 ```tsx
-import { BaseLintPlugin } from 'platejs/lint';
+import { BaseLintPlugin, lintFindings } from 'platejs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 export function useLintFindings() {
-  const lint = useEditor().plugin(BaseLintPlugin);
+  const editor = useEditor();
+  const lint = editor.plugin(BaseLintPlugin);
+  const getSnapshot = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
     lint.store.subscribe,
-    lint.api.findings,
-    lint.api.findings
+    getSnapshot,
+    getSnapshot
   );
 }
 ```
 
 每个问题包含 `id`、`ruleId`、`severity`、`message`、匹配到的 `text` 和标准化后的
-`fixes`（`readonly LintFix[]`），不包含偏移量。把它的 `id` 传给 `select`、`fix`、`dismiss` 或 `range`：
+`fixes`（`readonly LintFix[]`），不包含偏移量。把它的 `id` 传给 `lintSelect`、`lintFix`、`lintDismiss` 或 `lintRange`：
 
 ```tsx
+import { lintDismiss, lintFix, lintSelect } from 'platejs/lint';
+
 function LintList() {
-  const lint = useEditor().plugin(BaseLintPlugin);
+  const editor = useEditor();
   const findings = useLintFindings();
 
   return (
     <ol>
       {findings.slice(0, 50).map((finding) => (
         <li key={finding.id}>
-          <button onClick={() => lint.update.select(finding.id)} type="button">
+          <button
+            onClick={() => editor.update((tx) => lintSelect(tx, finding.id))}
+            type="button"
+          >
             {finding.message}
           </button>
           {finding.fixes.length > 0 && (
-            <button onClick={() => lint.update.fix(finding.id)} type="button">
+            <button
+              onClick={() => editor.update((tx) => lintFix(tx, finding.id))}
+              type="button"
+            >
               Fix
             </button>
           )}
-          <button onClick={() => lint.api.dismiss(finding.id)} type="button">
+          <button onClick={() => lintDismiss(editor, finding.id)} type="button">
             Dismiss
           </button>
         </li>
@@ -186,9 +196,12 @@ function LintList() {
 `useLintFindingsAt` 返回选区焦点处的所有问题，按严重程度降序排列（`error`、`warning`、`info`）。它在 store 变化和提交后重新读取，因此光标不动时到达的服务端回复也会打开 `LintPopover`：
 
 ```tsx
+import { BaseLintPlugin, lintAt } from 'platejs/lint';
+
 export function useLintFindingsAt() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
+  const getSnapshot = React.useCallback(() => lintAt(editor), [editor]);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lint.store.subscribe(onChange);
@@ -202,7 +215,7 @@ export function useLintFindingsAt() {
     [editor, lint]
   );
 
-  return React.useSyncExternalStore(subscribe, lint.api.at, lint.api.at);
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 ```
 
@@ -226,7 +239,7 @@ export function useLintFindingsAt() {
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseLintPlugin } from 'platejs/lint';
+import { BaseLintPlugin, lintFindings, lintFix } from 'platejs/lint';
 
 const editor = createEditor({
   initialValue,
@@ -234,11 +247,9 @@ const editor = createEditor({
     BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
   ],
 });
-const lint = editor.plugin(BaseLintPlugin);
+const [first] = lintFindings(editor);
 
-const [first] = lint.api.findings();
-
-if (first) lint.update.fix(first.id);
+if (first) lintFix(editor, first.id);
 ```
 
 在 React 中用 `toReactPlugin` 提升插件，并通过 `decorate.attributes` 设置装饰样式。

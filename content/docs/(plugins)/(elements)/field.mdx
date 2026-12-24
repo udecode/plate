@@ -254,16 +254,16 @@ Each field of a name whose fields hold different values reads `answer-conflict`.
 `insert` takes a field's settings and returns its new `fieldId`. Its second argument takes node insert options, such as `at` and `select`.
 
 ```tsx
-import { BaseFieldPlugin } from 'platejs/field';
+import { BaseFieldPlugin, fieldInsert } from 'platejs/field';
 
-const fieldId = editor.plugin(BaseFieldPlugin).update.insert({
+const fieldId = fieldInsert(editor, {
   kind: 'text',
   label: 'Tenant name',
   name: 'tenant_name',
   required: true,
   role: 'tenant',
 });
-const utilitiesId = editor.plugin(BaseFieldPlugin).update.insert({
+const utilitiesId = fieldInsert(editor, {
   kind: 'multiple',
   label: 'Utilities',
   max: 2,
@@ -284,7 +284,7 @@ const utilitiesId = editor.plugin(BaseFieldPlugin).update.insert({
 
 ```tsx
 editor.update((tx) => {
-  tx.plugin(BaseFieldPlugin).update(fieldId, { value: 'Ada Lovelace' });
+  fieldUpdate(tx, fieldId, { value: 'Ada Lovelace' });
 });
 ```
 
@@ -309,7 +309,7 @@ The demo's Pet name field, which the tenant fills, applies when the landlord's P
 
 ```tsx
 editor.update((tx) => {
-  tx.plugin(BaseFieldPlugin).update(petNameId, {
+  fieldUpdate(tx, petNameId, {
     condition: {
       all: [
         { ref: petsId, test: 'equals', value: 'yes' },
@@ -345,14 +345,11 @@ A list folds its tests over three states: holds, fails and waits.
 `read.conditionTargets(fieldId)` returns, in document order, every other field with no path of conditions leading back to `fieldId`, plus every field the condition already names (the field itself included when a test names it). An id that names no field returns an empty list.
 
 ```tsx
-import { BaseFieldPlugin } from 'platejs/field';
-
-const fields = editor.plugin(BaseFieldPlugin).read;
-
-const tenant = fields.field(tenantId);
-const broken = fields.fields().filter((field) => field.problems.length > 0);
-const skipped = fields.fields().filter((field) => field.applies === false);
-const targets = fields.conditionTargets(petNameId);
+import { BaseFieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
+const tenant = fieldRead(editor, tenantId);
+const broken = fieldList(editor).filter((field) => field.problems.length > 0);
+const skipped = fieldList(editor).filter((field) => field.applies === false);
+const targets = fieldConditionTargets(editor, petNameId);
 ```
 
 | Problem | When |
@@ -443,8 +440,9 @@ A client reads one role's answers from the editor and posts them. The server che
 
 ```tsx
 import { FieldPlugin } from 'platejs/field/react';
+import { fieldGetSubmission } from 'platejs/field';
 
-const submission = editor.plugin(FieldPlugin).read.submission('tenant');
+const submission = fieldGetSubmission(editor, 'tenant');
 // { role: 'tenant', values: { tenant: 'Grace Hopper', 'pet-name': 'Milo', rules: true } }
 ```
 
@@ -512,7 +510,7 @@ A template where two roles each wait on the other passes, because a third role's
 
 ### Print the filled document
 
-Render the filled document with `BaseFieldKit` through `platejs/static`, and make its PDF from that output. Static output shows a field other than a checkbox as a blank line when it has no filled answer, while `editor.api.html.serialize()` writes the label in brackets for a field with no answer.
+Render the filled document with `BaseFieldKit` through `platejs/static`, and make its PDF from that output. Static output shows a field other than a checkbox as a blank line when it has no filled answer, while `htmlSerialize(editor)` writes the label in brackets for a field with no answer.
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -545,8 +543,7 @@ import {
   BaseFieldPlugin,
   fieldSubmission,
   readFieldAnswers,
-  startFieldValues,
-} from 'platejs/field';
+  startFieldValues, fieldGetSubmission } from 'platejs/field';
 
 const record = {
   address: '1 Main St',
@@ -566,7 +563,7 @@ const start = startFieldValues(
 if (!start.ok) throw new Error(start.refusals[0].code);
 
 // The tenant fills start.document in an editor whose fillRole is 'tenant'.
-const tenant = editor.plugin(BaseFieldPlugin).read.submission('tenant');
+const tenant = fieldGetSubmission(editor, 'tenant');
 
 // The server applies every role.
 const result = applyFieldValues(template, [app, tenant]);
@@ -659,7 +656,7 @@ In Suggesting mode, a change from a field to a mention shows the field as delete
 
 ## HTML
 
-`editor.api.html.serialize()` writes each field as a `span` with one `data-editor-html-field-*` attribute per property (`data-editor-html-field-min` and `data-editor-html-field-max` included for `multiple` fields). The span's text is the answer, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. The id, kind, label, name and role attributes hold plain text, and the others hold JSON:
+`htmlSerialize(editor)` writes each field as a `span` with one `data-editor-html-field-*` attribute per property (`data-editor-html-field-min` and `data-editor-html-field-max` included for `multiple` fields). The span's text is the answer, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. The id, kind, label, name and role attributes hold plain text, and the others hold JSON:
 
 ```html
 <p>Pets allowed? <span data-editor-html-field-id="pets" data-editor-html-field-kind="choice" data-editor-html-field-label="Pets allowed" data-editor-html-field-name="pets_allowed" data-editor-html-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-editor-html-field-required="true" data-editor-html-field-role="landlord" data-editor-html-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-editor-html-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-editor-html-field-id="pet-name" data-editor-html-field-kind="text" data-editor-html-field-label="Pet name" data-editor-html-field-name="pet_name" data-editor-html-field-required="true" data-editor-html-field-role="tenant">[Pet name]</span></p>

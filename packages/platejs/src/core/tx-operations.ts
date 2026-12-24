@@ -357,11 +357,12 @@ export const spliceText = (
   path: RawPath,
   offset: number,
   insert: string,
-  root?: string
+  root?: string,
+  removed = ''
 ) =>
   pushRootStep(
     draft,
-    { insert, kind: 'spliceText', offset, path, removed: '' },
+    { insert, kind: 'spliceText', offset, path, removed },
     root
   );
 

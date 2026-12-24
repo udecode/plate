@@ -14,9 +14,19 @@ import {
   type TextNode,
   type TextSelection,
   type Transaction,
+  blockAt,
+  blockCount,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
+  chunksGet,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
+  getSurfaceRuntime,
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
 import { definePlugin } from '../../core/define-plugin';
@@ -35,6 +45,12 @@ import {
   isPlainTextPaste,
   markPlainTextPaste,
 } from '../../core/transfer-formats';
+import {
+  pathInsertChildren,
+  pathMoveNode,
+  pathRemoveChildren,
+  pathSplitNode,
+} from '../../core/verbs/path-ops';
 import { isComposingKeyEvent } from '../composing-key';
 import {
   clampOffset,
@@ -187,7 +203,7 @@ export function attachInputController(
   foreignSurfaces: ForeignSurfaceRegistry,
   options: MountOptions & TransferMount['options']
 ): InputControllerHandle {
-  const root = normalizeRoot(options.root ?? editor.read.view?.root?.());
+  const root = normalizeRoot(options.root ?? editor?.state.root);
   const { peerViews } = options;
   const doc = editable.ownerDocument;
   const ua = doc.defaultView?.navigator.userAgent ?? '';
@@ -238,12 +254,13 @@ export function attachInputController(
   let transfer: Transfer | undefined;
 
   const schema = () => editor.kit.schema;
-  const curSel = () => editor.read.selection();
-  const getBlock = (i: number) => editor.read.blockAt(i, root);
-  const atNode = (p: Path) => editor.read.node(p, root);
+  const curSel = () => selectionGet(editor);
+  const getBlock = (i: number) => blockAt(editor, i, root);
+  const atNode = (p: Path) => nodeGet(editor, p, root);
   const txNode = (tx: Transaction, p: Path) =>
     getNodeAtDoc(tx.getValue(), p, root);
   const domSel = () => getSelectionForEditable(editable);
+  const es = () => editor.kit.surfaces.editor;
   const feats = () => inputFeatures(editor);
   const parentOf = (p: Path) => p.slice(0, -1);
   const paraType = () =>
@@ -377,7 +394,7 @@ export function attachInputController(
   });
 
   const keyOf = (n: Descendant) =>
-    editor.read.key(n, root) ?? (0 as unknown as NodeKey);
+    nodeKey(editor, n, root) ?? (0 as unknown as NodeKey);
   const toDom = (p: Point) => toDOMPoint(slotView, p, null, getBlock);
   const hitCoords = (x: number, y: number) =>
     posAtCoords(editable, getBlock, x, y);
@@ -636,7 +653,7 @@ export function attachInputController(
     );
   const setCaret = (tx: Transaction, pt: Point) => tx.setSelection(range(pt));
   const dropAt = (tx: Transaction, p: Path) =>
-    tx.removeNodes(parentOf(p), p.at(-1) ?? 0, 1, root);
+    pathRemoveChildren(tx, parentOf(p), p.at(-1) ?? 0, 1, root);
   const removeInlineAt = (tx: Transaction, p: Path, fb: Point) =>
     setCaret(
       tx,
@@ -711,8 +728,9 @@ export function attachInputController(
           !/^p(?:aragraph)?$/.test(first.type)) &&
         !comparePoints(b, findLastLeafPoint(lastNode, [last]))
       ) {
-        tx.removeNodes([], 0, kids.length, root);
-        tx.insertNodes(
+        pathRemoveChildren(tx, [], 0, kids.length, root);
+        pathInsertChildren(
+          tx,
           [],
           0,
           [
@@ -740,7 +758,7 @@ export function attachInputController(
       kids.length > 1 &&
       noPrefix
     ) {
-      tx.removeNodes([], a.path[0], 1, root);
+      pathRemoveChildren(tx, [], a.path[0], 1, root);
       const idx = Math.min(a.path[0], last - 1);
       const blk = tx.children(root)[idx];
       if (isElementNode(blk)) {
@@ -764,7 +782,7 @@ export function attachInputController(
         return removeInlineAndMergeSiblings({ root }, tx, parent, i, a, true);
       }
       if (b.offset > a.offset) {
-        tx.deleteText(a.path, a.offset, b.offset - a.offset, root);
+        textDeleteAt(tx, a, b.offset - a.offset, root);
       }
       if (
         mode === 'delete' &&
@@ -794,34 +812,58 @@ export function attachInputController(
       isElementNode(startBlock) &&
       noPrefix
     ) {
-      if (start.text.length) tx.deleteText(a.path, 0, start.text.length, root);
+      if (start.text.length) {
+        textDeleteAt(tx, a, start.text.length, root);
+      }
       if (startBlock.children.length > 1) {
-        tx.removeNodes([a.path[0]], 1, startBlock.children.length - 1, root);
+        pathRemoveChildren(
+          tx,
+          [a.path[0]],
+          1,
+          startBlock.children.length - 1,
+          root
+        );
       }
       if (b.path[0] > a.path[0] + 1) {
-        tx.removeNodes([], a.path[0] + 1, b.path[0] - a.path[0] - 1, root);
+        pathRemoveChildren(
+          tx,
+          [],
+          a.path[0] + 1,
+          b.path[0] - a.path[0] - 1,
+          root
+        );
       }
       return a;
     }
     if (!isTextNode(start)) return a;
-    if (b.offset) tx.deleteText(b.path, 0, b.offset, root);
+    if (b.offset) textDeleteAt(tx, { offset: 0, path: b.path }, b.offset, root);
     if (start.text.length > a.offset) {
-      tx.deleteText(a.path, a.offset, start.text.length - a.offset, root);
+      textDeleteAt(tx, a, start.text.length - a.offset, root);
     }
     let common = 0;
     while (a.path[common] === b.path[common]) common += 1;
     for (let i = b.path.length - 1; i > common; i -= 1) {
-      if (b.path[i]) tx.removeNodes(b.path.slice(0, i), 0, b.path[i], root);
+      if (b.path[i]) {
+        pathRemoveChildren(tx, b.path.slice(0, i), 0, b.path[i], root);
+      }
     }
     for (let i = a.path.length - 1; i > common; i -= 1) {
       const parent = a.path.slice(0, i);
       const n = txNode(tx, parent);
       const count = isElementNode(n) ? n.children.length - a.path[i] - 1 : 0;
-      if (count > 0) tx.removeNodes(parent, a.path[i] + 1, count, root);
+      if (count > 0) {
+        pathRemoveChildren(tx, parent, a.path[i] + 1, count, root);
+      }
     }
     const gap = b.path[common] - a.path[common] - 1;
     if (gap > 0) {
-      tx.removeNodes(a.path.slice(0, common), a.path[common] + 1, gap, root);
+      pathRemoveChildren(
+        tx,
+        a.path.slice(0, common),
+        a.path[common] + 1,
+        gap,
+        root
+      );
     }
     const left = blockPath(a.path, tx);
     const nextRight = nextSiblingPath(left);
@@ -844,7 +886,12 @@ export function attachInputController(
       !tx.tags.has?.(DEFER_COMPOSITION_MERGE_TAG)
     ) {
       if (after.text) {
-        tx.insertText(a.path, before.text.length, after.text, root);
+        textInsertAt(
+          tx,
+          { offset: before.text.length, path: a.path },
+          after.text,
+          root
+        );
       }
       dropAt(tx, siblingPath);
     }
@@ -936,19 +983,20 @@ export function attachInputController(
               isTextNode(leaf) &&
               leaf.text[pt.offset] === '\n'
             ) {
-              tx.deleteText(pt.path, pt.offset, 1, root);
+              textDeleteAt(tx, pt, 1, root);
             }
-            if (tx.break?.insert) {
-              tx.break.insert({ at: pt, root });
+            const breakInsertFn = es()?.breakInsert;
+            if (breakInsertFn) {
+              breakInsertFn(tx, { at: pt, root });
               moveFromTx();
             } else {
               const target = blockPath(pt.path, tx);
-              tx.splitNode(pt.path, pt.offset, undefined, root);
+              pathSplitNode(tx, pt.path, pt.offset, root);
               for (let d = pt.path.length - 1; d > target.length; d -= 1) {
-                tx.splitNode(
+                pathSplitNode(
+                  tx,
                   pt.path.slice(0, d - 1),
                   pt.path[d - 1] + 1,
-                  undefined,
                   root
                 );
               }
@@ -966,13 +1014,14 @@ export function attachInputController(
               tx.setStoredMarks(marks);
               marks = null;
             }
-            if (tx.text?.insert) {
-              tx.text.insert(line, { root });
+            const textInsertFn = es()?.textInsert;
+            if (textInsertFn) {
+              textInsertFn(tx, line, { root });
               moveFromTx();
             } else {
               pt = activeMarks
                 ? insertMarkedText(tx, pt, line, activeMarks, root)
-                : (tx.insertText(pt.path, pt.offset, line, root),
+                : (textInsertAt(tx, pt, line, root),
                   { offset: pt.offset + line.length, path: pt.path });
               setCaret(tx, pt);
             }
@@ -1012,11 +1061,11 @@ export function attachInputController(
     if (inCommand) return true;
     if (provisional && committed) {
       const session = editor.getSession();
-      const version = editor.read.docVersion();
+      const version = editor.state.docVersion;
       const cancel = () => {
         if (
           session === editor.getSession() &&
-          editor.read.docVersion() === version
+          editor.state.docVersion === version
         ) {
           editor.applySteps(invertSteps(committed.steps), {
             origin: 'clipboard:cancel',
@@ -1087,11 +1136,12 @@ export function attachInputController(
     force = false
   ): boolean | null => {
     const { inputRules, surfaces } = editor.kit;
-    if (!surfaces.editor || !isCollapsedSelection(at)) return null;
     const isBreak = text === null;
-    const u = editor.update;
+    const cmd = isBreak
+      ? surfaces.editor?.InsertBreak
+      : surfaces.editor?.InsertText;
+    if (!cmd || !isCollapsedSelection(at)) return null;
     if (
-      !(isBreak ? u.break?.insert : u.text?.insert) ||
       !inputRules.some(({ target, trigger }) =>
         isBreak
           ? target === 'insertBreak'
@@ -1117,8 +1167,17 @@ export function attachInputController(
         ) {
           tx.setSelection(at);
         }
-        if (isBreak) u.break.insert({ root });
-        else u.text.insert(text);
+        if (isBreak) {
+          tx.run(
+            cmd as NonNullable<typeof surfaces.editor>['InsertBreak'] & {},
+            { root }
+          );
+        } else {
+          tx.run(
+            cmd as NonNullable<typeof surfaces.editor>['InsertText'] & {},
+            { text }
+          );
+        }
       },
       semOpts(origin, merge)
     );
@@ -1191,7 +1250,7 @@ export function attachInputController(
               after.children.length === 1 &&
               !leaf.text
             ) {
-              tx.removeNodes([], rp[0], 1, root);
+              pathRemoveChildren(tx, [], rp[0], 1, root);
             }
             setCaret(tx, left);
           },
@@ -1202,7 +1261,7 @@ export function attachInputController(
         txSync((tx) => {
           if (!canJoin(lp, lp, tx) || !canJoin(rp, rp, tx)) return;
           const dest = nextSiblingPath(lp);
-          tx.moveNode(rp, dest, root);
+          pathMoveNode(tx, rp, dest, root);
           tx.joinNodes(dest, root);
           setCaret(tx, left);
         }, origin);
@@ -1223,17 +1282,20 @@ export function attachInputController(
     ) {
       const n = rl.text.indexOf('\n');
       txSync((tx) => {
-        if (n) tx.insertText(left.path, left.offset, rl.text.slice(0, n), root);
-        tx.deleteText(right.path, 0, n + 1, root);
+        if (n) {
+          textInsertAt(tx, left, rl.text.slice(0, n), root);
+        }
+        textDeleteAt(tx, { offset: 0, path: right.path }, n + 1, root);
         setCaret(tx, left);
       }, origin);
       return;
     }
     txSync((tx) => {
       if (!canJoin(lp, rp, tx)) return;
-      if (!forward && tx.text?.deleteBackward) {
+      const deleteBackFn = es()?.textDeleteBackward;
+      if (!forward && deleteBackFn) {
         tx.setSelection(sel);
-        tx.text.deleteBackward({ root });
+        deleteBackFn(tx, { root });
       } else {
         tx.joinNodes(rp, root);
         setCaret(tx, left);
@@ -1285,7 +1347,7 @@ export function attachInputController(
             isElementNode(block) &&
             block.children.length === 1
           ) {
-            tx.removeNodes([], p.path[0], 1, root);
+            pathRemoveChildren(tx, [], p.path[0], 1, root);
             setCaret(tx, {
               offset: 0,
               path: [Math.min(p.path[0], other.path[0]), 0],
@@ -1357,20 +1419,22 @@ export function attachInputController(
         removeDefault(sel, type);
         return;
       }
+      const surface = es();
       if (!tx.selection() && r.at === undefined) tx.setSelection(sel);
       if (r.at === undefined) {
-        tx.text[
-          r.direction === 'forward' || r.reverse === false
-            ? 'deleteForward'
-            : 'deleteBackward'
-        ](r);
+        if (r.direction === 'forward' || r.reverse === false) {
+          surface?.textDeleteForward?.(tx, r);
+        } else {
+          surface?.textDeleteBackward?.(tx, r);
+        }
       } else if (
         Array.isArray(r.at) &&
         (r.offset !== undefined || r.length !== undefined)
       ) {
-        tx.text.delete(r.at, r.offset, r.length, r.root);
+        surface?.textDelete?.(tx, r.at, r.offset, r.length, r.root);
       } else {
-        tx.text.delete(
+        surface?.textDelete?.(
+          tx,
           r.direction !== undefined && r.reverse === undefined
             ? { ...r, reverse: r.direction === 'backward' }
             : r
@@ -1571,7 +1635,7 @@ export function attachInputController(
             rec.splitReset !== undefined ||
             (rec.root !== undefined && rec.root !== root))
         ) {
-          tx.break.insert(rec);
+          es()?.breakInsert?.(tx, rec as any);
           return;
         }
         edit(sel, '\n', origin);
@@ -1601,13 +1665,14 @@ export function attachInputController(
             !(event as InputEvent).isComposing &&
             (type === 'insertText' || type === 'insertReplacementText')
           ) {
-            tx.slice?.replace(
+            es()?.sliceReplace?.(
+              tx,
               { content: [mkPara(text)], openEnd: 0, openStart: 0 },
               { root }
             );
           }
         } else if (fromKey) {
-          tx.nodes?.remove({ at: current });
+          es()?.nodesRemove?.(tx, { at: current });
         }
         return;
       }
@@ -1616,7 +1681,7 @@ export function attachInputController(
       if (path.length > 1) removeInlineAt(tx, path, sel.focus);
       else {
         const pt = adjacent(sel.focus, !back) ?? adjacent(sel.focus, back);
-        tx.removeNodes([], path[0], 1, root);
+        pathRemoveChildren(tx, [], path[0], 1, root);
         if (pt) {
           setCaret(tx, {
             ...pt,
@@ -1913,7 +1978,7 @@ export function attachInputController(
       usesAppleDOMHotkeys(doc);
     const setRoot = isSetRoot();
     if (!lineKey && (ctrlKey || metaKey) && !altKey && keyLower === 'a') {
-      const blocks = editor.read.children(root);
+      const blocks = childrenGet(editor, root);
       const idx = setRoot ? activeSel()?.focus.path[0] : undefined;
       const last = idx === undefined ? blocks.at(-1) : blocks[idx];
       if (!last) return;
@@ -1990,7 +2055,7 @@ export function attachInputController(
         txSync(
           (tx) => {
             const i = sel.focus.path[0] + 1;
-            tx.insertNodes([], i, [mkPara()], root);
+            pathInsertChildren(tx, [], i, [mkPara()], root);
             setCaret(tx, { offset: 0, path: [i, 0] });
           },
           'input:insertParagraph',
@@ -2140,6 +2205,11 @@ export function attachInputController(
     }
   };
 
+  const surfaceClipboard = () => {
+    const rt = getSurfaceRuntime(editor);
+    return rt ? es()?.getClipboard?.(rt) : undefined;
+  };
+
   const paste = (event: Event) => {
     if (event.defaultPrevented || isForeignEvent(event)) return;
     const data = (event as ClipboardEvent).clipboardData;
@@ -2147,7 +2217,7 @@ export function attachInputController(
     if (takePlainPasteShortcut()) markPlainTextPaste(data);
     prevent(event);
     if (readOnly) return;
-    const clipboard = editor.api.dom?.clipboard;
+    const clipboard = surfaceClipboard();
     const sel = activeSel();
     const text = data.getData('text/plain');
     const upload =
@@ -2157,16 +2227,16 @@ export function attachInputController(
     const inserted = Boolean(
       upload
         ? upload(data.files, { replaceEmpty: true })
-        : !sel && editor.read.blockCount(root) === 0 && text
+        : !sel && blockCount(editor, root) === 0 && text
           ? editor.tx(
               (tx) => {
                 tx.tags.add('paste');
-                tx.insertNodes([], 0, [mkPara(text)], root);
+                pathInsertChildren(tx, [], 0, [mkPara(text)], root);
                 setCaret(tx, { offset: text.length, path: [0, 0] });
               },
               { merge: false, origin: 'clipboard:paste' }
             )
-          : clipboard?.insertData
+          : clipboard
             ? clipboard.insertData(data)
             : text &&
               sel &&
@@ -2197,8 +2267,8 @@ export function attachInputController(
       return;
     }
     prevent(event);
-    const cb = editor.api.dom?.clipboard;
-    if (cb?.writeSelection) cb.writeSelection(data);
+    const cb = surfaceClipboard();
+    if (cb) cb.writeSelection(data);
     else if (sel) {
       const [a, b] = orderedSelectionPoints(sel);
       let out = '';
@@ -2225,7 +2295,10 @@ export function attachInputController(
     }
     if (event.type === 'cut' && !readOnly) {
       if (nodeSel) {
-        txSync((tx) => tx.nodes?.remove({ at: current }), 'clipboard:cut');
+        txSync(
+          (tx) => es()?.nodesRemove?.(tx, { at: current }),
+          'clipboard:cut'
+        );
       } else if (sel) edit(sel, '', 'clipboard:cut');
     }
   };
@@ -2424,7 +2497,7 @@ export function attachInputController(
         if (from === undefined || to === undefined || from === to) return;
         prevent(ev);
         editor.tx(
-          (tx) => tx.moveNode([from], [from < to ? to - 1 : to], root),
+          (tx) => pathMoveNode(tx, [from], [from < to ? to - 1 : to], root),
           { origin: 'input:drop' }
         );
       },
@@ -2503,20 +2576,20 @@ export function attachInputController(
           return;
         }
         const sel = selection();
-        const blockCount = editor.read.blockCount(root);
+        const currentBlockCount = blockCount(editor, root);
         const detached = (el: HTMLElement | null | false) =>
           Boolean(el && !editable.contains(el));
         if (
-          blockCount > 0 &&
+          currentBlockCount > 0 &&
           (detached(sel && blockEl(sel.focus.path[0])) ||
             detached(blockEl(0)) ||
             (slotView.getMountedCount() > 0 && !editable.childElementCount))
         ) {
           observer.ignore(() =>
             slotView.mountAll(
-              editor.read.children(root),
+              childrenGet(editor, root),
               keyOf,
-              editor.read.chunks(root)
+              chunksGet(editor, root)
             )
           );
           if (!readOnly && sel && !isComposing) {

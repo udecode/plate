@@ -5,6 +5,9 @@ import {
   type ElementNode,
   type NodeKey,
   isElementNode,
+  childrenGet,
+  nodesReplaceChildren,
+  valueReplace,
 } from 'platejs';
 import type {
   MarkdownSliceParseResult,
@@ -298,7 +301,9 @@ export function useMarkdownStreamPlayer({
 
   const reset = () => {
     cancel();
-    editor.update({ history: 'skip' }).value.replace({ children: [] });
+    editor.update({ history: 'skip' }, (tx) => {
+      valueReplace(tx, { children: [] });
+    });
     setStaticDocument(undefined);
     liveAdapter.current = emptyAdapter();
     setPosition(0);
@@ -801,7 +806,7 @@ function applyStreamSnapshot(
   owner: MarkdownStream,
   nodes: readonly Descendant[]
 ): LiveAdapterState {
-  const currentChildren = editor.read.children();
+  const currentChildren = childrenGet(editor);
   let start = 0;
 
   if (prev.stream === owner) {
@@ -860,7 +865,7 @@ function applyStreamSnapshot(
           nextBlock.children.length > rowStart
         ) {
           editor.update({ history: 'skip' }, (tx) => {
-            tx.nodes.replaceChildren(nextBlock.children.slice(rowStart), {
+            nodesReplaceChildren(tx, nextBlock.children.slice(rowStart), {
               at: [start],
               index: rowStart,
             });
@@ -872,15 +877,17 @@ function applyStreamSnapshot(
 
   if (!updatedTableInPlace) {
     if (start === 0) {
-      editor.update({ history: 'skip' }).value.replace({ children: nodes });
+      editor.update({ history: 'skip' }, (tx) => {
+        valueReplace(tx, { children: nodes });
+      });
     } else {
       editor.update({ history: 'skip' }, (tx) => {
-        tx.nodes.replaceChildren(nodes.slice(start), { at: [], index: start });
+        nodesReplaceChildren(tx, nodes.slice(start), { at: [], index: start });
       });
     }
   }
 
-  const nextChildren = editor.read.children();
+  const nextChildren = childrenGet(editor);
   const lastChild = nextChildren.at(-1);
 
   return {

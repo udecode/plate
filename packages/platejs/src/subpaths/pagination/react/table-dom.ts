@@ -1,4 +1,5 @@
 import type { Editor, NodeKey } from '../../../core';
+import { nodesGet, pointsEnd } from '../../../core';
 import {
   isHeaderMirrorRow,
   isNativePageGapRow,
@@ -112,9 +113,9 @@ function focusSourceHeaderRowCell(
   const cellKey = sourceCell?.getAttribute('data-editor-node-key');
   if (!cellKey || !sourceCell) return;
 
-  const entry = editor.read.nodes.get(cellKey as unknown as NodeKey);
+  const entry = nodesGet(editor, cellKey as unknown as NodeKey);
   if (entry) {
-    const endPoint = editor.read.points.end(entry[1]);
+    const endPoint = pointsEnd(editor, entry[1]);
     if (endPoint) {
       editor.tx((tx) => {
         tx.setSelection({ anchor: endPoint, focus: endPoint, kind: 'text' });
@@ -183,7 +184,7 @@ export function createTableHeaderMirrorManager(
       // native-override: continuation header mirror is non-editable view chrome so primary click routes selection to the real first-page header cell instead of placing a broken caret
       event.preventDefault();
       event.stopPropagation();
-      if (!editor || editor.read.view.isReadOnly()) return;
+      if (!editor || editor.state.readOnly) return;
       const currentSource = mirrorSourceMap.get(mirrorTr);
       if (currentSource?.isConnected) {
         focusSourceHeaderRowCell(

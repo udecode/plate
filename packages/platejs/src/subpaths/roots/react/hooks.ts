@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import type { ElementNode, Selection } from '../../../core';
+import { nodeKey as plateNodeKey, selectionGet } from '../../../core';
 import { resolveParkedViewCaret } from '../../../core/view-carets';
 import { clearDOMSelection } from '../../../dom';
 import {
@@ -54,8 +55,8 @@ export function useChildRoot(
   const editor = useCoreOptionalEditor();
   const targetElement = element ?? ctx?.element;
   const nodeKey =
-    (targetElement && editor && typeof editor.read?.key === 'function'
-      ? editor.read.key(targetElement, ctx?.root)
+    (targetElement && editor
+      ? plateNodeKey(editor, targetElement, ctx?.root)
       : null) ??
     ctx?.nodeKey ??
     null;
@@ -304,7 +305,7 @@ export function useRootChrome<const TRoot extends string = string>(
           if (selection === 'restore') {
             const saved =
               resolveParkedViewCaret(editor) ??
-              editor.read.selection() ??
+              selectionGet(editor) ??
               getSavedRootSelection(editor, targetRootKey);
             nextSel = clampSelectionToRoot(editor, targetRootKey, saved);
           }

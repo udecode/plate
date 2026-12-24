@@ -1,3 +1,4 @@
+import { getEditableElement } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import {
   getInternalEditorRuntimeOwner,
@@ -22,9 +23,7 @@ const isEditableHost = (
 ): boolean => {
   const target = host.view ?? fallbackEditor;
 
-  return (
-    !target.read.view.isReadOnly() && readShownPreview(target) === undefined
-  );
+  return !target.state.readOnly && readShownPreview(target) === undefined;
 };
 
 const pickConnectedHost = (
@@ -133,13 +132,13 @@ export const resolveInkHost = (editor: Editor): InkLayerHost => {
     return {
       editable: registered.editable?.isConnected
         ? registered.editable
-        : (registered.view ?? editor).api.dom.editable(),
+        : getEditableElement(registered.view ?? editor),
       layer: registered.layer,
       view: registered.view ?? editor,
     };
   }
 
-  const editable = editor.api.dom.editable();
+  const editable = getEditableElement(editor);
 
   return {
     editable: editable?.isConnected ? editable : null,

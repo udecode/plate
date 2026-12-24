@@ -1,4 +1,10 @@
-import { isElementNode, isTextNode, rangeEnd, rangeStart } from '../../../core';
+import {
+  isElementNode,
+  isTextNode,
+  rangeEnd,
+  rangeStart,
+  nodesBlocks,
+} from '../../../core';
 import {
   type Editor,
   isRelativeAnchorOffset,
@@ -380,15 +386,15 @@ const resolveHeadlessBlock = ({
   live: InkLiveBlock;
   now: ReturnType<typeof inkText>;
 }> | null => {
-  const now = inkText(editor.read.schema, node);
+  const now = inkText(editor.state.schema, node);
   const isVoidBlock =
     savedCopy !== undefined &&
     savedCopy.lines.length === 0 &&
     isElementNode(node) &&
-    (editor.read.schema.isVoid(node) ||
+    (editor.state.schema.isVoid(node) ||
       Boolean(
         (
-          editor.read.schema as { isObject?: (n: unknown) => boolean }
+          editor.state.schema as { isObject?: (n: unknown) => boolean }
         ).isObject?.(node)
       ));
 
@@ -532,13 +538,13 @@ const relocateMarkViaTextQuote = (
   if (relocated.status === 'orphaned') return null;
 
   const startOffset = pointOffsetInBlock(
-    editor.read.schema,
+    editor.state.schema,
     holder.node,
     holder.path,
     rangeStart(relocated.range)
   );
   const endOffset = pointOffsetInBlock(
-    editor.read.schema,
+    editor.state.schema,
     holder.node,
     holder.path,
     rangeEnd(relocated.range)
@@ -695,7 +701,7 @@ function prepareHeadlessPassage(
   if (!primary) return null;
 
   const { allExactSingleCopy, isVoidBlock, lines, live, now } = primary;
-  const voidLabels = collectInlineVoidLabels(editor.read.schema, holder.node);
+  const voidLabels = collectInlineVoidLabels(editor.state.schema, holder.node);
   const passageEnd = passage.start + passage.text.length;
   const visibleLines: Array<{ line: InkLine; start: number }> = [];
   let [minX, minY, maxX, maxY] = [
@@ -1086,7 +1092,7 @@ export function overlayInkOnStaticHtmlFor(
 
   const pathByBlockId = new Map<string, string>();
 
-  for (const [node, path] of editor.read.nodes.blocks({
+  for (const [node, path] of nodesBlocks(editor, {
     at: [],
     mode: 'lowest',
   })) {

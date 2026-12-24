@@ -12,6 +12,12 @@ import {
   serializeAttrs,
   serializeStyle,
   type TextNode,
+  nodeGet,
+  selectionGet,
+  valueGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
 import type { TableClipboardCtx } from '../../dom/input/table-types';
 
@@ -36,7 +42,7 @@ function resolveSelectedTableCells(
         : rawSel.root
       : undefined;
   if (rawSelRoot !== targetRoot) return null;
-  const readNodeAt = (p: Path) => ctx.editor.read.node(p, targetRoot);
+  const readNodeAt = (p: Path) => nodeGet(ctx.editor, p, targetRoot);
 
   let tablePath: Path | null = null;
   let candidatePaths: readonly Path[] = [];
@@ -203,7 +209,7 @@ export function tryPasteTableRectangle(
   );
   if (pasteColCount === 0) return false;
 
-  const rawSel = ctx.editor.read.selection();
+  const rawSel = selectionGet(ctx.editor);
   let targetTablePath: Path | null = null;
   let anchorRow = 0;
   let anchorCol = 0;
@@ -353,13 +359,12 @@ export function tryPasteTableRectangle(
                 isElementNode(c) &&
                 Boolean((c as Record<string, unknown>).header)
             );
-          tx.insertNodes(
-            [...tablePathFinal, r],
-            row.children.length,
+          nodesInsert(
+            tx,
             Array.from({ length: missing }, () =>
               makeEmptyCell(rowCellType, allHeaders)
             ),
-            ctx.root
+            { at: [...tablePathFinal, r, row.children.length], root: ctx.root }
           );
         }
         const tableRec = targetTable as Record<string, unknown>;
@@ -384,7 +389,7 @@ export function tryPasteTableRectangle(
           widthPatch.colSizes = extendWidths(tableRec.colSizes);
         }
         if (Object.keys(widthPatch).length > 0) {
-          tx.setNodeProps(tablePathFinal, widthPatch, ctx.root);
+          nodesSet(tx, widthPatch, { at: tablePathFinal, root: ctx.root });
         }
       }
       if (neededRows > existingRowCount) {
@@ -398,7 +403,10 @@ export function tryPasteTableRectangle(
             type: rowType,
           })
         );
-        tx.insertNodes(tablePathFinal, existingRowCount, newRows, ctx.root);
+        nodesInsert(tx, newRows, {
+          at: [...tablePathFinal, existingRowCount],
+          root: ctx.root,
+        });
       }
       const pastedPaths: Path[] = [];
       for (let dr = 0; dr < pastedRows.length; dr += 1) {
@@ -426,14 +434,17 @@ export function tryPasteTableRectangle(
                   },
                 ];
           if (liveCell.children.length > 0) {
-            tx.removeNodes(
-              targetCellPath,
-              0,
-              liveCell.children.length,
-              ctx.root
-            );
+            nodesReplaceChildren(tx, [], {
+              at: targetCellPath,
+              count: liveCell.children.length,
+              index: 0,
+              root: ctx.root,
+            });
           }
-          tx.insertNodes(targetCellPath, 0, nextChildren, ctx.root);
+          nodesInsert(tx, nextChildren, {
+            at: [...targetCellPath, 0],
+            root: ctx.root,
+          });
           pastedPaths.push(targetCellPath);
         }
       }
@@ -509,7 +520,7 @@ export function extractTableCopySlice(
   };
   const roots = ctx.collectReferencedRoots(
     [slicedTable],
-    ctx.editor.read.value().roots
+    valueGet(ctx.editor).roots
   );
   return {
     content: [slicedTable],

@@ -7,10 +7,25 @@ import {
   type Value,
   isElementNode,
   nodeText,
+  nodesById,
+  nodesSet,
+  textDelete,
+  textInsert,
+  valueGet,
 } from 'platejs';
 import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseInkPlugin, type InkMark } from 'platejs/ink';
+import {
+  authoredChanges,
+  authoredDecide,
+  authoredPropose,
+} from 'platejs/authored';
+import {
+  type InkMark,
+  inkShownMarks,
+  inkCopy,
+  inkSetDigitized,
+  inkSubmitRound,
+} from 'platejs/ink';
 
 export const INK_STEER_CARD_TYPE = 'inkSteerCard';
 export const INK_STEER_CARD_ID = 'plan-card';
@@ -281,9 +296,8 @@ const blocksOfMark = (
   mark: InkMark,
   gesture: InkSteerGestureKind
 ) => {
-  const ink = editor.plugin(BaseInkPlugin).read;
   const boxes = mark.blocks.flatMap((b) => {
-    const c = ink.copy(b.copy);
+    const c = inkCopy(editor, b.copy);
 
     return c
       ? [{ h: c.height, id: c.block, l: b.left, t: b.top, w: c.width }]
@@ -294,9 +308,9 @@ const blocksOfMark = (
 
   if (boxes.length <= 1) return allIds;
   if (gesture === 'circle') {
-    const order = editor.read
-      .value()
-      .children.map((n) => (typeof n.id === 'string' ? n.id : ''));
+    const order = valueGet(editor).children.map((n) =>
+      typeof n.id === 'string' ? n.id : ''
+    );
     const idx = boxes.map((b) => order.indexOf(b.id)).filter((i) => i !== -1);
     const inside = boxes
       .filter((b) => pointInPoly(b.l + b.w / 2, b.t + b.h / 2, mark.samples))
@@ -339,7 +353,7 @@ export const classifyInkSteerMarks = (editor: Editor): InkSteerTarget[] => {
     }
   >();
 
-  for (const mark of editor.plugin(BaseInkPlugin).read.shownMarks()) {
+  for (const mark of inkShownMarks(editor)) {
     const gesture = classifyInkSteerStroke(mark.samples);
 
     for (const blockId of blocksOfMark(editor, mark, gesture)) {
@@ -439,7 +453,7 @@ export const buildInkPreviewSvg = (marks: readonly InkMark[]) => {
 };
 
 export const readInkSteerCard = (editor: Editor) => {
-  const e = editor.read.nodes.byId(INK_STEER_CARD_ID);
+  const e = nodesById(editor, INK_STEER_CARD_ID);
 
   return e && isElementNode(e.node) && isCardData(e.node.card)
     ? {
@@ -463,10 +477,9 @@ export const applyScopedInkSteer = (
   const sections = [...new Set(targets.map((t) => t.section))];
   const markIds = [...new Set(targets.flatMap((t) => t.markIds))];
   const pendingRoots = new Set(
-    editor
-      .plugin(AuthoredPlugin)
-      .read.changes()
-      .items.flatMap((c) => c.ranges.map((r) => r.anchor.path[0]))
+    authoredChanges(editor).items.flatMap((c) =>
+      c.ranges.map((r) => r.anchor.path[0])
+    )
   );
   const proseTargets: Array<{
     blockId: string;
@@ -499,7 +512,7 @@ export const applyScopedInkSteer = (
     const nexts = cut ? ['', ''] : [row[4], row[5]];
 
     for (const [i, blockId] of [row[0], row[1]].entries()) {
-      const entry = editor.read.nodes.byId(blockId);
+      const entry = nodesById(editor, blockId);
 
       if (!entry) continue;
       const hasPending = pendingRoots.has(entry.path[0]);
@@ -523,16 +536,15 @@ export const applyScopedInkSteer = (
     aiView.update((tx) => {
       tx.history.newBatch();
       for (const path of pendingPaths) {
-        tx.plugin(AuthoredPlugin).decide({ action: 'reject', at: path });
+        authoredDecide(tx, { action: 'reject', at: path });
       }
       if (nextCard && card) {
-        tx.nodes.set({ pendingSteer: nextCard }, { at: card.path });
+        nodesSet(tx, { pendingSteer: nextCard }, { at: card.path });
       }
       if (markIds.length > 0) {
-        const ink = tx.plugin(BaseInkPlugin);
-        const round = ink.submitRound(markIds, { status: 'pending' });
+        const round = inkSubmitRound(tx, markIds, { status: 'pending' });
 
-        ink.setDigitized(markIds, {
+        inkSetDigitized(tx, markIds, {
           at: Date.now(),
           by: 'ai',
           ...(round ? { roundId: round.id } : {}),
@@ -542,7 +554,7 @@ export const applyScopedInkSteer = (
   }
 
   const edits = proseTargets.flatMap(({ blockId, next, section }) => {
-    const entry = editor.read.nodes.byId(blockId);
+    const entry = nodesById(editor, blockId);
     const hunks = diffInkSteerWords(entry ? nodeText(entry.node) : '', next);
 
     return hunks.length > 0 ? [{ blockId, hunks, section }] : [];
@@ -552,11 +564,11 @@ export const applyScopedInkSteer = (
     aiView.update((tx) => {
       if (started) tx.history.merge();
       else tx.history.newBatch();
-      tx.plugin(AuthoredPlugin).propose({
+      authoredPropose(tx, {
         data: { reason: instruction.trim() || 'Steered by ink' },
       });
       const pt = (id: string, o: number) => {
-        const e = tx.nodes.byId(id);
+        const e = nodesById(tx, id);
         const p =
           e && isElementNode(e.node) ? pointAtOffset(e.node, e.path, o) : null;
 
@@ -569,11 +581,11 @@ export const applyScopedInkSteer = (
 
           if (!start || !end) continue;
           if (h.end > h.start) {
-            tx.text.delete({ at: { anchor: start, focus: end } });
+            textDelete(tx, { at: { anchor: start, focus: end } });
           }
           const at = h.insert ? pt(blockId, h.start) : null;
 
-          if (at) tx.text.insert(h.insert, { at });
+          if (at) textInsert(tx, h.insert, { at });
         }
       }
     });
@@ -606,9 +618,10 @@ const decide = (editor: Editor, action: 'accept' | 'reject', all: boolean) => {
   if (!all && !card?.pending) return false;
   editor.update((tx) => {
     tx.history.newBatch();
-    if (all) tx.plugin(AuthoredPlugin).decide({ action, all: true });
+    if (all) authoredDecide(tx, { action, all: true });
     if (card?.pending) {
-      tx.nodes.set(
+      nodesSet(
+        tx,
         action === 'accept'
           ? { card: card.pending, pendingSteer: null }
           : { pendingSteer: null },
@@ -637,10 +650,10 @@ export const updateInkSteerCard = (
   if (!card || !isCardData(next)) return;
   editor.update((tx) => {
     tx.history.newBatch();
-    tx.nodes.set({ card: next }, { at: card.path });
+    nodesSet(tx, { card: next }, { at: card.path });
   });
 };
 
 export const countPendingSteer = (editor: Editor) =>
-  editor.plugin(AuthoredPlugin).read.changes().items.length +
+  authoredChanges(editor).items.length +
   (readInkSteerCard(editor)?.pending ? 1 : 0);

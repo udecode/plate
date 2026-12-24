@@ -8,6 +8,13 @@ import {
   ChevronRightIcon,
 } from 'lucide-react';
 import {
+  focusEditor,
+  pointsAfter,
+  resolveWindow,
+  selectionSet,
+  SetNodes,
+} from 'platejs';
+import {
   formatDateValue,
   parseCanonicalDateValue,
   DatePlugin,
@@ -282,8 +289,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
     if (!open) return undefined;
 
     const view =
-      editor.api.dom.resolveWindow() ??
-      (typeof window === 'undefined' ? null : window);
+      resolveWindow(editor) ?? (typeof window === 'undefined' ? null : window);
 
     if (!view) return undefined;
 
@@ -328,7 +334,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 
   const confirmDate = React.useCallback(
     (day: string) => {
-      const point = editor.read.points.after(element);
+      const point = pointsAfter(editor, element);
       const value = formatDateReminderValue({
         ...parseDateReminderValue(element.value),
         date: day,
@@ -336,9 +342,15 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 
       // Move the selection before saving, so undoing the save
       // keeps the caret outside the chip.
-      if (point) editor.update.selection.set(point);
-      if (value !== element.value) {
-        editor.update.nodes.set({ value }, { at: element });
+      if (point && !editor.state.readOnly) {
+        editor.update((tx) => {
+          selectionSet(tx, point);
+        });
+      }
+      if (value !== element.value && !editor.state.readOnly) {
+        editor.update((tx) => {
+          tx.run(SetNodes, { options: { at: element }, props: { value } });
+        });
       }
       pickedRef.current = true;
       setOpenState(false);
@@ -402,7 +414,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
               // The popover returns focus to the chip on close; after a
               // picked day, hand typing back to the caret after the date.
               pickedRef.current = false;
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
             onPointerDown={() => {
               openAtPointerDownRef.current = openRef.current;
@@ -541,10 +553,12 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
               <DateReminderControls
                 value={parsed}
                 onChange={(next) => {
-                  editor.update.nodes.set(
-                    { value: formatDateReminderValue(next) },
-                    { at: element }
-                  );
+                  editor.update((tx) => {
+                    tx.run(SetNodes, {
+                      options: { at: element },
+                      props: { value: formatDateReminderValue(next) },
+                    });
+                  });
                 }}
               />
             ) : null}

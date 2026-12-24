@@ -1,6 +1,13 @@
 'use client';
 
-import { nodeText } from 'platejs';
+import {
+  nodeText,
+  childrenGet,
+  focusEditor,
+  pointsStart,
+  selectionSet,
+  startEditorDrag,
+} from 'platejs';
 import { dragRuntime } from 'platejs/dnd';
 import {
   definePlugin,
@@ -33,14 +40,14 @@ const FixtureDraggable = ({
       type="button"
       onClick={() => {
         editor.update((tx) => {
-          const start = tx.points.start(renderPath);
+          const start = pointsStart(tx, renderPath);
 
-          if (start) tx.selection.set(start);
+          if (start) selectionSet(tx, start);
         });
-        editor.api.dom.focus();
+        focusEditor(editor);
       }}
       onDragStart={(event) => {
-        if (!editor.api.dom.drag.start(event.nativeEvent, { node: element })) {
+        if (!startEditorDrag(editor, event.nativeEvent, { node: element })) {
           event.preventDefault();
         }
       }}
@@ -83,7 +90,7 @@ const FixtureDndPlugin = definePlugin('fixtureDnd', {
 });
 
 const EditorModel = ({ id }: { id: string }) => {
-  const value = useEditorSelector((editor) => editor.read.children(), {
+  const value = useEditorSelector((editor) => childrenGet(editor), {
     dependsOn: 'document',
     equalityFn: Object.is,
   });

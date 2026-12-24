@@ -1,4 +1,4 @@
-import { rangeIsCollapsed } from 'platejs';
+import { rangeIsCollapsed, selectionGet, textString } from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -90,7 +90,7 @@ const HoveringToolbar = ({
   const ref = useRef<HTMLDivElement | null>(null);
   const editor = useEditor();
   const inFocus = useEditorFocused();
-  const selection = useEditorSelector((current) => current.read.selection(), {
+  const selection = useEditorSelector((current) => selectionGet(current), {
     dependsOn: ['selection', 'document'],
   });
   const geometry = useSelectionGeometry({ editableRef });
@@ -106,7 +106,7 @@ const HoveringToolbar = ({
       !selection ||
       !inFocus ||
       rangeIsCollapsed(selection) ||
-      editor.read.text.string(selection) === '' ||
+      textString(editor, selection) === '' ||
       !geometry?.visible
     ) {
       el.removeAttribute('style');

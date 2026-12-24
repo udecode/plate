@@ -7,7 +7,7 @@ import { historyKey } from './android';
 function blocksEdits(editor: Editor) {
   const view = EDITOR_INTERNALS.get(editor);
   return (
-    editor.read.readOnly() ||
+    editor.state.readOnly ||
     !!view?.getActiveProjectionMode?.() ||
     view?.getViewScopeChain?.().some(({ lens }) => {
       const blocks = asObject(lens?.definition)?.blocks;

@@ -5,12 +5,22 @@ import {
   definePlugin,
   editorCommands,
   property,
+  redo,
   schema,
+  textInsert,
+  undo,
+  nodesAbove,
+  selectionGet,
 } from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredMark,
   authored,
+  authoredChanges,
+  authoredSubscribeRefusals,
+  authoredView,
+  authoredDecide,
+  authoredSetView,
 } from 'platejs/authored';
 import type { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
 import type { DOMSpec } from 'platejs/dom';
@@ -84,14 +94,14 @@ const inlineSchema = definePlugin('authoredExampleInlineSchema', {
 const codeLines = definePlugin('authoredExampleCodeLines', {
   commands: ({ handle }) => [
     handle(editorCommands.insertBreak, ({ state }) => {
-      const selection = state.selection();
+      const selection = selectionGet(state);
 
-      if (!selection || !state.nodes.above({ at: selection, type: 'code' })) {
+      if (!selection || !nodesAbove(state, { at: selection, type: 'code' })) {
         return false;
       }
 
       return state.transaction((tx) => {
-        tx.text.insert('\n', { at: selection });
+        textInsert(tx, '\n', { at: selection });
       });
     }),
   ],
@@ -394,20 +404,16 @@ const ReviewEditable = ({
 };
 
 const ReviewSurface = ({
-  authoring,
   external,
   label,
 }: {
-  authoring: ReturnType<typeof authored>;
   external?: 'codemirror' | 'textarea';
   label: string;
 }) => {
   const editor = useEditor();
-  const review = editor.plugin(authoring);
-  const historyPortal = editor.plugin(historyPlugin);
   const readOnly = useEditorReadOnly();
   const mode = useEditorSelector((currentEditor) =>
-    currentEditor.plugin(authoring).read.view()
+    authoredView(currentEditor)
   );
 
   return (
@@ -416,7 +422,7 @@ const ReviewSurface = ({
         <Button
           aria-pressed={'intent' in mode && mode.intent === 'propose'}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => review.api.setView(proposal)}
+          onClick={() => authoredSetView(editor, proposal)}
           size="sm"
           variant="outline"
         >
@@ -425,7 +431,7 @@ const ReviewSurface = ({
         <Button
           aria-pressed={'intent' in mode && mode.intent === 'edit'}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => review.api.setView({ intent: 'edit' })}
+          onClick={() => authoredSetView(editor, { intent: 'edit' })}
           size="sm"
           variant="outline"
         >
@@ -434,7 +440,7 @@ const ReviewSurface = ({
         <Button
           aria-pressed={'preview' in mode && mode.preview === 'accepted'}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => review.api.setView({ preview: 'accepted' })}
+          onClick={() => authoredSetView(editor, { preview: 'accepted' })}
           size="sm"
           variant="outline"
         >
@@ -443,7 +449,7 @@ const ReviewSurface = ({
         <Button
           aria-pressed={'preview' in mode && mode.preview === 'proposed'}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => review.api.setView({ preview: 'proposed' })}
+          onClick={() => authoredSetView(editor, { preview: 'proposed' })}
           size="sm"
           variant="outline"
         >
@@ -452,7 +458,7 @@ const ReviewSurface = ({
         <Button
           disabled={readOnly}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => historyPortal.api.undo()}
+          onClick={() => undo(editor)}
           size="sm"
           variant="outline"
         >
@@ -461,7 +467,7 @@ const ReviewSurface = ({
         <Button
           disabled={readOnly}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => historyPortal.api.redo()}
+          onClick={() => redo(editor)}
           size="sm"
           variant="outline"
         >
@@ -479,17 +485,14 @@ const ReviewCards = ({
   authoring: ReturnType<typeof authored>;
 }) => {
   const editor = useEditor();
-  const review = editor.plugin(authoring);
   const readOnly = useEditorReadOnly();
   const pending = useEditorSelector((currentEditor) =>
-    currentEditor.plugin(authoring).read.changes()
+    authoredChanges(currentEditor)
   );
   const [result, setResult] = useState('');
   useEffect(
     () =>
-      editor
-        .plugin(authoring)
-        .api.subscribeRefusals(({ message }) => setResult(message)),
+      authoredSubscribeRefusals(editor, ({ message }) => setResult(message)),
     [authoring, editor]
   );
   const byAuthor = (authorId: string) => {
@@ -497,7 +500,7 @@ const ReviewCards = ({
     let cursor: string | undefined;
 
     do {
-      const page = review.read.changes({ authorId, cursor, limit: 200 });
+      const page = authoredChanges(editor, { authorId, cursor, limit: 200 });
 
       changes.push(...page.items);
       cursor = page.cursor ?? undefined;
@@ -509,7 +512,7 @@ const ReviewCards = ({
     action: 'accept' | 'reject',
     changes: readonly AuthoredChange[]
   ) => {
-    const outcome = review.update.decide({ action, changes });
+    const outcome = authoredDecide(editor, { action, changes });
     if (!outcome) return;
     setResult(
       outcome.status === 'applied'
@@ -690,10 +693,7 @@ const AuthoredChangesDocument = ({
                 editor={editor}
                 root={sample === 'named-root' ? 'notes' : undefined}
               >
-                <ReviewSurface
-                  authoring={authoring}
-                  label="Accepted document"
-                />
+                <ReviewSurface label="Accepted document" />
               </EditorRoot>
             </section>
           ) : null}
@@ -713,7 +713,6 @@ const AuthoredChangesDocument = ({
               Read-only proposed view
             </label>
             <ReviewSurface
-              authoring={authoring}
               external={
                 sample === 'external-text'
                   ? 'textarea'

@@ -15,11 +15,38 @@ import {
   X,
   ZapIcon,
 } from 'lucide-react';
-import { type Editor, getEditorRuntimeOwner } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type Editor,
+  getEditorRuntimeOwner,
+  focusEditor,
+  isEditorFocused,
+} from 'platejs';
+import {
+  AuthoredPlugin,
+  authoredView as plateAuthoredView,
+} from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import type { InkBrush, InkDigitizedMode, InkTool } from 'platejs/ink';
-import { InkPlugin } from 'platejs/ink/react';
+import {
+  inkDuplicateMarks,
+  inkLiveMarks,
+  inkMarks,
+  inkRemove,
+  inkSetDigitized,
+  inkSubmitRound,
+  inkUpdateMarks,
+  inkCanRemoveMark,
+  inkMark,
+  inkShownMarks,
+} from 'platejs/ink';
+import {
+  InkPlugin,
+  inkSetDigitizedMode,
+  inkSetFingerDraws,
+  inkSetPicked,
+  inkSetRuler,
+  inkSetTool,
+} from 'platejs/ink/react';
 import {
   useEditableRef,
   useEditor,
@@ -928,7 +955,7 @@ const patchEraserTool = (
   const current = ink.viewStore.get('tool');
 
   if (current?.type !== 'erase') return;
-  ink.api.setTool({
+  inkSetTool(editor, {
     mode: patch.mode ?? current.mode,
     only: patch.only ?? current.only,
     size: patch.size ?? current.size,
@@ -1042,7 +1069,7 @@ function InkLassoBar({
   const recolor = (color: string) => {
     if (!canEdit || marks.pickedDeletable.length === 0) return;
     editor.update((tx) => {
-      tx.plugin(InkPlugin).updateMarks(marks.pickedDeletable, {
+      inkUpdateMarks(tx, marks.pickedDeletable, {
         brush: { color },
       });
     });
@@ -1051,15 +1078,13 @@ function InkLassoBar({
   const resize = (index: 0 | 1 | 2) => {
     if (!canEdit || marks.pickedDeletable.length === 0) return;
     editor.update((tx) => {
-      const ink = tx.plugin(InkPlugin);
-
       if (marks.pickedPenIds.length > 0) {
-        ink.updateMarks(marks.pickedPenIds, {
+        inkUpdateMarks(tx, marks.pickedPenIds, {
           brush: { size: INK_PEN_SIZES[index] },
         });
       }
       if (marks.pickedHighlighterIds.length > 0) {
-        ink.updateMarks(marks.pickedHighlighterIds, {
+        inkUpdateMarks(tx, marks.pickedHighlighterIds, {
           brush: { size: INK_HIGHLIGHT_SIZES[index] },
         });
       }
@@ -1072,33 +1097,33 @@ function InkLassoBar({
     let created: string[] = [];
 
     editor.update((tx) => {
-      created = tx.plugin(InkPlugin).duplicateMarks(marks.pickedDeletable);
+      created = inkDuplicateMarks(tx, marks.pickedDeletable);
     });
-    if (created.length > 0) editor.plugin(InkPlugin).api.setPicked(created);
+    if (created.length > 0) inkSetPicked(editor, created);
   };
 
   const remove = () => {
     if (!canEdit) return;
 
     const ink = editor.plugin(InkPlugin);
-    const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
+    const shown = new Set(inkShownMarks(editor).map((mark) => mark.id));
     const ids = ink.viewStore
       .get('picked')
-      .filter((id) => shown.has(id) && ink.read.canRemoveMark(id));
+      .filter((id) => shown.has(id) && inkCanRemoveMark(editor, id));
 
     if (ids.length === 0) return;
     editor.update((tx) => {
-      tx.plugin(InkPlugin).remove(ids);
-      ink.api.setPicked([]);
+      inkRemove(tx, ids);
+      inkSetPicked(editor, []);
     });
   };
 
   const bringBack = () => {
     if (marks.pickedDigitized.length === 0 || !canEdit) return;
     editor.update((tx) => {
-      tx.plugin(InkPlugin).setDigitized(marks.pickedDigitized, false);
+      inkSetDigitized(tx, marks.pickedDigitized, false);
     });
-    editor.plugin(InkPlugin).api.setPicked([]);
+    inkSetPicked(editor, []);
   };
 
   return (
@@ -1212,7 +1237,7 @@ function InkLassoBar({
       )}
       <Button
         aria-label="Clear pick"
-        onClick={() => editor.plugin(InkPlugin).api.setPicked([])}
+        onClick={() => inkSetPicked(editor, [])}
         onMouseDown={keepFocus}
         size="icon-sm"
         title="Clear pick"
@@ -1229,7 +1254,7 @@ const patchDrawBrush = (editor: Editor, patch: Partial<InkBrush>) => {
   const current = ink.viewStore.get('tool');
 
   if (current?.type !== 'draw') return;
-  ink.api.setTool({ brush: { ...current.brush, ...patch }, type: 'draw' });
+  inkSetTool(editor, { brush: { ...current.brush, ...patch }, type: 'draw' });
 };
 
 function InkBrushFlyout({
@@ -1451,11 +1476,7 @@ function InkBrushFlyout({
               icon={<RulerGlyph className="size-4" />}
               label="Ruler"
               title="Ruler (R)"
-              onToggle={() =>
-                editor
-                  .plugin(InkPlugin)
-                  .api.setRuler({ visible: !rulerVisible })
-              }
+              onToggle={() => inkSetRuler(editor, { visible: !rulerVisible })}
             />
             <button
               aria-pressed={activeKind === 'laser'}
@@ -1475,9 +1496,7 @@ function InkBrushFlyout({
               icon={<HandIcon className="size-4" />}
               label="Finger draws"
               title="Let finger touches draw instead of scrolling"
-              onToggle={() =>
-                editor.plugin(InkPlugin).api.setFingerDraws(!fingerDraws)
-              }
+              onToggle={() => inkSetFingerDraws(editor, !fingerDraws)}
             />
           </div>
         )}
@@ -1648,9 +1667,7 @@ function InkToolPill({
             aria-label="Ruler"
             className="my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 max-sm:hidden [&_svg]:size-4.5!"
             data-slot="ink-ruler-toggle"
-            onClick={() =>
-              editor.plugin(InkPlugin).api.setRuler({ visible: !rulerVisible })
-            }
+            onClick={() => inkSetRuler(editor, { visible: !rulerVisible })}
             pressed={rulerVisible}
             tooltip="Ruler (R)"
           >
@@ -1802,10 +1819,12 @@ export function InkDock() {
   const picked = useViewStore(InkPlugin, (state) => state.picked);
   const canEdit = useEditorSelector(
     (current) => {
-      if (current.read.view.isReadOnly()) return false;
+      if (current.state.readOnly) return false;
 
       const authored = current.plugin(AuthoredPlugin);
-      const authoredView = authored.installed ? authored.read.view() : null;
+      const authoredView = authored.installed
+        ? plateAuthoredView(current)
+        : null;
 
       return !(authoredView !== null && authoredView.preview !== undefined);
     },
@@ -1814,10 +1833,9 @@ export function InkDock() {
 
   const marks = useEditorSelector(
     (current): InkDockMarksSnapshot => {
-      const ink = current.plugin(InkPlugin);
-      const allMarks = ink.read.marks();
-      const shownMarks = ink.read.shownMarks();
-      const liveMarks = ink.read.liveMarks();
+      const allMarks = inkMarks(current);
+      const shownMarks = inkShownMarks(current);
+      const liveMarks = inkLiveMarks(current);
       const shownById = new Map(shownMarks.map((mark) => [mark.id, mark]));
       const live = new Set(liveMarks.map((mark) => mark.id));
       const shownIds: string[] = [];
@@ -1837,7 +1855,7 @@ export function InkDock() {
         if (shownMark) {
           shownIds.push(id);
           if (live.has(id)) liveIds.push(id);
-          if (ink.read.canRemoveMark(id)) {
+          if (inkCanRemoveMark(current, id)) {
             deletableIds.push(id);
             const isHighlighter = shownMark.brush.opacity < 1;
 
@@ -1863,7 +1881,7 @@ export function InkDock() {
               commonSizeIndex = null;
             }
           }
-        } else if (ink.read.mark(id)) {
+        } else if (inkMark(current, id)) {
           digitizedIds.push(id);
         }
       }
@@ -1976,8 +1994,8 @@ export function InkDock() {
   React.useLayoutEffect(() => {
     if (showTools || !pendingExitFocusRef.current) return;
     pendingExitFocusRef.current = false;
-    if (!editor.api.dom.isFocused()) {
-      editor.api.dom.focus();
+    if (!isEditorFocused(editor)) {
+      focusEditor(editor);
     }
   }, [editor, showTools]);
 
@@ -2083,10 +2101,10 @@ export function InkDock() {
       if (event.key === 'Escape') {
         event.preventDefault();
         if (ink.viewStore.get('picked').length > 0) {
-          ink.api.setPicked([]);
+          inkSetPicked(editor, []);
         } else {
           pendingExitFocusRef.current = true;
-          ink.api.setTool(null);
+          inkSetTool(editor, null);
         }
 
         return;
@@ -2098,7 +2116,10 @@ export function InkDock() {
 
       if (shortcutKind) {
         event.preventDefault();
-        ink.api.setTool(toolForInkKind(getInkBrushPrefs(editor), shortcutKind));
+        inkSetTool(
+          editor,
+          toolForInkKind(getInkBrushPrefs(editor), shortcutKind)
+        );
 
         return;
       }
@@ -2107,7 +2128,7 @@ export function InkDock() {
         event.preventDefault();
         const current = ink.viewStore.get('ruler');
 
-        ink.api.setRuler({ visible: !current.visible });
+        inkSetRuler(editor, { visible: !current.visible });
 
         return;
       }
@@ -2157,11 +2178,11 @@ export function InkDock() {
 
     if (!handler) return;
     if (digitizedMode === 'hide' && !userMutedDimRef.current) {
-      editor.plugin(InkPlugin).api.setDigitizedMode('dim');
+      inkSetDigitizedMode(editor, 'dim');
     }
 
     const round = editor.update((tx) =>
-      tx.plugin(InkPlugin).submitRound(markIds, { status: 'pending' })
+      inkSubmitRound(tx, markIds, { status: 'pending' })
     );
 
     if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
@@ -2175,9 +2196,7 @@ export function InkDock() {
 
   const handleSendOwn = () => {
     const { userId } = editor;
-    const markIds = editor
-      .plugin(InkPlugin)
-      .read.liveMarks()
+    const markIds = inkLiveMarks(editor)
       .filter((mark) => mark.author === userId)
       .map((mark) => mark.id);
 
@@ -2192,7 +2211,7 @@ export function InkDock() {
     if (!handler) return;
 
     const round = editor.update((tx) =>
-      tx.plugin(InkPlugin).submitRound([], { status: 'approved' })
+      inkSubmitRound(tx, [], { status: 'approved' })
     );
 
     void handler(round ? { roundId: round.id } : {});
@@ -2202,7 +2221,7 @@ export function InkDock() {
     const next = NEXT_DIGITIZED_MODE[digitizedMode];
 
     userMutedDimRef.current = next === 'hide';
-    editor.plugin(InkPlugin).api.setDigitizedMode(next);
+    inkSetDigitizedMode(editor, next);
   };
 
   const setKind = (
@@ -2216,9 +2235,7 @@ export function InkDock() {
 
       return;
     }
-    editor
-      .plugin(InkPlugin)
-      .api.setTool(toolForInkKind(getInkBrushPrefs(editor), kind));
+    inkSetTool(editor, toolForInkKind(getInkBrushPrefs(editor), kind));
     if ((kind === 'lasso' || kind === 'laser') && showFlyout) {
       closeFlyout('pick');
     }
@@ -2331,7 +2348,7 @@ export function InkDock() {
               if (focusFromDock) {
                 pendingExitFocusRef.current = true;
               }
-              editor.plugin(InkPlugin).api.setTool(null);
+              inkSetTool(editor, null);
             }}
             onDonePointerDown={(event) => {
               donePointerTypeRef.current = event.pointerType;

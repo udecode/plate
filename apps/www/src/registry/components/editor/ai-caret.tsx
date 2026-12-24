@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { SyncApiPort, SyncApiResolverPort } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
 import {
   useEditorAgentCaretGeometry,
@@ -34,9 +35,11 @@ type OptionalSyncApi = Readonly<{
 }>;
 
 const readOptionalSyncApi = (editor: Editor): OptionalSyncApi | null => {
-  const api = editor.api as Readonly<{ sync?: OptionalSyncApi }>;
+  const sync =
+    editor.getPort(SyncApiResolverPort)?.(editor) ??
+    editor.getPort(SyncApiPort);
 
-  return api.sync ?? null;
+  return (sync as OptionalSyncApi | null | undefined) ?? null;
 };
 
 const isSyncCursorActive = (editor: Editor, actor: string): boolean => {

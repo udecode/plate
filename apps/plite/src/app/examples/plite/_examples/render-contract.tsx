@@ -1,6 +1,7 @@
 'use client';
 
 import type { ElementNode } from 'platejs';
+import { childrenGet, nodesInsert, selectionSet } from 'platejs';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
@@ -58,11 +59,11 @@ const RenderContractExample = () => {
     initialValue: [paragraph('Intro')],
   });
   const insertAndSelect = (type: 'late-portal' | 'shell', text: string) => {
-    const at = [editor.read.children().length];
+    const at = [childrenGet(editor).length];
 
     editor.update((tx) => {
-      tx.nodes.insert({ type, children: [paragraph(text)] }, { at });
-      tx.selection.set({ offset: 1, path: [...at, 0, 0] });
+      nodesInsert(tx, { type, children: [paragraph(text)] }, { at });
+      selectionSet(tx, { offset: 1, path: [...at, 0, 0] });
     });
   };
 

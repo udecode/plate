@@ -11,6 +11,12 @@ import {
   nodeText,
   rangeEdges,
   rangeIsCollapsed,
+  childrenGet,
+  nodesBlock,
+  nodesById,
+  nodesInsert,
+  selectionGet,
+  textString,
 } from 'platejs';
 import {
   createEditorAgent,
@@ -28,7 +34,7 @@ import {
   type WorkspaceContextPage,
 } from 'platejs/ai/workspace';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { markdownParseSlice } from 'platejs/markdown';
 import { type Editor, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -569,9 +575,9 @@ export function useWorkspaceAiDrawerController({
 
     if (!trimmed) return [];
 
-    const parsed = markdownEditor
-      .plugin(MarkdownPlugin)
-      .api.parseSlice(trimmed, { lossPolicy: 'allow' });
+    const parsed = markdownParseSlice(markdownEditor, trimmed, {
+      lossPolicy: 'allow',
+    });
 
     if (
       parsed.ok &&
@@ -857,7 +863,7 @@ export function useWorkspaceAiDrawerController({
 
         if (editLens !== 'allow-all') {
           try {
-            const root = target.read.view.root();
+            const { root } = target.state;
             confinedTarget = createEditorView(target, {
               lens: editLens,
               ...(root && root !== 'main' ? { root } : {}),
@@ -1083,7 +1089,7 @@ export function useWorkspaceAiDrawerController({
     const target = editor;
     const quotedBlocks = target
       ? mentionRefs(prompt, 'block:').flatMap((blockId) => {
-          const entry = target.read.nodes.byId(blockId);
+          const entry = nodesById(target, blockId);
           const text = entry ? nodeText(entry.node).trim() : '';
 
           return text ? [`- [${blockId}] ${clip(text, 600)}`] : [];
@@ -1812,12 +1818,12 @@ export function useWorkspaceAiDrawerController({
   const insertBlocks = (blocks: Value) => {
     if (!editor || blocks.length === 0) return false;
 
-    const block = editor.read.nodes.block();
-    const at = [block ? (block[1][0] ?? 0) + 1 : editor.read.children().length];
+    const block = nodesBlock(editor);
+    const at = [block ? (block[1][0] ?? 0) + 1 : childrenGet(editor).length];
 
     try {
       editor.update((tx) => {
-        tx.nodes.insert(blocks, { at });
+        nodesInsert(tx, blocks, { at });
       });
     } catch {
       // The page's schema lacks a block type the reply uses.
@@ -1869,15 +1875,14 @@ export function useWorkspaceAiDrawerController({
 
   /** Quotes the page editor's selection into the composer as a cite chip. */
   const quotePageSelection = () => {
-    const selection = editor?.read.selection();
+    const selection = editor ? selectionGet(editor) : undefined;
 
     setToolsOpen(false);
     if (!editor || !selection || rangeIsCollapsed(selection)) return;
 
-    const text = editor.read.text.string(selection).trim();
+    const text = textString(editor, selection).trim();
     const selector = createPromptCiteSelector(text, 0, text.length);
-    const block =
-      editor.read.children()[rangeEdges(selection)[0].path[0] ?? -1];
+    const block = childrenGet(editor)[rangeEdges(selection)[0].path[0] ?? -1];
 
     if (!selector) return;
     promptEditorRef.current?.cite({
@@ -1933,19 +1938,20 @@ export function useWorkspaceAiDrawerController({
     }
     if (!editor) return;
 
-    const block = editor.read.nodes.block();
-    const at = [block ? (block[1][0] ?? 0) + 1 : editor.read.children().length];
+    const block = nodesBlock(editor);
+    const at = [block ? (block[1][0] ?? 0) + 1 : childrenGet(editor).length];
     const parsedBlocks = parseReplyMarkdownBlocks(text);
 
     if (parsedBlocks.length === 0) return;
 
     try {
       editor.update((tx) => {
-        tx.nodes.insert(parsedBlocks, { at });
+        nodesInsert(tx, parsedBlocks, { at });
       });
     } catch {
       editor.update((tx) => {
-        tx.nodes.insert(
+        nodesInsert(
+          tx,
           text
             .split(/\n{2,}/)
             .filter((paragraph) => paragraph.trim())

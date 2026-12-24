@@ -1,4 +1,9 @@
-import { type Descendant, type Editor, isElementNode } from '../../core';
+import {
+  type Descendant,
+  type Editor,
+  isElementNode,
+  nodesIsContent,
+} from '../../core';
 import { buildTableSlotGrid } from './grid-layout.internal';
 import type { TableSelection } from './types';
 
@@ -30,7 +35,7 @@ export function serializeTable(
     explicit || view.cells.length > 1
       ? view.bounds
       : { minRow: 0, maxRow: grid.h - 1, minCol: 0, maxCol: grid.w - 1 };
-  const { isContent } = editor.read.nodes;
+  const isContent = (node: Descendant) => nodesIsContent(editor, node);
   const text = (node: Descendant): string =>
     isElementNode(node)
       ? node.children.filter(isContent).map(text).join('')

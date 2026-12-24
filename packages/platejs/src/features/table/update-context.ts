@@ -5,6 +5,8 @@ import {
   isElementNode,
   type Path,
   type Transaction,
+  nodesFind,
+  selectionGet,
 } from '../../core';
 import { resolveBorderTargetScope } from './borders';
 import {
@@ -47,7 +49,7 @@ export function resolvePathOrNode(
 ): Path | null {
   if (Array.isArray(at)) return at as Path;
   if (at && typeof at === 'object') {
-    const found = ed.read.nodes.find({
+    const found = nodesFind(ed, {
       match: (node) => node === at,
       root,
     });
@@ -57,7 +59,7 @@ export function resolvePathOrNode(
 }
 
 export function getSelectionRoot(u: TableUpdateCtx): string | undefined {
-  const sel = u.tx.selection() ?? u.ed.read.selection();
+  const sel = u.tx.selection() ?? selectionGet(u.ed);
   return sel && 'root' in sel && typeof sel.root === 'string'
     ? sel.root
     : undefined;
@@ -72,9 +74,8 @@ export function resolveTxGridContext(
   explicitIndex?: number
 ): TableGridCtx | null {
   const { tx, ed } = u;
-  const sel = tx.selection() ?? ed.read.selection();
-  let root =
-    ed.read.view.root() ?? (sel && 'root' in sel ? sel.root : undefined);
+  const sel = tx.selection() ?? selectionGet(ed);
+  let root = ed.state.root ?? (sel && 'root' in sel ? sel.root : undefined);
   const docVal = tx.getValue();
 
   let tablePath: Path | null = null;
@@ -248,7 +249,7 @@ export function resolveTablePathForTx(
   let candidatePath =
     at !== undefined ? (resolveTableTarget(ed, at, root)?.path ?? null) : null;
   if (!candidatePath) {
-    const sel = tx.selection() ?? ed.read.selection();
+    const sel = tx.selection() ?? selectionGet(ed);
     if (sel?.kind === 'grid') {
       candidatePath = sel.tablePath;
     } else if (sel?.kind === 'text') {
@@ -282,7 +283,7 @@ export function resolveCellStyleTargets(
 }> | null {
   const { tx, ed } = u;
   if (Array.isArray(at)) {
-    const root = ed.read.view.root() ?? getSelectionRoot(u);
+    const root = ed.state.root ?? getSelectionRoot(u);
     const value = tx.getValue();
     for (let depth = at.length; depth >= 3; depth -= 1) {
       const path = at.slice(0, depth);

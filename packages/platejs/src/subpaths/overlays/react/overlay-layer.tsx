@@ -18,6 +18,8 @@ import {
   type NodeKey,
   type Path,
   type TextNode,
+  selectionGet,
+  valueGet,
 } from '../../../core';
 import type { DOMSpec, WidgetHoleInfo } from '../../../dom';
 import {
@@ -126,7 +128,7 @@ function useOverlayState(session: ViewSession) {
   const inactiveSelectionStore = useMemo(
     () =>
       createInactiveSelectionStore(() => {
-        const sel = editor.read.selection();
+        const sel = selectionGet(editor);
         return Boolean(
           sel?.kind === 'text' &&
           normalizeRoot(sel.root) === normalizeRoot(root) &&
@@ -281,7 +283,7 @@ function useOverlayState(session: ViewSession) {
   const prevInactiveSelectionVisibleRef = useRef(inactiveSelectionVisible);
   const runtimeDecoRefreshSeqRef = useRef(0);
   const docVersionForDecos =
-    decorationSources.length > 0 ? editor.read.docVersion() : 0;
+    decorationSources.length > 0 ? editor.state.docVersion : 0;
   const compiledDecorations = useMemo(() => {
     void docVersionForDecos;
     if (!overlays || decorationSources.length === 0) {
@@ -490,7 +492,7 @@ function useOverlayState(session: ViewSession) {
           .externalDecorationsByLeafPath
       );
     }
-    const initialRoots = editor.read.value().roots;
+    const initialRoots = valueGet(editor).roots;
     if (
       isPreviewOnlyRef.current ||
       root !== undefined ||

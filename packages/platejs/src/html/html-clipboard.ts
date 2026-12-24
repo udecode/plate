@@ -8,7 +8,21 @@ import {
   type Point,
   type Selection,
   type TextSelection,
+  childrenGet,
+  insertClipboardData,
+  marksGet,
+  nodeGet,
+  nodesRemove,
+  pointsBefore,
+  pointsStart,
+  selectionGet,
+  sliceDelete,
+  sliceReplace,
+  textDeleteAt,
+  valueGet,
+  nodesReplaceChildren,
 } from '../core';
+import { getSurfaceClipboard } from '../core/clipboard';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
   getTransferFormats,
@@ -245,8 +259,7 @@ function registerEditorDomClipboards(
 ): (() => void) | null {
   if (root !== undefined) return null;
   const read = (t: Editor) =>
-    (t as unknown as { api?: { dom?: { clipboard?: DomClipboardApi } } })?.api
-      ?.dom?.clipboard;
+    getSurfaceClipboard(t) as DomClipboardApi | undefined;
   const domCb = read(editor);
   let cur: Editor = editor;
   const seen = new Set<Editor>();
@@ -337,7 +350,7 @@ export function createInputClipboardController(
     ) {
       return true;
     }
-    const rawSel = editor.read.selection();
+    const rawSel = selectionGet(editor);
     const ownNonText =
       (rawSel?.kind === 'grid' || rawSel?.kind === 'node') &&
       selectionRoot(rawSel) === root;
@@ -420,15 +433,12 @@ export function createInputClipboardController(
     openEnd = 0
   ) => {
     if (!content.length) return null;
-    const roots = collectReferencedRootsRich(
-      content,
-      editor.read.value().roots
-    );
+    const roots = collectReferencedRootsRich(content, valueGet(editor).roots);
     return { content, openEnd, openStart, ...(roots ? { roots } : {}) };
   };
 
   const extractCopySlice = (targetRoot: string | undefined = root) => {
-    const rawSel = editor.read.selection();
+    const rawSel = selectionGet(editor);
     if (!rawSel) return null;
     const tableSlice = inputFeatures(editor).table?.extractTableCopySlice(
       tableCtx(),
@@ -440,7 +450,7 @@ export function createInputClipboardController(
     if (rawSel.kind === 'node') {
       return copySlice(
         dedupeNodeSelectionPaths(rawSel.paths).flatMap((p) => {
-          const n = editor.read.node(p, targetRoot);
+          const n = nodeGet(editor, p, targetRoot);
           return n ? [stripReviewMarks(n)] : [];
         })
       );
@@ -451,7 +461,7 @@ export function createInputClipboardController(
     if (isCollapsedSelection(sel)) {
       return extractCollapsedVoidCopySliceRich(ctx, sel, targetRoot) ?? null;
     }
-    const rootChildren = editor.read.children(targetRoot);
+    const rootChildren = childrenGet(editor, targetRoot);
     const [from, to] = orderedSelectionPoints(sel);
     if (targetRoot === root && (to.path[0] ?? 0) > (from.path[0] ?? 0)) {
       const cov = extractCoverageFilteredCopySlice(
@@ -535,7 +545,7 @@ export function createInputClipboardController(
       serializeCopyPlainText(
         ctx,
         display,
-        slice.roots ?? editor.read.value().roots,
+        slice.roots ?? valueGet(editor).roots,
         root ?? 'main'
       ).replaceAll('\uFEFF', '')
     );
@@ -590,14 +600,14 @@ export function createInputClipboardController(
     }
     // native-override: editor wrote canonical cut clipboard payload and owns model deletion transaction
     event.preventDefault();
-    const rawSel = editor.read.selection();
+    const rawSel = selectionGet(editor);
     const sel = rawSel?.kind === 'node' ? rawSel : getActiveSelection();
     if (!sel) return;
     runTx((tx) => {
       if (sel.kind === 'text' && !isCollapsedSelection(sel)) {
         const [from, to] = orderedSelectionPoints(sel);
         const parent = from.path.slice(0, -1);
-        const node = editor.read.node(parent, root);
+        const node = nodeGet(editor, parent, root);
         if (
           node &&
           isElementNode(node) &&
@@ -607,8 +617,8 @@ export function createInputClipboardController(
           from.path.every((part, i) => part === to.path[i]) &&
           node.children.length === 1
         ) {
-          const before = tx.points.before(parent, root);
-          tx.nodes.remove({ at: parent, root });
+          const before = pointsBefore(tx, parent, root);
+          nodesRemove(tx, { at: parent, root });
           if (before) ctx.commitCollapsedSelection(tx, before);
         } else if (
           from.path[0] !== to.path[0] &&
@@ -619,14 +629,19 @@ export function createInputClipboardController(
           to.offset &&
           !editor.kit.schema.rootConstraint?.prefix.length
         ) {
-          tx.deleteText(to.path, 0, to.offset, root);
-          tx.removeNodes([], from.path[0], to.path[0] - from.path[0], root);
+          textDeleteAt(tx, { offset: 0, path: to.path }, to.offset, root);
+          nodesReplaceChildren(tx, [], {
+            at: [],
+            count: to.path[0] - from.path[0],
+            index: from.path[0],
+            root,
+          });
           ctx.commitCollapsedSelection(tx, {
             offset: 0,
             path: [from.path[0], 0],
           });
         } else {
-          tx.slice.delete({ at: sel });
+          sliceDelete(tx, { at: sel });
         }
         return;
       }
@@ -635,9 +650,9 @@ export function createInputClipboardController(
           ? dedupeNodeSelectionPaths(sel.paths)[0]
           : ctx.findEnclosingVoidPath(sel.anchor.path);
       if (!path) return;
-      const before = tx.points.before(path, root);
-      tx.nodes.remove({ at: sel.kind === 'node' ? sel : path, root });
-      const caret = before ?? tx.points.start(path, root);
+      const before = pointsBefore(tx, path, root);
+      nodesRemove(tx, { at: sel.kind === 'node' ? sel : path, root });
+      const caret = before ?? pointsStart(tx, path, root);
       if (caret) ctx.commitCollapsedSelection(tx, caret);
     }, 'clipboard:cut');
     syncSelectionToDOM();
@@ -668,7 +683,7 @@ export function createInputClipboardController(
             }
             editor.tx(
               (tx) => {
-                tx.slice.replace(builtIn);
+                sliceReplace(tx, builtIn);
               },
               { merge: false, origin: ORIGIN_PASTE, tags: ['paste'] }
             );
@@ -703,7 +718,7 @@ export function createInputClipboardController(
       },
       writeSelection: (dt, fallback) => {
         if (ctx.isDestroyed()) return fallback?.(dt);
-        const rawSel = editor.read.selection();
+        const rawSel = selectionGet(editor);
         const base = extractCopySlice(selectionRoot(rawSel));
         if (!base?.content.length && !pluginRuntime) return fallback?.(dt);
         const fb = base ?? ContentSlice.closed([]);
@@ -774,7 +789,7 @@ export function createInputClipboardController(
       ctx.maybeScrollForSoftKeyboard();
       return;
     }
-    const storedMarks = editor.read.marks();
+    const storedMarks = marksGet(editor);
     if (storedMarks !== null) {
       runTx(
         (tx) => {
@@ -904,7 +919,7 @@ export function createInputClipboardController(
     ) {
       // native-override: run transfer rules and local image uploads in the paste transaction
       if (!native) event.preventDefault();
-      editor.api.dom.clipboard.insertData(data);
+      insertClipboardData(editor, data);
       return;
     }
     if (hasCmdMw('insertData')) {
@@ -948,7 +963,7 @@ export function createInputClipboardController(
     if (
       !event.isTrusted ||
       event.currentTarget !== editable ||
-      editor.read.selection()?.kind !== 'text' ||
+      selectionGet(editor)?.kind !== 'text' ||
       !anchor ||
       !inEditable(anchor) ||
       !doc.defaultView?.InputEvent?.prototype.getTargetRanges ||

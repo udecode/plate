@@ -36,6 +36,7 @@ import {
   type TextNode,
 } from '../types';
 import { resolveActiveTextPoint } from './resolve';
+import { sliceReplace } from './slice';
 import { rootTextLength } from './text-helpers';
 
 const hasVoidAnc = (draft: TxDraft, path: Path, root?: string): boolean => {
@@ -121,7 +122,7 @@ export const insertTextAtSelection = (
       return;
     }
     const type = getDefaultBlockType(draft);
-    rawTx.slice.replace({
+    sliceReplace(rawTx, {
       content: [{ type, children: [{ text, ...activeStoredMarks }] }],
     });
     return;
@@ -311,7 +312,7 @@ export const insertTextRaw = (
 };
 
 /** Scope-aware free verb for text insertion (supports string + opts or positional `(path, offset, text)`). */
-export const insertText = (
+export const textInsert = (
   tx: Transaction,
   textOrPath: string | Path,
   offsetOrOpts?: number | { readonly at?: any; readonly root?: string },
@@ -347,7 +348,7 @@ export const insertText = (
   ) {
     return;
   }
-  if (isTxIntercepted(draft, insertText)) {
+  if (isTxIntercepted(draft, textInsert)) {
     draft.txHandle.text.insert(str, rawOpts, text, resolveScopeRoot(tx, root));
     return;
   }

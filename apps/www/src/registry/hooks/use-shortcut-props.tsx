@@ -1,3 +1,4 @@
+import { resolveWindow } from 'platejs';
 import {
   ariaKeyShortcuts,
   type HotkeySpec,
@@ -32,7 +33,7 @@ export function useFormatShortcut() {
     if (!keys || !mounted) return undefined;
 
     const ownerDoc =
-      editor?.api.dom.resolveWindow()?.document ??
+      (editor ? resolveWindow(editor) : undefined)?.document ??
       (typeof document === 'undefined' ? undefined : document);
 
     if (!ownerDoc) return undefined;

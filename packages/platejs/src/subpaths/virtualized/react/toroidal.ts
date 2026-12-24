@@ -7,6 +7,8 @@ import {
   isElementNode,
   isTextNode,
   type NodeKey,
+  blockAt,
+  nodeGet,
 } from '../../../core';
 import { createBlockElement } from '../../../dom/create-dom';
 import { syncAttr } from '../../../dom/dom-tree';
@@ -999,7 +1001,7 @@ export function createToroidalSlotView(
     isVirtualized: true,
     navigateVertical: (ed, el, p, forward, root, hitPoint) => {
       const idx = p.path[0] + (forward ? 1 : -1);
-      const bk = ed.read.blockAt(idx, root);
+      const bk = blockAt(ed, idx, root);
       const nextEl = bk && (blockToSlot.get(idx)?.blockEl ?? null);
       if (
         nextEl &&
@@ -1033,7 +1035,7 @@ export function createToroidalSlotView(
           ? hitPoint(x, forward ? br.top + 4 : br.bottom - 4)
           : null;
       if (h?.path[0] === idx) return h;
-      const lf = ed.read.node(pt.path, root);
+      const lf = nodeGet(ed, pt.path, root);
       return {
         offset: isTextNode(lf) ? Math.min(p.offset, lf.text.length) : 0,
         path: pt.path,

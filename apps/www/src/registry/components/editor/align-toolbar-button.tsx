@@ -6,7 +6,15 @@ import {
   AlignLeftIcon,
   AlignRightIcon,
 } from 'lucide-react';
-import { isElementNode } from 'platejs';
+import {
+  isElementNode,
+  focusEditor,
+  nodesBlocks,
+  pointsEnd,
+  resolveDOMNode,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
 import {
   TextAlignPlugin,
   useEditor,
@@ -14,6 +22,8 @@ import {
   useEditorSelector,
   useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
+  textAlignClear,
+  textAlignSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -39,7 +49,7 @@ export function AlignToolbarButton() {
   const readOnly = useEditorReadOnly();
   const { installed } = editor.plugin(TextAlignPlugin);
   const hasSelection = useEditorSelector(
-    (current) => current.read.selection() !== null,
+    (current) => selectionGet(current) !== null,
     { dependsOn: ['selection'] }
   );
   const selectedValue = useSelectionFragmentProp({
@@ -48,10 +58,9 @@ export function AlignToolbarButton() {
   });
   const block = useEditorSelector(
     (current) => {
-      const blocks = current.read.nodes.blocks(
-        current.read.selection()
-          ? { mode: 'lowest' }
-          : { at: [0], mode: 'lowest' }
+      const blocks = nodesBlocks(
+        current,
+        selectionGet(current) ? { mode: 'lowest' } : { at: [0], mode: 'lowest' }
       );
 
       return blocks[0]?.[0] ?? null;
@@ -65,8 +74,7 @@ export function AlignToolbarButton() {
   // Unset, `start` and `end` alignment follow the block's drawn direction,
   // which Plite writes as `dir` on commit, so it is read after the DOM settles.
   useIsomorphicLayoutEffect(() => {
-    const dom =
-      (block && editor.api.dom.resolveDOMNode(block)) ?? triggerRef.current;
+    const dom = (block && resolveDOMNode(editor, block)) ?? triggerRef.current;
 
     setRtl(
       !!dom && getOwnerWindow(dom)?.getComputedStyle(dom).direction === 'rtl'
@@ -87,16 +95,18 @@ export function AlignToolbarButton() {
   const icon = items.find((item) => item.value === physical)?.icon;
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen && !editor.read.selection()) {
-      const firstBlock = editor.read.nodes.blocks({
+    if (nextOpen && !selectionGet(editor)) {
+      const firstBlock = nodesBlocks(editor, {
         at: [0],
         mode: 'lowest',
       })[0];
-      const point = firstBlock && editor.read.points.end(firstBlock[1]);
+      const point = firstBlock && pointsEnd(editor, firstBlock[1]);
 
-      if (point) {
-        editor.update.selection.set(point);
-        editor.api.dom.focus({ preventScroll: true });
+      if (point && !editor.state.readOnly) {
+        editor.update((tx) => {
+          selectionSet(tx, point);
+        });
+        focusEditor(editor, { preventScroll: true });
       }
     }
 
@@ -123,18 +133,15 @@ export function AlignToolbarButton() {
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         <DropdownMenuRadioGroup
           value={value === 'default' ? value : (explicit ?? '')}
           onValueChange={(newValue) => {
-            if (editor.read.view.isReadOnly()) return;
-
-            const textAlign = editor.plugin(TextAlignPlugin);
-
+            if (editor.state.readOnly) return;
             if (newValue === 'default') {
-              textAlign.update.clear();
+              textAlignClear(editor);
 
               return;
             }
@@ -143,7 +150,7 @@ export function AlignToolbarButton() {
               (item) => item.value === newValue
             )?.value;
 
-            if (alignment) textAlign.update.set(alignment);
+            if (alignment) textAlignSet(editor, alignment);
           }}
         >
           <DropdownMenuRadioItem className="min-w-[160px]" value="default">

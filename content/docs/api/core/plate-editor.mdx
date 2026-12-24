@@ -26,7 +26,7 @@ The editor owns document reads, transactions, typed plugin access, DOM services,
 | Name | Type | Description |
 | --- | --- | --- |
 | `id` | `string` | Unique editor instance id. `createEditor` uses the provided `id` or creates one. |
-| `read` | `Editor['read']` | Read current document children with `editor.read.children()`, selection with `editor.read.selection()`, and the latest published commit with `editor.read.lastCommit()`. |
+| `read` | `Editor['read']` | Read current document children with `childrenGet(editor)`, selection with `selectionGet(editor)`, and the latest published commit with `lastCommitGet(editor)`. |
 | `api` | `Editor['api']` | Core Plate APIs and installed plugin APIs inferred under their plugin names. |
 | `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and plugin commands. |
 | `plugin` | `Editor['plugin']` | Return the descriptor-scoped portal for a plugin's API, update commands, schema identity, and store. The descriptor supplies the inferred type. |
@@ -38,9 +38,9 @@ React and DOM runtime state is read through Plate runtime APIs. Compiled plugin 
 
 | State       | Read path                                                          | Set by                                                |
 | ----------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
-| composition | `editor.api.react.isComposing()`                                   | Plate React composition runtime.                      |
-| focus       | `editor.api.react.isFocused()`                                     | Plate React focus runtime.                            |
-| read-only   | `editor.read.view.isReadOnly()` or `editor.api.react.isReadOnly()` | `createEditor`, `<EditorRoot>`, and `<EditorContent>`. |
+| composition | `isEditorComposing(editor)`                                   | Plate React composition runtime.                      |
+| focus       | `isEditorFocused(editor)`                                     | Plate React focus runtime.                            |
+| read-only   | `isReadOnly(editor)` or `isReadOnly(editor)` | `createEditor`, `<EditorRoot>`, and `<EditorContent>`. |
 
 ## Plugin access
 
@@ -48,26 +48,22 @@ Pass the installed descriptor to `editor.plugin(Plugin)`. TypeScript infers
 that plugin's API, reads, update commands, schema identity, and editor-local
 state. Keep the descriptor's inferred type at call sites.
 
-```ts title="Plugin API and state"
+```ts title="Plugin state and store"
 import { createEditor, definePlugin } from 'platejs';
 
 const PanelPlugin = definePlugin('panel', {
   initialState: { open: false },
-  api: ({ store }) => ({
-    isOpen: () => store.get('open'),
-  }),
 });
 
 const editor = createEditor({ plugins: [PanelPlugin] });
 const panel = editor.plugin(PanelPlugin);
 
 const open = panel.store.get('open');
-const sameApi = editor.api.panel === panel.api;
+panel.store.set('open', true);
 ```
 
-`editor.api.panel` and `panel.api` reference the same immutable API object.
-Use `editor.read.<name>` for plugin reads on a concrete editor, or
-`editor.plugin(Plugin).read` when the descriptor supplies the exact contract.
+Use `editor.plugin(Plugin)` to access a plugin's store, immutable API, reads,
+and update commands with full type inference from the descriptor.
 
 | Access | Use it for |
 | --- | --- |
@@ -150,11 +146,11 @@ uses the mounted editor returned by `useEditor()`.
 | `editor.api.debug.info` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log an info message when the configured log level allows it. |
 | `editor.api.debug.warn` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a warning when the configured log level allows it. |
 | `editor.api.debug.error` | `(message: unknown, type?: DebugErrorType, details?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |
-| `editor.api.html.parse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
-| `editor.api.html.parseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
-| `editor.api.html.serialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
-| `editor.api.navigation.flashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element or non-collapsed inline range in the calling mounted React view without a document or selection change. |
-| `editor.api.navigation.clear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
+| `htmlParse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
+| `htmlParseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
+| `htmlSerialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
+| `navigationFeedbackFlashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element or non-collapsed inline range in the calling mounted React view without a document or selection change. |
+| `navigationFeedbackClear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
 
 ## Core transactions
 

@@ -113,7 +113,11 @@ function HashtagComboboxContent() {
         <InlineComboboxItem
           key={label}
           onSelect={(tx) => {
-            tx.plugin(HashtagPlugin).insert({ value: label });
+            nodesInsert(tx, {
+              children: [{ text: '' }],
+              type: HashtagPlugin.elementType,
+              value: label,
+            });
           }}
         >
           #{label}

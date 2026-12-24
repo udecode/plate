@@ -8,8 +8,13 @@ import {
   rangeEdges,
   rangeEquals,
   rangeIsCollapsed,
+  valueGet,
 } from '../../../core';
-import { BaseCommentsPlugin } from '../../../features/comments';
+import {
+  BaseCommentsPlugin,
+  commentsAttachment,
+  commentsGetThreads,
+} from '../../../features/comments';
 import {
   getStoredDocxCommentEditor,
   isWordCommentUserId,
@@ -204,10 +209,9 @@ export const toDocxComments = (
     });
   }
 
-  const storedDocument = storedEditor.read.value();
+  const storedDocument = valueGet(storedEditor);
 
   const { getAuthor, originals, projection } = options;
-  const commentsApi = commentsPortal.api;
   const originalOrder = new Map<string, number>();
 
   if (originals) {
@@ -224,8 +228,8 @@ export const toDocxComments = (
   > = [];
   let omittedCount = 0;
 
-  commentsApi.getThreads().forEach((thread) => {
-    const attachment = commentsApi.attachment(thread.id);
+  commentsGetThreads(storedEditor).forEach((thread) => {
+    const attachment = commentsAttachment(storedEditor, thread.id);
     let targetRange: Range | null = null;
 
     if (attachment?.type === 'range' && attachment.status === 'attached') {

@@ -60,18 +60,18 @@ Use the headless feature for search and replacement without the copied bar:
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseFindPlugin } from 'platejs/find';
+import { BaseFindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
 
 const editor = createEditor({ plugins: [BaseFindPlugin] });
 const find = editor.plugin(BaseFindPlugin);
 
-find.api.search('example', { caseSensitive: true, wholeWord: true });
-find.api.move(1);
-find.api.matches();
+findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
+findMove(editor, 1);
+findGetMatches(editor);
 find.store.get('activeMatch');
-find.update.select();
-find.update.replace('sample', { preserveCase: true });
-find.update.replaceAll('sample', { preserveCase: true });
+findSelect(editor);
+findReplace(editor, 'sample', { preserveCase: true });
+findReplaceAll(editor, 'sample', { preserveCase: true });
 ```
 
 `api.search(query, options?)` applies a query across the main document and every

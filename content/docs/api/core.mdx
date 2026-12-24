@@ -229,7 +229,7 @@ Returns the resolved scroll container element for the active editor, or `null` w
 `useEditorScrollElementRef(editor, options?)` returns a ref callback that names
 the element that scrolls the editor. Set it when the page scrolls an element
 outside `EditorContainer`, so table-of-contents jumps, virtualized editables
-and `editor.api.dom.scroll()` act on that element. Without it,
+and `scrollEditor(editor)` act on that element. Without it,
 `EditorContainer` is the scroll container. Pass the editor from
 `useCreateEditor` or `useEditor()`; both register for the whole document.
 
@@ -421,24 +421,25 @@ No plugin is needed, and schemas cannot declare an element property named `id`.
 
 ```ts
 import { createEditor } from "platejs/react";
+import { childrenGet, nodesById, nodesMove, nodesRemove } from 'platejs';
 
 const editor = createEditor({
   plugins: EditorKit,
 });
 
-const block = editor.read.children()[0];
-const entry = editor.read.nodes.byId(block.id);
+const block = childrenGet(editor)[0];
+const entry = nodesById(editor, block.id);
 
-editor.update.nodes.move({ at: { id: "intro" }, to: [0] });
-editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
+editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
+editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
 ```
 
 Every editor finds and targets an element by its ID:
 
-- `editor.read.nodes.byId(id)`: the element that holds `id`, as
+- `nodesById(editor, id)`: the element that holds `id`, as
   `{ key, node, path, root? }`, or `null`. `root` is present only when the
   element lives in a named root.
-- `tx.nodes.byId(id)`: the same lookup inside an update, read from its draft.
+- `nodesById(tx, id)`: the same lookup inside an update, read from its draft.
   It throws once its update ends.
 - `{ id }`: a node target, such as `nodes.path({ id })` on a read or
   `at: { id }` on a transform, which names the element that holds the ID. Text,

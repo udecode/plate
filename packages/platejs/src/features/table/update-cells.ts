@@ -3,6 +3,9 @@ import {
   getNodeAtDoc,
   isElementNode,
   type Path,
+  selectionSetNodes,
+  nodesInsert,
+  nodesSet,
 } from '../../core';
 import { clearTableCellsInTx } from './cell-ops';
 import {
@@ -200,13 +203,13 @@ export function splitTx(
         );
         const nextWidths = [...baseWidths];
         nextWidths.splice(targetCol, 1, ...splitWidths);
-        tx.setNodeProps(
-          tablePath,
+        nodesSet(
+          tx,
           {
             colSizes: nextWidths,
             columnWidths: nextWidths,
           },
-          root
+          { at: tablePath, root }
         );
       }
 
@@ -216,12 +219,14 @@ export function splitTx(
         const rowNode = table.children[r];
         if (!isElementNode(rowNode) || !isTableRowNode(rowNode)) continue;
         if (r === rowIndex) {
-          tx.insertNodes(
-            [...tablePath, r],
-            Math.min(cellIndex + 1, rowNode.children.length),
-            Array.from({ length: subCols - 1 }, makeNewCell),
-            root
-          );
+          nodesInsert(tx, Array.from({ length: subCols - 1 }, makeNewCell), {
+            at: [
+              ...tablePath,
+              r,
+              Math.min(cellIndex + 1, rowNode.children.length),
+            ],
+            root,
+          });
           continue;
         }
         let physIdx = 0;
@@ -230,10 +235,10 @@ export function splitTx(
           const cStart = map.cellCols[ord];
           const cSpan = map.cellColSpans[ord];
           if (cStart <= targetCol && targetCol < cStart + cSpan) {
-            tx.setNodeProps(
-              [...tablePath, r, physIdx],
+            nodesSet(
+              tx,
               { colSpan: cSpan + subCols - 1 },
-              root
+              { at: [...tablePath, r, physIdx], root }
             );
             break;
           }
@@ -257,10 +262,10 @@ export function splitTx(
               r === rowIndex && subCols > 1 && physIdx > cellIndex
                 ? physIdx + subCols - 1
                 : physIdx;
-            tx.setNodeProps(
-              [...tablePath, r, targetPhysIdx],
+            nodesSet(
+              tx,
               { rowSpan: rSpan + subRows - 1 },
-              root
+              { at: [...tablePath, r, targetPhysIdx], root }
             );
           }
           physIdx += 1;
@@ -273,7 +278,7 @@ export function splitTx(
           type: originRow.type,
         })
       );
-      tx.insertNodes(tablePath, rowIndex + 1, newRows, root);
+      nodesInsert(tx, newRows, { at: [...tablePath, rowIndex + 1], root });
     }
 
     return true;
@@ -321,7 +326,7 @@ export function splitTx(
                 r >= minRow && r <= maxRow && c >= minCol && c <= maxCol
             )
             .map(({ rowIdx, cellIdx }) => [...selTablePath, rowIdx, cellIdx]);
-          tx.selection.setNodes(paths, { root: tableSel.root });
+          selectionSetNodes(tx, paths, { root: tableSel.root });
         }
       }
       return didSplit;
@@ -332,19 +337,18 @@ export function splitTx(
 
   const { cellType } = inferTableRowAndCellTypes(table);
   const endRow = Math.min(table.children.length, rowIndex + rs);
-  tx.setNodeProps(
-    [...tablePath, rowIndex, cellIndex],
+  nodesSet(
+    tx,
     {
       ...(cs > 1 ? { colSpan: undefined } : {}),
       ...(rs > 1 ? { rowSpan: undefined } : {}),
     },
-    root
+    { at: [...tablePath, rowIndex, cellIndex], root }
   );
   if (cs > 1) {
     const rowCellType = originRow.type === 'tableRow' ? 'tableCell' : cellType;
-    tx.insertNodes(
-      [...tablePath, rowIndex],
-      Math.min(cellIndex + 1, originRow.children.length),
+    nodesInsert(
+      tx,
       Array.from({ length: cs - 1 }, () =>
         createEmptyCell(
           '',
@@ -352,7 +356,14 @@ export function splitTx(
           cell.header === true
         )
       ),
-      root
+      {
+        at: [
+          ...tablePath,
+          rowIndex,
+          Math.min(cellIndex + 1, originRow.children.length),
+        ],
+        root,
+      }
     );
   }
   for (let r = rowIndex + 1; r < endRow; r += 1) {
@@ -369,11 +380,10 @@ export function splitTx(
       spannedRow.children.length
     );
     const rowCellType = spannedRow.type === 'tableRow' ? 'tableCell' : cellType;
-    tx.insertNodes(
-      [...tablePath, r],
-      clampedInsertIndex,
+    nodesInsert(
+      tx,
       Array.from({ length: cs }, () => createEmptyCell('', rowCellType)),
-      root
+      { at: [...tablePath, r, clampedInsertIndex], root }
     );
   }
   return true;

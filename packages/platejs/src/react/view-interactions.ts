@@ -9,6 +9,10 @@ import {
   isElementNode,
   isTextNode,
   type Commit,
+  nodeGet,
+  nodeKey,
+  resolveDOMNode,
+  selectionGet,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { asObject, getOrInit } from '../core/plugin-utils';
@@ -70,9 +74,9 @@ export function resolveNativeNode(
 ): HTMLElement | null {
   let dom =
     (path.length === 1 ? handle.getBlockElement(path[0]) : null) ??
-    editor.api?.dom?.resolveDOMNode?.(path);
+    resolveDOMNode(editor, path);
   if (!dom) {
-    const key = editor.read.key(node, root);
+    const key = nodeKey(editor, node, root);
     if (key != null) {
       dom = el.querySelector<HTMLElement>(
         `[data-editor-node-key="${String(key)}"]`
@@ -176,14 +180,14 @@ export function attachViewInteractions({
     }
   };
   const syncNativeNodeSelectionAttrs = (forceClear = false) => {
-    const sel = forceClear ? null : editor.read.selection();
+    const sel = forceClear ? null : selectionGet(editor);
     if (sel?.kind !== 'node' && appliedNativeNodeSelectionEls.size === 0) {
       return;
     }
     const nextSelected = new Set<HTMLElement>();
     if (sel?.kind === 'node' && (sel.root ?? 'main') === viewRootKey) {
       for (const selPath of sel.paths) {
-        const candNode = editor.read.node(selPath, root);
+        const candNode = nodeGet(editor, selPath, root);
         if (!candNode || !isElementNode(candNode)) continue;
         const domNode = resolveNativeNode(
           editor,
@@ -214,18 +218,18 @@ export function attachViewInteractions({
   };
   const syncCodeBoundaries = () => {
     clearBoundaries();
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (
       sel?.kind !== 'text' ||
       normalizeRoot(sel.root) !== normalizeRoot(root)
     ) {
       return;
     }
-    const leaf = editor.read.node(sel.anchor.path, root);
+    const leaf = nodeGet(editor, sel.anchor.path, root);
     if (!leaf || !isTextNode(leaf) || !registry?.isCodeBoundary(editor, leaf)) {
       return;
     }
-    const host = editor.api.dom.resolveDOMNode(sel.anchor.path);
+    const host = resolveDOMNode(editor, sel.anchor.path);
     const code =
       host?.closest<HTMLElement>('code') ??
       host?.querySelector<HTMLElement>('code');
@@ -371,7 +375,7 @@ export function attachViewInteractions({
 
   return {
     onCommit(commit: Commit) {
-      const selNow = editor.read.selection();
+      const selNow = selectionGet(editor);
       const isOwnSel = Boolean(
         selNow && (selNow.root ?? 'main') === viewRootKey
       );

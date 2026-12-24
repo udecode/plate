@@ -2287,7 +2287,7 @@ export function createDocumentHistoryEffectHandler<TStep>(
       const ed = editor as Editor & {
         readonly read?: { readonly readOnly?: () => boolean };
       };
-      if (isReadOnly() || ed.read?.readOnly?.()) return () => {};
+      if (isReadOnly() || ed?.state.readOnly) return () => {};
       void getLatest;
       return () => {};
     },

@@ -1,4 +1,5 @@
 import type { Editor, Selection } from '../../core';
+import { childrenGet, selectionGet } from '../../core';
 import { countWork } from '../../core/ports';
 import type { TableSelection } from './types';
 
@@ -15,9 +16,9 @@ export function readSelectionView(
   editor: Editor,
   resolve: (editor: Editor, selection: Selection) => TableSelection | null
 ) {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   if (!selection) return null;
-  const children = editor.read.children(selection.root);
+  const children = childrenGet(editor, selection.root);
   const cached = selections.get(editor);
   if (cached?.selection === selection && cached.children === children) {
     countWork('table.selection.cacheHitCount');

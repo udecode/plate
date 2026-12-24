@@ -30,28 +30,26 @@ canonical change application remains outside user insertion policy.
 
 ## Reading state
 
-#### `editor.read.<group>.<method>()`
+#### Pure query functions
 
-Run one committed-state read.
+Run committed-state reads directly against `editor` (or a `tx` inside `editor.update(...)`).
 
 ```javascript
-const selection = editor.read.selection();
-const isExpanded = editor.read.selection.isExpanded();
-const spansBlocks = editor.read.selection.isAcrossBlocks();
-const startsBlock = editor.read.selection.isAtBlockStart();
-const containsTitle = editor.read.selection.contains([0]);
-const endsWord = selection
-  ? editor.read.points.isWordEnd(selection.anchor)
-  : false;
-const text = editor.read.text.string([]);
-const isInline = editor.read.schema.isInline(element);
+const selection = selectionGet(editor);
+const isExpanded = selectionIsExpanded(editor);
+const spansBlocks = selectionIsAcrossBlocks(editor);
+const startsBlock = selectionIsAtBlockStart(editor);
+const endsBlock = selectionIsAtBlockEnd(editor);
+const containsTitle = selectionContains(editor, [0]);
+const text = textString(editor, []);
+const isInline = editor.state.schema.isInline(element);
 ```
 
 Selection predicates accept explicit targets when a command should inspect a
 location other than the current selection.
 
 ```javascript
-const startsHeading = editor.read.selection.isAtBlockStart({
+const startsHeading = selectionIsAtBlockStart(editor, {
   at: point,
   type: "heading",
 });
@@ -63,30 +61,30 @@ Read a coherent snapshot of editor state when several reads should share the
 same state view.
 
 ```javascript
-const selection = editor.read((state) => state.selection());
+const selection = editor.read((state) => selectionGet(state));
 ```
 
 Use `state` for editor-state queries:
 
 ```javascript
 editor.read((state) => {
-  const children = state.nodes.children();
-  const marks = state.marks();
-  const first = state.nodes.get([0]);
-  const isCollapsed = state.selection.isCollapsed();
-  const start = state.points.start([]);
-  const range = state.ranges.get([]);
+  const children = nodesChildren(state);
+  const marks = marksGet(state);
+  const first = nodesGet(state, [0]);
+  const isCollapsed = selectionIsCollapsed(state);
+  const start = pointsStart(state, []);
+  const range = rangesGet(state, []);
 
   return { children, first, isCollapsed, marks, range, start };
 });
 ```
 
-Schema policy is available through direct read methods for common one-shot
-checks and through `state.schema` for grouped reads:
+Schema policy is available through `editor.state.schema` for one-shot checks
+and through `schemaGet(state)` for grouped reads:
 
 ```javascript
-const direct = editor.read.schema.isInline(element);
-const grouped = editor.read((state) => state.schema.isInline(element));
+const direct = editor.state.schema.isInline(element);
+const grouped = editor.read((state) => schemaGet(state).isInline(element));
 ```
 
 ## Locating nodes
@@ -101,10 +99,10 @@ type NodeTarget<N extends Descendant = Descendant> = Location | N;
 Resolve a node when the path itself matters:
 
 ```typescript
-const path = editor.read.nodes.path(element);
+const path = nodesPath(editor, element);
 ```
 
-The read returns `undefined` for an unresolved node. `nodes.path` is scoped to
+The read returns `undefined` for an unresolved node. `nodesPath` is scoped to
 the editor or view root, so it returns `undefined` for a node from another
 editor or another root. As an `at` target, a live node from another root of the
 same editor still resolves, and reads and writes reach it in its own root. A
@@ -117,8 +115,8 @@ Node queries use `type` for structural selection and `match` for an optional
 predicate.
 
 ```typescript
-const callout = editor.read.nodes.find({ type: "callout" });
-const tableNode = editor.read.nodes.find({
+const callout = nodesFind(editor, { type: "callout" });
+const tableNode = nodesFind(editor, {
   type: ["table", "table_cell"],
 });
 ```
@@ -126,7 +124,7 @@ const tableNode = editor.read.nodes.find({
 An array selects any listed type. Add `match: (node, path) => ...` for computed
 conditions and static type narrowing.
 
-`nodes.isContent(node)` answers `false` for a node that a capability keeps in
+`nodesIsContent(editor, node)` answers `false` for a node that a capability keeps in
 the document but out of its content, such as text a pending suggestion deletes.
 Without such a capability every node is content. Code that derives a value from
 an element's children skips those nodes and still writes at each child's real
@@ -134,42 +132,39 @@ path:
 
 ```typescript
 editor.update((tx) => {
-  tx.nodes.children(groupPath).forEach((column, index) => {
-    if (!tx.nodes.isContent(column)) return;
-    tx.nodes.set({ width: 1 }, { at: [...groupPath, index] });
+  nodesChildren(tx, groupPath).forEach((column, index) => {
+    if (!nodesIsContent(tx, column)) return;
+    nodesSet(tx, { width: 1 }, { at: [...groupPath, index] });
   });
 });
 ```
 
 ## Updating state
 
-#### `editor.update.<group>.<method>()`
+#### Overridable commands and direct verbs
 
-Run one transaction write with the default policy.
-
-```javascript
-editor.update.marks.toggle("bold");
-editor.update.text.insert("Title");
-editor.update.selection.move({ distance: 1 });
-editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
-editor.update.blocks.insert({ type: "paragraph", children: [{ text: "Next" }] });
-```
-
-`tx.blocks` (and `editor.update.blocks`) provides high-level block operations: `insert`, `duplicate`, `reset`, `set`, and `toggle`.
-
-#### `editor.update(policy).<group>.<method>()`
-
-Configure one direct write.
+Run one transaction write inside `editor.update((tx) => ...)`. Use `tx.run(Command, input)` for overridable user-facing actions (`InsertText`, `InsertBreak`, `Delete`, `DeleteSlice`, `ReplaceSlice`, `MoveSelection`, `ToggleMark`, `InsertNodes`, `SetNodes`, `RemoveNodes`) so installed plugin overrides run, or call direct verbs (`nodesSet`, `blocksInsert`, `textInsert`, etc.) when writing directly inside a transaction.
 
 ```javascript
-editor.update({ history: "skip" }).text.insert("Imported");
-editor.update({ tags: ["paste", "html"] }).slice.replace(importedSlice);
+editor.update((tx) => { tx.run(ToggleMark, { key: "bold" }); });
+editor.update((tx) => { tx.run(InsertText, { text: "Title" }); });
+editor.update((tx) => { tx.run(MoveSelection, { distance: 1 }); });
+editor.update((tx) => { tx.run(SetNodes, { props: { icon: "🔥" }, options: { at: calloutElement } }); });
+editor.update((tx) => blocksInsert(tx, { type: "paragraph", children: [{ text: "Next" }] }));
 ```
 
-The configured facade exposes core and installed plugin update methods. A
-method marked with `txOnly(...)` is omitted because it requires an explicit
-transaction. `editor.update(policy)` returns that configured facade. A direct
-method returns the underlying method result, or `undefined` when the editor
+Block verbs (`blocksInsert`, `blocksDuplicate`, `blocksReset`, `blocksSet`) provide high-level block operations.
+
+#### Configuring update policy
+
+Pass commit policy metadata as the first argument to `editor.update(policy, fn)`.
+
+```javascript
+editor.update({ history: "skip" }, (tx) => { tx.run(InsertText, { text: "Imported" }); });
+editor.update({ tags: ["paste", "html"] }, (tx) => { tx.run(ReplaceSlice, { slice: importedSlice }); });
+```
+
+An update returns the callback's value, or `undefined` when the editor
 refuses the update, as Suggesting does for a write it cannot record. A refused
 update rolls back whole and publishes one refusal.
 
@@ -178,14 +173,14 @@ update rolls back whole and publishes one refusal.
 Run one atomic update with the default policy. The callback receives `tx`, which
 owns reads and writes for the active transaction. The update returns the
 callback's value, or `undefined` when the editor refuses the update. Inside the
-callback, `editor.read` still reads the committed state; read the draft through
-`tx`.
+callback, passing `editor` to a query still reads the committed state; pass
+`tx` to read the draft.
 
 ```javascript
 editor.update((tx) => {
-  tx.nodes.set({ type: "heading" });
-  tx.text.insert("Title");
-  tx.selection.move({ distance: 1 });
+  nodesSet(tx, { type: "heading" });
+  textInsert(tx, "Title");
+  selectionMove(tx, { distance: 1 });
 });
 ```
 
@@ -195,8 +190,8 @@ Run one atomic update with a semantic policy.
 
 ```javascript
 editor.update({ history: "new-batch", tags: "paste" }, (tx) => {
-  tx.slice.replace(importedSlice);
-  tx.selection.collapse({ edge: "end" });
+  sliceReplace(tx, importedSlice);
+  selectionCollapse(tx, { edge: "end" });
 });
 ```
 
@@ -212,7 +207,7 @@ type EditorUpdateResult<R = void> =
   | Readonly<{ refusal: unknown; status: "refused" }>;
 
 const outcome = editor.update.result({ history: "new-batch" }, (tx) =>
-  tx.text.insert("Saved")
+  textInsert(tx, "Saved")
 );
 
 if (outcome.status === "refused") {
@@ -241,7 +236,7 @@ The update callback also receives a context object for local post-commit hooks:
 
 ```javascript
 editor.update((tx, { afterCommit }) => {
-  tx.text.insert("Saved");
+  textInsert(tx, "Saved");
 
   afterCommit((change) => {
     analytics.track("editor-change", { tags: change.tags });
@@ -254,7 +249,7 @@ assigns to an outer variable. A `tx` method answers for its draft, and the
 editor can still refuse the whole update.
 
 ```javascript
-const inserted = editor.update((tx) => tx.slice.replace(importedSlice));
+const inserted = editor.update((tx) => sliceReplace(tx, importedSlice));
 
 if (inserted === undefined) {
   // Refused: nothing changed.
@@ -284,21 +279,21 @@ const editor = createEditor({
 });
 ```
 
-Read the primary document with `editor.read.children()`. Read an extra root by key.
+Read the primary document with `childrenGet(editor)`. Read an extra root by key with `rootGet(editor, key)`.
 
 ```javascript
-const body = editor.read.children();
-const footer = editor.read.root("footer");
+const body = childrenGet(editor);
+const footer = rootGet(editor, "footer");
 ```
 
-Read the current draft root list inside a transaction with `tx.roots()`, and create, fork, replace, or delete extra roots with `tx.roots.create`, `tx.roots.fork`, `tx.roots.replace`, and `tx.roots.delete`.
+Read the current draft root list inside a transaction with `rootsGet(tx)`, and create, fork, replace, or delete extra roots with `rootsCreate`, `rootsFork`, `rootsReplace`, and `rootsDelete`.
 
 ```javascript
 editor.update((tx) => {
-  tx.roots.create("aside:1", [
+  rootsCreate(tx, "aside:1", [
     { type: "paragraph", children: [{ text: "Aside" }] },
   ]);
-  const draftRoots = tx.roots();
+  const draftRoots = rootsGet(tx);
 });
 ```
 
@@ -313,12 +308,12 @@ runs in the root that holds the caret.
 
 ```ts
 // The caret is in the footer.
-editor.update.indent.increase(); // indents the selected footer blocks
+indentIncrease(editor); // indents the selected footer blocks
 ```
 
 ## Document meta
 
-`editor.read.value()` returns the persisted document value.
+`valueGet(editor)` returns the persisted document value.
 
 ```ts
 type EditorDocumentValue = {
@@ -333,18 +328,18 @@ Use it for database persistence because it includes the primary document, extra
 roots, persistent meta fields and records. Loading refuses any other top-level field.
 
 ```javascript
-const documentValue = editor.read.value();
-const envelope = editor.read.persisted();
-const envelopeWithSelection = editor.read.persisted({ selection: true });
+const documentValue = valueGet(editor);
+const envelope = persistedGet(editor);
+const envelopeWithSelection = persistedGet(editor, { selection: true });
 ```
 
-Use `editor.read.persisted()` when saving `{ document, schema, selection? }` envelopes for versioned storage or `migrateDocument`. Pass `{ selection: true }` to include the canonical stored selection (including named roots, `NodeSelection`, and pending marks).
+Use `persistedGet(editor)` when saving `{ document, schema, selection? }` envelopes for versioned storage or `migrateDocument`. Pass `{ selection: true }` to include the canonical stored selection (including named roots, `NodeSelection`, and pending marks).
 
 State fields are registered with `defineStateField` and read through
 `state.getField(field)`.
 
 ```javascript
-const title = editor.read((state) => state.getField(documentTitle));
+const title = editor.read((state) => fieldGet(state, documentTitle));
 ```
 
 Write state fields with `tx.setField`.
@@ -365,15 +360,18 @@ patterns and comments ownership.
 
 ## Schema behavior
 
-Plugins declare element and property policy. Read the compiled schema through `state.schema` or `tx.schema`.
+Plugins declare element and property policy. Read the compiled schema through `schemaGet(state)` or `schemaGet(tx)` (or `editor.state.schema`).
 
 ```ts
-const behavior = editor.read((state) => ({
-  inline: state.schema.isInline(element),
-  isolating: state.schema.isIsolating(element),
-  object: state.schema.isObject(element),
-  void: state.schema.isVoid(element),
-}));
+const behavior = editor.read((state) => {
+  const schema = schemaGet(state);
+  return {
+    inline: schema.isInline(element),
+    isolating: schema.isIsolating(element),
+    object: schema.isObject(element),
+    void: schema.isVoid(element),
+  };
+});
 ```
 
 Use [Schema](/docs/schema) for declarations, validation, fitting, and persisted identity.
@@ -427,20 +425,14 @@ value remains plain JSON until a transaction writes a field. See
 
 ## Runtime APIs
 
-Plugins expose mounted host and runtime services through `editor.api`.
+Mounted host, DOM, clipboard, and format services are exported as standalone helpers taking `editor` as their first argument.
 
 ```javascript
-editor.api.dom.focus();
-editor.api.dom.clipboard.insertData(dataTransfer);
+focusEditor(editor);
+insertClipboardData(editor, dataTransfer);
 ```
 
-Use `api` for services that are not transaction-scoped document mutations:
-DOM/React bridges, clipboard ingress, mounted overlay handles, measurements, or
-framework adapters. Do not put product editing commands there.
-If a feature changes Plate model state, expose it as an `update` group.
-
-Use `editor.plugin(Plugin).api` when the call site owns the plugin
-descriptor and needs its typed API.
+Keep transaction-scoped document mutations in verbs and standalone helpers that accept `editor` or `tx`; keep non-mutating DOM/React bridges, clipboard ingress, mounted overlay handles, measurements, and format helpers separate from editing transactions.
 
 ### Installed format APIs
 
@@ -448,12 +440,12 @@ HTML and Markdown plugins expose convenience APIs that reuse the editor's
 compiled schema, mappings, and frozen plugin state for one operation.
 
 ```ts
-const html = editor.api.html.parse(source);
-const markdown = editor.api.markdown.parse(source);
-const inline = editor.api.markdown.parseInline(source);
+const html = htmlParse(editor, source);
+const markdown = markdownParse(editor, source);
+const inline = markdownParseInline(editor, source);
 
-const output = editor.api.markdown.serialize({
-  document: editor.read.value(),
+const output = markdownSerialize(editor, {
+  document: valueGet(editor),
   projection: "accepted",
 });
 ```
@@ -479,7 +471,7 @@ snapshot published with it.
 ```javascript
 const unsubscribe = editor.subscribeCommit((commit) => {
   if (commit.changed.has("document") || commit.dirtyStateKeys.length) {
-    save(editor.read.value());
+    save(valueGet(editor));
   }
 
   if (commit.selectionChanged) {
@@ -563,14 +555,14 @@ To remove a compartment's plugin and convert its content in the same commit,
 empty the compartment and pass `migrate`:
 `tx.plugins.reconfigure(feature, [], { migrate })`.
 
-Plugins add typed `state` and `tx` namespaces. Direct-safe transaction
-methods are also available through the matching `editor.update` group.
+Standalone feature helpers accept either `editor` for a one-shot update or `tx`
+inside an existing `editor.update((tx) => ...)` transaction.
 
 ```javascript
-editor.update.links.toggle({ href });
+linkUpsert(editor, { url });
 
 editor.update((tx) => {
-  tx.links.toggle({ href });
+  linkUpsert(tx, { url });
 });
 ```
 

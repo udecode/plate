@@ -243,12 +243,12 @@ export const MediaKit = [
 通过仅用于构造的 `caption` 字段传入字符串或行内 children：
 
 ```tsx
-editor.plugin(ImagePlugin).update.insert({
+imageInsert(editor, {
   url: 'https://example.com/image.png',
   caption: 'Plain caption',
 });
 
-editor.plugin(ImagePlugin).update.insert({
+imageInsert(editor, {
   url: 'https://example.com/diagram.png',
   caption: [
     { text: 'Rich ' },
@@ -483,10 +483,15 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 
 ## 转换方法
 
-### `editor.plugin(UploadPlugin).update.submit`
+从 `platejs/upload` 导入上传辅助函数，从 `platejs/media` 导入媒体辅助函数。
 
-<API name="submit">
+### `uploadSubmit`
+
+<API name="uploadSubmit">
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="files" type="File[] | FileList">
     要整体验证和上传的完整批次。
   </APIItem>
@@ -501,12 +506,15 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 `kind`。所有模式都会先验证整个批次，再修改文档。如果草稿放不进目标位置，例如父节点
 已达到子节点上限，整个批次不会插入，并向 `onError` 报告 `does-not-fit` 放置错误。
 
-### `editor.plugin(BaseImagePlugin).update.insert`
+### `imageInsert`
 
 在编辑器中插入图片元素。
 
-<API name="insert">
+<API name="imageInsert">
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="input" type="ImageInsertInput">
     包含 `url` 以及可选 `alt`、`caption`、`naturalHeight`、`naturalWidth`、`textAlign`、`title` 和 `width` 的对象。
   </APIItem>
@@ -516,12 +524,15 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 </APIParameters>
 </API>
 
-### `editor.plugin(BaseMediaEmbedPlugin).update.insert`
+### `mediaEmbedInsert`
 
 转换并规范化 URL 或 `<iframe>` 代码片段，然后插入媒体嵌入元素。
 
-<API name="insert">
+<API name="mediaEmbedInsert">
 <APIParameters>
+  <APIItem name="editor" type="Editor | EditorTransaction">
+    目标编辑器或事务。
+  </APIItem>
   <APIItem name="input" type="ProviderMediaInsertInput">
     包含 `url` 以及可选 `caption`、`textAlign` 和 `width` 的对象。
   </APIItem>
@@ -531,17 +542,14 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 </APIParameters>
 </API>
 
-每个媒体插件（`BaseImagePlugin`、`BaseMediaEmbedPlugin`、`BaseAudioPlugin`、`BaseVideoPlugin` 和 `BaseFilePlugin`）还提供 `update.upsert(input, options)` 和 `update.setUrl({ element, url })`。`BaseFilePlugin` 的 `update.insert` 省略 `name` 时，会从 URL 路径名派生默认文件名。
+每个媒体系列（`image`、`mediaEmbed`、`audio`、`video` 和 `file`）还会从 `platejs/media` 导出 `<family>Set(editor, input, options)` 和 `<family>SetUrl(editor, { element, url })`。`fileInsert` 省略 `name` 时，会从 URL 路径名派生默认文件名。
 
-### `api.insertUrl`
+### `imageInsertUrl`（及其他 `*InsertUrl` 辅助函数）
 
-选定的媒体插件会在调用 `getUrl` 之前捕获插入目标并执行结构性的 `editor.can` 预检。如果编辑器只读、目标被锁定或该位置拒绝插入媒体块，`insertUrl` 会在打开提示框前直接返回 `false`。`getUrl` 解析后，该操作调用已安装的 `update.insert`，包括 URL 验证和应用覆盖逻辑。图片、媒体嵌入、音频、视频和文件插件均提供此 API。取消输入、URL 无效或目标已删除时返回 `false`；URL 解析 Promise 的错误会传递给调用方。
+各媒体系列辅助函数（`imageInsertUrl`、`mediaEmbedInsertUrl`、`audioInsertUrl`、`videoInsertUrl`、`fileInsertUrl`）会在调用 `getUrl` 之前捕获插入目标并执行结构性的 `editor.can` 预检。如果编辑器只读、目标被锁定或该位置拒绝插入媒体块，它会在打开提示框前直接返回 `false`。`getUrl` 解析后，该操作调用对应的插入辅助函数，包括 URL 验证和应用覆盖逻辑。取消输入、URL 无效或目标已删除时返回 `false`；URL 解析 Promise 的错误会传递给调用方。
 
 ```tsx
-const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(
-  getUrlFromDialog,
-  { caption: 'An optional caption', select: true }
-);
+const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An optional caption', select: true });
 ```
 
 `getUrlFromDialog` 由应用提供，返回 URL、`null` 或相应的 Promise。

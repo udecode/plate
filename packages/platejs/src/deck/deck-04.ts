@@ -132,27 +132,27 @@ export function projectDeck(
   const draftState: { current: MutableSlideDraft | null } = { current: null };
 
   const flushCurrent = () => {
-    const draft = draftState.current;
+    const slideDraft = draftState.current;
 
-    if (!draft) return;
+    if (!slideDraft) return;
 
     draftState.current = null;
 
     const sanitizedRoots = new Map<string, readonly DeckJsonNode[]>();
     const notesOut = {
-      blocks: [...draft.notesBlocks],
-      lines: [...draft.notesLines],
+      blocks: [...slideDraft.notesBlocks],
+      lines: [...slideDraft.notesLines],
       nestedRedactionCount: 0,
-      sources: [...draft.noteSources],
+      sources: [...slideDraft.noteSources],
       strippedOffFrameCount: 0,
     };
 
     const cleanedBlocks: DeckJsonNode[] = [];
     const keptBlockIndices: number[] = [];
 
-    for (let i = 0; i < draft.blocks.length; i += 1) {
-      const block = draft.blocks[i];
-      const blockIndex = draft.blockIndices[i];
+    for (let i = 0; i < slideDraft.blocks.length; i += 1) {
+      const block = slideDraft.blocks[i];
+      const blockIndex = slideDraft.blockIndices[i];
 
       if (!block || blockIndex === undefined) continue;
 
@@ -179,7 +179,8 @@ export function projectDeck(
 
     if (cleanedBlocks.length === 0) {
       strippedOffFrameShapeCount += notesOut.strippedOffFrameCount;
-      extractedNoteCount += notesOut.blocks.length - draft.notesBlocks.length;
+      extractedNoteCount +=
+        notesOut.blocks.length - slideDraft.notesBlocks.length;
 
       return;
     }
@@ -215,7 +216,8 @@ export function projectDeck(
     }
 
     strippedOffFrameShapeCount += notesOut.strippedOffFrameCount;
-    extractedNoteCount += notesOut.blocks.length - draft.notesBlocks.length;
+    extractedNoteCount +=
+      notesOut.blocks.length - slideDraft.notesBlocks.length;
 
     const finalChildren =
       attachedDefs.length > 0
@@ -242,7 +244,7 @@ export function projectDeck(
 
     const notesText = notesOut.lines.join('\n\n');
     const durationSeconds =
-      draft.durationSeconds ?? extractDurationFromNotes(notesText);
+      slideDraft.durationSeconds ?? extractDurationFromNotes(notesText);
 
     emitted.push({
       document: {
@@ -251,7 +253,7 @@ export function projectDeck(
         ...(roots ? { roots } : {}),
       },
       ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-      hidden: draft.hidden,
+      hidden: slideDraft.hidden,
       kind: 'document',
       notesBlocks: notesOut.blocks,
       notesText,
@@ -268,10 +270,10 @@ export function projectDeck(
         ...(notesOut.sources.length > 0
           ? { noteSources: notesOut.sources }
           : {}),
-        titleSource: draft.title ? 'heading' : 'fallback',
+        titleSource: slideDraft.title ? 'heading' : 'fallback',
       },
       stageSize: defaultStageSize,
-      title: draft.title,
+      title: slideDraft.title,
     });
   };
 

@@ -5,10 +5,15 @@ import {
   type Path,
   type Transaction,
   isElementNode,
+  childrenGet,
+  recordsGet,
+  valueGet,
+  nodesSet,
 } from '../../core';
 import { localAnnotationChecks } from '../../core/commit-pipeline';
 import { inkValidators, isInkWrite } from '../../core/ink-admission';
 import { isSafeStructuredValue } from '../../core/step-validate';
+import { inkDuplicateBlocks } from './api';
 import {
   type InkSchemaLike,
   inkNanoid,
@@ -251,13 +256,13 @@ function ensureInkBlockIdsInTx(tx: Transaction, deterministic: boolean): void {
   };
 
   for (const path of missingMain) {
-    tx.setNodeProps(path, { id: allocate('el_') });
+    nodesSet(tx, { id: allocate('el_') }, { at: path });
   }
   for (const [rootName, paths] of missingRoots) {
     const prefix = `el_${rootName.replace(/[^a-zA-Z0-9_-]/g, '_')}_`;
 
     for (const path of paths) {
-      tx.setNodeProps(path, { id: allocate(prefix) }, rootName);
+      nodesSet(tx, { id: allocate(prefix) }, { at: path, root: rootName });
     }
   }
 }
@@ -288,7 +293,7 @@ const inkTransfer = {
               : Array.isArray(slice)
                 ? slice
                 : [];
-        const blocks = collectSelectedInkBlocks(editor.read, nodes ?? []);
+        const blocks = collectSelectedInkBlocks(editor, nodes ?? []);
         return serializeInkClipboardPayload(
           buildInkClipboardPayloadFromBlocks(marks, read.copy, blocks)
         );
@@ -310,9 +315,9 @@ export const InkPlugin = definePlugin<
 >({
   activate: ({ editor }) => {
     const ed = editor as Editor;
-    if (ed.read.view.isReadOnly()) return;
-    const doc = ed.read.value();
-    const schema = ed.read.schema as InkSchemaLike;
+    if (ed.state.readOnly) return;
+    const doc = valueGet(ed);
+    const schema = ed.state.schema as InkSchemaLike;
     inkValidators.set(ed.kit.schema, (value, writes, actor) =>
       validateSuggestedInk(schema, value, writes, actor)
     );
@@ -381,7 +386,7 @@ export const InkPlugin = definePlugin<
 
     // Only legacy stroke-canvas commands are declared here; the ink-mark /
     // stroke-text / round methods come from `update` below so both
-    // `tx.plugin(BaseInkPlugin).*` and `editor.plugin(BaseInkPlugin).update.*`
+    // Standalone ink transaction and editor mutation helpers
     // run directly against the active transaction without nested `editor.tx`.
     return {
       addStroke: (canvasId: string, stroke: InkStroke) => {
@@ -415,8 +420,9 @@ export const InkPlugin = definePlugin<
           readonly tx: Transaction;
         }) => {
           if (root) return;
-          const ink = editor.kit.pluginsByKey.get('ink');
-          if (ink) tx.plugin(ink.handle).duplicateBlocks?.(nodes, cloned);
+          if (editor.kit.pluginsByKey.has('ink')) {
+            inkDuplicateBlocks(tx, nodes, cloned);
+          }
         },
       }),
     }),
@@ -483,7 +489,7 @@ export const InkPlugin = definePlugin<
     return {
       ...read,
       listStrokes: (canvasId: string): InkStroke[] => {
-        const recs = ed.read.records();
+        const recs = recordsGet(ed);
         const key = `ink:${canvasId}`;
         const col = Object.hasOwn(recs, key) ? recs[key] : {};
 
@@ -499,15 +505,15 @@ export const InkPlugin = definePlugin<
       if (!payload) return next();
 
       const before = collectLowestInkBlocks(
-        editor.read.children(),
-        editor.read.schema
+        childrenGet(editor),
+        editor.state.schema
       );
       const inserted = next();
       if (inserted === false) return inserted;
 
       const after = collectLowestInkBlocks(
-        editor.read.children(),
-        editor.read.schema
+        childrenGet(editor),
+        editor.state.schema
       );
       const targets = resolveClipboardTargetBlocks(payload, after, before);
       if (targets.some(Boolean)) {
@@ -522,5 +528,5 @@ export const InkPlugin = definePlugin<
 }));
 
 export { InkPlugin as BaseInkPlugin };
-
+export * from './api';
 export * from '../../timeline';

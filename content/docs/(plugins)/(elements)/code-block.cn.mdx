@@ -105,7 +105,7 @@ Word 导出使用 `docx-export.tsx` 中自己的类型化样式预设（`DOCX_EX
 `config: { language }`。此可选入口需要 `@codemirror/language`、
 `@codemirror/state` 和 `@codemirror/view`。
 
-`extensions` 配置主题、自动换行（`EditorView.lineWrapping`，支持按视觉行上下移动和列对齐进入）、搜索与编辑命令；`FindKit`（`FindBar`）和 `editor.api.dom.scrollIntoView` 也会将匹配滚动到粘性工具栏下方。`loadLanguage(language)` 返回语言扩展或
+`extensions` 配置主题、自动换行（`EditorView.lineWrapping`，支持按视觉行上下移动和列对齐进入）、搜索与编辑命令；`FindKit`（`FindBar`）和 `scrollEditorIntoView` 也会将匹配滚动到粘性工具栏下方。`loadLanguage(language)` 返回语言扩展或
 对应的 Promise。配置变更和卸载会使过期加载失效。不要启用 CodeMirror 历史扩展，
 撤销与重做由编辑器共享历史管理。组件中的 Tab 使用两个空格缩进行，Enter 根据语法缩进。
 
@@ -202,7 +202,7 @@ Preview 模式中的图片会切换到 Both 以便编辑源码。视图保存在
 图表的应用在自己的插入菜单副本中添加一个条目：
 
 ```tsx
-import { BaseCodeBlockPlugin } from 'platejs';
+import { BaseCodeBlockPlugin, codeBlockInsert } from 'platejs';
 
 const insertItem = {
   icon: <WorkflowIcon />,
@@ -211,9 +211,9 @@ const insertItem = {
   onSelect: () => {
     const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
-    if (!codeBlock.installed || editor.read.view.isReadOnly()) return;
+    if (!codeBlock.installed || editor.state.readOnly) return;
 
-    codeBlock.update.insert({ language: 'mermaid' }, { select: true });
+    codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
 };
 ```
@@ -360,7 +360,7 @@ const editor = createEditor({
 添加一个直接调用`BaseCodeBlockPlugin`的结构化操作。只有连续的同级选择具有一致的激活状态时才启用它。
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS } from 'platejs';
+import { BaseCodeBlockPlugin, PLUGINS, codeBlockToggle } from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
@@ -369,9 +369,9 @@ const turnIntoItem = {
   onSelect: () => {
     const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
-    if (!codeBlock.installed || editor.read.view.isReadOnly()) return;
+    if (!codeBlock.installed || editor.state.readOnly) return;
 
-    codeBlock.update.toggle();
+    codeBlockToggle(editor);
   },
 };
 ```
@@ -381,7 +381,7 @@ const turnIntoItem = {
 添加一个回调直接调用已安装代码块功能的菜单项：
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS } from 'platejs';
+import { BaseCodeBlockPlugin, PLUGINS, codeBlockInsert } from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
@@ -390,9 +390,9 @@ const insertItem = {
   onSelect: () => {
     const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
-    if (!codeBlock.installed || editor.read.view.isReadOnly()) return;
+    if (!codeBlock.installed || editor.state.readOnly) return;
 
-    codeBlock.update.insert({}, { select: true });
+    codeBlockInsert(editor, {}, { select: true });
   },
 };
 ```
@@ -425,11 +425,11 @@ const insertItem = {
 安装 `CodeBlockPlugin` 后，通过命令组修改代码块：
 
 ```tsx
-editor.update.codeBlock.insert();
-editor.update.codeBlock.toggle();
-editor.update.codeBlock.tab();
-editor.update.codeBlock.untab();
-editor.update.codeBlock.selectAll();
+codeBlockInsert(editor);
+codeBlockToggle(editor);
+codeBlockTab(editor);
+codeBlockUntab(editor);
+codeBlockSelectAll(editor);
 ```
 
 - `insert()` 原地转换选中的空块；对于非空或展开选区，在选区末尾块之后插入段落并转换。无选区时不执行操作。

@@ -50,6 +50,7 @@ import {
 import { replaceTextSelectionSlice } from './slice-text';
 import { beginSuggestion, rootTextLength } from './text-helpers';
 
+/** Deletes the active or targeted selection slice in a transaction. */
 export const sliceDelete = (
   tx: Transaction,
   opts?: Record<string, unknown>
@@ -85,6 +86,7 @@ export const sliceDelete = (
   }
 };
 
+/** Replaces the active or targeted selection with a content slice in a transaction. */
 export const sliceReplace = (
   tx: Transaction,
   slice: any,

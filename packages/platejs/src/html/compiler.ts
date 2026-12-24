@@ -10,6 +10,8 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  EditorHtmlApiPort,
+  type EditorHtmlPortApi,
   escapeHtmlAttr,
   HtmlCodecPort,
   isElementNode,
@@ -22,7 +24,9 @@ import {
   sanitizeUrl,
   type TextNode,
   URL_ATTRS,
+  valueGet,
 } from '../core';
+import { getRawSession } from '../core/commit-pipeline';
 import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
 import { formatSchema } from '../core/schema-targets';
@@ -2168,14 +2172,12 @@ export function serializeHtml(
 export const HtmlPlugin = definePlugin({
   activate: ({ editor: host, onCleanup }) => {
     const editor = host as Editor;
-    const htmlApi = Object.getOwnPropertyDescriptor(editor.api, 'html')?.value;
-    const pluginApi = (
-      editor as {
-        readonly plugin?: (handle: unknown) => {
-          readonly api?: Record<string, unknown>;
-        };
-      }
-    ).plugin?.(HtmlPlugin)?.api;
+    const htmlPort = editor.getPort(EditorHtmlApiPort) as
+      | (Record<string | symbol, unknown> & { serialize?: unknown })
+      | undefined;
+    const pluginApi = editor._resolvePlugin('html', HtmlPlugin).api as
+      | Record<string, unknown>
+      | undefined;
     if (!pluginApi) return;
     if (typeof onCleanup === 'function') {
       onCleanup(() => editorHtmlTransfers.delete(editor));
@@ -2227,7 +2229,7 @@ export const HtmlPlugin = definePlugin({
               n.type === 'table' ||
               n.textAlign !== undefined ||
               n.lineHeight !== undefined ||
-              editor.read.schema.getElementSlicePolicy?.(n.type)?.endMatter)
+              editor.state.schema.getElementSlicePolicy?.(n.type)?.endMatter)
         )
           ? serializeNodesToHtml(nodes, {
               plugins: editor.kit.pluginsOrdered,
@@ -2235,15 +2237,20 @@ export const HtmlPlugin = definePlugin({
             })
           : writeMapped(editor, nodes),
     });
-    if (!htmlApi?.[LIST_AWARE_HTML_KEY]) {
-      Object.defineProperty(editor.api, 'html', {
-        configurable: true,
-        enumerable: true,
-        value: Object.freeze(pluginApi),
-        writable: true,
-      });
-    } else if (typeof pluginApi.serialize === 'function') {
-      htmlApi.serialize = pluginApi.serialize;
+    const effectiveHtml = (htmlPort?.[LIST_AWARE_HTML_KEY]
+      ? htmlPort
+      : Object.freeze(pluginApi)) as unknown as EditorHtmlPortApi;
+    if (
+      htmlPort?.[LIST_AWARE_HTML_KEY] &&
+      typeof pluginApi.serialize === 'function'
+    ) {
+      htmlPort.serialize = pluginApi.serialize;
+    }
+    const rawSession = getRawSession(editor) as
+      | import('../core').InternalSession
+      | undefined;
+    if (!htmlPort?.[LIST_AWARE_HTML_KEY]) {
+      rawSession?.replacePort(EditorHtmlApiPort, effectiveHtml);
     }
   },
   api: ({ editor }): HtmlApi => {
@@ -2364,7 +2371,7 @@ export const HtmlPlugin = definePlugin({
               | undefined);
         const target = isDirect
           ? (sourceOrOptions as DocumentValue | readonly Descendant[])
-          : (opts?.document ?? editor.read.value());
+          : (opts?.document ?? valueGet(editor));
         const nodes = 'children' in target ? target.children : target;
         if (nodes.some(hasIndentProp)) {
           const codec = editor.getPort(HtmlCodecPort);

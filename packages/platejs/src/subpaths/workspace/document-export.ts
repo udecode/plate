@@ -1,3 +1,4 @@
+import { valueGet } from '../../core';
 import {
   hasDangerousCsvFormulaLead,
   quoteCsvField,
@@ -384,7 +385,7 @@ export const withWorkspaceDatabaseExportSnapshots = async <TSnapshot, TResult>(
   }>,
   run: () => Promise<TResult> | TResult
 ): Promise<TResult> => {
-  const dbIds = extractWorkspaceDatabaseIds(editor.read.value());
+  const dbIds = extractWorkspaceDatabaseIds(valueGet(editor));
 
   if (dbIds.length === 0) return await run();
 
@@ -422,8 +423,8 @@ export const serializeWorkspaceDocumentJson = (
 ): string =>
   JSON.stringify(
     {
-      document: editor.read.value(),
-      schema: editor.read.schema.identity(),
+      document: valueGet(editor),
+      schema: editor.state.schema.identity(),
       title: options.title ?? null,
     },
     null,
@@ -433,7 +434,7 @@ export const serializeWorkspaceDocumentJson = (
 /** Extracts CSV rows from top-level editor tables, or falls back to a `Content` column of non-empty blocks. */
 export const extractWorkspaceDocumentCsvRows = (editor: Editor): string[][] => {
   const rows: string[][] = [];
-  const { children } = editor.read.value();
+  const { children } = valueGet(editor);
   const tableNodes = children.filter(
     (node) => isElementNode(node) && node.type === 'table'
   );

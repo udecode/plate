@@ -1,6 +1,15 @@
 'use client';
 
-import { createEditorView } from 'platejs';
+import {
+  type Editor,
+  type Transaction,
+  createEditorView,
+  nodesSet,
+  selectionGet,
+  textInsert,
+  valueGet,
+} from 'platejs';
+import { authoredChanges } from 'platejs/authored';
 import { readCoreWork } from 'platejs/core';
 
 import {
@@ -27,7 +36,6 @@ import {
   parseBoardQuery,
 } from './browser-cohorts';
 import {
-  type AuthoredChanges,
   type BoardCamera,
   type BoardFault,
   type BoardFixture,
@@ -46,28 +54,9 @@ import {
   VIEWPORT,
 } from './stub-board';
 
-type ProbeTx = {
-  nodes: { set: (props: object, options: { at: number[] }) => void };
-  text: {
-    insert: (
-      text: string,
-      options?: { at: { offset: number; path: number[] } }
-    ) => void;
-  };
-};
+type ProbeTx = Transaction;
 
-type ProbeEditor = Readonly<{
-  read: {
-    authored?: { changes: AuthoredChanges };
-    selection: () => {
-      anchor: { offset: number; path: readonly number[]; root?: string };
-      focus: { offset: number; path: readonly number[]; root?: string };
-    } | null;
-    value: () => unknown;
-  };
-  subscribeCommit: (listener: () => void) => () => void;
-  update: (run: (tx: ProbeTx) => void) => void;
-}>;
+type ProbeEditor = Editor;
 
 const cameraFor = (
   view: BoardView,
@@ -388,9 +377,7 @@ export const installBoardProbe = (
       }
     ).update(run);
   const storedValue = () =>
-    toStubLayout(
-      JSON.parse(JSON.stringify(editor.read.value())) as StoredValue
-    );
+    toStubLayout(JSON.parse(JSON.stringify(valueGet(editor))) as StoredValue);
   const textHost = () => {
     const view = typedRoot
       ? createEditorView(editor as never, { root: typedRoot })
@@ -447,7 +434,8 @@ export const installBoardProbe = (
 
   renderer.setCameraWrite(() => {
     editor.update((tx) =>
-      tx.nodes.set(
+      nodesSet(
+        tx,
         { height: VIEWPORT.height + (plantWork.cameraWrites % 2) },
         { at: [boardIndex] }
       )
@@ -557,7 +545,7 @@ export const installBoardProbe = (
         event.stopImmediatePropagation();
         plantWork.deferredKeys += 1;
         setTimeout(
-          () => editor.update((tx) => tx.text.insert(data)),
+          () => editor.update((tx) => textInsert(tx, data)),
           DEFER_PLANT_MS
         );
       },
@@ -612,7 +600,7 @@ export const installBoardProbe = (
       : null;
   };
   const rootShapes = () =>
-    (editor.read.value() as StoredValue).roots?.[typedRoot ?? ''] ?? [];
+    (valueGet(editor) as StoredValue).roots?.[typedRoot ?? ''] ?? [];
   const selectedShapes = () =>
     Array.from(
       boardHost()?.querySelectorAll('[data-board-shape][data-selected]') ?? [],
@@ -994,8 +982,8 @@ export const installBoardProbe = (
       ...readBoardWorkload(
         stored,
         prepared.typedShapeId,
-        editor.read.authored
-          ? pendingShapesOf(stored, editor.read.authored.changes)
+        editor.kit.pluginsByKey.has('authored')
+          ? pendingShapesOf(stored, (q) => authoredChanges(editor, q))
           : [],
         readCamera(),
         false
@@ -1329,7 +1317,7 @@ export const installBoardProbe = (
 
       for (let frame = 0; frame < 120; frame++) {
         await nextFrame();
-        const selection = editor.read.selection();
+        const selection = selectionGet(editor);
 
         if (
           selection &&
@@ -1343,13 +1331,14 @@ export const installBoardProbe = (
       }
 
       throw new Error(
-        `the model selection never reached ${textPath.join(',')}:0: ${JSON.stringify(editor.read.selection())}`
+        `the model selection never reached ${textPath.join(',')}:0: ${JSON.stringify(selectionGet(editor))}`
       );
     },
 
     pendingCount: () =>
-      prepared.typedShapeId && editor.read.authored
-        ? pendingShapesOf(storedValue(), editor.read.authored.changes).length
+      prepared.typedShapeId && editor.kit.pluginsByKey.has('authored')
+        ? pendingShapesOf(storedValue(), (q) => authoredChanges(editor, q))
+            .length
         : 0,
 
     typedText,
@@ -1363,7 +1352,7 @@ export const installBoardProbe = (
     shapesInView: () => shapesInView().length,
 
     selectionState: () => {
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
       const dom = document.getSelection();
       const typed = prepared.typedShapeId
         ? document.querySelector(`[data-shape-id="${prepared.typedShapeId}"]`)
@@ -1419,7 +1408,7 @@ export const installBoardProbe = (
       const before = { ...boardStats };
 
       rootUpdate((tx) =>
-        tx.text.insert(text, {
+        textInsert(tx, text, {
           at: { offset: 0, path: [target.index, 0, 0] },
         })
       );
@@ -1445,7 +1434,8 @@ export const installBoardProbe = (
       const before = boardStats.indexBuilds;
 
       rootUpdate((tx) =>
-        tx.nodes.set(
+        nodesSet(
+          tx,
           { place: { x: camera.x + 40, y: camera.y + 40 } },
           { at: [index] }
         )
@@ -1476,7 +1466,7 @@ export const installBoardProbe = (
 
       wheelPan(dx);
       rootUpdate((tx) =>
-        tx.nodes.set({ place: { ...place, x: place.x + 1 } }, { at: [index] })
+        nodesSet(tx, { place: { ...place, x: place.x + 1 } }, { at: [index] })
       );
       for (let frame = 0; frame < 4; frame++) await nextFrame();
       const inView = new Set(shapesInView());
@@ -1703,7 +1693,7 @@ export const installBoardProbe = (
       }
       rootUpdate((tx) => {
         for (const [at, index] of spare.entries()) {
-          tx.nodes.set({ place: places[at] }, { at: [index] });
+          nodesSet(tx, { place: places[at] }, { at: [index] });
         }
       });
       await nextFrame();

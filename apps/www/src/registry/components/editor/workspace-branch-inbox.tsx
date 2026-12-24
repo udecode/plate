@@ -32,6 +32,9 @@ import {
   HistoryPlugin,
   type PluginReference,
   type ReadElement,
+  valueGet,
+  valueReplace,
+  selectionGet,
 } from 'platejs';
 import {
   createEditor as createReactEditor,
@@ -396,13 +399,15 @@ export function readBranchInboxSnapshots({
       title: summary?.title ?? docId,
     };
   };
-  const liveValue = (docId: DocId) =>
-    workspace.doc(docId).editor()?.read.value() ?? null;
+  const liveValue = (docId: DocId) => {
+    const docEditor = workspace.doc(docId).editor();
+    return docEditor ? valueGet(docEditor) : null;
+  };
 
   for (const docId of diff.created) {
     const live = workspace.doc(docId).snapshot();
     if (live.status === 'ready') continue;
-    const after = branch.doc(docId).read.value();
+    const after = valueGet(branch.doc(docId));
     const summary = createdSummaries[docId] ?? null;
     snapshots.push({
       ...describe(docId, summary),
@@ -514,7 +519,7 @@ export async function executeSelectiveBranchMerge({
     if (file.changeKind === 'deleted') continue;
     const head =
       file.changeKind === 'created'
-        ? sourceBranch.doc(file.docId as DocId).read.value()
+        ? valueGet(sourceBranch.doc(file.docId as DocId))
         : diff.modified.get(file.docId as DocId)?.head;
     if (!head || digestBranchDocument(head) !== file.headDigest) {
       return {
@@ -550,7 +555,9 @@ export async function executeSelectiveBranchMerge({
         });
       } else if (head) {
         const staged = await cohort.open(docId);
-        staged.update.value.replace(head);
+        staged.update((tx) => {
+          valueReplace(tx, head);
+        });
       }
     }
 
@@ -610,10 +617,9 @@ export async function executeSelectiveBranchMerge({
         const live = workspace.doc(docId).editor();
         if (!head || !live) return false;
         const isLive = () =>
-          digestBranchDocument(live.read.value()) ===
-          digestBranchDocument(head);
+          digestBranchDocument(valueGet(live)) === digestBranchDocument(head);
         if (!isLive()) {
-          live.tx((tx) => tx.value.replace(head), {
+          live.tx((tx) => valueReplace(tx, head), {
             merge: false,
             origin: 'workspace:branch-merge',
             txid,
@@ -663,7 +669,7 @@ export function rebaseBranchOntoLive<TEditor extends CoreEditor = CoreEditor>({
     modifiedHeads.set(docId, docDiff.head);
   }
   const createdDocs = prevDiff.created.map((docId) => ({
-    doc: branch.doc(docId).read.value(),
+    doc: valueGet(branch.doc(docId)),
     docId,
   }));
   const deletedDocIds = [...prevDiff.deleted];
@@ -671,7 +677,9 @@ export function rebaseBranchOntoLive<TEditor extends CoreEditor = CoreEditor>({
 
   const nextBranch = createWorkspaceBranch(workspace);
   for (const [docId, head] of modifiedHeads) {
-    nextBranch.doc(docId).update.value.replace(head);
+    nextBranch.doc(docId).update((tx) => {
+      valueReplace(tx, head);
+    });
   }
   for (const { doc, docId } of createdDocs) {
     nextBranch.create({
@@ -780,11 +788,13 @@ export function useWorkspaceBranchInbox<
     (updates: Readonly<Record<string, EditorDocumentValue>>) => {
       let changed = false;
       for (const [docId, next] of Object.entries(updates)) {
-        const current = review.branch.doc(docId as DocId).read.value();
+        const current = valueGet(review.branch.doc(docId as DocId));
         if (digestBranchDocument(current) === digestBranchDocument(next)) {
           continue;
         }
-        review.branch.doc(docId as DocId).update.value.replace(next);
+        review.branch.doc(docId as DocId).update((tx) => {
+          valueReplace(tx, next);
+        });
         changed = true;
       }
       if (changed) refresh();
@@ -1134,7 +1144,8 @@ export function createBranchInboxMultiBuffer(
 
     for (const entry of delta.entries) {
       if (entry.kind !== 'upsert' || !entry.bodyChanged) continue;
-      const liveDoc = workspace.doc(entry.docId).editor()?.read.value();
+      const liveEditor = workspace.doc(entry.docId).editor();
+      const liveDoc = liveEditor ? valueGet(liveEditor) : undefined;
       if (!liveDoc) continue;
       const digest = digestBranchDocument(liveDoc);
       syncedDigests.set(entry.docId, digest);
@@ -1163,7 +1174,7 @@ export function createBranchInboxMultiBuffer(
 
   const stopEditorSub = multiBuffer.editor.subscribeCommit(() => {
     if (disposed) return;
-    const selection = multiBuffer.editor.read.selection();
+    const selection = selectionGet(multiBuffer.editor);
     if (!selection || !('focus' in selection)) return;
     const blockIndex = selection.focus.path[0];
     if (typeof blockIndex !== 'number') return;
@@ -1259,7 +1270,9 @@ export function createBranchInboxMultiBuffer(
         const nextDoc = snap.after;
         const branch = createWorkspaceBranch(workspace);
         try {
-          branch.doc(wsId).update.value.replace(nextDoc);
+          branch.doc(wsId).update((tx) => {
+            valueReplace(tx, nextDoc);
+          });
           const merged = branch.merge({ origin: BRANCH_INBOX_SYNC_ORIGIN });
           if (merged.status === 'conflict' || merged.status === 'blocked') {
             throw new Error(
@@ -1345,7 +1358,9 @@ export function createBranchInboxMultiBuffer(
       const branch = createWorkspaceBranch(workspace);
       try {
         for (const target of stagedTargets) {
-          branch.doc(target.wsId).update.value.replace(target.next);
+          branch.doc(target.wsId).update((tx) => {
+            valueReplace(tx, target.next);
+          });
         }
         const merged = branch.merge({
           author: options.author,

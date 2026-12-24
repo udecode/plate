@@ -4,10 +4,19 @@ import {
   definePlugin,
   type Descendant,
   editorCommands,
-  type EditorTransactionSpecBuilder,
+  type Transaction,
   schema,
   isElementNode,
   rangeIsCollapsed,
+  MoveSelection,
+  nodesInsert,
+  nodesSome,
+  nodesUnwrap,
+  nodesWrap,
+  selectionCollapse,
+  selectionGet,
+  selectionMove,
+  textInsert,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
@@ -89,7 +98,7 @@ const InlinesExample = () => {
     ],
   });
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     // Default left/right behavior is unit:'character'.
     // This fails to distinguish between two cursor positions, such as
@@ -99,11 +108,15 @@ const InlinesExample = () => {
     // You may wish to customize this further to only use unit:'offset' in specific cases.
     if (selection && rangeIsCollapsed(selection)) {
       if (isHotkey('left', event)) {
-        editor.update.selection.move({ unit: 'offset', reverse: true });
+        editor.update((tx) => {
+          tx.run(MoveSelection, { unit: 'offset', reverse: true });
+        });
         return true;
       }
       if (isHotkey('right', event)) {
-        editor.update.selection.move({ unit: 'offset' });
+        editor.update((tx) => {
+          tx.run(MoveSelection, { unit: 'offset' });
+        });
         return true;
       }
     }
@@ -148,7 +161,7 @@ const inline = () =>
     commands: ({ around, handle }) => [
       around(domCommands.insertData, ({ input, next, state }) => {
         const text = input.getData('text/plain');
-        const selection = state.selection();
+        const selection = selectionGet(state);
 
         if (!text || !isUrl(text) || !selection) return next();
 
@@ -167,26 +180,26 @@ const inline = () =>
 
           if (isCollapsed) {
             if (
-              tx.nodes.some({
+              nodesSome(tx, {
                 match: (node) => isElementNode(node) && node.type === 'link',
               })
             ) {
-              tx.nodes.unwrap({
+              nodesUnwrap(tx, {
                 match: (node: Descendant) =>
                   isElementNode(node) && node.type === 'link',
               });
             }
-            tx.nodes.insert(link);
-            tx.selection.move({ unit: 'offset' });
+            nodesInsert(tx, link);
+            selectionMove(tx, { unit: 'offset' });
           } else {
-            wrapped = tx.nodes.wrap(link, { replace: true, split: true });
+            wrapped = nodesWrap(tx, link, { replace: true, split: true });
           }
         });
 
         return wrapped ? transaction : next();
       }),
       handle(editorCommands.insertText, ({ input, state }) => {
-        const selection = state.selection();
+        const selection = selectionGet(state);
         if (!selection) return false;
         const segments = isUrl(input.text)
           ? [{ text: input.text, url: true }]
@@ -198,7 +211,7 @@ const inline = () =>
         return state.transaction((tx) => {
           for (const segment of segments) {
             if (segment.url) insertLinkText(tx, segment.text);
-            else tx.text.insert(segment.text);
+            else textInsert(tx, segment.text);
           }
         });
       }),
@@ -276,7 +289,7 @@ const splitLinkedTextSegments = (text: string) => {
   return segments;
 };
 
-const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
+const insertLinkText = (tx: Transaction, url: string) => {
   const selection = tx.selection();
 
   if (!selection) return;
@@ -290,32 +303,34 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
 
   if (isCollapsed) {
     if (
-      tx.nodes.some({
+      nodesSome(tx, {
         match: (n) => isElementNode(n) && n.type === 'link',
       })
     ) {
-      tx.nodes.unwrap({
+      nodesUnwrap(tx, {
         match: (n: Descendant) => isElementNode(n) && n.type === 'link',
       });
     }
-    tx.nodes.insert(link);
-  } else if (tx.nodes.wrap(link, { replace: true, split: true })) {
-    tx.selection.collapse({ edge: 'end' });
+    nodesInsert(tx, link);
+  } else if (nodesWrap(tx, link, { replace: true, split: true })) {
+    selectionCollapse(tx, { edge: 'end' });
   } else {
-    tx.text.insert(url);
+    textInsert(tx, url);
     return;
   }
-  tx.selection.move({ unit: 'offset' });
+  selectionMove(tx, { unit: 'offset' });
 };
 
 const isLinkActive = (editor: Editor): boolean =>
-  editor.read.nodes.some({
+  nodesSome(editor, {
     match: (n) => isElementNode(n) && n.type === 'link',
   });
 
 const unwrapLink = (editor: Editor) => {
-  editor.update.nodes.unwrap({
-    match: (n: Descendant) => isElementNode(n) && n.type === 'link',
+  editor.update((tx) => {
+    nodesUnwrap(tx, {
+      match: (n: Descendant) => isElementNode(n) && n.type === 'link',
+    });
   });
 };
 
@@ -334,19 +349,19 @@ const wrapLink = (editor: Editor, url: string) => {
 
     if (isCollapsed) {
       if (
-        tx.nodes.some({
+        nodesSome(tx, {
           match: (node) => isElementNode(node) && node.type === 'link',
         })
       ) {
-        tx.nodes.unwrap({
+        nodesUnwrap(tx, {
           match: (node: Descendant) =>
             isElementNode(node) && node.type === 'link',
         });
       }
-      tx.nodes.insert(link);
-      tx.selection.move({ unit: 'offset' });
+      nodesInsert(tx, link);
+      selectionMove(tx, { unit: 'offset' });
     } else {
-      tx.nodes.wrap(link, { replace: true, split: true });
+      nodesWrap(tx, link, { replace: true, split: true });
     }
   });
 
@@ -356,11 +371,11 @@ const wrapLink = (editor: Editor, url: string) => {
 const wrapButton = (editor: Editor) => {
   editor.update((tx) => {
     if (
-      tx.nodes.some({
+      nodesSome(tx, {
         match: (n) => isElementNode(n) && n.type === 'button',
       })
     ) {
-      tx.nodes.unwrap({
+      nodesUnwrap(tx, {
         match: (n: Descendant) => isElementNode(n) && n.type === 'button',
       });
 
@@ -378,10 +393,10 @@ const wrapButton = (editor: Editor) => {
     };
 
     if (isCollapsed) {
-      tx.nodes.insert(button);
+      nodesInsert(tx, button);
     } else {
-      tx.nodes.wrap(button, { split: true });
-      tx.selection.collapse({ edge: 'end' });
+      nodesWrap(tx, button, { split: true });
+      selectionCollapse(tx, { edge: 'end' });
     }
   });
 };

@@ -22,6 +22,9 @@
   "references": [
     {
       "path": "../../platejs/tsconfig.entrypoints/react.json"
+    },
+    {
+      "path": "../../platejs/tsconfig.entrypoints/root.json"
     }
   ]
 }

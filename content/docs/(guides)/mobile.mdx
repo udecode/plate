@@ -402,7 +402,7 @@ Every message crosses the WebView boundary as serialized JSON. The bridge ignore
 const customCommands = {
   insertDivider: (currentEditor) => {
     currentEditor.update((tx) => {
-      tx.nodes.insert({ children: [{ text: '' }], type: 'horizontalRule' });
+      nodesInsert(tx, { children: [{ text: '' }], type: 'horizontalRule' });
     });
   },
 };

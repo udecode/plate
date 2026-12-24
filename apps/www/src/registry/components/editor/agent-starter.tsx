@@ -52,7 +52,7 @@ import {
   type StarterTableRow,
   toAskUserToolOutput,
 } from 'platejs/ai/starter';
-import { AuthoredPlugin } from 'platejs/authored';
+import { authoredGroups } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -559,7 +559,7 @@ function InitialActiveProposal() {
   const { activeId, setActiveId } = useActiveAuthored();
 
   React.useEffect(() => {
-    const first = editor.plugin(AuthoredPlugin).read.groups()[0];
+    const first = authoredGroups(editor)[0];
 
     if (first) setActiveId(first.id);
   }, [editor, setActiveId]);
@@ -820,7 +820,9 @@ function InkPane({
   onSteer: (ink: StarterInkPayload) => void;
 }) {
   const ink = readInk(artifact.payload);
-  const [draft, setDraft] = React.useState<StarterInkStroke | null>(null);
+  const [strokeDraft, setStrokeDraft] = React.useState<StarterInkStroke | null>(
+    null
+  );
 
   const save = (strokes: readonly StarterInkStroke[], label: string) =>
     onCommit(JSON.stringify({ ...ink, strokes }), label);
@@ -868,53 +870,55 @@ function InkPane({
             viewBox={`0 0 ${INK_VIEW.width} ${INK_VIEW.height}`}
             onPointerDown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
-              setDraft({
+              setStrokeDraft({
                 color: '#e11d48',
                 id: `stroke-${artifact.revision + 1}-${ink.strokes.length}`,
                 points: [toInkPoint(event)],
               });
             }}
             onPointerMove={(event) => {
-              if (!draft) return;
-              setDraft({
-                ...draft,
-                points: [...draft.points, toInkPoint(event)],
+              if (!strokeDraft) return;
+              setStrokeDraft({
+                ...strokeDraft,
+                points: [...strokeDraft.points, toInkPoint(event)],
               });
             }}
             onPointerUp={() => {
-              if (!draft) return;
-              setDraft(null);
-              if (draft.points.length > 1) {
-                save([...ink.strokes, draft], 'Ink added');
+              if (!strokeDraft) return;
+              setStrokeDraft(null);
+              if (strokeDraft.points.length > 1) {
+                save([...ink.strokes, strokeDraft], 'Ink added');
               }
             }}
           >
-            {[...ink.strokes, ...(draft ? [draft] : [])].map((stroke) => (
-              <g key={stroke.id}>
-                <polyline
-                  fill="none"
-                  points={stroke.points
-                    .map((point) => `${point.x},${point.y}`)
-                    .join(' ')}
-                  stroke={stroke.color}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeOpacity={0.75}
-                  strokeWidth={3}
-                />
-                {stroke.label && stroke.points[0] ? (
-                  <text
-                    className="fill-rose-600 stroke-background font-sans text-[8px] font-semibold [paint-order:stroke] dark:fill-rose-400"
+            {[...ink.strokes, ...(strokeDraft ? [strokeDraft] : [])].map(
+              (stroke) => (
+                <g key={stroke.id}>
+                  <polyline
+                    fill="none"
+                    points={stroke.points
+                      .map((point) => `${point.x},${point.y}`)
+                      .join(' ')}
+                    stroke={stroke.color}
+                    strokeLinecap="round"
                     strokeLinejoin="round"
+                    strokeOpacity={0.75}
                     strokeWidth={3}
-                    x={stroke.points[0].x}
-                    y={Math.max(...stroke.points.map((point) => point.y)) + 9}
-                  >
-                    {stroke.label}
-                  </text>
-                ) : null}
-              </g>
-            ))}
+                  />
+                  {stroke.label && stroke.points[0] ? (
+                    <text
+                      className="fill-rose-600 stroke-background font-sans text-[8px] font-semibold [paint-order:stroke] dark:fill-rose-400"
+                      strokeLinejoin="round"
+                      strokeWidth={3}
+                      x={stroke.points[0].x}
+                      y={Math.max(...stroke.points.map((point) => point.y)) + 9}
+                    >
+                      {stroke.label}
+                    </text>
+                  ) : null}
+                </g>
+              )
+            )}
           </svg>
         </div>
       </div>

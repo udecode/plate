@@ -1,4 +1,4 @@
-import type { Transaction } from './editor';
+import type { Editor, Transaction } from './editor';
 import type {
   Commit,
   CommitAdmission,
@@ -8,6 +8,7 @@ import type {
   Descendant,
   DocumentValue,
   HistoryReadSnapshot,
+  NodeKey,
   ReadView,
   ReplayMeta,
   Selection,
@@ -177,6 +178,7 @@ export interface CodecRegistryPortApi {
 /** Mounted DOM host contract registered by `platejs/dom` (`mountEditor`) without Layer 0 cycles. */
 export interface DOMHostPortApi {
   readonly blur: () => void;
+  readonly clipboard?: unknown;
   readonly drag?: unknown;
   readonly editable: () => unknown;
   readonly findEventRange: (event: unknown) => unknown;
@@ -218,6 +220,50 @@ export interface HtmlCodecPortApi {
   ) => string;
 }
 
+/** Full editor-bound HTML API registered by `HtmlPlugin` so standalone HTML helpers need no bag lookup. */
+export interface EditorHtmlPortApi {
+  readonly deserialize: (html: string) => readonly Descendant[];
+  readonly parse: (html: string, options?: Record<string, unknown>) => unknown;
+  readonly parseDocument: (
+    html: string,
+    options?: Record<string, unknown>
+  ) => unknown;
+  readonly parseSlice: (
+    html: string,
+    options?: Record<string, unknown>
+  ) => { readonly ok?: boolean; readonly slice?: unknown } | null | undefined;
+  readonly serialize: (options?: Record<string, unknown>) => {
+    readonly data: string;
+    readonly diagnostics: readonly unknown[];
+    readonly ok: boolean;
+    readonly [key: string]: unknown;
+  };
+}
+
+/** Full editor-bound Markdown API registered by `MarkdownPlugin` so standalone Markdown helpers need no bag lookup. */
+export interface EditorMarkdownPortApi {
+  readonly decodeMdast: (ast: unknown, options?: unknown) => unknown;
+  readonly deserialize: (source: string) => readonly Descendant[];
+  readonly encodeMdast: (options?: unknown) => unknown;
+  readonly parse: (source: string, options?: unknown) => unknown;
+  readonly parseInline: (source: string, options?: unknown) => unknown;
+  readonly parsePlaceholders: (source: string, options?: unknown) => unknown;
+  readonly parseSlice: (source: string, options?: unknown) => unknown;
+  readonly serialize: (options?: unknown) => unknown;
+  readonly stream: (options?: unknown) => unknown;
+}
+
+/** React input settlement port registered by `platejs/react` when mounted. */
+export interface ReactInputPortApi {
+  readonly settleInput?: () => void;
+  readonly subscribeTypedText?: (
+    listener: (payload: {
+      readonly range?: unknown;
+      readonly text: string;
+    }) => void
+  ) => () => void;
+}
+
 /** API surface registered under LockPolicyPort. */
 export interface LockPolicyPortApi {
   readonly isPathLocked: (
@@ -228,10 +274,100 @@ export interface LockPolicyPortApi {
   readonly isRootLocked: (root?: string) => boolean;
 }
 
+/** Cross-entrypoint comments runtime port registered by `CommentsPlugin`. */
+export interface CommentsPortApi {
+  readonly attachment: (editor: Editor, id: string) => unknown;
+  readonly createThread: (editor: Editor, input: unknown) => Promise<unknown>;
+  readonly edit: (
+    editor: Editor,
+    threadId: string,
+    messageId: string,
+    body: unknown,
+    options?: unknown
+  ) => Promise<unknown>;
+  readonly getThread: (editor: Editor, id: string) => unknown;
+  readonly getThreads: (editor: Editor) => readonly unknown[];
+  readonly idsAt: (editor: Editor, at: unknown) => readonly string[];
+  readonly removeMessage: (
+    editor: Editor,
+    threadId: string,
+    messageId: string,
+    options?: unknown
+  ) => Promise<unknown>;
+  readonly reopen: (
+    editor: Editor,
+    threadId: string,
+    options?: unknown
+  ) => Promise<unknown>;
+  readonly reply: (
+    editor: Editor,
+    threadId: string,
+    body: unknown,
+    options?: unknown
+  ) => Promise<unknown>;
+  readonly resolve: (
+    editor: Editor,
+    threadId: string,
+    options?: unknown
+  ) => Promise<unknown>;
+}
+
+/** Cross-entrypoint details open-state query port registered by `BaseDetailsPlugin`. */
+export interface DetailsPolicyPortApi {
+  readonly isOpen: (editor: Editor, key: NodeKey | string) => boolean;
+}
+
+/** Cross-entrypoint list command port registered by `BaseListPlugin`. */
+export interface ListCommandPortApi {
+  readonly set: (tx: Transaction, props?: unknown) => boolean;
+}
+
+/** Cross-entrypoint prompt-editor trigger query port registered by `PromptEditorPlugin`. */
+export interface PromptEditorPolicyPortApi {
+  readonly isTriggerActive: (editor: Editor) => boolean;
+}
+
+/** Cross-entrypoint sync room event subscription port registered by `SyncPlugin` / `SyncReactPlugin`. */
+export type SyncEventPortApi = (
+  editor: Editor,
+  listener: (event: {
+    readonly name: string;
+    readonly payload?: unknown;
+  }) => void
+) => () => void;
+
 /** Port token exposing authored suggestion mode and projection policy. */
 export const AuthoredPolicyPort =
   /*#__PURE__*/
   createPortToken<AuthoredPolicyPortApi>('AuthoredPolicyPort');
+/** Port token exposing comments queries and mutations across entrypoints. */
+export const CommentsPort =
+  /*#__PURE__*/
+  createPortToken<CommentsPortApi>('CommentsPort');
+/** Port token exposing details open-state queries across entrypoints. */
+export const DetailsPolicyPort =
+  /*#__PURE__*/
+  createPortToken<DetailsPolicyPortApi>('DetailsPolicyPort');
+/** Port token exposing list formatting commands across entrypoints. */
+export const ListCommandPort =
+  /*#__PURE__*/
+  createPortToken<ListCommandPortApi>('ListCommandPort');
+/** Port token exposing prompt-editor trigger queries across entrypoints. */
+export const PromptEditorPolicyPort =
+  /*#__PURE__*/
+  createPortToken<PromptEditorPolicyPortApi>('PromptEditorPolicyPort');
+/** Port token exposing sync room event subscriptions across entrypoints. */
+export const SyncEventPort =
+  /*#__PURE__*/
+  createPortToken<SyncEventPortApi>('SyncEventPort');
+/** Port token exposing the installed `SyncPlugin` API across entrypoints without importing `platejs/sync`. */
+export const SyncApiPort =
+  /*#__PURE__*/
+  createPortToken<unknown>('SyncApiPort');
+/** Port token resolving a view-aware `SyncApi` when `SyncReactPlugin` is active. */
+export const SyncApiResolverPort =
+  /*#__PURE__*/
+  createPortToken<(editor: Editor) => unknown>('SyncApiResolverPort');
 /** Port token exposing lock policy queries without private capability symbol pokes. */
 export const LockPolicyPort =
   /*#__PURE__*/
@@ -256,6 +392,18 @@ export const DOMHostPort =
 export const HtmlCodecPort =
   /*#__PURE__*/
   createPortToken<HtmlCodecPortApi>('HtmlCodecPort');
+/** Port token registered by `HtmlPlugin` for editor-bound HTML helpers. */
+export const EditorHtmlApiPort =
+  /*#__PURE__*/
+  createPortToken<EditorHtmlPortApi>('htmlApi');
+/** Port token registered by `MarkdownPlugin` for editor-bound Markdown helpers. */
+export const EditorMarkdownApiPort =
+  /*#__PURE__*/
+  createPortToken<EditorMarkdownPortApi>('mdApi');
+/** Port token registered by `platejs/react` for input settlement and typed-text subscriptions. */
+export const ReactInputPort =
+  /*#__PURE__*/
+  createPortToken<ReactInputPortApi>('reactInput');
 
 // Deterministic ~30-LOC work counter hook for core performance gates.
 /** Callback invoked with counter name and delta for deterministic work budgets. */

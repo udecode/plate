@@ -98,7 +98,7 @@ const editor = createEditor({
 Add a structural action that calls `BaseColumnGroupPlugin` directly. Enable it only when exactly one eligible block outside a column is selected.
 
 ```tsx
-import { BaseColumnGroupPlugin } from 'platejs/column';
+import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
 const turnIntoItem = {
   icon: <Columns3Icon />,
@@ -107,9 +107,9 @@ const turnIntoItem = {
   onSelect: () => {
     const column = editor.plugin(BaseColumnGroupPlugin);
 
-    if (!column.installed || editor.read.view.isReadOnly()) return;
+    if (!column.installed || editor.state.readOnly) return;
 
-    column.update.toggle({ columns: 3 });
+    columnGroupToggle(editor, { columns: 3 });
   },
 };
 ```
@@ -147,21 +147,18 @@ Extends `ElementNode`.
 The group plugin owns group operations. The item plugin owns item operations:
 
 ```tsx
-const columnGroup = editor.plugin(ColumnGroupPlugin);
-const column = editor.plugin(ColumnItemPlugin);
-
-columnGroup.update.insert({ columns: 3 }, { select: true });
-columnGroup.update.upsert({ columns: 2 }, { select: true });
-columnGroup.update.setColumns({ at: columnGroupPath, widths: [1, 2] });
-columnGroup.update.resizeColumns({
+columnGroupInsert(editor, { columns: 3 }, { select: true });
+columnGroupUpsert(editor, { columns: 2 }, { select: true });
+columnGroupSetColumns(editor, { at: columnGroupPath, widths: [1, 2] });
+columnGroupResizeColumns(editor, {
   columns: [leftColumnKey, rightColumnKey],
   widths: [1.5, 0.5],
 });
-columnGroup.update.insertColumn({ at: columnPath, side: 'after' });
-columnGroup.update.removeColumn({ at: columnPath });
-columnGroup.update.unwrap({ at: columnGroupPath });
-columnGroup.update.toggle({ columns: 2 });
-column.update.selectAll();
+columnGroupInsertColumn(editor, { at: columnPath, side: 'after' });
+columnGroupRemoveColumn(editor, { at: columnPath });
+columnGroupUnwrap(editor, { at: columnGroupPath });
+columnGroupToggle(editor, { columns: 2 });
+columnItemSelectAll(editor);
 ```
 
 Group commands are also available through `editor.update.columnGroup`; item
@@ -184,7 +181,7 @@ Pressing Backspace at the start of a column whose only content block is an empty
 
 `ColumnGroupPlugin` also builds side drops through
 `editorReads.transfer.side`, so
-`editor.api.transfer.move({ nodes, to: { key, side: 'end' } })` places blocks
+`transferMove(editor, { nodes, to: { key, side: 'end' } })` places blocks
 beside a top-level block in a new group, or beside a block in a column as a new
 column of up to five. Adding a column gives it the group's mean flex weight without rewriting sibling widths. See [Build beside a block](/docs/dnd#build-beside-a-block).
 

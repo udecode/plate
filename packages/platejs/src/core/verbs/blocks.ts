@@ -39,6 +39,7 @@ import {
 import { nodeSelectionAt, resolveLocationPath } from './resolve';
 import { copyWithRoots, sliceTransformHooks } from './slice-helpers';
 
+/** Duplicates the targeted or selected blocks within a transaction. */
 export const blocksDuplicate = (
   tx: Transaction,
   opts?: {
@@ -166,13 +167,14 @@ export const blocksDuplicate = (
   return insertedPath;
 };
 
+/** Inserts one or more blocks into a transaction. */
 export const blocksInsert = (
   tx: Transaction,
   nodes: Descendant | readonly Descendant[],
   opts?: {
-    readonly after?: Path | NodeKey | string;
+    readonly after?: Path | Point | Selection | NodeKey | string;
     readonly at?: Path | Point | Selection | NodeKey | string;
-    readonly before?: Path | NodeKey | string;
+    readonly before?: Path | Point | Selection | NodeKey | string;
     readonly replaceEmpty?: boolean;
     readonly root?: string;
     readonly select?: boolean;
@@ -302,6 +304,7 @@ export const blocksInsert = (
   return insertedPath;
 };
 
+/** Resets targeted blocks to the default paragraph type in a transaction. */
 export const blocksReset = (
   tx: Transaction,
   opts?: {
@@ -408,6 +411,7 @@ export const blocksReset = (
   return true;
 };
 
+/** Sets block properties or block type on targeted blocks in a transaction. */
 export const blocksSet = (
   tx: Transaction,
   props: Readonly<Record<string, unknown>>,

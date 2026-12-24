@@ -8,6 +8,7 @@ import {
   pathCompare,
   type Point,
   type Step,
+  childrenGet,
 } from '../../../core';
 
 type Assoc = 'after' | 'before' | 'inward' | 'outward';
@@ -63,7 +64,7 @@ function nearestLeaf(
       } else if (isElementNode(n)) walk(n.children, p);
     }
   };
-  walk(editor.read.children(root), []);
+  walk(childrenGet(editor, root), []);
   return found ?? last;
 }
 

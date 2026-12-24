@@ -34,7 +34,12 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { indexGet, nodesById, nodesRemove, nodesSet, recordGet } from 'platejs';
+import {
+  AuthoredPlugin,
+  authoredReviewOf,
+  authoredView,
+} from 'platejs/authored';
 import { BaseBoardPlugin } from 'platejs/board';
 import {
   buildExplainerWorkbookSnapshot,
@@ -349,7 +354,7 @@ export function createLiveBlockStore({
   const readBound = (): BoundSnapshot => {
     if (boundPaths.size === 0) return EMPTY_BOUND;
 
-    const workbook = editor.read.index(documentWorkbookIndex, authoredMode);
+    const workbook = indexGet(editor, documentWorkbookIndex, authoredMode);
 
     if (boundCache?.workbook === workbook && boundCache.whatIf === whatIf) {
       return boundCache.bound;
@@ -402,9 +407,7 @@ export function createLiveBlockStore({
   };
 
   const getSnapshot = (): StateModel => {
-    const record = blockId
-      ? editor.read.records.get(recordSet, blockId)
-      : undefined;
+    const record = blockId ? recordGet(editor, recordSet, blockId) : undefined;
     const bound = readBound();
 
     if (
@@ -477,7 +480,7 @@ export function createLiveBlockStore({
       target &&
       !target.isFormula &&
       canCommitCells &&
-      !editor.read.view.isReadOnly()
+      !editor.state.readOnly
     ) {
       const result = writeLedgerTableCell(
         editor,
@@ -535,7 +538,7 @@ export function createLiveBlockStore({
 
     if (Object.keys(changes).length === 0 && unset.length === 0) return;
 
-    if (mode === 'local' || editor.read.view.isReadOnly()) {
+    if (mode === 'local' || editor.state.readOnly) {
       overlay = Object.fromEntries(
         Object.entries({ ...overlay, ...changes }).filter(
           ([path]) => !unset.includes(path)
@@ -906,7 +909,7 @@ function DiagramBoardActions({
   const boardFound = useEditorSelector(
     (current) =>
       current.plugin(BaseBoardPlugin).installed &&
-      current.read.nodes.byId(boardId) !== null
+      nodesById(current, boardId) !== null
   );
 
   if (!canEdit || !boardFound) return null;
@@ -1944,7 +1947,7 @@ export function LiveBlockElement(
 
       if (!authored.installed) return false;
 
-      const view = authored.read.view();
+      const view = authoredView(current);
 
       return 'intent' in view && view.intent === 'propose';
     },
@@ -1956,9 +1959,9 @@ export function LiveBlockElement(
 
       return (
         authored.installed &&
-        authored.read
-          .reviewOf(element)
-          .marks.some((mark) => mark.kind === 'insert')
+        authoredReviewOf(current, element).marks.some(
+          (mark) => mark.kind === 'insert'
+        )
       );
     },
     { dependsOn: 'authored' }
@@ -2000,7 +2003,7 @@ export function LiveBlockElement(
   const authoredMode = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
+      const view = authored.installed ? authoredView(current) : null;
 
       return view && 'preview' in view && view.preview === 'accepted'
         ? 'original'
@@ -2017,7 +2020,7 @@ export function LiveBlockElement(
   // Re-render and notify json-render's external store when this block's record
   // changes through undo, redo, or a peer.
   const liveRecord = useEditorSelector(
-    (current) => current.read.records.get(recordSet, blockId),
+    (current) => recordGet(current, recordSet, blockId),
     {
       dependsOn: { id: blockId, recordSet },
     }
@@ -2025,7 +2028,7 @@ export function LiveBlockElement(
   // Only bound blocks pay for the workbook: it changes on every table edit.
   const workbook = useEditorSelector(
     (current) =>
-      bound ? current.read.index(documentWorkbookIndex, authoredMode) : null,
+      bound ? indexGet(current, documentWorkbookIndex, authoredMode) : null,
     { dependsOn: { index: documentWorkbookIndex, key: authoredMode } }
   );
 
@@ -2181,7 +2184,8 @@ export function LiveBlockElement(
                   variant="ghost"
                   onClick={() =>
                     editor.update((tx) =>
-                      tx.nodes.set(
+                      nodesSet(
+                        tx,
                         {
                           stateMode:
                             stateMode === 'document' ? 'local' : 'document',
@@ -2298,7 +2302,7 @@ export function LiveBlockElement(
                       className="extend-touch-target flex min-h-9 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-destructive transition-colors hover:bg-accent md:min-h-0"
                       type="button"
                       onClick={() =>
-                        editor.update((tx) => tx.nodes.remove({ at: element }))
+                        editor.update((tx) => nodesRemove(tx, { at: element }))
                       }
                     >
                       <Trash2Icon className="size-3.5" />

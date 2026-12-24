@@ -22,6 +22,10 @@ import {
   type Path,
   subscribeEditorViewState,
   type TextNode,
+  childrenGet,
+  isEditorFocused,
+  isEditorViewing,
+  nodeKey,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { isString } from '../core/plugin-utils';
@@ -294,10 +298,8 @@ const computeEffectiveRo = (
   if (preview) return false;
   const c = EDITOR_INTERNALS.get(editor);
   return Boolean(
-    (c?.isReadOnly
-      ? c.isReadOnly(port ?? undefined)
-      : editor.read.readOnly() || editor.read.view.isReadOnly()) ||
-    editor.read.view.isViewing()
+    (c?.isReadOnly ? c.isReadOnly(port ?? undefined) : editor.state.readOnly) ||
+    isEditorViewing(editor)
   );
 };
 
@@ -886,7 +888,7 @@ function PlateSurface({
     ? resolveNodeSelectionFocusElement(nodeSelectionFocus)
     : null;
   const isFocused = Boolean(
-    editor.api?.dom?.isFocused?.() ||
+    isEditorFocused(editor) ||
     isTargetInEl(nsf, nsf?.ownerDocument?.activeElement)
   );
 
@@ -931,7 +933,7 @@ function PlateSurface({
           computeEffectiveRo(editor, ownPortRef.current, p.readOnly) ===
             roRef.current
         ) {
-          const f = Boolean(editor.api?.dom?.isFocused?.());
+          const f = Boolean(isEditorFocused(editor));
           el.setAttribute('data-editor-focused', String(f));
           if (f && !roRef.current) recoverFocusedSpacer(el);
           return;
@@ -1313,7 +1315,7 @@ function PlateSurface({
             markHosts.delete(h);
           }
         }
-        markHostStore.publish(active, editor.read.docVersion());
+        markHostStore.publish(active, editor.state.docVersion);
       };
 
       const widgetHooks: import('../dom').WidgetHoleHooks = {
@@ -1909,8 +1911,8 @@ function PlateSurface({
 
   const activeHoles =
     portalState.editor === editor ? portalState.map : EMPTY_MAP;
-  const firstBlock = hasPh ? editor.read.children(root)[0] : undefined;
-  const firstKey = firstBlock ? editor.read.key(firstBlock, root) : null;
+  const firstBlock = hasPh ? childrenGet(editor, root)[0] : undefined;
+  const firstKey = firstBlock ? nodeKey(editor, firstBlock, root) : null;
   const resolvedRenderPh =
     typeof renderPlaceholder === 'function'
       ? renderPlaceholder
@@ -1943,7 +1945,7 @@ function PlateSurface({
     if (mountedKeys && !mountedKeys.has(key)) {
       const path = resolveNodePath(editor, hole.node, key, root);
       const owner =
-        path && path.length > 1 ? editor.read.key([path[0]], root) : null;
+        path && path.length > 1 ? nodeKey(editor, [path[0]], root) : null;
       if (!owner || !mountedKeys.has(owner)) continue;
     }
     if (

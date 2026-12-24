@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 
+import { isEditorComposing, isEditorFocused } from '../../core';
 import {
   getLastFocusedModelEditor,
   getMountedRootKeys,
@@ -51,7 +52,7 @@ export function useEditorFocused(): boolean {
     const rt = EDITOR_DOM_RUNTIME.get(editor);
     if (model && model !== editor) {
       if (rt?.focused) return true;
-      if (!rt?.editableElement) return Boolean(editor.api?.dom?.isFocused?.());
+      if (!rt?.editableElement) return Boolean(isEditorFocused(editor));
       for (const rootKey of getMountedRootKeys(editor)) {
         const el = getMountedRootEditable(editor, rootKey);
         if (
@@ -66,9 +67,7 @@ export function useEditorFocused(): boolean {
       return false;
     }
     if (rt?.focused || isAnyMountedRootEditableFocused(editor)) return true;
-    return rt?.editableElement
-      ? false
-      : Boolean(editor.api?.dom?.isFocused?.());
+    return rt?.editableElement ? false : Boolean(isEditorFocused(editor));
   });
 }
 
@@ -99,6 +98,6 @@ export const useEditorComposing = (): boolean =>
     ed
       ? rt?.editableElement
         ? rt.composing
-        : Boolean(ed.api?.dom?.isComposing?.())
+        : Boolean(isEditorComposing(ed))
       : false
   );

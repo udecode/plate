@@ -1,3 +1,46 @@
+export {
+  resolveTableConfig,
+  tableBorders,
+  tableCanMerge,
+  tableCanMoveColumn,
+  tableCanMoveRow,
+  tableCanSortColumn,
+  tableCanSplit,
+  tableCell,
+  tableClearCells,
+  tableColumnWidths,
+  tableCreateResize,
+  tableDistributeColumns,
+  tableDuplicateColumn,
+  tableDuplicateRow,
+  tableGetMap,
+  tableHeader,
+  tableInsert,
+  tableInsertColumn,
+  tableInsertRow,
+  tableInsertTable,
+  tableLockState,
+  tableMerge,
+  tableMoveColumn,
+  tableMoveRow,
+  tablePasteCells,
+  tableRemove,
+  tableRemoveColumn,
+  tableRemoveRow,
+  tableResize,
+  tableSelect,
+  tableSelection,
+  tableSerialize,
+  tableSetBorders,
+  tableSetCellBackground,
+  tableSetCellVerticalAlign,
+  tableSetStyle,
+  tableSortColumn,
+  tableSplit,
+  tableToggleBorders,
+  tableToggleHeader,
+  tableUpsert,
+} from './api';
 export { measureDomColumnWidths } from './measure';
 export { TablePlugin, TablePlugin as BaseTablePlugin } from './plugin';
 export { BaseTableCellPlugin, BaseTableRowPlugin } from './repair';
@@ -13,6 +56,8 @@ export {
 export { TableTx, tableCommands } from './tx';
 export {
   type BorderDirection,
+  type BorderOptions,
+  type HeaderOptions,
   type TableAxisCommandOptions,
   type TableBorderState,
   type TableBorderStates,
@@ -28,6 +73,7 @@ export {
   type TableElement,
   type TableLayout,
   type TableLockState,
+  type TableMoveOptions,
   type TablePluginOptions,
   type TableRect,
   type TableResize,
@@ -39,5 +85,8 @@ export {
   type TableSelectionBounds,
   type TableSerializeFormat,
   type TableSortDirection,
+  type TableSortOptions,
   UNLOCKED_TABLE_LOCK_STATE,
 } from './types';
+export type { InsertTableInput, InsertTableOptions } from './update-axis';
+export type { TableSelectOptions, TableSetStyleOptions } from './update-style';

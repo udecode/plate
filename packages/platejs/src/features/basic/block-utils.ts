@@ -1,19 +1,39 @@
+import type { Editor, Location, Transaction } from '../../core';
+import { pathCompare, pathEquals, pathIsAncestor } from '../../core/clone';
+import { getSurfaceRuntime } from '../../core/commit-pipeline';
+import { resolveSelectionRoot } from '../../core/selection-root';
+import { getNodeAtDoc } from '../../core/steps';
+import {
+  getTxDraft,
+  isTransactionTarget,
+  resolveEditorFromTarget,
+  runBlockUpdate,
+} from '../../core/tx-internal';
 import {
   type Descendant,
   type ElementNode,
-  getNodeAtDoc,
   isElementNode,
-  type Location,
   type NodeKey,
   type Path,
-  pathCompare,
-  pathEquals,
-  pathIsAncestor,
-  type Transaction,
-} from '../../core';
-import { resolveSelectionRoot } from '../../core/selection-root';
+} from '../../core/types';
+
+export { isTransactionTarget, resolveEditorFromTarget, runBlockUpdate };
 
 export type BlockEntry = readonly [ElementNode, Path];
+
+export function runCommandWithMiddleware<T>(
+  target: Editor | Transaction,
+  cmdName: string,
+  input: unknown,
+  baseFn: (resolvedInput: unknown) => T
+): T {
+  const editor = resolveEditorFromTarget(target);
+  const rt = getSurfaceRuntime(editor);
+  if (rt?.runWithCommandMiddleware) {
+    return rt.runWithCommandMiddleware(cmdName, input, baseFn);
+  }
+  return baseFn(input);
+}
 
 export interface BlockUpsertOptions {
   readonly after?: Location | NodeKey;
@@ -35,26 +55,27 @@ export function upsertBlockInTx(
   node: ElementNode,
   opts?: BlockUpsertOptions
 ): boolean {
-  const currentBlock =
-    !opts?.after && !opts?.before && !opts?.at ? tx.nodes.block() : undefined;
-  const inserted = tx.blocks.insert(node, {
-    ...(currentBlock ? { after: currentBlock[1] } : {}),
-    replaceEmpty: true,
-    ...opts,
-  });
-  return inserted !== false && inserted !== undefined;
+  const s = getTxDraft(tx).params.kit.surfaces.editor;
+  if (!s?.blocksInsert) return false;
+  const cur =
+    !opts?.after && !opts?.before && !opts?.at ? s.nodesBlock?.(tx) : 0;
+  return (
+    s.blocksInsert(tx, node, {
+      ...(cur ? { after: cur[1] } : {}),
+      replaceEmpty: true,
+      ...opts,
+    }) !== false
+  );
 }
 
-export function selectedBlocks(
-  tx: Transaction,
-  at?: Path,
-  root = tx.selection()?.root
-) {
+export function selectedBlocks(tx: Transaction, at?: Path, root?: string) {
   const sel = tx.selection();
   const target = at ?? sel;
   if (!target || (!at && sel?.kind === 'node' && !sel.paths.length)) return [];
-  if (tx.nodes?.blocks) {
-    return tx.nodes.blocks({ at: target, mode: 'lowest', root });
+  const r = root ?? resolveSelectionRoot(sel);
+  const readBlocks = getTxDraft(tx).params.kit.surfaces.editor?.nodesBlocks;
+  if (readBlocks) {
+    return readBlocks(tx, { at: target, mode: 'lowest', root: r });
   }
   const spans: Array<readonly [Path, Path]> = at
     ? [[at, at]]
@@ -87,14 +108,7 @@ export function selectedBlocks(
     }
     return out.length > before;
   };
-  if (spans.length) {
-    walk(
-      tx.children(
-        root ?? (sel?.kind === 'text' ? resolveSelectionRoot(sel) : undefined)
-      ),
-      []
-    );
-  }
+  if (spans.length) walk(tx.children(r), []);
   return out;
 }
 

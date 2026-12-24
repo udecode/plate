@@ -19,6 +19,8 @@ import {
   type SchemaIdentity,
   type Step,
   type Transaction,
+  valueGet,
+  valueReplace,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
@@ -1814,7 +1816,7 @@ export function createSyncServer<TEditor = unknown>(
         };
         roomSchema = ed.kit?.schema;
         return stampMissingBlockIds(
-          cloneDocument(ed.read.value()),
+          cloneDocument(valueGet(ed)),
           ed.kit?.schema
         );
       } catch {
@@ -3790,7 +3792,7 @@ export function createSyncServer<TEditor = unknown>(
       if (options.editor) {
         view.tx(
           (t) => {
-            t.value.replace(cloneDocument(snap.value));
+            valueReplace(t, cloneDocument(snap.value));
           },
           { origin: 'sync:server-run-init', save: false }
         );
@@ -4042,7 +4044,7 @@ export function createSyncServer<TEditor = unknown>(
       if (options.editor) {
         tempEditor.tx(
           (t) => {
-            t.value.replace(cloneDocument(snap.value));
+            valueReplace(t, cloneDocument(snap.value));
           },
           { origin: 'sync:server-update-init', save: false }
         );

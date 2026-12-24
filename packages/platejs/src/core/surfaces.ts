@@ -10,6 +10,8 @@ import type { Transaction } from './tx-types';
 import type { insertTextRaw } from './verbs/text';
 
 export interface EditorSurface {
+  readonly blocksInsert?: typeof import('./verbs/blocks').blocksInsert;
+  readonly breakInsert?: typeof import('./verbs/break').breakInsert;
   readonly buildCommitSummary?: typeof import('./editor-update').buildCommitSummary;
   readonly canCommand: typeof import('./editor-plugins').canCommand;
   readonly collectDirtyStateKeys?: typeof import('./editor-update').collectDirtyStateKeys;
@@ -21,11 +23,24 @@ export interface EditorSurface {
   readonly createEditorRead: typeof createEditorRead;
   readonly createEditorUpdate: typeof createEditorUpdate;
   readonly createRootScope: typeof createRootScope;
+  readonly getClipboard?: (
+    rt: import('./commit-pipeline').EditorSurfaceRuntime
+  ) => import('./clipboard').SurfaceClipboardOps;
+  readonly InsertBreak?: typeof import('./commands').InsertBreak;
+  readonly InsertText?: typeof import('./commands').InsertText;
   readonly insertText: typeof insertTextRaw;
+  readonly nodesBlock?: typeof import('./queries/nodes').nodesBlock;
+  readonly nodesBlocks?: typeof import('./queries/nodes').nodesBlocks;
+  readonly nodesRemove?: typeof import('./verbs/remove').nodesRemove;
   readonly normalizeInitialRecords?: typeof import('./editor-update').normalizeInitialRecords;
   readonly reconfigurePlugins: typeof import('./editor-plugins').reconfigurePlugins;
   readonly resolveCommitTags?: typeof import('./editor-update').resolveCommitTags;
   readonly settleSetRootSelection?: typeof import('./verbs/selection').settleSetRootSelection;
+  readonly sliceReplace?: typeof import('./verbs/slice').sliceReplace;
+  readonly textDelete?: typeof import('./verbs/delete').textDelete;
+  readonly textDeleteBackward?: typeof import('./verbs/delete').textDeleteBackward;
+  readonly textDeleteForward?: typeof import('./verbs/delete').textDeleteForward;
+  readonly textInsert?: typeof import('./verbs/text').textInsert;
   readonly validateCommitSchemaSteps?: typeof import('./editor-update').validateCommitSchemaSteps;
 }
 

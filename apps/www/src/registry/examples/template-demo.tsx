@@ -1,5 +1,6 @@
 'use client';
 
+import { valueGet } from 'platejs';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import type { TemplateDocumentInput } from 'platejs/template';
 import * as React from 'react';
@@ -46,7 +47,7 @@ function TemplateDemoTabs({
   preset: TemplateSectorPreset;
 }) {
   const liveTemplate = useEditorSelector(
-    (editor) => editor.read.value() as TemplateDocumentInput,
+    (editor) => valueGet(editor) as TemplateDocumentInput,
     { dependsOn: 'document' }
   );
 

@@ -187,6 +187,7 @@ const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
 import { useEditor } from 'platejs/react';
 import { CustomIcon } from 'lucide-react';
 import { ToolbarButton } from '@/components/editor/toolbar';
+import { textInsert } from 'platejs';
 
 export function CustomToolbarButton() {
   const editor = useEditor();
@@ -196,7 +197,7 @@ export function CustomToolbarButton() {
       onClick={() => {
         // 自定义操作
         editor.update((tx) => {
-          tx.text.insert('自定义文本');
+          textInsert(tx, '自定义文本');
         });
       }}
       tooltip="自定义操作"
@@ -248,7 +249,7 @@ const quote = editor.plugin(BaseBlockquotePlugin);
 
 if (quote.installed) {
   editor.update((tx) => {
-    tx.plugin(BaseBlockquotePlugin).toggle();
+    blockquoteToggle(tx);
   });
 }
 ```
@@ -267,7 +268,7 @@ if (quote.installed) {
   label: '标题 2',
   value: 'heading-2',
   insert: (tx) =>
-    tx.plugin(BaseHeadingPlugin).insert({ level: 2 }, { select: true }),
+    headingInsert(tx, { level: 2 }, { select: true }),
 }
 ```
 

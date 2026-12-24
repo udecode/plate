@@ -20,17 +20,18 @@ pick the editor hook by how often the component should re-render.
 import { useEditor, useEditorSelector } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
+import { selectionGet, toggleMark } from 'platejs';
 
 export function BoldButton() {
   const editor = useEditor();
   const hasSelection = useEditorSelector((editor) =>
-    Boolean(editor.read.selection())
+    Boolean(selectionGet(editor))
   );
 
   return (
     <Button
       disabled={!hasSelection}
-      onClick={() => editor.update((tx) => tx.marks.toggle('bold'))}
+      onClick={() => editor.update((tx) => toggleMark(tx, 'bold'))}
     >
       Bold
     </Button>
@@ -48,7 +49,7 @@ throws when no matching editor is active.
 const editor = useEditor();
 
 editor.update((tx) => {
-  tx.nodes.insert({
+  nodesInsert(tx, {
     children: [{ text: 'Inserted paragraph' }],
     type: 'paragraph',
   });
@@ -67,7 +68,7 @@ that comparison and how `equalityFn` replaces it.
 
 ```tsx title="components/selection-state.tsx"
 const isSelectionExpanded = useEditorSelector(
-  (editor) => editor.read.selection.isExpanded(),
+  (editor) => selectionIsExpanded(editor),
   { dependsOn: 'selection' }
 );
 ```
@@ -83,6 +84,7 @@ import type React from 'react';
 import { EditorController, useOptionalEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
+import { focusEditor } from 'platejs';
 
 export function EditorShell({ children }: { children: React.ReactNode }) {
   return (
@@ -99,7 +101,7 @@ function ActiveEditorToolbar() {
   if (!editor) return null;
 
   return (
-    <Button onClick={() => editor.api.dom.focus()}>Focus editor</Button>
+    <Button onClick={() => focusEditor(editor)}>Focus editor</Button>
   );
 }
 ```
@@ -110,32 +112,31 @@ require an editor should use `useEditor()` and fail fast.
 
 ## Editor API and commands
 
-Use `editor.read` for snapshot-bound queries, `editor.api` for DOM, host, and
-plugin services, `editor.can` for side-effect-free admission checks, and
-`editor.update` for operations that change the document, selection, history, or
-plugin state.
+Use flat query helpers (`selectionGet`, `textString`, `nodesBlock`, and
+`editor.read(fn)`) for snapshot-bound reads, standalone DOM/feature helpers
+(`focusEditor`, `boldToggle`) for services and feature operations,
+`editor.can(fn)` for side-effect-free admission checks, and
+`editor.update(fn)` with direct verbs or `tx.run(Command)` for mutations.
 
 ```ts title="editor-methods.ts" showLineNumbers
-import { editorCommands } from 'platejs';
-import { BoldPlugin } from 'platejs/react';
+import { InsertBreak, nodesBlock, nodesInsert, selectionGet, textString, toggleMark } from 'platejs';
+import { boldIsActive, boldToggle } from 'platejs/react';
 
-const selection = editor.read.selection();
-const selectedText = selection ? editor.read.text.string(selection) : '';
+const selection = selectionGet(editor);
+const selectedText = selection ? textString(editor, selection) : '';
 
-const currentBlock = editor.read.nodes.block();
-const bold = editor.plugin(BoldPlugin);
-
-const canBreak = editor.can.command(editorCommands.insertBreak);
+const currentBlock = nodesBlock(editor);
+const canBreak = editor.can((tx) => tx.run(InsertBreak));
 const canBold = editor.can((tx) => {
-  tx.marks.toggle('bold');
+  toggleMark(tx, 'bold');
 });
 
-if (selectedText && canBold && !bold.read.isActive()) {
-  bold.update.toggle();
+if (selectedText && canBold && !boldIsActive(editor)) {
+  boldToggle(editor);
 }
 
 editor.update((tx) => {
-  tx.nodes.insert({
+  nodesInsert(tx, {
     children: [{ text: 'New paragraph' }],
     type: 'paragraph',
   });
@@ -144,27 +145,26 @@ editor.update((tx) => {
 
 | Group | Examples | Use for |
 | --- | --- | --- |
-| `editor.read` | `text.string`, `nodes.block`, `marks`, `selection.isExpanded` | Reading the current immutable editor state. |
-| `editor.api` | `dom.focus` and plugin-owned service groups | DOM and runtime services and non-mutating feature APIs. |
-| `editor.can` | `editor.can(fn)`, `editor.can.command(cmd, input)` | Testing whether a transaction or command is admitted without mutating state. |
-| `editor.update` | `tx.nodes.insert`, `tx.nodes.set`, `tx.marks.toggle`, `tx.selection.set` | Mutating document or editor state. |
+| Queries & `editor.read` | `textString`, `nodesBlock`, `marksGet`, `selectionIsExpanded` | Reading the current immutable editor state. |
+| Feature & DOM helpers | `focusEditor`, `boldIsActive`, `boldToggle` | DOM/runtime services and standalone plugin APIs. |
+| `editor.can` | `editor.can(fn)`, `editor.can((tx) => tx.run(Command))` | Testing whether a transaction or command is admitted without mutating state. |
+| `editor.update` & verbs | `nodesInsert`, `nodesSet`, `toggleMark`, `selectionSet`, `tx.run(Command)` | Mutating document or editor state. |
 
 ### Preflight edits with `editor.can`
 
-`editor.can(fn)` and `editor.can.command(command, input)` run an isolated dry
-run through corrections, schema admission, locks, fields, Suggesting, and sync
-opening without committing, mutating live state, or notifying listeners. Both
-work inside `editor.read(...)` and `useEditorSelector(...)`, and neither joins
-an active update.
+`editor.can(fn)` runs an isolated dry run through corrections, schema admission,
+locks, fields, Suggesting, and sync opening without committing, mutating live
+state, or notifying listeners. It works inside `editor.read(...)` and
+`useEditorSelector(...)`, and never joins an active update.
 
 - Returning `false` from `editor.can(fn)` returns `false`.
 - Returning `true` returns `true` when admission passes, even if the dry run
   makes no change.
 - Returning `void` returns `true` only when admission passes and the dry run
-  produces a net change. For example, `tx.marks.toggle('bold')` returns `false`
+  produces a net change. For example, `toggleMark(tx, 'bold')` returns `false`
   inside a code block where the schema disallows `bold`.
-- `editor.can.command(command, input)` returns `true` when a handler or default
-  applies and admission passes, and `false` on a no-op or refusal.
+- `editor.can((tx) => tx.run(Command, input))` returns `true` when a handler or
+  default applies and admission passes, and `false` on a no-op or refusal.
 
 `editor.can` always evaluates against the last committed state (never joining an
 active update) and returns `false` while the view is read-only. It catches only
@@ -180,9 +180,9 @@ The portal exposes resolved descriptor fields and owns that plugin's scoped
 API, one-shot update commands, and live state.
 
 ```ts title="html-methods.ts" showLineNumbers
-import { BoldPlugin } from 'platejs/react';
+import { boldToggle } from 'platejs/react';
 
-editor.plugin(BoldPlugin).update.toggle();
+boldToggle(editor);
 ```
 
 | Method | Use for |

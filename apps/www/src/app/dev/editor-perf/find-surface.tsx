@@ -1,7 +1,24 @@
 'use client';
 
-import { definePlugin, property, nodeFindTextRanges, nodeText } from 'platejs';
-import { BaseFindPlugin } from 'platejs/find';
+import {
+  definePlugin,
+  property,
+  nodeFindTextRanges,
+  nodeText,
+  childrenGet,
+  Delete,
+  InsertText,
+  nodesPath,
+  selectionSet,
+  InsertNodes,
+  RemoveNodes,
+} from 'platejs';
+import {
+  BaseFindPlugin,
+  findGetMatches,
+  findSearch,
+  findSetActiveIndex,
+} from 'platejs/find';
 import {
   overlays,
   EditorContent,
@@ -399,12 +416,10 @@ export function FindSurface({
   }, []);
 
   React.useEffect(() => {
-    const find = editor.plugin(BaseFindPlugin);
-
     if (spec.query) {
-      find.api.search(spec.query);
+      findSearch(editor, spec.query);
       if (spec.wrongActiveIndex !== undefined) {
-        find.api.setActiveIndex(spec.wrongActiveIndex);
+        findSetActiveIndex(editor, spec.wrongActiveIndex);
       }
     } else {
       // Coverage lists only functions that have run, so a document without a
@@ -430,7 +445,7 @@ export function FindSurface({
       return managerRef.current;
     };
     const firstTextLength = () => {
-      const [first] = editor.read.children();
+      const [first] = childrenGet(editor);
 
       return first ? nodeText(first).length : 0;
     };
@@ -443,7 +458,7 @@ export function FindSurface({
       untrustedInputs: counters.untrustedInputs,
     });
     const textKeys = (index: number) => {
-      const block = editor.read.children()[index];
+      const block = childrenGet(editor)[index];
 
       return block && 'children' in block && Array.isArray(block.children)
         ? block.children.flatMap((_child, child) => {
@@ -463,12 +478,12 @@ export function FindSurface({
       };
     };
     const describeKey = (key: string) =>
-      `${key}@${editor.read.nodes.path(key)?.join('.') ?? 'gone'}`;
+      `${key}@${nodesPath(editor, key)?.join('.') ?? 'gone'}`;
     const freshHighlights = (): Highlight[] => {
       const query = find.store.get('query');
       const fresh: Highlight[] = [];
 
-      editor.read.children().forEach((block, index) => {
+      childrenGet(editor).forEach((block, index) => {
         const text = nodeText(block);
 
         for (const offset of scanText(text, query)) {
@@ -503,7 +518,7 @@ export function FindSurface({
       path: [0, 0],
     });
     const runStep = (step: FindStep) => {
-      const children = editor.read.children();
+      const children = childrenGet(editor);
       const query = find.store.get('query');
 
       switch (step.kind) {
@@ -511,33 +526,41 @@ export function FindSurface({
           const end =
             step.at === 'start' ? { offset: 1, path: [0, 0] } : point('end');
 
-          editor.update.text.delete({
-            at: { anchor: { ...end, offset: end.offset - 1 }, focus: end },
+          editor.update((tx) => {
+            tx.run(Delete, {
+              at: { anchor: { ...end, offset: end.offset - 1 }, focus: end },
+            });
           });
           break;
         }
         case 'insert-block': {
-          editor.update.nodes.insert(
-            { children: [{ text: '' }], type: 'paragraph' },
-            { at: [0] }
-          );
+          editor.update((tx) => {
+            tx.run(InsertNodes, {
+              nodes: { children: [{ text: '' }], type: 'paragraph' },
+              options: { at: [0] },
+            });
+          });
           break;
         }
         case 'insert-text': {
-          editor.update.text.insert(step.text, { at: point(step.at) });
+          editor.update((tx) => {
+            tx.run(InsertText, { at: point(step.at), text: step.text });
+          });
           break;
         }
         case 'remove-block': {
-          editor.update.nodes.remove({ at: [0] });
+          editor.update((tx) => {
+            tx.run(RemoveNodes, { options: { at: [0] } });
+          });
           break;
         }
         case 'search': {
-          find.api.search(step.query);
+          findSearch(editor, step.query);
           break;
         }
       }
 
-      return editor.read.children() !== children ||
+      return childrenGet(editor) !== children ||
         find.store.get('query') !== query
         ? 1
         : 0;
@@ -547,7 +570,7 @@ export function FindSurface({
 
       if (mode === 'oracle') return edited;
 
-      const blocks = editor.read.children().length;
+      const blocks = childrenGet(editor).length;
 
       return edited.flatMap((_key, index) => textKeys(blocks - 1 - index));
     };
@@ -561,7 +584,7 @@ export function FindSurface({
       const state: BurstState = {
         before: snapshot(),
         changedSteps: 0,
-        children: editor.read.children(),
+        children: childrenGet(editor),
         edited: options.inspect ? editedBlock() : null,
         firstFrameChecks: 0,
         firstFrameMismatch: null,
@@ -671,7 +694,7 @@ export function FindSurface({
           );
         }
 
-        const children = editor.read.children();
+        const children = childrenGet(editor);
 
         if (children !== state.children) state.changedSteps += 1;
         state.children = children;
@@ -725,17 +748,19 @@ export function FindSurface({
             : point('end');
 
         editable().focus();
-        editor.update.selection.set({ anchor: caret, focus: caret });
+        editor.update((tx) => {
+          selectionSet(tx, { anchor: caret, focus: caret });
+        });
         await nextPresentation(PRESENTATION_LIMIT_MS);
       },
       readBack: () => {
         manager();
         const root = editable();
-        const matches = find.api.matches();
+        const matches = findGetMatches(editor);
         const { fresh, mismatch, painted } = paintCheck();
 
         return {
-          blocks: editor.read.children().length,
+          blocks: childrenGet(editor).length,
           freshMatches: fresh.length,
           matchedBlocks: new Set(
             matches.map((match) => match.range.anchor.path[0])

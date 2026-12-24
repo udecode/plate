@@ -10,6 +10,8 @@ import {
   type Point,
   type Range,
   selectionRoot,
+  childrenGet,
+  nodesPath,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -46,8 +48,8 @@ export const filterChangesByLocation = (
   at: unknown
 ): readonly AuthoredChange[] => {
   if (at === undefined || items.length === 0) return items;
-  const viewRoot = editor.read.view.root() ?? 'main';
-  const children = editor.read.children();
+  const viewRoot = editor.state.root ?? 'main';
+  const children = childrenGet(editor);
   const rawDoc = getRawDocumentValue(editor);
   const rawChildren =
     viewRoot === 'main'
@@ -155,7 +157,7 @@ export const filterChangesByLocation = (
         (node, idx, depth) =>
           node.id === keyStr || (depth === 0 && `block-${idx}` === keyStr)
       ) ??
-      editor.read.nodes.path(at as NodeKey);
+      nodesPath(editor, at as NodeKey);
     if (!matched || matched.length === 0) return [];
     const rawIdx = resolveRawBlockIndex(children[matched[0]], rawChildren);
     return rawIdx >= 0

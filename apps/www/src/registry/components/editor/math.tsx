@@ -10,9 +10,29 @@ import {
   isGridSelection,
   isNodeSelection,
   pathNext,
+  blocksInsert,
+  focusEditor,
+  getEditableElement,
+  lastCommitGet,
+  nodesAbove,
+  nodesGet,
+  nodesPath,
+  nodesRemove,
+  pointsBefore,
+  resolveDOMNode,
+  selectionGet,
+  selectionIntersects,
+  selectionIsCollapsed,
+  selectionSet,
 } from 'platejs';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
-import { MathRules, EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import {
+  EquationPlugin,
+  equationSet,
+  InlineEquationPlugin,
+  inlineEquationSet,
+  MathRules,
+} from 'platejs/math';
 import {
   toReactPlugin,
   type Editor,
@@ -89,20 +109,20 @@ function isTextSelectedOnMount(
 ) {
   // Undo and redo restore a selection the user did not move into an equation, so
   // it must not open the equation's input and take focus from the editor.
-  if (editor.read.lastCommit()?.tags.includes('historic')) return false;
+  if (lastCommitGet(editor)?.tags.includes('historic')) return false;
 
-  const selection = editor.read.selection.value();
+  const selection = selectionGet(editor);
 
   if (!selection || isNodeSelection(selection) || isGridSelection(selection)) {
     return false;
   }
-  if (collapsedOnly && !editor.read.selection.isCollapsed()) {
+  if (collapsedOnly && !selectionIsCollapsed(editor)) {
     return false;
   }
 
-  const path = editor.read.nodes.path(element);
+  const path = nodesPath(editor, element);
 
-  return path ? editor.read.selection.intersects(path) : false;
+  return path ? selectionIntersects(editor, path) : false;
 }
 
 type EquationEnterEntry = {
@@ -133,7 +153,7 @@ function registerEquationEnter(
   registry.entries.set(key, entry);
 
   if (!registry.teardown) {
-    const editable = editor.api.dom.editable();
+    const editable = getEditableElement(editor);
 
     if (editable) {
       const currentRegistry = registry;
@@ -142,7 +162,7 @@ function registerEquationEnter(
       const onKeyDown = (event: KeyboardEvent) => {
         if (isComposingKeyEvent(event) || !isHotkey('enter', event)) return;
 
-        const selection = editor.read.selection.value();
+        const selection = selectionGet(editor);
 
         if (!selection || isGridSelection(selection)) return;
 
@@ -152,8 +172,8 @@ function registerEquationEnter(
           if (selection.paths.length !== 1) return;
 
           targetKey = editor.key(selection.paths[0]);
-        } else if (editor.read.selection.isCollapsed()) {
-          const above = editor.read.nodes.above({ type: EquationPlugin });
+        } else if (selectionIsCollapsed(editor)) {
+          const above = nodesAbove(editor, { type: EquationPlugin });
           targetKey = above ? editor.key(above[0]) : null;
         }
 
@@ -209,7 +229,7 @@ function suppressInlineEquationDragOpen(
   element: EditorElementProps<typeof InlineEquationPlugin>['element']
 ) {
   const hub = inlineEquationSelectionHubs.get(editor);
-  const entry = editor.read.nodes.get(element);
+  const entry = nodesGet(editor, element);
 
   if (!hub || !entry) return;
 
@@ -259,16 +279,15 @@ function registerInlineEquationSelection(
         return;
       }
 
-      const selection = editor.read.selection.value();
+      const selection = selectionGet(editor);
       const isTextSelection =
         !!selection &&
         !isNodeSelection(selection) &&
         !isGridSelection(selection);
-      const isCollapsed =
-        isTextSelection && editor.read.selection.isCollapsed();
+      const isCollapsed = isTextSelection && selectionIsCollapsed(editor);
 
       if (isCollapsed) {
-        const above = editor.read.nodes.above({ type: InlineEquationPlugin });
+        const above = nodesAbove(editor, { type: InlineEquationPlugin });
         const activeKey = above ? editor.key(above[0]) : null;
 
         if (!activeKey && currentHub.selectedKeys.size === 0) return;
@@ -306,8 +325,8 @@ function registerInlineEquationSelection(
 
       const nextSelected = new Set<NodeKey>();
       for (const [candidateKey, candidate] of currentHub.entries) {
-        const path = editor.read.nodes.path(candidate.element);
-        if (path && editor.read.selection.intersects(path)) {
+        const path = nodesPath(editor, candidate.element);
+        if (path && selectionIntersects(editor, path)) {
           nextSelected.add(candidateKey);
         }
       }
@@ -377,12 +396,10 @@ function useEquationPopover({
     if (open) settledRef.current = false;
   }, [open]);
 
-  const isWritable = () =>
-    !editor.read.view.isReadOnly() &&
-    !editor.read.nodes.elementReadOnly({ at: key });
+  const isWritable = () => !editor.state.readOnly;
 
   const save = () => {
-    const current = editor.read.nodes.get(key);
+    const current = nodesGet(editor, key);
 
     if (
       current &&
@@ -392,10 +409,13 @@ function useEquationPopover({
       draft !== element.latex &&
       isWritable()
     ) {
-      editor
-        .plugin(plugin)
-        .update({ history: 'new-batch' })
-        .set({ latex: draft }, { at: current[1] });
+      editor.update({ history: 'new-batch' }, (tx) => {
+        if (isInline) {
+          inlineEquationSet(tx, { latex: draft }, { at: current[1] });
+        } else {
+          equationSet(tx, { latex: draft }, { at: current[1] });
+        }
+      });
     }
   };
 
@@ -409,12 +429,12 @@ function useEquationPopover({
       isInline ? (direction === 'before' ? 'backward' : 'forward') : 'block'
     );
     if (commit) save();
-    if (!exited) editor.api.dom.focus();
+    if (!exited) focusEditor(editor);
   };
 
   // Arrow keys leave toward the visual edge, so right-to-left text swaps sides.
   const leave = (edge: 'left' | 'right') => {
-    const node = editor.api.dom.resolveDOMNode(element);
+    const node = resolveDOMNode(editor, element);
     const rtl = !!node && getComputedStyle(node).direction === 'rtl';
 
     close(true, (edge === 'left') === rtl ? 'after' : 'before');
@@ -424,13 +444,17 @@ function useEquationPopover({
     settledRef.current = true;
     setOpen(false);
     if (isWritable()) {
-      const point = isInline ? editor.read.points.before(element) : null;
+      const point = isInline ? pointsBefore(editor, element) : null;
 
-      if (point) editor.update.selection.set(point);
+      if (point) {
+        editor.update((tx) => {
+          selectionSet(tx, point);
+        });
+      }
       // Removing alone would drop the caret into a neighbor; the empty block
       // equation turns into an empty default block holding the caret instead.
       editor.update((tx) => {
-        const path = tx.nodes.get(key)?.[1];
+        const path = nodesGet(tx, key)?.[1];
 
         if (!path) return;
         if (!isInline) {
@@ -439,13 +463,13 @@ function useEquationPopover({
           });
 
           if (isElementNode(block)) {
-            tx.blocks.insert(block, { after: key, select: true });
+            blocksInsert(tx, block, { after: key, select: true });
           }
         }
-        tx.nodes.remove({ at: key });
+        nodesRemove(tx, { at: key });
       });
     }
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   // An outside press or focus leaving saves the draft and leaves the
@@ -502,7 +526,7 @@ export function EquationElement(
   useEquation({ katexRef, latex, options: BLOCK_KATEX_OPTIONS });
 
   React.useEffect(() => {
-    const entry = editor.read.nodes.get(element);
+    const entry = nodesGet(editor, element);
 
     if (!entry) return undefined;
 
@@ -591,7 +615,7 @@ export function InlineEquationElement(
   useEquation({ katexRef, latex, options: INLINE_KATEX_OPTIONS });
 
   React.useEffect(() => {
-    const entry = editor.read.nodes.get(element);
+    const entry = nodesGet(editor, element);
 
     if (!entry) return undefined;
 

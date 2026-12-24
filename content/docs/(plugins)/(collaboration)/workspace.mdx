@@ -152,6 +152,7 @@ Use `createWorkspaceBranch(workspace)` from `platejs/workspace` to stage edits a
 
 ```ts
 import { createWorkspaceBranch } from "platejs/workspace";
+import { textInsert } from 'platejs';
 
 const branch = createWorkspaceBranch(workspace);
 
@@ -160,11 +161,11 @@ try {
   const specDoc = await branch.open(specId);
 
   indexDoc.editor.update((tx) => {
-    tx.text.insert(" (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
+    textInsert(tx, " (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
   });
 
   specDoc.editor.update((tx) => {
-    tx.text.insert(" v2", { at: { offset: 12, path: [0, 0] } });
+    textInsert(tx, " v2", { at: { offset: 12, path: [0, 0] } });
   });
 
   const merged = branch.merge();
@@ -532,6 +533,7 @@ import {
   rebaseApprovedBranchFiles,
   WorkspaceBranchInbox,
 } from "@/components/editor/workspace-branch-inbox";
+import { valueReplace } from 'platejs';
 
 export function BranchReviewPanel({
   branch,
@@ -553,7 +555,7 @@ export function BranchReviewPanel({
       currentUserId="reviewer"
       onEditDocs={(updates: Readonly<Record<string, EditorDocumentValue>>) => {
         for (const [docId, next] of Object.entries(updates)) {
-          branch.doc(docId as DocId).update.value.replace(next);
+          branch.doc(docId as DocId).update((tx) => { valueReplace(tx, next); });
         }
         refresh();
       }}

@@ -1,4 +1,13 @@
-import { definePlugin, schema, isElementNode } from 'platejs';
+import {
+  definePlugin,
+  schema,
+  isElementNode,
+  focusEditor,
+  nodesFind,
+  nodesGet,
+  pointsStart,
+  selectionSet,
+} from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
@@ -107,7 +116,7 @@ const TablesEditor = () => {
     let moved = false;
 
     editor.update((tx) => {
-      const cell = tx.nodes.find({
+      const cell = nodesFind(tx, {
         match: (n) => isElementNode(n) && n.type === 'table-cell',
       });
 
@@ -127,12 +136,12 @@ const TablesEditor = () => {
       if (reverse) {
         const previousCellPath = [...rowPath, cellIndex - 1];
 
-        if (cellIndex > 0 && tx.nodes.get(previousCellPath)) {
+        if (cellIndex > 0 && nodesGet(tx, previousCellPath)) {
           targetPath = previousCellPath;
         } else if (rowIndex > 0) {
           const previousRowPath = [...tablePath, rowIndex - 1];
 
-          const previousRow = tx.nodes.get(previousRowPath)?.[0];
+          const previousRow = nodesGet(tx, previousRowPath)?.[0];
 
           if (previousRow && isElementNode(previousRow)) {
             targetPath = [...previousRowPath, previousRow.children.length - 1];
@@ -141,29 +150,29 @@ const TablesEditor = () => {
       } else {
         const nextCellPath = [...rowPath, cellIndex + 1];
 
-        if (tx.nodes.get(nextCellPath)) {
+        if (nodesGet(tx, nextCellPath)) {
           targetPath = nextCellPath;
         } else {
           const nextRowPath = [...tablePath, rowIndex + 1];
 
-          if (tx.nodes.get(nextRowPath)) {
+          if (nodesGet(tx, nextRowPath)) {
             targetPath = [...nextRowPath, 0];
           }
         }
       }
 
       if (targetPath) {
-        const point = tx.points.start(targetPath);
+        const point = pointsStart(tx, targetPath);
 
         if (point) {
-          tx.selection.set(point);
+          selectionSet(tx, point);
           moved = true;
         }
       }
     });
 
     if (moved) {
-      editor.api.dom.focus();
+      focusEditor(editor);
     }
 
     return moved;

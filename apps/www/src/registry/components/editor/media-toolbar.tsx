@@ -6,9 +6,21 @@ import {
   type NodeKey,
   PLUGINS,
   isNodeSelection,
+  focusEditor,
+  nodesGet,
+  resolveDOMNode,
+  selectionGet,
+  RemoveNodes,
 } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
-import type { MediaPlugin } from 'platejs/media';
+import {
+  audioSetUrl,
+  fileSetUrl,
+  imageSetUrl,
+  mediaEmbedSetUrl,
+  type MediaPlugin,
+  videoSetUrl,
+} from 'platejs/media';
 import { type Editor, useEditor, useElement, usePath } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -32,6 +44,14 @@ const LINK_PLACEHOLDERS: Record<string, string> = {
   [PLUGINS.mediaEmbed]: 'Paste the embed link...',
   [PLUGINS.video]: 'Paste the video link...',
 };
+
+const MEDIA_SET_URL = {
+  [PLUGINS.audio]: audioSetUrl,
+  [PLUGINS.file]: fileSetUrl,
+  [PLUGINS.image]: imageSetUrl,
+  [PLUGINS.mediaEmbed]: mediaEmbedSetUrl,
+  [PLUGINS.video]: videoSetUrl,
+} as const;
 
 function MediaToolbarContent({
   actions,
@@ -66,14 +86,19 @@ function MediaToolbarContent({
   const reset = () => {
     setValue('');
     setEditing(null);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
   const save = () => {
     if (editing === 'inline' && inlineEdit) {
       if (inlineEdit.onSave(value) === false) return;
     } else if (
       value !== initialLink &&
-      !editor.plugin(plugin).update.setUrl({ element, url: value })
+      !(
+        MEDIA_SET_URL[plugin.name]?.(editor, {
+          element,
+          url: value,
+        }) ?? false
+      )
     ) {
       toast.error('Invalid URL');
 
@@ -178,8 +203,10 @@ function MediaToolbarContent({
           size="sm"
           variant="ghost"
           onClick={() => {
-            editor.update.nodes.remove({ at: element });
-            editor.api.dom.focus();
+            editor.update((tx) => {
+              tx.run(RemoveNodes, { options: { at: element } });
+            });
+            focusEditor(editor);
           }}
           onMouseDown={(event) => {
             // native-override: Keep the media block selected until removal runs on click.
@@ -205,7 +232,7 @@ const objectSelectionHubs = new WeakMap<Editor, ObjectSelectionHub>();
 const EMPTY_KEY_SET: ReadonlySet<NodeKey> = new Set();
 
 function readObjectSelectedKeys(editor: Editor): ReadonlySet<NodeKey> {
-  const selection = editor.read.selection.value();
+  const selection = selectionGet(editor);
 
   if (
     !selection ||
@@ -248,7 +275,7 @@ export function useObjectSelected(element: ElementNode, skip = false): boolean {
     (listener: () => void) => {
       if (skip) return () => {};
 
-      const entry = editor.read.nodes.get(element);
+      const entry = nodesGet(editor, element);
       const key = entry ? editor.key(entry[0]) : null;
 
       if (!key) return () => {};
@@ -312,7 +339,7 @@ export function useObjectSelected(element: ElementNode, skip = false): boolean {
   const getSnapshot = React.useCallback(() => {
     if (skip) return false;
 
-    const entry = editor.read.nodes.get(element);
+    const entry = nodesGet(editor, element);
     const key = entry ? editor.key(entry[0]) : null;
 
     if (!key) return false;
@@ -375,7 +402,7 @@ function ActiveMediaToolbar({
     holdOnBarFocusWhenYielded: true,
     holdOpen: keepOpen,
   });
-  const anchor = open ? editor.api.dom.resolveDOMNode(element) : null;
+  const anchor = open ? resolveDOMNode(editor, element) : null;
 
   return (
     <FloatingPopover open={open && anchor !== null} modal={false}>

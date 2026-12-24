@@ -8,7 +8,13 @@ import {
   UnplugIcon,
   XIcon,
 } from 'lucide-react';
-import { type Editor as PlateEditor, isTextNode, nodeText } from 'platejs';
+import {
+  type Editor as PlateEditor,
+  isTextNode,
+  nodeText,
+  textInsert,
+  valueGet,
+} from 'platejs';
 import {
   type EditorElementProps,
   createEditor,
@@ -17,7 +23,13 @@ import {
   EditorRoot,
   ParagraphPlugin,
 } from 'platejs/react';
-import type { LocalSyncApi } from 'platejs/sync';
+import {
+  LOCAL_SYNC_INTERNAL_PORT,
+  type LocalSyncApi,
+  localSyncSubscribe,
+  localSyncFlush,
+  localSyncConflicts,
+} from 'platejs/sync';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -46,8 +58,7 @@ import {
   LOCAL_SYNC_WINDOW_TEXT,
 } from './values/local-sync-value';
 
-type DeviceEditor = LocalSyncStatusEditor &
-  Pick<PlateEditor, 'read' | 'subscribeCommit'>;
+type DeviceEditor = PlateEditor & LocalSyncStatusEditor;
 
 type DeviceId = (typeof LOCAL_SYNC_DEVICES)[number]['id'];
 
@@ -200,7 +211,7 @@ const createEditReviewPlugin = (editors: readonly DeviceEditor[]) =>
         const update = () => refresh({ nodeKeys: 'all' });
         const stops = editors.flatMap((editor) => [
           editor.subscribeCommit(update),
-          editor.api.localSync.subscribe(update),
+          localSyncSubscribe(editor, update),
         ]);
 
         return () => {
@@ -209,11 +220,11 @@ const createEditReviewPlugin = (editors: readonly DeviceEditor[]) =>
       },
       read: ({ entry: [node, path] }) => {
         if (!isTextNode(node)) return [];
-        const conflicted = editors[0].api.localSync
-          .conflicts()
-          .some((conflict) => conflict.path[0] === path[0]);
+        const conflicted = localSyncConflicts(editors[0]).some(
+          (conflict) => conflict.path[0] === path[0]
+        );
         const texts = editors.map((editor) => {
-          const block = editor.read.value().children[path[0]];
+          const block = valueGet(editor).children[path[0]];
 
           return block && nodeText(block);
         });
@@ -286,9 +297,9 @@ const boot = async () => {
       offset: LOCAL_SYNC_WINDOW_TEXT.length,
       path: [...LOCAL_SYNC_WINDOW_PATH],
     };
-    editor.update((tx) => tx.text.insert(edit, { at }));
+    editor.update((tx) => textInsert(tx, edit, { at }));
   }
-  await Promise.all(brief.devices.map((d) => d.editor.api.localSync.flush()));
+  await Promise.all(brief.devices.map((d) => localSyncFlush(d.editor)));
 
   return room;
 };
@@ -323,7 +334,8 @@ export default function LocalSyncDemo(): React.ReactNode {
       if (!next) return;
       for (const id of ids) {
         for (const { devices } of room.docs) {
-          await devices.find((d) => d.id === id)?.editor.api.localSync.flush();
+          const ed = devices.find((d) => d.id === id)?.editor;
+          if (ed) await localSyncFlush(ed);
         }
       }
     })().finally(() => setSyncing(false));
@@ -361,7 +373,11 @@ function RoomStage({
   syncing: boolean;
 }) {
   const [laptop, ipad] = doc.devices;
-  const conflicts = useLocalSyncConflicts(laptop.editor.api.localSync);
+  const laptopSync = laptop.editor.getPort(LOCAL_SYNC_INTERNAL_PORT);
+  if (!laptopSync) {
+    throw new Error(`Missing local sync port for doc ${doc.docId}`);
+  }
+  const conflicts = useLocalSyncConflicts(laptopSync);
   const reviewing = conflicts.length > 0;
   const allOnline = online.laptop && online.ipad;
   const syncState = reviewing ? 'conflict' : allOnline ? 'synced' : 'idle';
@@ -452,7 +468,7 @@ function RoomStage({
             isLaptop={d.id === laptop.id}
             key={`${doc.docId}-${d.id}`}
             laptopName={laptop.name}
-            laptopSync={laptop.editor.api.localSync}
+            laptopSync={laptopSync}
             live={online[d.id]}
             notice={notices[d.id]}
             onDismissOutcome={() => setOutcome(null)}

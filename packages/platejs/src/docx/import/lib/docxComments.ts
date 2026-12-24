@@ -7,6 +7,7 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  nodeGet,
 } from '../../../core';
 import {
   BaseCommentsPlugin,
@@ -179,7 +180,7 @@ export const fromDocxComments = (
     if (!target || kept.length === 0) return;
 
     const isPointInBounds = (pt: Point): boolean => {
-      const leaf = storedEditor.read.node(pt.path, pt.root);
+      const leaf = nodeGet(storedEditor, pt.path, pt.root);
       return Boolean(
         leaf &&
         isTextNode(leaf) &&

@@ -13,8 +13,8 @@ Clipboard operation 横跨 browser event、Plate fragment、transaction 与 DOM�
 | 单个 editor 需要本地 paste/drop hook | plugin `on.paste` 或 `on.drop` | `platejs/react` |
 | 可复用 package 拥有 paste/drop policy | `domCommands.insertData` interceptor | `platejs/dom` |
 | Browser MIME representation 需要 decode/encode | `dataTransferFormats` 中的 `DataTransferFormat` | `platejs/dom` |
-| Framework 需要导入 `DataTransfer` | `editor.api.dom.clipboard.insertData(data)` | `platejs/dom` |
-| 已解析的结构化内容需要运行粘贴策略 | `editor.update.slice.replace(slice)` | `platejs` |
+| Framework 需要导入 `DataTransfer` | `insertClipboardData(editor, data)` | `platejs/dom` |
+| 已解析的结构化内容需要运行粘贴策略 | `tx.run(ReplaceSlice, { slice })` | `platejs` |
 | 事务内直接适配内容 | `tx.slice.replace(slice)` | `platejs` |
 | Detached parent 需要 fit content | `state.slice.fitContent(slice, { parent, root? })` | `platejs` |
 
@@ -35,7 +35,7 @@ surface 都应复用同一策略时，使用 DOM insert-data command。
 Feature 拥有可复用 DOM import 规则时，intercept `domCommands.insertData`。
 
 ```ts
-import { definePlugin } from 'platejs';
+import { definePlugin, textInsert } from 'platejs';
 import { domCommands } from 'platejs/dom';
 
 const PasteTodoPlugin = definePlugin('pasteTodo', {
@@ -46,7 +46,7 @@ const PasteTodoPlugin = definePlugin('pasteTodo', {
       if (!text.startsWith('todo:')) return next();
 
       return state.transaction((tx) => {
-        tx.text.insert(text.slice('todo:'.length).trim());
+        textInsert(tx, text.slice('todo:'.length).trim());
       });
     }),
   ],
@@ -109,10 +109,10 @@ const calloutPaste = definePlugin('calloutPaste', {
 ## DOM clipboard API
 
 ```ts
-editor.api.dom.clipboard.insertData(dataTransfer);
-editor.api.dom.clipboard.readSlice(dataTransfer);
-editor.api.dom.clipboard.writeSelection(dataTransfer);
-editor.api.dom.clipboard.writeSlice(dataTransfer, { slice });
+insertClipboardData(editor, dataTransfer);
+readClipboardSlice(editor, dataTransfer);
+writeClipboardSelection(editor, dataTransfer);
+writeClipboardSlice(editor, dataTransfer, { slice });
 ```
 
 `readSlice` 区分 `{ kind: 'absent' }`、`{ kind: 'invalid', source }` 与
@@ -288,7 +288,7 @@ encoder 生效。因此已声明的 `text/html` 或 `text/plain` encoder 会替�
 
 ### HTML paste
 
-Plate 的 HTML format 按 `editor.api.html.parseSlice` 加 `lossPolicy: 'allow'`
+Plate 的 HTML format 按 `htmlParseSlice` 加 `lossPolicy: 'allow'`
 的方式解析。
 任何 mapping 运行前，它会移除 comment、metadata、script、style sheet、embedded
 object、SVG、没有公式插件的编辑器中的 MathML、event handler、`srcdoc` 与 `srcset`、不符合其用途的 URL
@@ -325,7 +325,7 @@ plain text 并不能恢复 HTML 丢失的内容。
 
 只会调用接收 paste 的 editor surface，且仅在其仍挂载时调用。`onPaste` 或
 `domCommands.insertData` handler 不经内置 format 处理 paste 时、drop 时（drop 通过 `onDropResult` 报告），以及单独
-调用 `editor.api.dom.clipboard.insertData`（内容插入时返回 `true`，没有插入内容时返回 `false`，编辑器拒绝 update 时返回 `undefined`）时都不会调用
+调用 `insertClipboardData`（内容插入时返回 `true`，没有插入内容时返回 `false`，编辑器拒绝 update 时返回 `undefined`）时都不会调用
 `onPasteResult`。在 paste 期间通过 `insertData` 插入的 `onPaste` handler 会收到该次
 插入的结果。
 
@@ -343,22 +343,20 @@ format。
 
 ## Slice replacement
 
-在已有事务中直接适配已知闭合内容时，使用 `tx.slice.replace(ContentSlice.closed(...))`。它不运行粘贴命令策略。需要运行 List 等插件的粘贴策略时，使用单次 `editor.update.slice.replace(...)`。
+在已有事务中直接适配已知闭合内容时，使用 `tx.run(ReplaceSlice, { slice: ContentSlice.closed(...) })`。它不运行粘贴命令策略。需要运行 List 等插件的粘贴策略时，使用单次 `tx.run(ReplaceSlice, ...)`。
 
 ```ts
 editor.update((tx) => {
-  tx.slice.replace(
-    ContentSlice.closed([
+  sliceReplace(tx, ContentSlice.closed([
       { type: 'paragraph', children: [{ text: 'Pasted paragraph' }] },
-    ])
-  );
+    ]));
 });
 ```
 
 需要保留 open edge 或 detached secondary root 时使用 `ContentSlice`：
 
 ```ts
-import { ContentSlice } from 'platejs';
+import { ContentSlice, ReplaceSlice } from 'platejs';
 
 const slice = ContentSlice.fromJSON({
   content: decodedContent,
@@ -367,7 +365,7 @@ const slice = ContentSlice.fromJSON({
   roots: { 'note:1': decodedNote },
 });
 
-editor.update.slice.replace(slice);
+editor.update((tx) => { tx.run(ReplaceSlice, { slice }); });
 ```
 
 `roots` 携带 slice 内容引用的 detached secondary root。插入 slice 时，每个被复制的

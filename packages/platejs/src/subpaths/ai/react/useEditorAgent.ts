@@ -2,7 +2,7 @@
 
 import React from 'react';
 
-import type { ElementNode, PluginHandle } from '../../../core';
+import { type Editor, resolveDOMRange } from '../../../core';
 import {
   bindGeometryDOMObservers,
   createViewportRect,
@@ -30,29 +30,18 @@ import type { MutationBudget } from '../../../features/ai/aiDraftRuntime.interna
 import { canonicalJson } from '../../../features/ai/editorAgentDispatcher.internal';
 import {
   bindInkImageRenderer,
-  type InkImageRenderer,
+  INK_IMAGE_RENDERER_PORT,
 } from '../../../features/ai/inkRuntime.internal';
 import {
   bindConfinedSuggestAgent,
   readConfinedSuggestAgent,
 } from '../../../features/ai/webmcpConfinement.internal';
 import {
-  type Editor,
   type RangeGeometry,
   useEditor,
   useIsomorphicLayoutEffect,
   useOptionalEditor,
 } from '../../react';
-
-const INK_PLUGIN_HANDLE = {
-  key: 'ink',
-} as unknown as PluginHandle<
-  'ink',
-  Record<string, unknown>,
-  ElementNode,
-  Record<string, never>,
-  Readonly<{ images: InkImageRenderer }>
->;
 
 const isWebMCPProducerContext = (
   value: unknown
@@ -292,13 +281,13 @@ const createManagedEditorAgent = (
 
     if (config.ink) {
       bindInkImageRenderer(innerOptions, async (passages, renderOptions) => {
-        const ink = editor.plugin(INK_PLUGIN_HANDLE);
+        const render = editor.getPort(INK_IMAGE_RENDERER_PORT);
 
-        if (!ink.installed) {
+        if (!render) {
           return passages.map(() => null);
         }
 
-        return ink.api.images(passages, renderOptions);
+        return render(passages, renderOptions);
       });
     }
 
@@ -563,10 +552,9 @@ export function useEditorAgentCaretGeometry(
       let rects: ViewportRect[] = [];
       let focusRect: ViewportRect | null = null;
 
-      const domRange =
-        (editor as any)?.api?.dom?.toDOMRange?.(selection) ??
-        (editor as any)?.api?.dom?.resolveDOMRange?.(selection) ??
-        null;
+      const domRange = editor
+        ? (resolveDOMRange(editor, selection) ?? null)
+        : null;
 
       let activeRange: globalThis.Range | null = domRange;
       if (

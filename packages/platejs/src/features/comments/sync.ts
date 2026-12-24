@@ -1,3 +1,5 @@
+import { type Editor, SyncEventPort } from '../../core';
+import { commentsApplyRemote } from './api';
 import type { CommentsPlugin as BaseCommentsPlugin } from './plugin';
 import type { CommentRemoteUpdate } from './types';
 
@@ -30,21 +32,10 @@ export type BroadcastCommentUpdateOptions<TMatch = unknown> = Readonly<{
 
 /** Minimal editor shape required to subscribe and apply synced comment updates. */
 export type SyncCommentEditorLike = Readonly<{
-  api: Readonly<{
-    sync?: Readonly<{
-      subscribeEvent?: (
-        listener: (event: CommentSyncRoomEvent) => void
-      ) => () => void;
-    }>;
-    [key: string]: unknown;
-  }>;
-  plugin: (plugin: typeof BaseCommentsPlugin) => Readonly<{
-    api: Readonly<{
-      applyRemote?: (update: CommentRemoteUpdate) => void;
-      [key: string]: unknown;
-    }>;
-    installed: boolean;
-  }>;
+  applyRemote?: (update: CommentRemoteUpdate) => void;
+  subscribeEvent?: (
+    listener: (event: CommentSyncRoomEvent) => void
+  ) => () => void;
 }>;
 
 /** Options for wiring incoming sync room events to the comments plugin. */
@@ -324,26 +315,44 @@ export async function broadcastCommentUpdate<TMatch = unknown>(
 
 /** Subscribes an editor to remote comment sync events and returns an unsubscriber. */
 export function bindSyncCommentUpdates(
-  editor: SyncCommentEditorLike,
+  host: Editor | SyncCommentEditorLike,
   options: BindSyncCommentUpdatesOptions
 ): () => void {
   const eventName = options.eventName ?? COMMENT_SYNC_EVENT;
   const maxPayloadBytes =
     options.maxPayloadBytes ?? DEFAULT_COMMENT_SYNC_MAX_BYTES;
-  const subscribeEvent = editor.api.sync?.subscribeEvent;
+  const isRealEditor = 'getPort' in host && typeof host.getPort === 'function';
+  if (isRealEditor) {
+    const subscribeEvent = host.getPort(SyncEventPort);
+    if (!subscribeEvent) return () => {};
+    return subscribeEvent(host, (event) => {
+      if (event.name !== eventName) return;
+      const parsed = parseCommentSyncPayload(event.payload, maxPayloadBytes);
+      if (!parsed) {
+        options.onInvalidPayload?.('invalid-comment-sync-payload');
+        return;
+      }
+      if (!host.kit?.pluginsByKey?.has(options.commentsPlugin.key)) return;
+      try {
+        commentsApplyRemote(host, parsed);
+      } catch {
+        options.onInvalidPayload?.('apply-remote-failed');
+      }
+    });
+  }
+  const fallbackHost = host as SyncCommentEditorLike;
+  const { subscribeEvent } = fallbackHost;
   if (!subscribeEvent) return () => {};
 
-  return subscribeEvent((event) => {
+  return subscribeEvent((event: CommentSyncRoomEvent) => {
     if (event.name !== eventName) return;
     const parsed = parseCommentSyncPayload(event.payload, maxPayloadBytes);
     if (!parsed) {
       options.onInvalidPayload?.('invalid-comment-sync-payload');
       return;
     }
-    const comments = editor.plugin(options.commentsPlugin);
-    if (!comments.installed) return;
     try {
-      comments.api.applyRemote?.(parsed);
+      fallbackHost.applyRemote?.(parsed);
     } catch {
       options.onInvalidPayload?.('apply-remote-failed');
     }

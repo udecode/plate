@@ -32,6 +32,7 @@ import {
   BaseDropdownChipPlugin,
   formatDropdownChipText,
   resolveDropdownChip,
+  setDropdownChipValue,
 } from './dropdown-chip-plugin';
 import {
   DROPDOWN_DOT_CLASSES,
@@ -64,7 +65,7 @@ export function DropdownChipElement(
 
   const select = (value: string) => {
     editor.update((tx) => {
-      tx.plugin(BaseDropdownChipPlugin).setDropdownChipValue(value, {
+      setDropdownChipValue(tx, value, {
         at: path,
       });
     });

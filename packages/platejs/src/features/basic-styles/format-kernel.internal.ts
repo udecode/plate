@@ -11,6 +11,13 @@ import {
   type TextNode,
   type Transaction,
   selectionRoot,
+  marksGet,
+  nodeGet,
+  nodesBlocks,
+  pointsEnd,
+  pointsStart,
+  selectionGet,
+  nodesSet,
 } from '../../core';
 import {
   calcFlatOffsetInParent,
@@ -222,19 +229,19 @@ export function captureFormattingSnapshot(
   editor: Editor,
   opts?: FormatOptions & { readonly allowCollapsed?: boolean }
 ): CapturedFormat | undefined {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   const sel = opts?.at ?? (selection?.kind === 'text' ? selection : null);
   if (!sel) return undefined;
   const { start, end, root, collapsed } = formatRange(sel);
   const policy = formattingPolicy(editor);
   if (collapsed) {
     if (!opts?.allowCollapsed) return undefined;
-    const leaf = editor.read.node(start.path, root);
+    const leaf = nodeGet(editor, start.path, root);
     if (!leaf || !isTextNode(leaf)) return undefined;
     const blockPath = start.path.slice(0, -1);
-    const block = editor.read.node(blockPath, root);
+    const block = nodeGet(editor, blockPath, root);
     const blockType = block && isElementNode(block) ? block.type : 'paragraph';
-    const marks = editor.read.marks() ?? leaf;
+    const marks = marksGet(editor) ?? leaf;
     const text = Object.fromEntries(
       Object.entries(marks).filter(
         ([key, value]) =>
@@ -245,7 +252,7 @@ export function captureFormattingSnapshot(
     );
     return { text };
   }
-  const blocks = editor.read.nodes.blocks({
+  const blocks = nodesBlocks(editor, {
     at: { kind: 'text', anchor: start, focus: end, root },
     mode: 'lowest',
     root,
@@ -303,8 +310,8 @@ export function applyFormattingSnapshot(
     if (selection?.kind !== 'node') return false;
     let changed = false;
     for (const path of selection.paths.toSorted((a, b) => pathCompare(b, a))) {
-      const anchor = tx.points.start(path, selection.root);
-      const focus = tx.points.end(path, selection.root);
+      const anchor = pointsStart(tx, path, selection.root);
+      const focus = pointsEnd(tx, path, selection.root);
       if (!anchor || !focus) continue;
       changed =
         applyFormatRange(
@@ -333,7 +340,7 @@ export function applyFormattingSnapshot(
     if (!block || !isElementNode(block)) return false;
     const keys = {
       ...getNodeAtDoc(doc, start.path, root),
-      ...editor.read.marks(),
+      ...marksGet(editor),
     };
     const overrides: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(keys)) {
@@ -381,7 +388,7 @@ function applyFormatRange(
       ? calcFlatOffsetInParent(doc, caretParent, originalSel.anchor, root)
       : null;
   let changed = false;
-  const blocks = tx.nodes.blocks({
+  const blocks = nodesBlocks(tx, {
     at: { kind: 'text', anchor: start, focus: end, root },
     mode: 'all',
     root,
@@ -452,7 +459,7 @@ function applyFormatRange(
         if (block[key] !== accepted) patch[key] = accepted;
       }
       if (Object.keys(patch).length) {
-        tx.setNodeProps(path, patch, root);
+        nodesSet(tx, patch, { at: path, root });
         changed = true;
       }
     }

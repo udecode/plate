@@ -150,7 +150,7 @@ export const runPass2 = (
           walk.ancestors,
           'manual',
           'editor-get-api-removed',
-          `editor.${method}(...) was removed in v54; use editor.plugin(Plugin).api or editor.plugin(Plugin).update instead.`
+          `editor.${method}(...) was removed in v54; use standalone AX functions from 'platejs' or its feature subpaths instead.`
         );
       }
 
@@ -185,7 +185,7 @@ export const runPass2 = (
         walk.ancestors,
         'manual',
         'editor-tf-removed',
-        'editor.tf was removed in v54; use editor.update.*, editor.update((tx) => ...), or editor.plugin(Plugin).update.*.'
+        'editor.tf was removed in v54; use editor.update((tx) => ...) with standalone verbs, commands, or feature helpers.'
       );
       return;
     }

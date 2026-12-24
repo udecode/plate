@@ -12,6 +12,10 @@ import {
   isSafeObjectKey,
   isTextNode,
   sameValue,
+  blockCount,
+  valueGet,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../core';
 
 /** Single block-level addition, removal, or modification between two node lists. */
@@ -2528,12 +2532,12 @@ export function applyDiff<
     return Promise.resolve(Object.freeze({ kind: 'unchanged' }));
   }
   const { editor } = input;
-  if (editor.read.view.isReadOnly()) {
+  if (editor.state.readOnly) {
     return Promise.resolve(
       Object.freeze({ kind: 'blocked', reason: 'write-policy' })
     );
   }
-  const liveValue = editor.read.value();
+  const liveValue = valueGet(editor);
   if (
     !sameValue(liveValue.children, payload.before.document.children) ||
     !sameValue(liveValue.roots ?? {}, payload.before.document.roots ?? {})
@@ -2543,12 +2547,14 @@ export function applyDiff<
     );
   }
   const nextChildren = payload.after.children.map((n) => cloneValue(n));
-  const curLen = editor.read.blockCount();
+  const curLen = blockCount(editor);
   const prevRoots = liveValue.roots ?? {};
   const nextRoots = payload.after.roots ?? {};
   const commit = editor.tx((tx) => {
-    if (curLen > 0) tx.removeNodes([], 0, curLen);
-    if (nextChildren.length > 0) tx.insertNodes([], 0, nextChildren);
+    if (curLen > 0) {
+      nodesReplaceChildren(tx, [], { at: [], count: curLen, index: 0 });
+    }
+    if (nextChildren.length > 0) nodesInsert(tx, nextChildren, { at: [0] });
     for (const rootName of Object.keys(prevRoots)) {
       if (!Object.hasOwn(nextRoots, rootName)) {
         tx.deleteRoot(rootName);

@@ -1,10 +1,22 @@
 'use client';
 
 import { cn } from 'cn';
-import { type Range, rangeStart } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { type Range, rangeStart, focusEditor } from 'platejs';
+import {
+  AuthoredPlugin,
+  authoredGroupOf,
+  authoredSubscribeChanges,
+} from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
-import { BaseCommentsPlugin } from 'platejs/comments';
+import {
+  BaseCommentsPlugin,
+  commentsGetSnapshot,
+  commentsGetThread,
+  commentsSetActive,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
+  commentsSubscribeThreads,
+} from 'platejs/comments';
 import {
   CommentsPlugin,
   useActiveCommentIds,
@@ -17,6 +29,8 @@ import {
   requestMeasure,
   useEditor,
   useEditorSelector,
+  navigationFeedbackFlashTarget,
+  navigationFeedbackClear,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -93,12 +107,11 @@ const itemOrderKey = (
   editor: RuntimeEditor,
   item: FloatingItem
 ): DiscussionOrderKey => {
-  const { api: comments } = editor.plugin(BaseCommentsPlugin);
   const createdAt =
     item.kind === 'suggestion'
       ? new Date(item.group.createdAt)
       : item.kind === 'comment'
-        ? new Date(comments.getThread(item.id)?.createdAt ?? 0)
+        ? new Date(commentsGetThread(editor, item.id)?.createdAt ?? 0)
         : new Date();
 
   return { createdAt, start: rangeStart(item.range) };
@@ -148,10 +161,9 @@ const useFloatingItems = (
     };
 
     read();
-    const { api: comments } = editor.plugin(CommentsPlugin);
-    let lastPendingId = comments.getSnapshot().pending?.id ?? null;
+    let lastPendingId = commentsGetSnapshot(editor).pending?.id ?? null;
     const onSnapshot = () => {
-      const nextPendingId = comments.getSnapshot().pending?.id ?? null;
+      const nextPendingId = commentsGetSnapshot(editor).pending?.id ?? null;
       if (nextPendingId !== lastPendingId) {
         lastPendingId = nextPendingId;
         cancelAnimationFrame(frame);
@@ -161,15 +173,13 @@ const useFloatingItems = (
       schedule();
     };
     const unsubscribes = [
-      comments.subscribeThreads(schedule),
-      comments.subscribeAttachments(schedule),
-      comments.subscribeSnapshot(onSnapshot),
+      commentsSubscribeThreads(editor, schedule),
+      commentsSubscribeAttachments(editor, schedule),
+      commentsSubscribeSnapshot(editor, onSnapshot),
       editor.subscribeCommit((commit) => {
         if (commit.changed.hasAny('document')) schedule();
       }),
-      ...(suggestions
-        ? [editor.plugin(AuthoredPlugin).api.subscribeChanges(schedule)]
-        : []),
+      ...(suggestions ? [authoredSubscribeChanges(editor, schedule)] : []),
     ];
 
     return () => {
@@ -420,7 +430,7 @@ const flashBlock = (editor: RuntimeEditor, range: Range) => {
   const key = editor.key([index]);
 
   if (key) {
-    editor.plugin(NavigationFeedbackPlugin).api.flashTarget({
+    navigationFeedbackFlashTarget(editor, {
       attributes: { className: 'rounded-md bg-highlight/25' },
       key,
     });
@@ -501,7 +511,6 @@ function FloatingColumn({
   suggestions: boolean;
 }) {
   const editor = useEditor();
-  const { api: comments } = editor.plugin(CommentsPlugin);
   const activeCommentIds = useActiveCommentIds();
   const pending = usePendingComment();
   const {
@@ -529,8 +538,8 @@ function FloatingColumn({
   const resolvedActiveSuggestionGroupId = useEditorSelector(
     (current) =>
       activeSuggestionId && suggestions
-        ? (current.plugin(AuthoredPlugin).read.groupOf(activeSuggestionId)
-            ?.id ?? activeSuggestionId)
+        ? (authoredGroupOf(current, activeSuggestionId)?.id ??
+          activeSuggestionId)
         : null,
     { dependsOn: 'authored' }
   );
@@ -749,11 +758,13 @@ function FloatingColumn({
     if (item.kind === 'pending') return;
     if (item.id !== activeId) flashBlock(editor, item.range);
     if (item.kind === 'comment') {
-      if (!activeCommentIds.includes(item.id)) comments.setActive([item.id]);
+      if (!activeCommentIds.includes(item.id)) {
+        commentsSetActive(editor, [item.id]);
+      }
       setActiveSuggestionId?.(null);
       return;
     }
-    if (activeCommentIds.length > 0) comments.setActive([]);
+    if (activeCommentIds.length > 0) commentsSetActive(editor, []);
     setActiveSuggestionId?.(item.id);
   };
 
@@ -797,7 +808,7 @@ function FloatingColumn({
           return;
         }
         event.preventDefault();
-        if (activeCommentIds.length > 0) comments.setActive([]);
+        if (activeCommentIds.length > 0) commentsSetActive(editor, []);
         setActiveSuggestionId?.(null);
         runWithOutsideFocusRestore(
           editableRef.current?.ownerDocument.documentElement,
@@ -858,9 +869,9 @@ function FloatingColumn({
               onDecisionApplied={() => {
                 const navigation = editor.plugin(NavigationFeedbackPlugin);
 
-                if (navigation.installed) navigation.api.clear();
+                if (navigation.installed) navigationFeedbackClear(editor);
                 if (activeId === item.id) setActiveSuggestionId?.(null);
-                if (!editor.api.dom.focus({ preventScroll: true })) {
+                if (!focusEditor(editor, { preventScroll: true })) {
                   editableRef.current?.focus({ preventScroll: true });
                 }
               }}

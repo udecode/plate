@@ -37,7 +37,7 @@ npm install linkedom
 ### 创建 headless editor
 
 ```ts title="scripts/process-content.ts"
-import { BaseBoldPlugin, BaseHeadingPlugin, createEditor } from 'platejs';
+import { BaseBoldPlugin, BaseHeadingPlugin, createEditor, valueGet } from 'platejs';
 
 const editor = createEditor({
   plugins: [BaseHeadingPlugin, BaseBoldPlugin],
@@ -49,10 +49,10 @@ const editor = createEditor({
   },
 });
 
-const document = editor.read.value();
+const document = valueGet(editor);
 ```
 
-`editor.read.value()` 返回完整 document，包括 named root 与持久化 metadata。
+`valueGet(editor)` 返回完整 document，包括 named root 与持久化 metadata。
 原子转换使用 `editor.update(...)`。
 
 ### 解析与序列化 Markdown
@@ -80,14 +80,14 @@ if (output.ok) console.info(output.data);
 `MarkdownPlugin`：
 
 ```ts
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownParse, markdownSerialize } from 'platejs/markdown';
 
 const editor = createEditor({
   plugins: [BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],
 });
 
-const parsed = editor.api.markdown.parse(source);
-const output = editor.api.markdown.serialize({ projection: 'proposed' });
+const parsed = markdownParse(editor, source);
+const output = markdownSerialize(editor, { projection: 'proposed' });
 ```
 
 ### 解析与序列化 HTML

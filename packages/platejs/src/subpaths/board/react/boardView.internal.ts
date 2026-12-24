@@ -1,13 +1,45 @@
 import * as React from 'react';
 
-import { isElementNode, pathIsAncestor, selectionRoot } from '../../../core';
 import {
-  BaseBoardFramePlugin,
-  BaseBoardGeoPlugin,
+  isElementNode,
+  pathIsAncestor,
+  selectionRoot,
+  childrenGet,
+  historySnapshot,
+  nodesGet,
+  nodesIsContent,
+  nodesIsEmpty,
+  nodesPath,
+  pointsAfter,
+  pointsBefore,
+  pointsEnd,
+  pointsStart,
+  rootsGet,
+  selectionGet,
+  selectionIsCollapsed,
+  selectionNodeEntries,
+  selectionNodeMode,
+  selectionSet,
+  selectionSetNodes,
+  valueGet,
+  nodeKey,
+  resolveDOMPoint,
+} from '../../../core';
+import {
   BaseBoardImagePlugin,
-  BaseBoardNotePlugin,
-  BaseBoardPlugin,
-  BaseBoardTextPlugin,
+  boardFrameInsert,
+  boardGeoInsert,
+  boardMove,
+  boardMoveCard,
+  boardNoteInsert,
+  boardRemove,
+  boardRemoveFrame,
+  boardResize,
+  boardRestack,
+  boardShape,
+  boardShapes,
+  boardSlice,
+  boardTextInsert,
   type BoardMemberEntry,
   type BoardPlace,
   type BoardRestackDirection,
@@ -494,7 +526,7 @@ export const resolveBoardElementRoot = (
   }
 
   const fromSchema =
-    editor.read.schema.getElementContentRoots(element)[BOARD_SHAPES_SLOT];
+    editor.state.schema.getElementContentRoots(element)[BOARD_SHAPES_SLOT];
 
   if (
     typeof fromSchema === 'string' &&
@@ -513,7 +545,7 @@ const findBoardOwnerKey = (
   shownBoard: NodeKey,
   element: ElementNode
 ): NodeKey => {
-  const ownerBoard = editor.read.roots().find((entry) => entry.root === root)
+  const ownerBoard = rootsGet(editor).find((entry) => entry.root === root)
     ?.owners[0];
 
   if (ownerBoard) {
@@ -525,16 +557,16 @@ const findBoardOwnerKey = (
 
     if (foundKey) return foundKey;
   }
-  if (shownBoard && editor.read.nodes.get(shownBoard)) {
+  if (shownBoard && nodesGet(editor, shownBoard)) {
     return shownBoard;
   }
-  const directKey = editor.read((state) => state.key(element));
+  const directKey = editor.read((state) => nodeKey(state, element));
 
-  if (directKey && editor.read.nodes.get(directKey)) {
+  if (directKey && nodesGet(editor, directKey)) {
     return directKey;
   }
 
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const findInList = (
     nodes: readonly Descendant[],
     pathPrefix: readonly number[],
@@ -590,12 +622,12 @@ export const createBoardView = (
   shapes: Editor
 ) => {
   const keyOf = (node: Descendant): NodeKey => {
-    const raw = editor.read((state) => state.key(node));
+    const raw = editor.read((state) => nodeKey(state, node));
 
     return raw == null ? '' : String(raw);
   };
   const root = resolveBoardElementRoot(editor, element);
-  const rawShownBoard = mounted.read((state) => state.key(element));
+  const rawShownBoard = mounted.read((state) => nodeKey(state, element));
   const shownBoard = (
     rawShownBoard == null ? '' : String(rawShownBoard)
   ) as NodeKey;
@@ -605,20 +637,18 @@ export const createBoardView = (
 
   const setShapeSelection = (tx: Transaction, keys: readonly NodeKey[]) => {
     const nodes = keys.flatMap((key) => {
-      const entry = tx.nodes.get(key);
+      const entry = nodesGet(tx, key);
 
       return entry ? [entry[0]] : [];
     });
 
-    tx.selection.setNodes(keys, {
+    selectionSetNodes(tx, keys, {
       mode: shapeSelectionMode(tx.schema, nodes),
       root,
     });
   };
 
   const rootView = createEditorView(editor, { root });
-  const boards = editor.plugin(BaseBoardPlugin);
-  const shownBoards = mounted.plugin(BaseBoardPlugin);
 
   let shapesReadOnly = false;
   const viewWritable = () => {
@@ -626,7 +656,7 @@ export const createBoardView = (
 
     return (
       !shapesReadOnly &&
-      !shapes.read.view.isReadOnly() &&
+      !shapes.state.readOnly &&
       !(authored && 'preview' in authored)
     );
   };
@@ -649,9 +679,12 @@ export const createBoardView = (
   };
 
   const takesPictureFiles = () => {
-    const image = editor.plugin(BaseBoardImagePlugin);
-
-    if (!writable() || !image.installed) return false;
+    if (
+      !writable() ||
+      !editor.kit?.pluginsByKey?.has(BaseBoardImagePlugin.key)
+    ) {
+      return false;
+    }
     const plugin = editor.kit.pluginsByKey.get(BaseBoardImagePlugin.key);
     const targets =
       plugin?.options.targetPlugins ?? plugin?.handle.spec.targetPlugins;
@@ -742,20 +775,18 @@ export const createBoardView = (
   let shownView = createEditorView(mounted, { root });
   let renderedKeyOf = new Map<NodeKey, NodeKey>();
   const index = createBoardIndex({
-    children: () => shownView.read.children(),
-    isEmpty: (block) => editor.read.nodes.isEmpty(block),
+    children: () => childrenGet(shownView),
+    isEmpty: (block) => nodesIsEmpty(editor, block),
     keepsRatio: keepsBoardRatio(editor),
     members: () => {
       const shown = new Map(
-        shownView.read
-          .children()
-          .map((node, at) => [
-            isElementNode(node) ? shapeIdOf(node) : '',
-            shownView.key([at]),
-          ])
+        childrenGet(shownView).map((node, at) => [
+          isElementNode(node) ? shapeIdOf(node) : '',
+          shownView.key([at]),
+        ])
       );
       const entries = (
-        shownBoards.read.shapes(shownBoard) as readonly BoardMemberEntry[]
+        boardShapes(mounted, shownBoard) as readonly BoardMemberEntry[]
       ).filter(({ id }) => shown.has(id));
 
       renderedKeyOf = new Map(
@@ -769,13 +800,13 @@ export const createBoardView = (
       return entries;
     },
     nodeOf: (key) => {
-      const node = mounted.read.nodes.get(key)?.[0];
+      const node = nodesGet(mounted, key)?.[0];
 
       return isElementNode(node) ? node : undefined;
     },
     previewCleared: (cleared) => textFit.previewCleared(cleared),
     takesText: (node) =>
-      !isBoardSchemaVoid(editor.read.schema, node) &&
+      !isBoardSchemaVoid(editor.state.schema, node) &&
       node.type !== types.image() &&
       node.type !== types.frame() &&
       node.type !== types.stroke(),
@@ -814,7 +845,7 @@ export const createBoardView = (
     isElementNode(node) ? index.byId(shapeIdOf(node)) : undefined;
 
   const selectedNodes = () =>
-    editor.read.selection.nodeMode() ? editor.read.selection.nodes() : [];
+    selectionNodeMode(editor) ? selectionNodeEntries(editor) : [];
 
   const selectedKeys = (): ReadonlySet<NodeKey> =>
     new Set(
@@ -832,9 +863,9 @@ export const createBoardView = (
   };
 
   const editedKey = () => {
-    const range = editor.read.selection();
+    const range = selectionGet(editor);
 
-    if (!range || editor.read.selection.nodeMode()) {
+    if (!range || selectionNodeMode(editor)) {
       return undefined;
     }
 
@@ -852,7 +883,7 @@ export const createBoardView = (
   const editedShape = (): BoardShapeLayout | null => {
     const key = editedKey();
 
-    return (key && shownLayoutOf(editor.read.nodes.get(key)?.[0])) || null;
+    return (key && shownLayoutOf(nodesGet(editor, key)?.[0])) || null;
   };
 
   const write = <T>(
@@ -860,7 +891,9 @@ export const createBoardView = (
     historyMode: 'merge' | 'new-batch' = 'new-batch'
   ): T | undefined => {
     if (!writable()) return undefined;
-    const hasHistory = mounted.plugin(HistoryPlugin).installed;
+    const hasHistory = Boolean(
+      mounted.kit?.pluginsByKey?.has(HistoryPlugin.key)
+    );
     let out: T | undefined;
 
     mounted.update(
@@ -977,9 +1010,9 @@ export const createBoardView = (
 
       if (rendered) found.add(rendered);
     }
-    const range = editor.read.selection();
+    const range = selectionGet(editor);
 
-    if (range && !editor.read.selection.nodeMode()) {
+    if (range && !selectionNodeMode(editor)) {
       const rangeRoot =
         (range as { readonly root?: string }).root ??
         (range.anchor as { readonly root?: string }).root;
@@ -1008,19 +1041,10 @@ export const createBoardView = (
     shapeElement: HTMLElement,
     point: Readonly<{ offset: number; path: readonly number[] }>
   ): readonly [globalThis.Node, number] | null => {
-    const fromApi = (
-      shapes.api?.dom as
-        | {
-            readonly resolveDOMPoint?: (
-              pt: Readonly<{
-                offset: number;
-                path: readonly number[];
-                root?: string;
-              }>
-            ) => readonly [globalThis.Node, number] | null;
-          }
-        | undefined
-    )?.resolveDOMPoint?.({ ...point, root });
+    const fromApi = resolveDOMPoint(shapes as any, {
+      ...point,
+      root,
+    });
 
     if (fromApi && shapeElement.contains(fromApi[0])) return fromApi;
 
@@ -1065,7 +1089,7 @@ export const createBoardView = (
   };
 
   const withShownNode = (entry: BoardMemberEntry) => {
-    const node = mounted.read.nodes.get(entry.key)?.[0];
+    const node = nodesGet(mounted, entry.key)?.[0];
 
     return isElementNode(node) && node !== entry.node
       ? { ...entry, node }
@@ -1131,8 +1155,7 @@ export const createBoardView = (
 
   // A read-only root view rejects `.update()` even for selection-only changes;
   // writable views select through the shapes root view so node selections park there.
-  const selectionEditor = () =>
-    shapes.read.view.isReadOnly() ? editor : shapes;
+  const selectionEditor = () => (shapes.state.readOnly ? editor : shapes);
 
   const selectIds = (ids: readonly string[]) => {
     const order = new Map(index.entries().map((entry, at) => [entry.id, at]));
@@ -1209,7 +1232,7 @@ export const createBoardView = (
   };
 
   const commit = (change: BoardWrite) => {
-    const before = boards.read.shapes(board).length;
+    const before = boardShapes(editor, board).length;
     const connectStart =
       interaction?.kind === 'connect' ? interaction.startShape() : undefined;
 
@@ -1224,29 +1247,29 @@ export const createBoardView = (
       textFit.flushPendingConfirm();
     }
 
-    const hasHistory = mounted.plugin(HistoryPlugin).installed;
+    const hasHistory = Boolean(
+      mounted.kit?.pluginsByKey?.has(HistoryPlugin.key)
+    );
     const merges =
       change.kind === 'move' &&
       Boolean(change.merge) &&
       hasHistory &&
       lastMoveStep !== undefined &&
-      mounted.read.history().undos.at(-1) === lastMoveStep;
+      historySnapshot(mounted).undos.at(-1) === lastMoveStep;
     const commitsBefore = commits;
 
     const written = write(
       (tx) => {
-        const commands = tx.plugin(BaseBoardPlugin);
-
-        if (change.kind === 'move') commands.move(change.ids, change.delta);
+        if (change.kind === 'move') boardMove(tx, change.ids, change.delta);
         else if (change.kind === 'remove') {
-          commands.remove(change.ids);
-          tx.selection.set(null);
+          boardRemove(tx, change.ids);
+          selectionSet(tx, null);
         } else if (change.kind === 'removeFrame') {
-          commands.removeFrame(change.id);
-          tx.selection.set(null);
+          boardRemoveFrame(tx, change.id);
+          selectionSet(tx, null);
         } else if (change.kind === 'resize') {
-          commands.resize(change.id, change.rect);
-        } else commands.restack(change.ids, change.direction);
+          boardResize(tx, change.id, change.rect);
+        } else boardRestack(tx, change.ids, change.direction);
 
         return true;
       },
@@ -1256,7 +1279,7 @@ export const createBoardView = (
     if (change.kind === 'move') {
       lastMoveStep =
         written && hasHistory && commits - commitsBefore === 1
-          ? mounted.read.history().undos.at(-1)
+          ? historySnapshot(mounted).undos.at(-1)
           : undefined;
     } else {
       lastMoveStep = undefined;
@@ -1265,10 +1288,10 @@ export const createBoardView = (
     if (!written) return;
     if (change.kind === 'remove') deselectOnBoard();
     else if (change.kind === 'removeFrame') {
-      editor.update((tx) => tx.selection.setNodes([board], { mode: 'block' }));
+      editor.update((tx) => selectionSetNodes(tx, [board], { mode: 'block' }));
       focusTarget.current?.focus({ preventScroll: true });
     } else return;
-    voice.removed(before - boards.read.shapes(board).length);
+    voice.removed(before - boardShapes(editor, board).length);
   };
 
   const insertAndSelect = (
@@ -1288,7 +1311,7 @@ export const createBoardView = (
 
       return written;
     });
-    if (!id || !boards.read.shape(id)) return false;
+    if (!id || !boardShape(editor, id)) return false;
     after?.(id);
     if (!state.toolLocked) setState({ tool: 'select' });
     selectIds([id]);
@@ -1308,7 +1331,8 @@ export const createBoardView = (
 
       const trackEphemeral = ephemeral && !suggesting();
       const id = write((tx) =>
-        tx.plugin(BaseBoardTextPlugin).insert(
+        boardTextInsert(
+          tx,
           {
             ...box,
             ...(autoSize !== undefined ? { autoSize } : {}),
@@ -1317,7 +1341,7 @@ export const createBoardView = (
           { board }
         )
       );
-      const created = id ? boards.read.shape(id) : undefined;
+      const created = id ? boardShape(editor, id) : undefined;
 
       if (!id || !created || created.kind !== 'shape') return false;
       if (!state.toolLocked) setState({ tool: 'select' });
@@ -1342,7 +1366,7 @@ export const createBoardView = (
             entry.kind === 'shape' &&
             frameTakes(at, {
               ...entry,
-              content: mounted.read.nodes.isContent(entry.node),
+              content: nodesIsContent(mounted, entry.node),
             })
         )
       ) {
@@ -1352,23 +1376,21 @@ export const createBoardView = (
 
     return insertAndSelect((tx) => {
       if (tool === 'frame') {
-        return tx.plugin(BaseBoardFramePlugin).insert(box, { board });
+        return boardFrameInsert(tx, box, { board });
       }
       if (tool === 'note') {
-        return tx
-          .plugin(BaseBoardNotePlugin)
-          .insert(
-            { ...box, ...styleView.styleFor(types.note(), style) },
-            { board }
-          );
-      }
-
-      return tx
-        .plugin(BaseBoardGeoPlugin)
-        .insert(
-          { ...box, ...styleView.styleFor(types.geo(), style) },
+        return boardNoteInsert(
+          tx,
+          { ...box, ...styleView.styleFor(types.note(), style) },
           { board }
         );
+      }
+
+      return boardGeoInsert(
+        tx,
+        { ...box, ...styleView.styleFor(types.geo(), style) },
+        { board }
+      );
     });
   };
 
@@ -1398,17 +1420,20 @@ export const createBoardView = (
     board,
     boardPointAt: camera.boardPointAt,
     boardSelected: () => {
-      const nodes = editor.read.selection.nodes();
-      const range = editor.read.selection();
+      const nodes = selectionNodeEntries(editor);
+      const range = selectionGet(editor);
 
       if (nodes.length > 0) {
         return nodes.length === 1 && keyOf(nodes[0][0]) === board;
       }
-      if (!range || !editor.read.selection.isCollapsed()) return false;
+      if (!range || !selectionIsCollapsed(editor)) return false;
 
-      const path = createEditorView(editor, {
-        root: selectionRoot(range),
-      }).read.nodes.path(board);
+      const path = nodesPath(
+        createEditorView(editor, {
+          root: selectionRoot(range),
+        }),
+        board
+      );
 
       return !!path && pathIsAncestor(path, range.anchor.path);
     },
@@ -1426,17 +1451,17 @@ export const createBoardView = (
     edit: (key, edge = 'end') => {
       const id = index.layout(key)?.id;
 
-      if (!id || !boards.read.shape(id)) return;
+      if (!id || !boardShape(editor, id)) return;
       selectionEditor().update((tx) => {
         const holder = findUniqueShapeHolder(tx, id)?.[0];
         const point =
           holder &&
           (edge === 'start'
-            ? tx.points.start(holder.path, holder.root)
-            : tx.points.end(holder.path, holder.root));
+            ? pointsStart(tx, holder.path, holder.root)
+            : pointsEnd(tx, holder.path, holder.root));
 
         if (point) {
-          tx.selection.set({
+          selectionSet(tx, {
             anchor: point,
             focus: point,
             kind: 'text',
@@ -1462,21 +1487,21 @@ export const createBoardView = (
     landPictures: landing.landPictures,
     leaveBoard: (backward) => {
       if (!viewWritable()) {
-        editor.update((tx) => tx.selection.set(null));
+        if (!editor.state.readOnly) {
+          editor.update((tx) => selectionSet(tx, null));
+        }
 
         return false;
       }
 
-      const path = editor.read.nodes.path(board);
+      const path = nodesPath(editor, board);
       const point =
         path &&
-        (backward
-          ? editor.read.points.before(path)
-          : editor.read.points.after(path));
+        (backward ? pointsBefore(editor, path) : pointsAfter(editor, path));
 
       if (!point) return false;
       focusDocument();
-      editor.update((tx) => tx.selection.set(point));
+      editor.update((tx) => selectionSet(tx, point));
 
       return true;
     },
@@ -1519,7 +1544,11 @@ export const createBoardView = (
     reveal: camera.reveal,
     select,
     selectBoard: () => {
-      editor.update((tx) => tx.selection.setNodes([board], { mode: 'block' }));
+      if (!editor.state.readOnly) {
+        editor.update((tx) =>
+          selectionSetNodes(tx, [board], { mode: 'block' })
+        );
+      }
       if (viewWritable()) focusDocument();
     },
     selectedShapes,
@@ -1561,7 +1590,7 @@ export const createBoardView = (
       if (!hasNonWritableContributors(editor)) return true;
 
       const paths = [...keys].flatMap((key) => {
-        const entry = rootView.read.nodes.get(key);
+        const entry = nodesGet(rootView, key);
 
         return entry ? [entry[1]] : [];
       });
@@ -1585,7 +1614,7 @@ export const createBoardView = (
     shapeLocked,
     shapeWritable,
     shapesAlong: (from, to) => index.shapesAlong(from, to, state.camera.zoom),
-    slice: (ids) => boards.read.slice(ids),
+    slice: (ids) => boardSlice(editor, ids),
     state: () => state,
     styleFor: styleView.styleFor,
     syncTextSize: textFit.syncTextSize,
@@ -1713,7 +1742,7 @@ export const createBoardView = (
     },
     moveCard: (boardId, cardId, x, y) => {
       write((tx) => {
-        tx.plugin(BaseBoardPlugin).moveCard(boardId, cardId, x, y);
+        boardMoveCard(tx, boardId, cardId, x, y);
       });
     },
     removeFrame: (id) => commit({ id, kind: 'removeFrame' }),
@@ -1751,7 +1780,7 @@ export const createBoardView = (
     focusAfterReplay: () => {
       const { current } = focusTarget;
       if (!current || !isElementFocused(current)) return;
-      const selection = editor.read.selection();
+      const selection = selectionGet(editor);
       if (!selection) return;
       let page = parentEditable();
       if (!page) return;
@@ -1780,18 +1809,18 @@ export const createBoardView = (
     attach,
     connect: () => {
       connected = true;
-      let schema = editor.read.schema.identity();
+      let schema = editor.state.schema.identity();
       let wasWritable = writable();
       const unsubscribe = editor.subscribeCommit((commitEvent) => {
         if (
           !commitHasSnapshot(commitEvent) &&
-          editor.read.schema.identity() === schema
+          editor.state.schema.identity() === schema
         ) {
           return;
         }
         commits += 1;
         const reshaped = commitReshaped(commitEvent);
-        const nextSchema = editor.read.schema.identity();
+        const nextSchema = editor.state.schema.identity();
         const reschemed = nextSchema !== schema;
 
         schema = nextSchema;
@@ -1818,7 +1847,7 @@ export const createBoardView = (
           reschemed ||
           writabilityChanged ||
           commitEvent.changed.selection ||
-          editor.read.selection.nodeMode()
+          selectionNodeMode(editor)
         ) {
           showSelection();
         }
@@ -1846,7 +1875,7 @@ export const createBoardView = (
           if (!commitEvent.steps.length && index.hasUnmountedHeights()) {
             follow();
           }
-          const nodes = shownView.read.children();
+          const nodes = childrenGet(shownView);
           const stale = new Map<string, null>();
           const confirmIds: string[] = [];
 
@@ -1966,9 +1995,9 @@ export const createBoardView = (
     observeText: textFit.observeText,
     onShapeMounted: (id: string, shapeElement: HTMLElement | null) => {
       if (!shapeElement || editedShape()?.id !== id) return;
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
 
-      if (!sel || editor.read.selection.nodeMode()) return;
+      if (!sel || selectionNodeMode(editor)) return;
       const selRoot =
         (sel as { readonly root?: string }).root ??
         (sel.anchor as { readonly root?: string }).root;

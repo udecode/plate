@@ -5,6 +5,11 @@ import {
   isElementNode,
   type Path,
   type Transaction,
+  nodeGet,
+  selectionGet,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
 import { applyDeleteColumnInTx, applyInsertColumnInTx } from './cell-ops';
 import { resolveLogicalColForAstCell } from './measure';
@@ -38,7 +43,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
     readonly root?: string;
     readonly tablePath: Path;
   } => {
-    const sel = tx?.selection() ?? ed.read.selection();
+    const sel = tx?.selection() ?? selectionGet(ed);
     const root =
       sel && 'root' in sel && typeof sel.root === 'string'
         ? sel.root
@@ -84,7 +89,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       }
     }
     const readNode = (p: Path) =>
-      tx ? getNodeAtDoc(tx.getValue(), p, root) : ed.read.node(p, root);
+      tx ? getNodeAtDoc(tx.getValue(), p, root) : nodeGet(ed, p, root);
     let tablePath: Path = [0];
     let curIndex: number | null = null;
     if (candidatePath && candidatePath.length > 0) {
@@ -131,7 +136,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       tablePath,
     } = resolveAxisTarget(null, 'col', 'delete', tablePathOrOptions, index);
     if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
-    const table = ed.read.node(tablePath, root);
+    const table = nodeGet(ed, tablePath, root);
     if (!table || !isElementNode(table)) return false;
     const map = TableMap.get(table);
     if (map.width <= 1 || colIndex >= map.width) return false;
@@ -152,7 +157,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       tablePath,
     } = resolveAxisTarget(null, 'row', 'delete', tablePathOrOptions, index);
     if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
-    const table = ed.read.node(tablePath, root);
+    const table = nodeGet(ed, tablePath, root);
     if (!table || !isElementNode(table)) return false;
     if (table.children.length <= 1 || rowIndex >= table.children.length) {
       return false;
@@ -168,17 +173,22 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
           const rs = getRowSpan(cell);
           if (rs > 1 && r + rs > rowIndex) {
             const nextRs = rs - 1;
-            tx.setNodeProps(
-              [...tablePath, r, c],
+            nodesSet(
+              tx,
               {
                 rowSpan: nextRs > 1 ? nextRs : undefined,
               },
-              root
+              { at: [...tablePath, r, c], root }
             );
           }
         }
       }
-      tx.removeNodes(tablePath, rowIndex, 1, root);
+      nodesReplaceChildren(tx, [], {
+        at: tablePath,
+        count: 1,
+        index: rowIndex,
+        root,
+      });
     });
     return committed !== null;
   };
@@ -196,7 +206,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
         tablePath,
       } = resolveAxisTarget(null, 'col', 'insert', tablePathOrOptions, index);
       if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
-      const table = ed.read.node(tablePath, root);
+      const table = nodeGet(ed, tablePath, root);
       if (!table || !isElementNode(table)) return false;
       const committed = ed.tx((tx) => {
         applyInsertColumnInTx(tx, table, tablePath, colIndex, root);
@@ -213,7 +223,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
         tablePath,
       } = resolveAxisTarget(null, 'row', 'insert', tablePathOrOptions, index);
       if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
-      const table = ed.read.node(tablePath, root);
+      const table = nodeGet(ed, tablePath, root);
       if (!table || !isElementNode(table)) return false;
       const { cellType, rowType } = inferTableRowAndCellTypes(table);
       const map = TableMap.get(table);
@@ -237,12 +247,12 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       const colsToCreate = Math.max(0, map.width - spanningCols);
       const committed = ed.tx((tx) => {
         for (const a of spannedAnchors) {
-          tx.setNodeProps(
-            [...tablePath, a.r, a.c],
+          nodesSet(
+            tx,
             {
               rowSpan: a.rs + 1,
             },
-            root
+            { at: [...tablePath, a.r, a.c], root }
           );
         }
         const newRow: ElementNode = {
@@ -251,7 +261,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
           ),
           type: rowType,
         };
-        tx.insertNodes(tablePath, clampedRow, [newRow], root);
+        nodesInsert(tx, [newRow], { at: [...tablePath, clampedRow], root });
       });
       return committed !== null;
     },
@@ -261,7 +271,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       if (!Number.isSafeInteger(index) || index < 0) return false;
       const types = resolveSchemaTableTypes(ed.kit?.schema);
       const committed = ed.tx((tx) => {
-        tx.insertNodes([], index, [createTableNode(rows, cols, types)]);
+        nodesInsert(tx, [createTableNode(rows, cols, types)], { at: [index] });
       });
       return committed !== null;
     },
@@ -282,22 +292,30 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       ) {
         return false;
       }
-      const table = ed.read.node(tablePath);
+      const table = nodeGet(ed, tablePath);
       if (!table || !isElementNode(table)) return false;
       const rowSpan = endRow - startRow;
       const colSpan = endCol - startCol;
       const committed = ed.tx((tx) => {
-        tx.setNodeProps([...tablePath, startRow, startCol], {
-          ...(colSpan > 1 ? { colSpan } : {}),
-          ...(rowSpan > 1 ? { rowSpan } : {}),
-        });
+        nodesSet(
+          tx,
+          {
+            ...(colSpan > 1 ? { colSpan } : {}),
+            ...(rowSpan > 1 ? { rowSpan } : {}),
+          },
+          { at: [...tablePath, startRow, startCol] }
+        );
         for (let r = endRow - 1; r >= startRow; r -= 1) {
           const row = table.children[r];
           if (!isElementNode(row)) continue;
           const cStart = r === startRow ? startCol + 1 : startCol;
           const cEnd = Math.min(endCol, row.children.length);
           if (cEnd > cStart) {
-            tx.removeNodes([...tablePath, r], cStart, cEnd - cStart);
+            nodesReplaceChildren(tx, [], {
+              at: [...tablePath, r],
+              count: cEnd - cStart,
+              index: cStart,
+            });
           }
         }
       });
@@ -312,7 +330,7 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       ) {
         return false;
       }
-      const table = ed.read.node(tablePath);
+      const table = nodeGet(ed, tablePath);
       if (!table || !isElementNode(table)) return false;
       const originRow = table.children[rowIndex];
       if (!originRow || !isElementNode(originRow)) return false;
@@ -338,19 +356,29 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
       const { cellType } = inferTableRowAndCellTypes(table);
       const endRow = Math.min(table.children.length, rowIndex + rs);
       const committed = ed.tx((tx) => {
-        tx.setNodeProps([...tablePath, rowIndex, cellIndex], {
-          colSpan: undefined,
-          rowSpan: undefined,
-        });
+        nodesSet(
+          tx,
+          {
+            colSpan: undefined,
+            rowSpan: undefined,
+          },
+          { at: [...tablePath, rowIndex, cellIndex] }
+        );
         if (cs > 1) {
           const rowCellType =
             originRow.type === 'tableRow' ? 'tableCell' : cellType;
-          tx.insertNodes(
-            [...tablePath, rowIndex],
-            Math.min(cellIndex + 1, originRow.children.length),
+          nodesInsert(
+            tx,
             Array.from({ length: cs - 1 }, () =>
               createEmptyCell('', rowCellType)
-            )
+            ),
+            {
+              at: [
+                ...tablePath,
+                rowIndex,
+                Math.min(cellIndex + 1, originRow.children.length),
+              ],
+            }
           );
         }
         for (let r = rowIndex + 1; r < endRow; r += 1) {
@@ -368,10 +396,10 @@ export function createTableCommands({ editor }: { readonly editor: Editor }) {
           );
           const rowCellType =
             spannedRow.type === 'tableRow' ? 'tableCell' : cellType;
-          tx.insertNodes(
-            [...tablePath, r],
-            clampedInsertIndex,
-            Array.from({ length: cs }, () => createEmptyCell('', rowCellType))
+          nodesInsert(
+            tx,
+            Array.from({ length: cs }, () => createEmptyCell('', rowCellType)),
+            { at: [...tablePath, r, clampedInsertIndex] }
           );
         }
       });

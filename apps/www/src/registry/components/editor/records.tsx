@@ -12,7 +12,18 @@ import {
   TableIcon,
 } from 'lucide-react';
 import type { Editor } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  indexGet,
+  nodesById,
+  nodesGet,
+  nodesPath,
+  pointsEnd,
+  selectionSet,
+} from 'platejs';
+import {
+  AuthoredPlugin,
+  authoredView as plateAuthoredView,
+} from 'platejs/authored';
 import {
   type BasesEvaluatedRow,
   evaluateLedgerTable,
@@ -31,6 +42,7 @@ import {
   useElementSelector,
   useForeignSurface,
 } from 'platejs/react';
+import { tableCell } from 'platejs/table';
 import {
   TableCellPlugin,
   TablePlugin,
@@ -291,7 +303,7 @@ export function LedgerTableElement(
   const authoredView = useEditorSelector(
     (innerEditor) => {
       const authored = innerEditor.plugin(AuthoredPlugin);
-      return authored.installed ? authored.read.view() : null;
+      return authored.installed ? plateAuthoredView(innerEditor) : null;
     },
     { dependsOn: 'authored' }
   );
@@ -318,9 +330,9 @@ export function LedgerTableElement(
       const { id } = props.element;
       const liveTable =
         (id
-          ? (ed.read.nodes.byId(id)?.node as LedgerTableNodeLike | undefined)
+          ? (nodesById(ed, id)?.node as LedgerTableNodeLike | undefined)
           : undefined) ?? props.element;
-      const workbook = ed.read.index(documentWorkbookIndex, authoredMode);
+      const workbook = indexGet(ed, documentWorkbookIndex, authoredMode);
       const sheetId = workbook?.extraction.sheetIdByTableNode.get(liveTable);
       const sheetEvaluation = sheetId
         ? workbook?.evaluation.sheets[sheetId]
@@ -575,9 +587,13 @@ function selectLedgerCellEnd(
   readOnly: boolean
 ) {
   if (readOnly) return;
-  const path = editor.read.nodes.path(element);
-  const point = path ? editor.read.points.end(path) : null;
-  if (point) editor.update.selection.set(point);
+  const path = nodesPath(editor, element);
+  const point = path ? pointsEnd(editor, path) : null;
+  if (point) {
+    editor.update((tx) => {
+      selectionSet(tx, point);
+    });
+  }
 }
 
 function LedgerStatusChipDisplay({
@@ -777,11 +793,10 @@ export function LedgerTableCellElement(
   const cellCoords = useElementSelector(
     TablePlugin,
     () => {
-      const readCell = editor.plugin(TablePlugin).read.cell;
-      const direct = readCell({ at: element });
+      const direct = tableCell(editor, { at: element });
       if (direct) return direct;
-      const entry = editor.read.nodes.get(element);
-      return entry ? readCell(entry[1]) : null;
+      const entry = nodesGet(editor, element);
+      return entry ? tableCell(editor, entry[1]) : null;
     },
     {
       equalityFn: (next, previous) =>

@@ -10,6 +10,7 @@ import {
   RotateCcwIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
+import { scrollEditorIntoView, valueGet } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { BoardPlugin, useBoardActions } from 'platejs/board/react';
@@ -293,7 +294,7 @@ const createPreloadedBrief = () => {
       waveform: generateSpeechWaveform(transcript),
       words,
     }));
-  return { notes, value: editor.read.value() };
+  return { notes, value: valueGet(editor) };
 };
 
 const createVault = () => {
@@ -456,7 +457,7 @@ const useVault = () => {
       }
       const docs = staged.map((doc) => ({
         ...doc,
-        review: createVaultEditor(branch.doc(doc.docId).read.value()),
+        review: createVaultEditor(valueGet(branch.doc(doc.docId))),
       }));
       seq.current.branch += 1;
       setSession({ badge, branch, docs, id: seq.current.branch, transcript });
@@ -478,7 +479,7 @@ function VaultDocument({
     setActiveId(reveal.changeId);
     const range = firstSuggestionGroupRange(editor, reveal.changeId);
     return range
-      ? editor.api.dom.scrollIntoView(range, {
+      ? scrollEditorIntoView(editor, range, {
           block: 'nearest',
           scrollMargin: 72,
           scrollMode: 'if-needed',

@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { property, type Value } from 'platejs';
+import { property, type Value, nodesFind, SetNodes } from 'platejs';
 import {
   type EditorElementProps,
   definePlugin,
@@ -137,10 +137,12 @@ export function EditableVoidElement({
                 placeholder="Add an owner"
                 value={owner}
                 onChange={(event) => {
-                  editor.update.nodes.set(
-                    { owner: event.target.value },
-                    { at: element }
-                  );
+                  editor.update((tx) => {
+                    tx.run(SetNodes, {
+                      options: { at: element },
+                      props: { owner: event.target.value },
+                    });
+                  });
                 }}
               />
             </div>
@@ -155,9 +157,12 @@ export function EditableVoidElement({
 
                   if (!next) return;
 
-                  editor
-                    .update({ history: 'new-batch' })
-                    .nodes.set({ risk: next.value }, { at: element });
+                  editor.update({ history: 'new-batch' }, (tx) => {
+                    tx.run(SetNodes, {
+                      options: { at: element },
+                      props: { risk: next.value },
+                    });
+                  });
                 }}
               >
                 {RISKS.map(({ label, value }) => (
@@ -187,9 +192,12 @@ export function EditableVoidElement({
             <EditorRoot
               editor={rationaleEditor}
               onValueChange={({ value }) => {
-                editor
-                  .update({ history: 'skip' })
-                  .nodes.set({ rationale: value }, { at: element });
+                editor.update({ history: 'skip' }, (tx) => {
+                  tx.run(SetNodes, {
+                    options: { at: element },
+                    props: { rationale: value },
+                  });
+                });
               }}
             >
               <EditorFrame className="h-auto rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
@@ -215,13 +223,15 @@ export function EditableVoidElement({
             className="h-11 w-full sm:h-9 sm:w-auto"
             variant={approved ? 'outline' : 'default'}
             onClick={() => {
-              editor.update({ history: 'new-batch' }).nodes.set(
-                {
-                  approved: !approved,
-                  approvedAt: approved ? undefined : 'just now',
-                },
-                { at: element }
-              );
+              editor.update({ history: 'new-batch' }, (tx) => {
+                tx.run(SetNodes, {
+                  options: { at: element },
+                  props: {
+                    approved: !approved,
+                    approvedAt: approved ? undefined : 'just now',
+                  },
+                });
+              });
             }}
           >
             {approved ? 'Reopen' : 'Approve launch'}
@@ -239,7 +249,7 @@ function DecisionBar() {
   });
   const status = useEditorSelector(
     (editor) => {
-      const decision = editor.read.nodes.find({
+      const decision = nodesFind(editor, {
         at: [],
         type: EditableVoidPlugin,
       });

@@ -8,6 +8,10 @@ import {
   type Path,
   type Transaction,
   selectionGrid,
+  nodesReplaceChildren,
+  nodesInsert,
+  nodesMove,
+  nodesSet,
 } from '../../core';
 import {
   buildTableSlotGrid,
@@ -52,16 +56,15 @@ export function applySlotInsertRowInTx(
     return header ? { ...cell, header: true } : cell;
   };
   if (grid.cells.every((cell) => cell.rs === 1)) {
-    tx.insertNodes(
-      tablePath,
-      clamped,
+    nodesInsert(
+      tx,
       [
         {
           children: Array.from({ length: grid.w }, (_, col) => createCell(col)),
           type: rowType,
         },
       ],
-      root
+      { at: [...tablePath, clamped], root }
     );
     return true;
   }
@@ -138,18 +141,16 @@ export function applySlotInsertColumnInTx(
     grid.cells.every((cell) => cell.cs === 1 && cell.rs === 1)
   ) {
     for (const { rowIndex, column } of insertions) {
-      tx.insertNodes(
-        [...tablePath, rowIndex],
-        column,
-        [makeEmptyTableCell(cellType)],
-        root
-      );
+      nodesInsert(tx, [makeEmptyTableCell(cellType)], {
+        at: [...tablePath, rowIndex, column],
+        root,
+      });
     }
     if (nextWidths) {
-      tx.setNodeProps(
-        tablePath,
+      nodesSet(
+        tx,
         { colSizes: nextWidths, columnWidths: nextWidths },
-        root
+        { at: tablePath, root }
       );
     }
   } else {
@@ -188,10 +189,10 @@ export function applySlotRemoveRowsInTx(
       const overlap = Math.min(cell.r + cell.rs, r1) - Math.max(cell.r, r0);
       if (overlap <= 0 || overlap === cell.rs) continue;
       const span = cell.rs - overlap;
-      tx.setNodeProps(
-        [...tablePath, cell.rowIdx, cell.cellIdx],
+      nodesSet(
+        tx,
         { rowSpan: span > 1 ? span : undefined },
-        root
+        { at: [...tablePath, cell.rowIdx, cell.cellIdx], root }
       );
       if (cell.r >= r0) shifted.push(cell);
     }
@@ -200,14 +201,18 @@ export function applySlotRemoveRowsInTx(
     let insert = nextRow.length;
     for (const cell of shifted) {
       while (insert > 0 && nextRow[insert - 1].c > cell.c) insert -= 1;
-      tx.moveNode(
-        [...tablePath, cell.rowIdx, cell.cellIdx],
-        [...tablePath, r1, insert],
+      nodesMove(tx, {
+        at: [...tablePath, cell.rowIdx, cell.cellIdx],
+        to: [...tablePath, r1, insert],
         root,
-        root
-      );
+      });
     }
-    tx.removeNodes(tablePath, r0, r1 - r0, root);
+    nodesReplaceChildren(tx, [], {
+      at: tablePath,
+      count: r1 - r0,
+      index: r0,
+      root,
+    });
     return true;
   }
   const { cellType } = inferTableCellAndRowTypes(table);
@@ -237,7 +242,7 @@ export function removeTableCellInTx(
   ) {
     throw new RangeError('Table cell index is outside the row');
   }
-  tx.removeNodes(rowPath, index, 1, root);
+  nodesReplaceChildren(tx, [], { at: rowPath, count: 1, index, root });
 }
 
 export function applySlotRemoveColumnsInTx(
@@ -312,7 +317,7 @@ export function applySlotDuplicateRowInTx(
     table.children.slice(r0, r1 + 1)
   );
   if (!copies.length) return false;
-  tx.insertNodes(tablePath, r1 + 1, copies, root);
+  nodesInsert(tx, copies, { at: [...tablePath, r1 + 1], root });
   return true;
 }
 
@@ -347,19 +352,21 @@ export function applySlotDuplicateColumnInTx(
     const row = source[start].rowIdx;
     let end = start + 1;
     while (end < source.length && source[end].rowIdx === row) end += 1;
-    tx.insertNodes(
-      [...tablePath, row],
-      source[end - 1].cellIdx + 1,
-      copies.slice(start, end),
-      root
-    );
+    nodesInsert(tx, copies.slice(start, end), {
+      at: [...tablePath, row, source[end - 1].cellIdx + 1],
+      root,
+    });
     start = end;
   }
   const widths = table.columnWidths ?? table.colSizes;
   if (Array.isArray(widths)) {
     const next = Array.from({ length: grid.w }, (_, i) => widths[i] ?? null);
     next.splice(c1 + 1, 0, ...next.slice(c0, c1 + 1));
-    tx.setNodeProps(tablePath, { columnWidths: next, colSizes: next }, root);
+    nodesSet(
+      tx,
+      { columnWidths: next, colSizes: next },
+      { at: tablePath, root }
+    );
   }
   return true;
 }
@@ -393,7 +400,7 @@ export function applySlotMoveRowInTx(
   for (const cell of grid.cells) {
     if (cell.r < gap && cell.r + cell.rs > gap) return false;
   }
-  tx.moveNode([...tablePath, from], [...tablePath, to], root, root);
+  nodesMove(tx, { at: [...tablePath, from], to: [...tablePath, to], root });
   return true;
 }
 
@@ -435,12 +442,11 @@ export function applySlotMoveColumnInTx(
   for (const cell of grid.cells) {
     if (cell.c !== from || positions[cell.rowIdx] === cell.cellIdx) continue;
     const row = [...tablePath, cell.rowIdx];
-    tx.moveNode(
-      [...row, cell.cellIdx],
-      [...row, positions[cell.rowIdx]],
+    nodesMove(tx, {
+      at: [...row, cell.cellIdx],
+      to: [...row, positions[cell.rowIdx]],
       root,
-      root
-    );
+    });
   }
   if (Array.isArray(table.columnWidths)) {
     const original = table.columnWidths;
@@ -450,7 +456,7 @@ export function applySlotMoveColumnInTx(
     );
     const [moved] = widths.splice(from, 1);
     widths.splice(to, 0, moved);
-    tx.setNodeProps(tablePath, { columnWidths: widths }, root);
+    nodesSet(tx, { columnWidths: widths }, { at: tablePath, root });
   }
   return true;
 }
@@ -520,7 +526,7 @@ export function applySlotMergeInTx(
     if (id === keep.id) return mergedCell;
     return id >= 0 ? grid.cells[id].node : makeEmptyTableCell(cellType);
   });
-  tx.nodes.replaceChildren(nextRows.slice(rect.r0, rect.r1), {
+  nodesReplaceChildren(tx, nextRows.slice(rect.r0, rect.r1), {
     at: tablePath,
     index: rect.r0,
     count: rect.r1 - rect.r0,

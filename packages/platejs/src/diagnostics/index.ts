@@ -14,6 +14,12 @@ import {
   type Point,
   type Range,
   type Transaction,
+  childrenGet,
+  nodeKey,
+  nodesGet,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
 } from '../core';
 
 /** Simple path-bound diagnostic returned by stateless node rules. */
@@ -921,7 +927,7 @@ function collectDiagnosticBlocks(
     Boolean(schema?.isInline(node.type));
   const isVoidEl = (node: ElementNode): boolean =>
     Boolean(schema?.isVoid(node.type));
-  const rootChildren = editor.read.children(root);
+  const rootChildren = childrenGet(editor, root);
 
   const walk = (list: readonly Descendant[], prefix: Path): void => {
     for (let i = 0; i < list.length; i += 1) {
@@ -935,7 +941,7 @@ function collectDiagnosticBlocks(
       if (hasBlockChild) {
         walk(item.children, p);
       } else {
-        const key = editor.read.key(item, root) ?? `path:${p.join(',')}`;
+        const key = nodeKey(editor, item, root) ?? `path:${p.join(',')}`;
         const blockId =
           typeof item.id === 'string' && item.id.length > 0
             ? item.id
@@ -972,9 +978,9 @@ export function resolveDiagnosticTarget(
   }
   if (target.kind === 'block-text') {
     const entry =
-      editor.read.nodes.get(target.blockKey, target.root) ??
+      nodesGet(editor, target.blockKey, target.root) ??
       (target.blockId !== undefined
-        ? editor.read.nodes.get(target.blockId, target.root)
+        ? nodesGet(editor, target.blockId, target.root)
         : undefined);
     if (entry && isElementNode(entry[0])) {
       const [block, path] = entry;
@@ -1074,10 +1080,10 @@ export function resolveDiagnosticTarget(
     const resolvedPath =
       target.path ??
       (target.blockKey !== undefined
-        ? editor.read.nodes.get(target.blockKey, target.root)?.[1]
+        ? nodesGet(editor, target.blockKey, target.root)?.[1]
         : undefined) ??
       (target.nodeId !== undefined
-        ? editor.read.nodes.get(target.nodeId, target.root)?.[1]
+        ? nodesGet(editor, target.nodeId, target.root)?.[1]
         : undefined);
     if (resolvedPath) {
       return {
@@ -1205,9 +1211,21 @@ function applyReplaceTextInTx(
   const rangeRoot = root ?? start.root;
   if (pathEquals(start.path, end.path)) {
     const len = end.offset - start.offset;
-    if (len > 0) tx.deleteText(start.path, start.offset, len, rangeRoot);
+    if (len > 0) {
+      textDeleteAt(
+        tx,
+        { offset: start.offset, path: start.path },
+        len,
+        rangeRoot
+      );
+    }
     if (replacement.length > 0) {
-      tx.insertText(start.path, start.offset, replacement, rangeRoot);
+      textInsertAt(
+        tx,
+        { offset: start.offset, path: start.path },
+        replacement,
+        rangeRoot
+      );
     }
     return len > 0 || replacement.length > 0;
   }
@@ -1236,12 +1254,22 @@ function applyReplaceTextInTx(
     const segStart = cmpStart === 0 ? start.offset : 0;
     const segEnd = cmpEnd === 0 ? end.offset : leaf.len;
     if (segEnd > segStart) {
-      tx.deleteText(leaf.path, segStart, segEnd - segStart, rangeRoot);
+      textDeleteAt(
+        tx,
+        { offset: segStart, path: leaf.path },
+        segEnd - segStart,
+        rangeRoot
+      );
       mutated = true;
     }
   }
   if (replacement.length > 0) {
-    tx.insertText(start.path, start.offset, replacement, rangeRoot);
+    textInsertAt(
+      tx,
+      { offset: start.offset, path: start.path },
+      replacement,
+      rangeRoot
+    );
     mutated = true;
   }
   return mutated;
@@ -1269,7 +1297,7 @@ export function applyDiagnosticAction(
     };
   }
 
-  if (editor.read.view?.isReadOnly?.()) {
+  if (editor?.state.readOnly) {
     return {
       diagnosticId: diagnostic.id,
       reason: 'read-only',
@@ -1390,7 +1418,7 @@ export function applyDiagnosticActions(
   if (requests.length === 0) {
     return { appliedCount: 0, outcomes: [], skippedCount: 0 };
   }
-  if (editor.read.view?.isReadOnly?.()) {
+  if (editor?.state.readOnly) {
     const outcomes: DiagnosticActionOutcome[] = requests.map((req) => ({
       diagnosticId: req.diagnosticId,
       reason: 'read-only',
@@ -2076,7 +2104,7 @@ export function createDiagnosticsController(
     at: () => {
       const list = getActiveDiagnostics();
       if (!editor) return list;
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (!sel || sel.kind !== 'text') return [];
       const [selStart, selEnd] = orderRangePoints(sel);
       const hits: Diagnostic[] = [];
@@ -2137,7 +2165,7 @@ export function createDiagnosticsController(
     moveInTx: (targetEditor, tx, delta) => {
       const items = resolveOrderedRangeDiagnostics(targetEditor);
       if (items.length === 0) return false;
-      const sel = targetEditor.read.selection();
+      const sel = selectionGet(targetEditor);
       let target: (typeof items)[number] | undefined;
       if (!sel || sel.kind !== 'text') {
         target = delta > 0 ? items[0] : items.at(-1);
@@ -2256,7 +2284,7 @@ export function createDiagnosticDecorationSource<TWidget = never>(
     editor: Editor
   ): readonly ResolvedDecorationItem[] => {
     const sVer = store.version();
-    const dVer = editor.read.docVersion();
+    const dVer = editor.state.docVersion;
     if (
       cachedEditor === editor &&
       cachedStoreVersion === sVer &&

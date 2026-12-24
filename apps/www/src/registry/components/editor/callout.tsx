@@ -16,6 +16,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { focusEditor, nodesUnset, selectionGet, SetNodes } from 'platejs';
 import {
   type CalloutAction,
   type CalloutElement as CalloutNode,
@@ -476,7 +477,9 @@ function CalloutIconPickerButton({
     <EmojiPicker
       defaultOpen
       onEmojiSelect={(icon) => {
-        editor.update.nodes.set({ icon }, { at: element });
+        editor.update((tx) => {
+          tx.run(SetNodes, { options: { at: element }, props: { icon } });
+        });
       }}
     >
       {triggerButton}
@@ -519,7 +522,7 @@ function CalloutActionsSection({
 
   const restoreActionFocus = (actionId: string) => {
     if (!hideAuthorChrome) {
-      editor.api.dom.focus();
+      focusEditor(editor);
       return;
     }
 
@@ -564,7 +567,7 @@ function CalloutActionsSection({
       }
       if (addingAction) {
         setAddingAction(false);
-        editor.api.dom.focus();
+        focusEditor(editor);
         return true;
       }
       return false;
@@ -578,11 +581,18 @@ function CalloutActionsSection({
   const commitActions = (next: readonly CalloutAction[]): boolean => {
     try {
       if (next.length === 0) {
-        editor.update.nodes.unset('actions', { at: element });
+        editor.update((tx) => {
+          nodesUnset(tx, 'actions', { at: element });
+        });
         return true;
       }
 
-      editor.update.nodes.set({ actions: next }, { at: element });
+      editor.update((tx) => {
+        tx.run(SetNodes, {
+          options: { at: element },
+          props: { actions: next },
+        });
+      });
       return true;
     } catch {
       return false;
@@ -608,7 +618,7 @@ function CalloutActionsSection({
     setDraftLabel('');
     setDraftConfirm('');
     setAddingAction(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const handleInvoke = (action: CalloutAction) => {
@@ -711,7 +721,7 @@ function CalloutActionsSection({
                       commitActions(
                         actions.filter((item) => item.id !== action.id)
                       );
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }}
                     onMouseDown={(event) => {
                       event.preventDefault();
@@ -827,7 +837,7 @@ function CalloutActionsSection({
               className="h-7 px-2 text-xs"
               onClick={() => {
                 setAddingAction(false);
-                editor.api.dom.focus();
+                focusEditor(editor);
               }}
             >
               Cancel
@@ -923,10 +933,10 @@ function CalloutAppearanceMenu({
             className="min-w-0"
             align="end"
             onFinalFocus={(event) => {
-              if (!picked.current || !editor.read.selection()) return;
+              if (!picked.current || !selectionGet(editor)) return;
 
               event.preventDefault();
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
           >
             <DropdownMenuRadioGroup
@@ -938,12 +948,16 @@ function CalloutAppearanceMenu({
                 );
 
                 if (next) {
-                  editor.update.nodes.set(
-                    { variant: next.value },
-                    { at: element }
-                  );
+                  editor.update((tx) => {
+                    tx.run(SetNodes, {
+                      options: { at: element },
+                      props: { variant: next.value },
+                    });
+                  });
                 } else {
-                  editor.update.nodes.unset('variant', { at: element });
+                  editor.update((tx) => {
+                    nodesUnset(tx, 'variant', { at: element });
+                  });
                 }
               }}
             >
@@ -974,7 +988,12 @@ function CalloutAppearanceMenu({
               label="Background"
               updateColor={(backgroundColor) => {
                 picked.current = true;
-                editor.update.nodes.set({ backgroundColor }, { at: element });
+                editor.update((tx) => {
+                  tx.run(SetNodes, {
+                    options: { at: element },
+                    props: { backgroundColor },
+                  });
+                });
                 setOpen(false);
               }}
             />
@@ -998,7 +1017,9 @@ function CalloutAppearanceMenu({
               <DropdownMenuItem
                 onSelect={() => {
                   picked.current = true;
-                  editor.update.nodes.unset('icon', { at: element });
+                  editor.update((tx) => {
+                    nodesUnset(tx, 'icon', { at: element });
+                  });
                 }}
               >
                 <RotateCcwIcon />
@@ -1009,8 +1030,10 @@ function CalloutAppearanceMenu({
               <DropdownMenuItem
                 onSelect={() => {
                   picked.current = true;
-                  editor.update.nodes.unset('backgroundColor', {
-                    at: element,
+                  editor.update((tx) => {
+                    nodesUnset(tx, 'backgroundColor', {
+                      at: element,
+                    });
                   });
                 }}
               >
@@ -1022,7 +1045,9 @@ function CalloutAppearanceMenu({
               <DropdownMenuItem
                 onSelect={() => {
                   picked.current = true;
-                  editor.update.nodes.unset('actions', { at: element });
+                  editor.update((tx) => {
+                    nodesUnset(tx, 'actions', { at: element });
+                  });
                 }}
               >
                 <Trash2Icon />

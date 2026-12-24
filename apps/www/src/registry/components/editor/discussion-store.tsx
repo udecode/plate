@@ -5,10 +5,18 @@ import {
   type NodeKey,
   type Range,
   rangeEquals,
+  childrenGet,
 } from 'platejs';
 import type { AuthoredChangeGroup } from 'platejs/authored';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredGroups, authoredView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
+import {
+  commentsCancel,
+  commentsActiveIds,
+  commentsGetSnapshot,
+  commentsSubscribeActive,
+  commentsSubscribeSnapshot,
+} from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
@@ -500,7 +508,7 @@ export const useDiscussionThreadIndex = () => {
 
 export const readAuthoredViewMode = (editor: RuntimeEditor) => {
   const authored = editor.plugin(AuthoredPlugin);
-  const current = authored.installed ? authored.read.view() : null;
+  const current = authored.installed ? authoredView(editor) : null;
 
   if (!current) return null;
 
@@ -513,7 +521,7 @@ export const resolveBlockPath = (
   editor: RuntimeEditor,
   blockKey: NodeKey
 ): readonly [number] | null => {
-  const children = editor.read.children();
+  const children = childrenGet(editor);
 
   for (let index = 0; index < children.length; index += 1) {
     if (editor.key(children[index]) === blockKey) {
@@ -551,7 +559,7 @@ const useDiscussionController = () => {
         const authored = editor.plugin(AuthoredPlugin);
         const hasGroups =
           authored.installed &&
-          authored.read.groups({
+          authoredGroups(editor, {
             anchored: true,
             at: targetPath,
           }).length > 0;
@@ -777,7 +785,7 @@ function PendingCommentFocusCapture({
       const comments = editor.plugin(CommentsPlugin);
       if (
         comments.installed &&
-        comments.api.getSnapshot().pending?.id === pendingId
+        commentsGetSnapshot(editor).pending?.id === pendingId
       ) {
         return;
       }
@@ -810,7 +818,7 @@ function PendingCommentFocusCapture({
         if (event.key === 'Escape') {
           event.preventDefault();
           clearPendingCommentBuffer(editor, pendingId);
-          editor.plugin(CommentsPlugin).api.cancel();
+          commentsCancel(editor);
           editableRef.current?.focus({ preventScroll: true });
           return;
         }
@@ -901,7 +909,6 @@ export function usePendingCommentHandoff({
   pending: PendingCommentValue | null;
 }>) {
   const editor = useEditor();
-  const { api: comments } = editor.plugin(CommentsPlugin);
   const submitTokenRef = React.useRef(0);
   const submittingTokenRef = React.useRef<number | null>(null);
   const [handoff, setHandoff] = React.useState<PendingCommentHandoff | null>(
@@ -923,7 +930,7 @@ export function usePendingCommentHandoff({
       setHandoff((current) => {
         if (!current) return null;
 
-        const livePending = comments.getSnapshot().pending;
+        const livePending = commentsGetSnapshot(editor).pending;
         if (livePending) {
           if (livePending === current.pending) return current;
           if (submittingTokenRef.current === current.token) {
@@ -932,7 +939,7 @@ export function usePendingCommentHandoff({
           return null;
         }
 
-        const liveActiveIds = comments.activeIds();
+        const liveActiveIds = commentsActiveIds(editor);
         if (current.threadId !== null) {
           return liveActiveIds.includes(current.threadId) ? current : null;
         }
@@ -943,14 +950,14 @@ export function usePendingCommentHandoff({
         return createdId !== null ? { ...current, threadId: createdId } : null;
       });
     };
-    const unsubActive = comments.subscribeActive(clearIfEnded);
-    const unsubSnapshot = comments.subscribeSnapshot(clearIfEnded);
+    const unsubActive = commentsSubscribeActive(editor, clearIfEnded);
+    const unsubSnapshot = commentsSubscribeSnapshot(editor, clearIfEnded);
 
     return () => {
       unsubActive();
       unsubSnapshot();
     };
-  }, [comments]);
+  }, [editor]);
 
   const onSubmitStart = React.useCallback(
     (
@@ -963,14 +970,14 @@ export function usePendingCommentHandoff({
       setHandoff({
         focusPending: true,
         keepMargin: Boolean(options?.keepMargin),
-        knownThreadIds: new Set(comments.getSnapshot().threadIds),
+        knownThreadIds: new Set(commentsGetSnapshot(editor).threadIds),
         pending: submittedPending,
         threadId: null,
         token,
       });
       return token;
     },
-    [comments]
+    [editor]
   );
 
   const onCreated = React.useCallback(
@@ -980,14 +987,14 @@ export function usePendingCommentHandoff({
       }
       setHandoff((previous) => {
         if (!previous || previous.token !== token) return previous;
-        if (!comments.activeIds().includes(threadId)) return null;
+        if (!commentsActiveIds(editor).includes(threadId)) return null;
         return {
           ...previous,
           threadId,
         };
       });
     },
-    [comments]
+    [editor]
   );
 
   const onSubmitFailed = React.useCallback(
@@ -1002,14 +1009,14 @@ export function usePendingCommentHandoff({
         // Keep handoff alive if a remote-first upsert already opened and locked the new thread.
         if (
           previous.threadId !== null &&
-          comments.activeIds().includes(previous.threadId)
+          commentsActiveIds(editor).includes(previous.threadId)
         ) {
           return previous;
         }
         return null;
       });
     },
-    [comments]
+    [editor]
   );
 
   const clearHandoff = React.useCallback(() => {

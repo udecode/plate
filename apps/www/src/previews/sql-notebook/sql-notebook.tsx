@@ -2,7 +2,15 @@
 
 import { cn } from 'cn';
 import { DatabaseIcon, UploadIcon } from 'lucide-react';
-import { nodeText } from 'platejs';
+import {
+  nodeText,
+  childrenGet,
+  nodesSet,
+  pointsEnd,
+  pointsStart,
+  textDelete,
+  textInsert,
+} from 'platejs';
 import { EditorRoot, useCreateEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -81,20 +89,20 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
       // Undo must not bring back prose or SQL that describes another dataset. Text edits, unlike
       // replaced children, also keep the reader's own undo steps valid.
       editor.update({ history: 'skip' }, (tx) => {
-        editor.read.children().forEach((raw, i) => {
+        childrenGet(editor).forEach((raw, i) => {
           const n = raw as SqlCellNode;
           const sql = sqlById.get(n.cellId);
           if (sql !== undefined && sql !== n.sql) {
-            tx.nodes.set({ sql }, { at: [i] });
+            nodesSet(tx, { sql }, { at: [i] });
           }
           const text = nodeText(n);
           const role = written.get(text);
           if (!role || prose[role] === text) return;
-          const start = editor.read.points.start([i]);
-          const end = editor.read.points.end([i]);
+          const start = pointsStart(editor, [i]);
+          const end = pointsEnd(editor, [i]);
           if (!start || !end) return;
-          tx.text.delete({ at: { anchor: start, focus: end } });
-          tx.text.insert(prose[role], { at: start });
+          textDelete(tx, { at: { anchor: start, focus: end } });
+          textInsert(tx, prose[role], { at: start });
         });
       });
     } finally {
@@ -104,7 +112,7 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
   }
 
   async function run(runSeq: number, force?: readonly string[] | true) {
-    const cells = (editor.read.children() as SqlCellNode[])
+    const cells = (childrenGet(editor) as SqlCellNode[])
       .filter((n) => n?.type === 'sqlQueryCell')
       .map((n) => ({ id: n.cellId, sql: n.sql }));
     const filters = store.get('filters');
@@ -211,11 +219,11 @@ function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
     },
     patch,
     runCell: (cellId: string, sql: string) => {
-      const i = editor.read
-        .children()
-        .findIndex((n) => (n as SqlCellNode).cellId === cellId);
-      if (i !== -1 && (editor.read.children()[i] as SqlCellNode).sql !== sql) {
-        editor.update((tx) => tx.nodes.set({ sql }, { at: [i] }));
+      const i = childrenGet(editor).findIndex(
+        (n) => (n as SqlCellNode).cellId === cellId
+      );
+      if (i !== -1 && (childrenGet(editor)[i] as SqlCellNode).sql !== sql) {
+        editor.update((tx) => nodesSet(tx, { sql }, { at: [i] }));
       } else {
         seq += 1;
         void run(seq, [cellId]);
@@ -272,7 +280,7 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const md =
     ui.viewMode === 'markdown'
-      ? eng.serializeNotebookMarkdown(editor.read.children(), ui)
+      ? eng.serializeNotebookMarkdown(childrenGet(editor), ui)
       : '';
   const [dotCls, engineName, engineState] = STATUS[ui.status];
   const isQueued = ui.preset === 'custom' && ui.status !== 'ready';

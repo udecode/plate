@@ -1,13 +1,26 @@
 'use client';
 
 import { IndentIcon, OutdentIcon } from 'lucide-react';
-import { type ElementNode, isElementNode } from 'platejs';
+import {
+  type ElementNode,
+  isElementNode,
+  focusEditor,
+  nodeGet,
+  nodesBlocks,
+  pointsEnd,
+  selectionGet,
+  selectionSet,
+} from 'platejs';
 import {
   type Editor,
   IndentPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  indentClear,
+  indentDecrease,
+  indentIncrease,
+  indentSetParagraphIndent,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -50,22 +63,26 @@ const parseNonNegativePtToPx = (raw: string): number | null | undefined => {
 };
 
 const getColdOpenTargetPath = (editor: Editor) =>
-  editor.read.selection()
+  selectionGet(editor)
     ? undefined
-    : editor.read.nodes.blocks({ at: [0], mode: 'lowest' })[0]?.[1];
+    : nodesBlocks(editor, { at: [0], mode: 'lowest' })[0]?.[1];
 
 const getTargetBlocks = (editor: Editor) =>
-  editor.read.selection()
-    ? editor.read.nodes.blocks({ mode: 'lowest' })
-    : editor.read.nodes.blocks({ at: [0], mode: 'lowest' }).slice(0, 1);
+  selectionGet(editor)
+    ? nodesBlocks(editor, { mode: 'lowest' })
+    : nodesBlocks(editor, { at: [0], mode: 'lowest' }).slice(0, 1);
 
 const ensureSelection = (editor: Editor) => {
-  if (editor.read.selection()) return;
+  if (selectionGet(editor)) return;
 
   const block = getTargetBlocks(editor)[0];
-  const point = block && editor.read.points.end(block[1]);
+  const point = block && pointsEnd(editor, block[1]);
 
-  if (point) editor.update.selection.set(point);
+  if (point && !editor.state.readOnly) {
+    editor.update((tx) => {
+      selectionSet(tx, point);
+    });
+  }
 };
 
 const isLockedTarget = (node: unknown): boolean =>
@@ -73,20 +90,20 @@ const isLockedTarget = (node: unknown): boolean =>
   (node.locked === true || node.children.some(isLockedTarget));
 
 const isIndentTargetBlock = (editor: Editor, block: ElementNode): boolean => {
-  if (editor.read.schema.property(block.type, 'indent')) return true;
-  if (editor.read.schema.element(block.type)) return false;
+  if (editor.state.schema.property(block.type, 'indent')) return true;
+  if (editor.state.schema.element(block.type)) return false;
 
   return Boolean(block.listType || block.listStyleType);
 };
 
 const getNormalizedTargetBlocks = (editor: Editor): ElementNode[] => {
-  const root = editor.read.selection()?.root;
+  const root = selectionGet(editor)?.root;
 
   return getTargetBlocks(editor).flatMap(([rawNode, rawPath]) => {
     if (!isElementNode(rawNode)) return [];
 
     if (rawNode.type === 'summary' && rawPath.length > 1) {
-      const parent = editor.read.node(rawPath.slice(0, -1), root);
+      const parent = nodeGet(editor, rawPath.slice(0, -1), root);
 
       if (parent && isElementNode(parent) && parent.type === 'details') {
         return [parent];
@@ -115,10 +132,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
 
   return useEditorSelector(
     (current) => {
-      if (
-        !current.plugin(IndentPlugin).installed ||
-        current.read.view.isReadOnly()
-      ) {
+      if (!current.plugin(IndentPlugin).installed || current.state.readOnly) {
         return false;
       }
 
@@ -230,7 +244,7 @@ export function IndentToolbarButton(
         open &&
         !readOnly &&
         current.can((tx) => {
-          tx.plugin(IndentPlugin).clear(at ? { at } : undefined);
+          indentClear(tx, at ? { at } : undefined);
         });
 
       return { canClear, firstLineIndent, indentEnd, indentStartPx, isList };
@@ -246,7 +260,7 @@ export function IndentToolbarButton(
     setOpen(nextOpen);
     if (nextOpen) {
       ensureSelection(editor);
-      editor.api.dom.focus({ preventScroll: true });
+      focusEditor(editor, { preventScroll: true });
       leftBeforeHangingRef.current = null;
       setDraftLeft(pxToPtDisplay(indentSnapshot.indentStartPx));
       setDraftRight(pxToPtDisplay(indentSnapshot.indentEnd));
@@ -271,7 +285,7 @@ export function IndentToolbarButton(
 
   const handleApply = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
     const startPx = parseNonNegativePtToPx(draftLeft);
     const endPx = parseNonNegativePtToPx(draftRight);
@@ -289,26 +303,26 @@ export function IndentToolbarButton(
       }
     }
 
-    editor.plugin(IndentPlugin).update.setParagraphIndent({
+    indentSetParagraphIndent(editor, {
       ...(indentSnapshot.isList
         ? {}
         : { firstLineIndent: firstLinePx, indentStart: startPx }),
       indentEnd: endPx,
     });
     setOpen(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const handleReset = () => {
-    if (editor.read.view.isReadOnly()) return;
+    if (editor.state.readOnly) return;
 
-    editor.plugin(IndentPlugin).update.clear();
+    indentClear(editor);
     setDraftLeft('');
     setDraftRight('');
     setSpecialMode('none');
     setDraftSpecial('');
     setOpen(false);
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   return (
@@ -319,11 +333,11 @@ export function IndentToolbarButton(
         disabled={isDisabled || !canIncrease}
         title={props.title ?? 'Indent'}
         onClick={() => {
-          if (editor.read.view.isReadOnly()) return;
+          if (editor.state.readOnly) return;
 
           ensureSelection(editor);
-          indent.update.increase();
-          editor.api.dom.focus({ preventScroll: true });
+          indentIncrease(editor);
+          focusEditor(editor, { preventScroll: true });
         }}
       >
         <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
@@ -346,7 +360,7 @@ export function IndentToolbarButton(
           sideOffset={8}
           onFinalFocus={(event) => {
             event.preventDefault();
-            editor.api.dom.focus();
+            focusEditor(editor);
           }}
         >
           <form className="flex flex-col gap-2.5" onSubmit={handleApply}>
@@ -531,11 +545,11 @@ export function OutdentToolbarButton(
       disabled={props.disabled || readOnly || !canDecrease}
       tooltip="Outdent"
       onClick={() => {
-        if (editor.read.view.isReadOnly()) return;
+        if (editor.state.readOnly) return;
 
         ensureSelection(editor);
-        indent.update.decrease();
-        editor.api.dom.focus({ preventScroll: true });
+        indentDecrease(editor);
+        focusEditor(editor, { preventScroll: true });
       }}
     >
       <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />

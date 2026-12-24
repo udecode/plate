@@ -7,7 +7,20 @@ import {
 } from 'react';
 
 import type { Editor, NodeKey } from '../../../core';
-import type { TableElement } from '../../../features/table';
+import {
+  getEditableElement,
+  getEditorRootElement,
+  nodeKey,
+  nodesGet,
+  pointsStart,
+  selectionGet,
+} from '../../../core';
+import {
+  resolveTableConfig,
+  type TableElement,
+  tableColumnWidths,
+  tableSelection,
+} from '../../../features/table';
 import {
   useEditorEditableElement,
   useEditorSelector,
@@ -31,7 +44,6 @@ import {
   syncPassiveTableColumnWidths,
   usePassiveTableDom,
 } from './passive-table';
-import { TablePlugin } from './plugin';
 import type {
   TableActiveOverlayState,
   TableOverlayInitialPointer,
@@ -51,11 +63,9 @@ function selectActiveTableOverlaySummary(ed: Editor) {
 
   let nextDefaultWidth: number | null = null;
   try {
-    const raw = (
-      ed.plugin(TablePlugin).store?.get?.() as
-        | Readonly<{ defaultTableWidth?: number | null }>
-        | undefined
-    )?.defaultTableWidth;
+    const raw = ed.kit?.pluginsByKey?.has('table')
+      ? resolveTableConfig(ed).defaultTableWidth
+      : undefined;
     nextDefaultWidth = typeof raw === 'number' ? raw : null;
   } catch {
     nextDefaultWidth = null;
@@ -72,18 +82,12 @@ function selectActiveTableOverlaySummary(ed: Editor) {
   }
 
   let cellCount = 1;
-  const sel = ed.read.selection();
+  const sel = selectionGet(ed);
   if (sel && 'paths' in sel && Array.isArray(sel.paths)) {
     cellCount = sel.paths.length;
   } else {
     try {
-      const tableSel = (
-        ed.plugin(TablePlugin).read as {
-          readonly selection?: () => {
-            readonly cells?: readonly unknown[];
-          } | null;
-        }
-      )?.selection?.();
+      const tableSel = tableSelection(ed);
       if (tableSel?.cells && tableSel.cells.length > 0) {
         cellCount = tableSel.cells.length;
       }
@@ -110,8 +114,8 @@ function useSyncPassiveTables(
     if (!editor) return undefined;
     const root =
       editableRoot ??
-      editor.api?.dom?.root?.() ??
-      editor.api?.dom?.editable?.() ??
+      getEditorRootElement(editor) ??
+      getEditableElement(editor) ??
       null;
     if (!root) return undefined;
 
@@ -132,14 +136,7 @@ function useSyncPassiveTables(
       const liveTables = root.getElementsByTagName('table');
       if (liveTables.length === 0) return;
 
-      let tableApi:
-        | { readonly columnWidths?: (el: TableElement) => readonly number[] }
-        | undefined;
-      try {
-        tableApi = editor.plugin(TablePlugin).api;
-      } catch {
-        tableApi = undefined;
-      }
+      const hasTablePlugin = Boolean(editor.kit?.pluginsByKey?.has('table'));
 
       for (const tableEl of liveTables) {
         if (tableEl.getAttribute('data-table-passive') !== 'true') continue;
@@ -213,7 +210,9 @@ function useSyncPassiveTables(
         const resolvedWidths =
           displayWidths && displayWidths.length > 0
             ? displayWidths
-            : (tableApi?.columnWidths?.(element) ?? []);
+            : hasTablePlugin
+              ? tableColumnWidths(editor, element)
+              : [];
         syncPassiveTableColumnWidths(
           tableEl,
           wrapperEl,
@@ -323,8 +322,8 @@ function useHoveredTableTracker(
     if (!editor) return undefined;
     const root =
       editableRoot ??
-      editor.api?.dom?.root?.() ??
-      editor.api?.dom?.editable?.() ??
+      getEditorRootElement(editor) ??
+      getEditableElement(editor) ??
       null;
     if (!root) return undefined;
 
@@ -345,7 +344,7 @@ function useHoveredTableTracker(
       if (!wrapperEl || !rawKey) return;
       const resolvedEntry = findTablePathByKeyOrElement(editor, rawKey);
       const tableNodeKey =
-        (resolvedEntry ? editor.read.key(resolvedEntry[1]) : null) ?? rawKey;
+        (resolvedEntry ? nodeKey(editor, resolvedEntry[1]) : null) ?? rawKey;
 
       cancelHoverClear();
       const rowEl = target.closest<HTMLTableRowElement>(
@@ -443,7 +442,7 @@ function useHoveredTableTracker(
       if (event.button !== 0 || event.ctrlKey) return;
       if (!target.closest('table[data-table-passive="true"]')) return;
 
-      const sel = editor.read.selection();
+      const sel = selectionGet(editor);
       if (
         sel &&
         'paths' in sel &&
@@ -457,9 +456,9 @@ function useHoveredTableTracker(
           'data-editor-node-key'
         ) as NodeKey | null;
         const cellPath =
-          (cellKey ? editor.read.nodes.get(cellKey)?.[1] : undefined) ??
+          (cellKey ? nodesGet(editor, cellKey)?.[1] : undefined) ??
           sel.paths[0];
-        const point = cellPath ? editor.read.points.start(cellPath) : null;
+        const point = cellPath ? pointsStart(editor, cellPath) : null;
         if (point) {
           editor.tx((tx) => {
             tx.setSelection({ anchor: point, focus: point, kind: 'text' });

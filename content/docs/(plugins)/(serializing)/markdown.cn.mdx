@@ -16,17 +16,17 @@ Editor 内转换使用 `MarkdownPlugin`。detached browser、server、worker 与
 ### 已安装的 editor
 
 ```ts
-import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs';
+import { MarkdownPlugin, markdownParse } from 'platejs/markdown';
+import { createEditor, valueReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],
 });
 
-const result = editor.api.markdown.parse('# Hello\n\n**Plate** document');
+const result = markdownParse(editor, '# Hello\n\n**Plate** document');
 
 if (result.ok) {
-  editor.update((tx) => tx.value.replace(result.document));
+  editor.update((tx) => valueReplace(tx, result.document));
 }
 showDiagnostics(result.diagnostics);
 ```
@@ -37,11 +37,11 @@ Block insertion 使用 `parseSlice`，inline insertion 使用 `parseInline`。�
 闭合、无 root 的 `ContentSlice`。
 
 ```ts
-const blocks = editor.api.markdown.parseSlice('- One\n- Two');
-const inline = editor.api.markdown.parseInline('Hello **world**');
+const blocks = markdownParseSlice(editor, '- One\n- Two');
+const inline = markdownParseInline(editor, 'Hello **world**');
 
-if (blocks.ok) editor.update.slice.replace(blocks.slice);
-if (inline.ok) editor.update.slice.replace(inline.slice);
+if (blocks.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: blocks.slice }); });
+if (inline.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: inline.slice }); });
 ```
 
 `parseInline` 只接受一个 paragraph 的内容；block content 会以
@@ -68,7 +68,7 @@ editor runtime、handler、effect 或 React hook。Slice 与 inline content 通�
 ### 已安装的 editor
 
 ```ts
-const result = editor.api.markdown.serialize({ projection: 'proposed' });
+const result = markdownSerialize(editor, { projection: 'proposed' });
 
 showDiagnostics(result.diagnostics);
 if (result.ok) downloadMarkdown(result.data);
@@ -77,8 +77,8 @@ if (result.ok) downloadMarkdown(result.data);
 要避免读取当前 value，请传入已捕获的 document：
 
 ```ts
-const result = editor.api.markdown.serialize({
-  document: editor.read.value(),
+const result = markdownSerialize(editor, {
+  document: valueGet(editor),
   projection: 'accepted',
 });
 ```
@@ -267,9 +267,9 @@ tags: [a, b]
 ```
 
 ```ts
-import { getMarkdownFrontmatter } from 'platejs/markdown';
+import { getMarkdownFrontmatter, markdownParse } from 'platejs/markdown';
 
-const result = editor.api.markdown.parse(source);
+const result = markdownParse(editor, source);
 
 if (result.ok) {
   getMarkdownFrontmatter(result.document);
@@ -312,10 +312,11 @@ editor 的 value 会重置它的 caret、undo history 与 local field。用 `yam
 恰好一个末尾换行。不要 trim，因为 `|+` block scalar 会保留末尾的换行：
 
 ```ts
-import { getMarkdownFrontmatter } from 'platejs/markdown';
+import { getMarkdownFrontmatter, markdownSerialize } from 'platejs/markdown';
 import { parseDocument } from 'yaml';
+import { valueGet } from 'platejs';
 
-const document = editor.read.value();
+const document = valueGet(editor);
 const frontmatter = getMarkdownFrontmatter(document);
 
 if (frontmatter?.format === 'yaml') {
@@ -326,7 +327,7 @@ if (frontmatter?.format === 'yaml') {
   const text = yaml.toString();
   const value = text.endsWith('\n') ? text.slice(0, -1) : text;
 
-  const result = editor.api.markdown.serialize({
+  const result = markdownSerialize(editor, {
     document: {
       ...document,
       meta: {
@@ -348,11 +349,11 @@ comment 的 block 按 CommonMark 读取。
 
 ## 流式预览
 
-使用 `editor.api.markdown.stream()` 创建有状态的 stream，用 `append()` 传入到达的
+使用 `markdownStream(editor)` 创建有状态的 stream，用 `append()` 传入到达的
 chunk（或用 `set()` 传入完整前缀），在流结束或用户停止时调用 `finish()`：
 
 ```ts
-const stream = editor.api.markdown.stream();
+const stream = markdownStream(editor);
 
 // Chunk 到达时：
 const snapshot = stream.append(chunk);
@@ -373,7 +374,7 @@ if (final.ok) {
 
 在 plugin 与 limits 未变时，已提交的 block 和固定列数的 GFM 表格行跨 chunk 及进入 `finish().slice.content` 时均保持相同的冻结对象引用（`===`）与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行或全树 remark plugin 的状态变化时，stream 会自动使受影响前缀失效并重新对齐。
 
-`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。使用本地 remark plugin 时，未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用；存在全树 remark transformer 时，`finish()` 会对完整源码做一次对齐解析，确保最终结果在 `listId` 之外始终与 `editor.api.markdown.parseSlice(source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `editor.api.markdown.parseInline(source)` 一致。
+`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。使用本地 remark plugin 时，未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用；存在全树 remark transformer 时，`finish()` 会对完整源码做一次对齐解析，确保最终结果在 `listId` 之外始终与 `markdownParseSlice(editor, source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `markdownParseInline(editor, source)` 一致。
 
 只读 preview 以 `snapshot.nodes` 作为 fragment 来渲染（可安全渲染未完成 tag 或注释等空预览）；editor 提供插件，本身不会被编辑：
 
@@ -404,8 +405,8 @@ Markdown 表示可见的 `accepted` 或 `proposed` content。它不会附加隐�
 document，也不能恢复完整 review state。
 
 ```ts
-const proposed = editor.api.markdown.serialize({ projection: 'proposed' });
-const accepted = editor.api.markdown.serialize({ projection: 'accepted' });
+const proposed = markdownSerialize(editor, { projection: 'proposed' });
+const accepted = markdownSerialize(editor, { projection: 'accepted' });
 ```
 
 完整 proposal、decision、root 与 metadata 使用 authored JSON。需要 Word
@@ -755,12 +756,12 @@ node/depth admission 在 parser 返回后执行。
 | `serializeMarkdown(document, options)` | `data` 中的 Markdown string。 |
 | `serializeMarkdownPreservingSpans(input)` | 保留未改动源码范围的 Markdown `text`、更新后的 `blockSpans`、`preservedSpanCount`、`rewrittenSpanCount` 与 `fellBackToFresh`。 |
 | `createMarkdownBridgeCodec(options)` | 供 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 使用的冻结 `WorkspaceDocumentCodec`。 |
-| `editor.api.markdown.parse(source, options?)` | 使用已安装 target 解析完整 document。 |
-| `editor.api.markdown.parseSlice(source, options?)` | 闭合、无 root 的 block `ContentSlice`。 |
-| `editor.api.markdown.parseInline(source, options?)` | 闭合、无 root 的 inline `ContentSlice`。 |
-| `editor.api.markdown.parsePlaceholders(source, options)` | 按顺序返回解码后的 node 片段与自闭合 block `tag` 的不可变 placeholder 引用（`segments`）。 |
-| `editor.api.markdown.stream(options?)` | 有状态 `MarkdownStream`（`append`、`set`、`finish`、`reset`），用于流式预览与严格最终切片。 |
-| `editor.api.markdown.serialize(options?)` | 使用已安装 target 序列化当前或指定 document。 |
+| `markdownParse(editor, source, options?)` | 使用已安装 target 解析完整 document。 |
+| `markdownParseSlice(editor, source, options?)` | 闭合、无 root 的 block `ContentSlice`。 |
+| `markdownParseInline(editor, source, options?)` | 闭合、无 root 的 inline `ContentSlice`。 |
+| `markdownParsePlaceholders(editor, source, options)` | 按顺序返回解码后的 node 片段与自闭合 block `tag` 的不可变 placeholder 引用（`segments`）。 |
+| `markdownStream(editor, options?)` | 有状态 `MarkdownStream`（`append`、`set`、`finish`、`reset`），用于流式预览与严格最终切片。 |
+| `markdownSerialize(editor, options?)` | 使用已安装 target 序列化当前或指定 document。 |
 
 `MarkdownPlugin`、standalone function 及其 result、diagnostic 与 option type 从
 `platejs/markdown` import。

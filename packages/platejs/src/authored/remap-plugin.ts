@@ -7,7 +7,7 @@ import {
   stepAffectsPositions,
 } from './remap';
 
-/** Opt-in plugin exposing authored suggestion remapping and proposed-edit planning helpers on `editor.api.authoredRemap`. */
+/** Opt-in plugin exposing authored suggestion remapping and proposed-edit planning helpers on `AuthoredRemapPlugin`. */
 export const AuthoredRemapPlugin =
   /*#__PURE__*/
   definePlugin({

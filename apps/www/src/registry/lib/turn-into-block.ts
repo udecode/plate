@@ -3,14 +3,24 @@ import {
   BaseHeadingPlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
-  defineCommand,
   type ElementNode,
   type ListType,
   type PluginTransaction,
   isTextSelection,
   selectionNodes,
   selectionRoot,
+  blocksReset,
+  nodesAbove,
+  nodesBlocks,
+  selectionGet,
+  selectionIsValid,
+  blockquoteToggle,
+  headingSetLevel,
+  listClear,
+  listSet,
+  headingLevel,
 } from 'platejs';
+import { defineCommand } from 'platejs/core';
 import type { Editor } from 'platejs/react';
 
 export type LeafFormat = `heading-${1 | 2 | 3 | 4 | 5 | 6}` | ListType | 'text';
@@ -78,7 +88,7 @@ export const isWrappedInBlockquote = (
     entries.every(
       ([node, path]) =>
         node.type === quote.schema.type ||
-        !!editor.read.nodes.above({
+        !!nodesAbove(editor, {
           at: path,
           type: BaseBlockquotePlugin,
         })
@@ -90,16 +100,16 @@ export const readBlocks = (
   editor: Editor,
   mode: 'highest' | 'lowest' = 'highest'
 ): ReturnType<Editor['read']['nodes']['blocks']> => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
 
   if (
     !selection ||
-    (isTextSelection(selection) && !editor.read.selection.isValid(selection))
+    (isTextSelection(selection) && !selectionIsValid(editor, selection))
   ) {
     return [];
   }
 
-  return editor.read.nodes.blocks({ mode });
+  return nodesBlocks(editor, { mode });
 };
 
 export const getLeafFormat = (
@@ -116,7 +126,7 @@ export const getLeafFormat = (
   }
 
   const heading = editor.plugin(BaseHeadingPlugin);
-  const level = heading.installed ? heading.read.level(node) : undefined;
+  const level = heading.installed ? headingLevel(editor, node) : undefined;
 
   return level !== undefined && level >= 1 && level <= 6
     ? `heading-${level as 1 | 2 | 3 | 4 | 5 | 6}`
@@ -144,7 +154,7 @@ const headingLevelOf = (format: LeafFormat) =>
 
 /** Applies a leaf block format inside an active transaction. */
 export const applyLeafFormat = (
-  tx: Omit<PluginTransaction, 'command' | 'dom' | 'history' | 'plugins'>,
+  tx: PluginTransaction,
   format: LeafFormat,
   listInstalled: boolean
 ) => {
@@ -154,13 +164,13 @@ export const applyLeafFormat = (
     if (!selection) return false;
 
     const root = selectionRoot(selection);
-    const [first, ...rest] = tx.nodes
-      .blocks({ mode: 'lowest' })
-      .map(([, path]) => path);
+    const [first, ...rest] = nodesBlocks(tx, { mode: 'lowest' }).map(
+      ([, path]) => path
+    );
 
     if (
       first &&
-      !tx.blocks.reset({
+      !blocksReset(tx, {
         at: selectionNodes([first, ...rest], {
           mode: 'block',
           ...(root ? { root } : {}),
@@ -171,19 +181,17 @@ export const applyLeafFormat = (
       return false;
     }
 
-    return tx.plugin(BaseListPlugin).set({ type: format });
+    return listSet(tx, { type: format });
   }
 
   const level = headingLevelOf(format);
   const applied =
     level === undefined
-      ? tx.blocks.reset({ unset: ['level'] })
-      : tx.plugin(BaseHeadingPlugin).setLevel(level);
+      ? blocksReset(tx, { unset: ['level'] })
+      : headingSetLevel(tx, level);
 
   if (applied && listInstalled) {
-    tx.plugin(BaseListPlugin).clear(
-      level !== undefined ? { preserveProps: true } : undefined
-    );
+    listClear(tx, level !== undefined ? { preserveProps: true } : undefined);
   }
 
   return applied;
@@ -196,17 +204,9 @@ export const applyLeafFormat = (
  */
 export const turnIntoLeaf = defineCommand<
   Readonly<{ format: LeafFormat; listInstalled: boolean }>
->('turn-into:leaf', {
-  build: ({ input: { format, listInstalled }, state }) => {
-    let applied = false;
-    const result = state.transaction((tx) => {
-      applied = applyLeafFormat(tx, format, listInstalled);
-    });
-
-    return applied ? result : false;
-  },
-  locate: false,
-});
+>('turn-into:leaf', (tx, { format, listInstalled }) =>
+  applyLeafFormat(tx, format, listInstalled)
+);
 
 export const isLeafFormatAvailable = (editor: Editor, format: LeafFormat) => {
   if (isListFormat(format)) return editor.plugin(BaseListPlugin).installed;
@@ -231,7 +231,7 @@ export const setLeafFormat = (
   { skipIfActive = false }: { skipIfActive?: boolean } = {}
 ) => {
   if (
-    editor.read.view.isReadOnly() ||
+    editor.state.readOnly ||
     !isLeafFormatAvailable(editor, format) ||
     (skipIfActive &&
       !isListFormat(format) &&
@@ -244,7 +244,14 @@ export const setLeafFormat = (
     return;
   }
 
-  editor.update.command(turnIntoLeaf, leafInput(editor, format));
+  const CANCELLED = new Error('turnIntoLeafCancelled');
+  try {
+    editor.update((tx) => {
+      if (!tx.run(turnIntoLeaf, leafInput(editor, format))) throw CANCELLED;
+    });
+  } catch (error) {
+    if (error !== CANCELLED) throw error;
+  }
 };
 
 /**
@@ -260,7 +267,7 @@ export const getRefusedLeafFormats = (
     (format) =>
       !isLeafFormatAvailable(editor, format) ||
       (!isLeafFormatActive(editor, format) &&
-        !editor.can.command(turnIntoLeaf, leafInput(editor, format)))
+        !editor.can((tx) => tx.run(turnIntoLeaf, leafInput(editor, format))))
   );
 
 /** The shortcut a leaf format's plugin binds, when its kit binds one. */
@@ -284,11 +291,8 @@ export const getLeafFormatShortcutKeys = (
 
 export const toggleBlockquote = (editor: Editor) => {
   editor.update((tx) => {
-    if (
-      tx.plugin(BaseBlockquotePlugin).toggle() &&
-      editor.plugin(BaseListPlugin).installed
-    ) {
-      tx.plugin(BaseListPlugin).clear({ preserveProps: true });
+    if (blockquoteToggle(tx) && editor.plugin(BaseListPlugin).installed) {
+      listClear(tx, { preserveProps: true });
     }
   });
 };

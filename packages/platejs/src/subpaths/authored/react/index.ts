@@ -13,7 +13,13 @@ import {
   AuthoredPlugin,
   type AuthoredView,
 } from '../../../authored';
-import { DOMHostPort } from '../../../core/ports';
+import {
+  authoredGroupOf,
+  authoredGroups,
+  authoredSubscribeChanges,
+  authoredView,
+} from '../../../authored/api';
+import { redrawEditorBlocks } from '../../../core';
 import {
   type Editor,
   useEditor,
@@ -148,7 +154,9 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
     (current) => {
       try {
         const plugin = current.plugin(AuthoredPlugin);
-        return plugin.installed ? authoredViewKey(plugin.read.view()) : 'edit';
+        return plugin.installed
+          ? authoredViewKey(authoredView(current))
+          : 'edit';
       } catch {
         return 'edit';
       }
@@ -186,14 +194,12 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
   useEffect(() => {
     if (!editor) return undefined;
     const authored = editor.plugin(AuthoredPlugin);
-    if (
-      !authored.installed ||
-      typeof authored.api?.subscribeChanges !== 'function'
-    ) {
+    if (!authored.installed) {
       return undefined;
     }
 
-    return authored.api.subscribeChanges(
+    return authoredSubscribeChanges(
+      editor,
       (payload?: {
         readonly blocks?: readonly unknown[];
         readonly groups?: readonly string[];
@@ -202,23 +208,13 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
         const store = getActiveAuthoredStore(editor);
         const { activeId } = store;
         if (activeId) {
-          const nextId = authored.api.groupOf(activeId)?.id ?? null;
+          const nextId = authoredGroupOf(editor, activeId)?.id ?? null;
           if (nextId !== activeId) {
             writeActiveAuthored(editor, null);
           }
         }
         if (payload?.blocks && payload.blocks.length > 0) {
-          const domApi = editor.api?.dom as
-            | { readonly redrawBlocks?: (blocks: readonly unknown[]) => void }
-            | undefined;
-          if (typeof domApi?.redrawBlocks === 'function') {
-            domApi.redrawBlocks(payload.blocks);
-          } else {
-            const domPort = editor.getPort?.(DOMHostPort) as
-              | { readonly redrawBlocks?: (blocks: readonly unknown[]) => void }
-              | undefined;
-            domPort?.redrawBlocks?.(payload.blocks);
-          }
+          redrawEditorBlocks(editor, payload.blocks as readonly string[]);
         }
         for (const listener of [...store.listeners]) {
           listener();
@@ -297,7 +293,7 @@ function subscribeActiveAuthored(
               const authored = editor.plugin(AuthoredPlugin);
               if (authored.installed) {
                 const nextId =
-                  authored.api.groupOf(currentStore.activeId)?.id ?? null;
+                  authoredGroupOf(editor, currentStore.activeId)?.id ?? null;
                 if (nextId !== currentStore.activeId) {
                   writeActiveAuthored(editor, nextId);
                 }
@@ -405,7 +401,7 @@ export function useAuthoredGroups(
               ...(groupId !== undefined ? { groupId } : {}),
             }
           : undefined;
-      const next = ed.plugin(AuthoredPlugin).api.groups(resolvedQuery);
+      const next = authoredGroups(ed, resolvedQuery);
       if (!sameAuthoredGroups(lastRef.current, next)) {
         lastRef.current = next;
       }

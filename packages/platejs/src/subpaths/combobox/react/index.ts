@@ -24,6 +24,14 @@ import {
   type Step,
   type TextNode,
   type Transaction,
+  marksGet,
+  nodeGet,
+  nodeKey,
+  resolveDOMPoint,
+  selectionGet,
+  selectionIsCollapsed,
+  settleInput,
+  textDelete,
 } from '../../../core';
 import { comparePoints } from '../../../core/clone';
 import { hasInputRuleVeto } from '../../../core/input-rules';
@@ -286,7 +294,7 @@ function walkSiblingLeafSlices(
   const first = start.path.at(-1) ?? 0;
   const last = end.path.at(-1) ?? 0;
   for (let i = first; i <= last; i += 1) {
-    const node = editor.read.node([...parent, i], root);
+    const node = nodeGet(editor, [...parent, i], root);
     if (!node || !isTextNode(node)) return false;
     const from = i === first ? start.offset : 0;
     const to = i === last ? end.offset : node.text.length;
@@ -310,7 +318,7 @@ function findTypedTrigger(
   let got = 0;
   for (let i = ins.caret.path.at(-1) ?? 0; i >= 0 && got < want; i -= 1) {
     const path = [...parent, i];
-    const node = editor.read.node(path, ins.root);
+    const node = nodeGet(editor, path, ins.root);
     if (!node || !isTextNode(node)) break;
     const end = leaves.length ? node.text.length : ins.caret.offset;
     const start = Math.max(0, end - (want - got));
@@ -374,20 +382,20 @@ function hasComboboxVetoAt(
 ): boolean {
   const parentPath = start.path.slice(0, -1);
   for (let d = 1; d <= parentPath.length; d += 1) {
-    const anc = editor.read.node(parentPath.slice(0, d), root);
+    const anc = nodeGet(editor, parentPath.slice(0, d), root);
     if (!anc || !isElementNode(anc)) continue;
     if (
       DEFAULT_VETO_ELEMENT_TYPES.has(anc.type) ||
       hasInputRuleVeto(editor, anc.type) ||
-      editor.read.schema.getElementBehavior(anc).readOnly ||
+      editor.state.schema.getElementBehavior(anc).readOnly ||
       (anc as Record<string, unknown>).locked === true
     ) {
       return true;
     }
   }
   if (
-    editor.read.selection.isCollapsed() &&
-    hasInputRuleVeto(editor, editor.read.marks())
+    selectionIsCollapsed(editor) &&
+    hasInputRuleVeto(editor, marksGet(editor))
   ) {
     return true;
   }
@@ -416,7 +424,7 @@ function readDomTextToCaret(
   if (!sel?.rangeCount || !sel.focusNode || !editable.contains(sel.focusNode)) {
     return null;
   }
-  const domPt = editor.api?.dom?.resolveDOMPoint?.(fromPoint) as
+  const domPt = resolveDOMPoint(editor, fromPoint) as
     | readonly [Node, number]
     | { readonly node: Node; readonly offset: number }
     | null
@@ -430,8 +438,8 @@ function readDomTextToCaret(
   }
 
   if (!startNode) {
-    const leaf = editor.read.node(fromPoint.path, root);
-    const key = leaf ? editor.read.key(leaf, root) : null;
+    const leaf = nodeGet(editor, fromPoint.path, root);
+    const key = leaf ? nodeKey(editor, leaf, root) : null;
     if (key != null) {
       const ks = String(key);
       const esc =
@@ -606,7 +614,7 @@ class ComboboxOwner {
     ) {
       return false;
     }
-    this.view.api?.react?.settleInput?.();
+    settleInput(this.view);
     try {
       this.view.tx(
         (tx) => {
@@ -615,7 +623,7 @@ class ComboboxOwner {
           const { caret, caretRoot, triggerStart } = active;
           const rootOpt = caretRoot ? { root: caretRoot } : {};
           if (comparePoints(triggerStart, caret) < 0) {
-            tx.text.delete({
+            textDelete(tx, {
               at: { anchor: triggerStart, focus: caret },
               ...rootOpt,
             });
@@ -755,7 +763,7 @@ class ComboboxOwner {
 
   private readonly isEditable = () =>
     this.element.isConnected &&
-    !this.view.read.readOnly() &&
+    !this.view.state.readOnly &&
     this.element.getAttribute('contenteditable') !== 'false';
 
   private writeAttr(name: string, value: string | null): void {
@@ -767,7 +775,7 @@ class ComboboxOwner {
 
   private resolveActiveQuery(occ: Occurrence, checkOtherFocus: boolean) {
     const { popup, trigger, triggerText, typedExtent } = occ;
-    const sel = this.view.read.selection();
+    const sel = selectionGet(this.view);
     const active = checkOtherFocus ? this.activeElement() : null;
     if (
       !trigger ||

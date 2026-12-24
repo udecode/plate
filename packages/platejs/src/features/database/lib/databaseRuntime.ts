@@ -1,4 +1,5 @@
 import type { Editor } from '../../../core';
+import { historyRegister } from '../../../core/queries/editor';
 import { CollabHistoryPlugin } from '../../../history';
 import { type DatabaseEdit, databaseWriteEffect } from './BaseDatabasePlugin';
 import {
@@ -448,7 +449,7 @@ export function createDatabaseRuntime(
     const historyPlugin = editor.plugin(CollabHistoryPlugin);
     if (!historyPlugin.installed) return;
 
-    const unregister = historyPlugin.api.register(databaseWriteEffect, {
+    const unregister = historyRegister(editor, databaseWriteEffect, {
       replay: history.replayWrite,
     });
     registeredEditors.set(editor, unregister);

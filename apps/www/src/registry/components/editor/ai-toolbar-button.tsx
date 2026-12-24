@@ -1,7 +1,8 @@
 'use client';
 
 import { cn } from 'cn';
-import { AIPlugin } from 'platejs/ai/react';
+import { focusEditor } from 'platejs';
+import { AIPlugin, aiShow } from 'platejs/ai/react';
 import {
   type Editor,
   useEditor,
@@ -141,8 +142,8 @@ export function AIToolbarButton({
       onClick={() => {
         if (readOnly || (guard && !guard('ai'))) return;
 
-        editor.api.dom.focus({ preventScroll: true });
-        ai.api.show();
+        focusEditor(editor, { preventScroll: true });
+        aiShow(editor);
       }}
     >
       {children ?? (

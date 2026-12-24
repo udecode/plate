@@ -6,6 +6,7 @@ import {
   HeadingPlugin,
   HorizontalRulePlugin,
   ParagraphPlugin,
+  headingToggle,
 } from 'platejs/react';
 
 import { BlockquoteElement } from '@/registry/components/editor/blockquote';
@@ -24,37 +25,37 @@ export const BasicBlocksKit = [
     shortcuts: {
       toggleHeading1: {
         handler: ({ editor }) => {
-          editor.plugin(HeadingPlugin).update.toggle({ level: 1 });
+          headingToggle(editor, { level: 1 });
         },
         keys: 'mod+alt+digit1',
       },
       toggleHeading2: {
         handler: ({ editor }) => {
-          editor.plugin(HeadingPlugin).update.toggle({ level: 2 });
+          headingToggle(editor, { level: 2 });
         },
         keys: 'mod+alt+digit2',
       },
       toggleHeading3: {
         handler: ({ editor }) => {
-          editor.plugin(HeadingPlugin).update.toggle({ level: 3 });
+          headingToggle(editor, { level: 3 });
         },
         keys: 'mod+alt+digit3',
       },
       toggleHeading4: {
         handler: ({ editor }) => {
-          editor.plugin(HeadingPlugin).update.toggle({ level: 4 });
+          headingToggle(editor, { level: 4 });
         },
         keys: 'mod+alt+digit4',
       },
       toggleHeading5: {
         handler: ({ editor }) => {
-          editor.plugin(HeadingPlugin).update.toggle({ level: 5 });
+          headingToggle(editor, { level: 5 });
         },
         keys: 'mod+alt+digit5',
       },
       toggleHeading6: {
         handler: ({ editor }) => {
-          editor.plugin(HeadingPlugin).update.toggle({ level: 6 });
+          headingToggle(editor, { level: 6 });
         },
         keys: 'mod+alt+digit6',
       },

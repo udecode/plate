@@ -3,6 +3,10 @@ import {
   isSafeObjectKey,
   type NodeKey,
   sameValue,
+  SyncPolicyPort,
+  nodeKey,
+  recordGet,
+  recordsGet,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -297,7 +301,7 @@ export function seedInitialComments(ctx: CommentsApiContext): void {
   const hasSharedThreads =
     (ctx.resolvedOptions.storage ??
       ctx.resolvedOptions.initialState?.storage) === 'crdt' &&
-    ctx.rootEd.read.records().comments !== undefined;
+    recordsGet(ctx.rootEd).comments !== undefined;
   if (
     hasSharedThreads ||
     initialComments === null ||
@@ -371,7 +375,7 @@ export function listThreads(ctx: CommentsApiContext): CommentThread[] {
     return [];
   }
   const merged = new Map<string, CommentThread>();
-  const col = ctx.rootEd.read.records().comments ?? {};
+  const col = recordsGet(ctx.rootEd).comments ?? {};
   for (const [id, raw] of Object.entries(col)) {
     if (isSafeObjectKey(id) && !st.deletedRecordIds.has(id)) {
       const thread = readSharedThread(ctx.rootEd, raw);
@@ -406,7 +410,7 @@ export function getStoredThread(
       : undefined;
   }
   if (!isSafeObjectKey(id)) return undefined;
-  const rec = ctx.rootEd.read.record('comments', id);
+  const rec = recordGet(ctx.rootEd, 'comments', id);
   const thread = readSharedThread(ctx.rootEd, rec);
   return thread && visibleThread(ctx, thread) ? thread : undefined;
 }
@@ -418,8 +422,10 @@ export function readAnchorsRecord(ctx: CommentsApiContext): CommentAnchors {
   ) {
     throw new Error('Cannot read comment anchors after destroy');
   }
-  const storedAnchors = (ctx.rootEd.read.records().commentAnchors ??
-    {}) as Record<string, CommentAnchor>;
+  const storedAnchors = (recordsGet(ctx.rootEd).commentAnchors ?? {}) as Record<
+    string,
+    CommentAnchor
+  >;
   const sessionAnchors = getSessionState(ctx).localAnchors;
   const out: Record<string, CommentAnchor> = Object.create(null) as Record<
     string,
@@ -536,7 +542,7 @@ export function notifyAll(ctx: CommentsApiContext, opts?: NotifyScope): void {
             ? (commit.before.roots[root] ?? [])
             : []
           : commit.before.children;
-        const prev = streamForNodes(before, ctx.rootEd.read.schema);
+        const prev = streamForNodes(before, ctx.rootEd.state.schema);
         const current = storedStream(ctx.rootEd, root);
         if (prev !== current) {
           const range = (stream: typeof prev) =>
@@ -578,7 +584,7 @@ export function notifyAll(ctx: CommentsApiContext, opts?: NotifyScope): void {
           continue;
         }
         for (const leaf of block.segments) {
-          const key = ctx.rootEd.read.key(leaf.path, anchor.root);
+          const key = nodeKey(ctx.rootEd, leaf.path, anchor.root);
           if (key) nodeKeys.add(String(key));
         }
       }
@@ -630,7 +636,7 @@ export function isEditorReadOnlyOrRootLocked(
 ): boolean {
   return (
     isRootLocked(target, root) ||
-    (target.api.sync?.status?.()?.access === 'read' &&
+    (Boolean(target.getPort(SyncPolicyPort)?.isReadOnly()) &&
       (isCrdtStorage(ctx) || !getExternalMutator(ctx)))
   );
 }

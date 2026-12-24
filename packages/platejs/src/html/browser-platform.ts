@@ -4,6 +4,7 @@ import {
   isTextNode,
   type Path,
   type Transaction,
+  blockAt,
 } from '../core';
 import {
   getEditorPluginRuntime,
@@ -95,7 +96,7 @@ export const mountClipboard: MountTransfer = (m) => {
     findLastLeafPoint,
     fromDOMPoint,
     getActiveTextPoint: () => getActiveSelection()?.focus ?? null,
-    getBlock: (i) => editor.read.blockAt(i, root),
+    getBlock: (i) => blockAt(editor, i, root),
     getDefaultParagraphType: () =>
       schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph',
     getDomSel: () => getSelectionForEditable(editable),

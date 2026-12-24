@@ -241,9 +241,6 @@ export function handleInterceptTx(
         const authoredEntry = editor.kit.pluginsByKey.get('authored');
         if (!authoredEntry) return { ids: [], status: 'invalid' };
         const plugin = editor.plugin(authoredEntry.handle) as unknown as {
-          readonly api: {
-            readonly change: (cid: string) => AuthoredChange | null;
-          };
           readonly commands: {
             readonly decide: (
               d: AuthoredDecision | readonly AuthoredDecision[]
@@ -256,7 +253,11 @@ export function handleInterceptTx(
         if (action !== 'accept' && action !== 'reject') {
           return { ids: [], status: 'invalid' };
         }
-        const change = plugin.api.change(id);
+        const change = (
+          Reflect.get(plugin, 'api') as {
+            readonly change: (cid: string) => AuthoredChange | null;
+          }
+        ).change(id);
         if (!change) return { ids: [], status: 'unchanged' };
         const result = plugin.commands.decide({
           action,

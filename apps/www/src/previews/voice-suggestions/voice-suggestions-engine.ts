@@ -5,10 +5,28 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  nodesById,
+  nodesGet,
+  nodesSet,
+  textDelete,
+  textInsert,
+  valueGet,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseBoardNotePlugin, BaseBoardPlugin } from 'platejs/board';
+import {
+  AuthoredPlugin,
+  authoredDecide,
+  authoredChange,
+  authoredOutcome,
+  authoredPropose,
+} from 'platejs/authored';
+import {
+  BaseBoardPlugin,
+  boardNoteInsert,
+  boardShapes,
+  boardShape,
+} from 'platejs/board';
+import { commentsCreateThread } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { Editor } from 'platejs/react';
 import type {
@@ -67,7 +85,7 @@ export type VoiceSampleTake = Readonly<{
   transcript: string;
 }>;
 
-type DocEditor = Pick<Editor, 'plugin' | 'read' | 'update'>;
+type DocEditor = Editor;
 
 export const BOARD_NOTE = { gap: 12, height: 76, inset: 24, width: 140 };
 
@@ -201,15 +219,15 @@ const applyBlockAction = (
 ): string | null => {
   let changeId: string | null = null;
   editor.update((tx) => {
-    const entry = tx.nodes.byId(blockId);
+    const entry = nodesById(tx, blockId);
     if (!entry || !isElementNode(entry.node)) return;
 
     const { node, path } = entry;
     const text = nodeText(node);
     const propose = () =>
-      tx.plugin(AuthoredPlugin).propose({ data: { reason: action.reason } });
+      authoredPropose(tx, { data: { reason: action.reason } });
     const pointAfter = (offset: number) => {
-      const next = tx.nodes.byId(blockId);
+      const next = nodesById(tx, blockId);
       return next && isElementNode(next.node)
         ? toPoint(next.node, next.path, offset)
         : null;
@@ -222,7 +240,7 @@ const applyBlockAction = (
       const pre = atEnd && text.length > 0 && !/\s$/.test(text) ? ' ' : '';
       const suf = !atEnd && text.length > 0 && !/^\s/.test(text) ? ' ' : '';
       changeId = propose();
-      tx.text.insert(`${pre}${action.text}${suf}`, { at });
+      textInsert(tx, `${pre}${action.text}${suf}`, { at });
       return;
     }
 
@@ -240,7 +258,8 @@ const applyBlockAction = (
     changeId = propose();
 
     if (action.kind === 'format' || action.kind === 'flag') {
-      tx.nodes.set(
+      nodesSet(
+        tx,
         action.kind === 'format' && action.mark === 'italic'
           ? { italic: true }
           : { bold: true },
@@ -248,12 +267,12 @@ const applyBlockAction = (
       );
       if (action.kind === 'flag') {
         const at = pointAfter(span.end);
-        if (at) tx.text.insert(' (flagged for review)', { at });
+        if (at) textInsert(tx, ' (flagged for review)', { at });
       }
       return;
     }
 
-    tx.text.delete({ at: range });
+    textDelete(tx, { at: range });
     const rep =
       action.kind === 'replace'
         ? action.replacement
@@ -262,7 +281,7 @@ const applyBlockAction = (
           : null;
     if (rep !== null) {
       const at = pointAfter(start);
-      if (at) tx.text.insert(rep, { at });
+      if (at) textInsert(tx, rep, { at });
     }
   });
   return changeId;
@@ -275,28 +294,26 @@ const applyBoardFrameAction = (
 ): string | null => {
   let changeId: string | null = null;
   editor.update((tx) => {
-    const entry = tx.nodes.byId(target.boardId);
+    const entry = nodesById(tx, target.boardId);
     const key = entry && isElementNode(entry.node) ? tx.key(entry.path) : null;
     if (!key) return;
-    const board = tx.plugin(BaseBoardPlugin);
-    const frame = board.shape(target.frameId);
+    const frame = boardShape(tx, target.frameId);
     if (!frame) return;
 
     if (action.kind === 'board-add-note') {
-      const fn = editor.read.nodes.get(frame.key)?.[0];
+      const fn = nodesGet(editor, frame.key)?.[0];
       const place = isElementNode(fn)
         ? (fn.place as { x?: number; y?: number } | undefined)
         : undefined;
-      const n = board
-        .shapes(key)
-        .filter((s) => s.kind === 'shape' && s.frame === target.frameId).length;
+      const n = boardShapes(tx, key).filter(
+        (s) => s.kind === 'shape' && s.frame === target.frameId
+      ).length;
       // Notes past the last column pile onto it instead of leaving the frame.
       const column = Math.min(n, BOARD_NOTE_COLUMNS - 1);
       const stacked = (n - column) * 6;
-      changeId = tx
-        .plugin(AuthoredPlugin)
-        .propose({ data: { reason: action.reason } });
-      tx.plugin(BaseBoardNotePlugin).insert(
+      changeId = authoredPropose(tx, { data: { reason: action.reason } });
+      boardNoteInsert(
+        tx,
         {
           children: [{ children: [{ text: action.text }], type: 'paragraph' }],
           fill: action.fill,
@@ -313,10 +330,8 @@ const applyBoardFrameAction = (
         { board: key }
       );
     } else if (action.kind === 'board-rename-frame') {
-      changeId = tx
-        .plugin(AuthoredPlugin)
-        .propose({ data: { reason: action.reason } });
-      tx.nodes.set({ name: action.nextName }, { at: frame.key });
+      changeId = authoredPropose(tx, { data: { reason: action.reason } });
+      nodesSet(tx, { name: action.nextName }, { at: frame.key });
     }
   });
   return changeId;
@@ -327,14 +342,14 @@ export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
   const board = editor.plugin(BaseBoardPlugin);
   let paragraphs = 0;
 
-  editor.read.value().children.forEach((node, index) => {
+  valueGet(editor).children.forEach((node, index) => {
     if (!isElementNode(node) || typeof node.id !== 'string') return;
     if (node.type === 'board' && board.installed) {
       const key = editor.key([index]);
       if (!key) return;
-      for (const s of board.read.shapes(key)) {
+      for (const s of boardShapes(editor, key)) {
         if (s.kind !== 'frame') continue;
-        const fn = editor.read.nodes.get(s.key)?.[0];
+        const fn = nodesGet(editor, s.key)?.[0];
         const name =
           isElementNode(fn) && typeof fn.name === 'string' && fn.name.trim()
             ? fn.name.trim()
@@ -376,7 +391,7 @@ export const resolveVoiceTarget = (
   const matches = (target: VoiceTarget) => {
     const actions = parseSpokenFeedback(transcript, target);
     if (target.kind === 'board-frame') return actions.some(isBoardAction);
-    const node = editor.read.nodes.byId(target.blockId)?.node;
+    const node = nodesById(editor, target.blockId)?.node;
     const text = node ? nodeText(node) : '';
     return actions.some((action) => findActionSpan(text, action) !== null);
   };
@@ -442,7 +457,7 @@ export const applyVoiceFeedbackToEditor = async (
     const firstId = suggestions[0]?.changeIds[0] ?? null;
     const entry =
       !firstId && target.kind === 'block'
-        ? editor.read.nodes.byId(target.blockId)
+        ? nodesById(editor, target.blockId)
         : null;
     const text = entry && isElementNode(entry.node) ? nodeText(entry.node) : '';
     const range =
@@ -455,7 +470,7 @@ export const applyVoiceFeedbackToEditor = async (
         ? { range, type: 'range' as const }
         : null;
     if (commentTarget) {
-      const res = await comments.api.createThread({
+      const res = await commentsCreateThread(editor, {
         body: [
           {
             children: [{ text: `Voice note: "${transcript.trim()}"` }],
@@ -481,7 +496,7 @@ const readAuthoredChanges = (
   const authored = editor.plugin(AuthoredPlugin);
   return authored.installed
     ? changeIds.flatMap((id) => {
-        const c = authored.read.change(id);
+        const c = authoredChange(editor, id);
         return c ? [c] : [];
       })
     : [];
@@ -497,7 +512,7 @@ export const readVoiceSuggestionStatus = (
   editor: Editor,
   { changeIds }: VoiceLinkedSuggestion
 ): VoiceSuggestionStatus => {
-  const outcome = editor.plugin(AuthoredPlugin).read.outcome(changeIds[0]);
+  const outcome = authoredOutcome(editor, changeIds[0]);
   return outcome === 'accepted' ||
     outcome === 'pending' ||
     outcome === 'rejected'
@@ -547,7 +562,7 @@ type VoiceDocPlan = Readonly<{
 }>;
 
 const findActionBlockId = (doc: DocEditor, action: VoiceClauseAction) => {
-  for (const node of doc.read.value().children) {
+  for (const node of valueGet(doc).children) {
     if (
       isElementNode(node) &&
       typeof node.id === 'string' &&
@@ -593,7 +608,7 @@ export const mergeVoiceBranch = (
     const changes = readAuthoredChanges(doc, changeIds);
     if (changes.length > 0) {
       doc.update.result((tx) =>
-        tx.plugin(AuthoredPlugin).decide([{ action: 'accept', changes }])
+        authoredDecide(tx, [{ action: 'accept', changes }])
       );
     }
   }

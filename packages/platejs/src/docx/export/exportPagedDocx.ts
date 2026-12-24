@@ -1,5 +1,11 @@
 import type { Editor, Path } from '../../core';
-import { selectionRoot } from '../../core';
+import {
+  selectionRoot,
+  fieldGet,
+  nodesSet,
+  selectionGet,
+  valueGet,
+} from '../../core';
 import {
   CROSS_REF_FORMATS,
   formatCrossRefLabel,
@@ -62,10 +68,10 @@ const resolveSectionBodyRoot = (
   editor: Editor,
   explicitRoot?: string
 ): string => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   const candidate =
     explicitRoot ??
-    editor.read.view.root() ??
+    editor.state.root ??
     (selection ? selectionRoot(selection) : undefined) ??
     'main';
 
@@ -97,7 +103,7 @@ const stripSectionsField = (page: PageSettings): PageSettings => {
 };
 
 const targetEditorForRoot = (editor: Editor, root: string): Editor => {
-  const current = editor.read.view.root() ?? 'main';
+  const current = editor.state.root ?? 'main';
 
   if (current === root) return editor;
 
@@ -136,7 +142,7 @@ const refreshPagedDocumentChrome = (
   root?: string
 ): void => {
   const targetRoot = resolveSectionBodyRoot(editor, root);
-  const docSnapshot = editor.read.value();
+  const docSnapshot = valueGet(editor);
 
   if (
     targetRoot !== 'main' &&
@@ -210,7 +216,7 @@ const refreshPagedDocumentChrome = (
 
   if (getInstalledPaginationPlugin(editor) !== null) {
     const mainHasBreaks = hasSectionBreak(docSnapshot.children);
-    const current = editor.read.getField(paginationPageField);
+    const current = fieldGet(editor, paginationPageField);
 
     if (current === null && fallbackPage) {
       nextPage = pageSettingsCodec.decode(
@@ -234,7 +240,7 @@ const refreshPagedDocumentChrome = (
       { history: 'skip' },
       (tx) => {
         for (const patch of patches) {
-          tx.nodes.set(patch.props, { at: patch.at });
+          nodesSet(tx, patch.props, { at: patch.at });
         }
         if (nextPage !== null) {
           tx.setField(paginationPageField, nextPage);

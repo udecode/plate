@@ -175,7 +175,9 @@ Callout element plugin.
 
 ## Transforms
 
-### `editor.plugin(BaseCalloutPlugin).update.insert`
+Import standalone callout helpers from `platejs/callout`.
+
+### `calloutInsert`
 
 Insert a multi-block callout element seeded with one empty paragraph.
 
@@ -183,6 +185,7 @@ Insert a multi-block callout element seeded with one empty paragraph.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
 | `props` | `NodeProps<CalloutElement>` *(optional)* | Optional callout properties. |
 | `props.variant` | `string` *(optional)* | Optional callout variant token (for example `'note'`, `'tip'`, `'important'`, `'warning'`, `'caution'`). |
 | `props.icon` | `string` *(optional)* | Optional callout icon or emoji. Omitted unless set. |
@@ -190,19 +193,19 @@ Insert a multi-block callout element seeded with one empty paragraph.
 | `props.actions` | `readonly CalloutAction[]` *(optional)* | Optional non-empty list of 1 to 16 declarative workflow actions. |
 | `options` | `BlockInsertOptions` *(optional)* | Standard block insertion options such as `at`, `after`, `before`, and `select`. |
 
-### `editor.plugin(BaseCalloutPlugin).update.upsert`
+### `calloutUpsert`
 
 Insert a callout or reuse an empty single-paragraph callout at the current selection without nesting.
 
-### `editor.plugin(BaseCalloutPlugin).update.wrap`
+### `calloutWrap`
 
 Wrap the selected blocks (or the block at `at`) in a callout container. Returns `false` with no mutation if the schema refuses any target block (such as a Details summary) or if any target is already inside a callout.
 
-### `editor.plugin(BaseCalloutPlugin).update.unwrap`
+### `calloutUnwrap`
 
 Unwrap the selected callout containers, keeping their direct child blocks in place.
 
-### `editor.plugin(BaseCalloutPlugin).update.toggle`
+### `calloutToggle`
 
 Unwrap when every selected block is inside a callout; otherwise wrap the selected blocks in a callout.
 

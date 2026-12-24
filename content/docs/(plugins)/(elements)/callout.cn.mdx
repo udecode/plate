@@ -136,12 +136,17 @@ const editor = createEditor({
 
 ## 转换器
 
-### `editor.plugin(BaseCalloutPlugin).update.insert`
+从 `platejs/callout` 导入独立提示框辅助函数。
+
+### `calloutInsert`
 
 向编辑器中插入包含一个空段落的多块提示框元素。
 
-<API name="editor.plugin(BaseCalloutPlugin).update.insert">
+<API name="calloutInsert">
 <APIParameters>
+<APIItem name="editor" type="Editor | EditorTransaction">
+  目标编辑器或事务。
+</APIItem>
 <APIItem name="props" type="NodeProps<CalloutElement>" optional>
   <APIItem name="variant" type="string" optional>
     可选的提示框变体标识（如 `'note'`、`'tip'`、`'important'`、`'warning'`、`'caution'`）
@@ -159,19 +164,19 @@ const editor = createEditor({
 </APIParameters>
 </API>
 
-### `editor.plugin(BaseCalloutPlugin).update.upsert`
+### `calloutUpsert`
 
 插入提示框，或在当前选区位于空单段落提示框内时直接复用而不嵌套。
 
-### `editor.plugin(BaseCalloutPlugin).update.wrap`
+### `calloutWrap`
 
 用提示框容器包裹选中的区块（或 `at` 指定的区块）。如果 schema 拒绝任意目标块（例如 Details 标题）或目标已在提示框内，则返回 `false` 且不做改动。
 
-### `editor.plugin(BaseCalloutPlugin).update.unwrap`
+### `calloutUnwrap`
 
 解除选中的提示框容器，保留其直属子块。
 
-### `editor.plugin(BaseCalloutPlugin).update.toggle`
+### `calloutToggle`
 
 当选中的所有区块都位于提示框内时解除包裹，否则将选中区块包裹为提示框。
 

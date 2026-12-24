@@ -4,6 +4,11 @@ import {
   definePlugin as defineCorePlugin,
   pathEquals,
   isTextNode,
+  getEditableElement,
+  isEditorComposing,
+  isEditorFocused,
+  isEditorViewing,
+  selectionGet,
 } from '../../../core';
 import { getEditorViewAuthored } from '../../../core/view-authored-state';
 import { EDITOR_DOM_RUNTIME } from '../../react/dom-state';
@@ -47,23 +52,22 @@ export const BlockPlaceholderPlugin =
             const path = ctx.path as Path | undefined;
             if (!editor || !element || !path) return undefined;
             const isFocused = Boolean(
-              editor.api?.dom?.isFocused?.() ||
-              EDITOR_DOM_RUNTIME.get(editor)?.focused
+              isEditorFocused(editor) || EDITOR_DOM_RUNTIME.get(editor)?.focused
             );
             if (
               !isFocused ||
-              editor.api.dom.isComposing() ||
-              editor.read.view.isReadOnly() ||
-              editor.read.view.isViewing() ||
+              isEditorComposing(editor) ||
+              editor.state.readOnly ||
+              isEditorViewing(editor) ||
               getEditorViewAuthored(editor)?.preview ||
               editor.kit.schema.getElementBehavior(element).readOnly ||
-              editor.api.dom
-                .editable()
-                ?.querySelector('[data-editor-placeholder]')
+              getEditableElement(editor)?.querySelector(
+                '[data-editor-placeholder]'
+              )
             ) {
               return undefined;
             }
-            const sel = editor.read.selection();
+            const sel = selectionGet(editor);
             if (!sel || sel.kind !== 'text') return undefined;
             const anchorBlockPath = sel.anchor.path.slice(0, -1);
             const focusBlockPath = sel.focus.path.slice(0, -1);

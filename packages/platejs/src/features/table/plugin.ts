@@ -2,54 +2,56 @@ import {
   definePlugin,
   type Editor,
   type ElementNode,
-  isElementNode,
   type NodeKey,
   type Path,
   pluginNodeType,
   type Selection,
   type Transaction,
+  selectionGet,
 } from '../../core';
-import { readTableBorderStates } from './borders';
+import {
+  registerTableConfigGetter,
+  resolveTableConfig,
+  tableBorders,
+  tableCanMerge,
+  tableCanMoveColumn,
+  tableCanMoveRow,
+  tableCanSortColumn,
+  tableCanSplit,
+  tableCell,
+  tableColumnWidths,
+  tableCreateResize,
+  tableGetMap,
+  tableHeader,
+  tableLockState,
+  tablePasteCells,
+  tableSelection,
+  tableSerialize,
+} from './api';
 import { clearTableCellsInTx, insertCellText } from './cell-ops';
 import {
   aroundTableDelete,
   aroundTableInsertBreak,
   aroundTableInsertData,
   aroundTableReplaceSlice,
-  pasteCells,
 } from './clipboard-paste';
 import { createTableCommands } from './commands';
 import { handleTableTxCommand } from './grid-ops.internal';
 import { tableInputSlots } from './input';
-import { canSplitTableCells, computeTableLockState } from './lock';
-import { isTableGridLocked } from './presentation.internal';
-import {
-  checkIndex,
-  checkSize,
-  readTableCellInfo,
-  sortableRows,
-  tableWidths,
-} from './queries-cell';
-import {
-  headerTarget,
-  readTableSelectionInfo,
-  tableSelectionAt,
-} from './queries-selection';
+import { readTableSelectionInfo } from './queries-selection';
 import {
   BaseTableRowPlugin,
   repairTableGrid,
   tableClipboard,
   vetoTableTransfer,
 } from './repair';
-import { serializeTable, type TableFormat } from './serialize.internal';
-import { TableMap } from './table-map';
+import type { TableFormat } from './serialize.internal';
 import { TableTx } from './tx';
 import {
   defaultTableOptions,
   type HeaderOptions,
   type TableBorderStates,
   type TableCellInfo,
-  type TableColumnResize,
   type TableElement,
   type TableLockState,
   type TableMoveOptions,
@@ -63,129 +65,51 @@ import { createTableUpdate } from './update-style';
 /** Headless plugin providing table editing, selection, merging, resizing, and borders. */
 const tablePlugin = definePlugin({
   __nodeType: pluginNodeType<TableElement>(),
+  activate: ({ editor, options, store }) => {
+    const ed = editor as Editor;
+    const st = store as { readonly get?: () => TablePluginOptions } | undefined;
+    const opts = options as TablePluginOptions;
+    return registerTableConfigGetter(ed, () => {
+      const stateOpts = st?.get?.();
+      if (stateOpts && typeof stateOpts === 'object') {
+        return { ...opts, ...stateOpts };
+      }
+      return opts;
+    });
+  },
   contributions: [{ point: { id: 'transfer.veto' }, value: vetoTableTransfer }],
   dependencies: [BaseTableRowPlugin],
   surfaces: TableTx.spec.surfaces,
   readMiddleware: tableClipboard,
   corrections: [{ correct: repairTableGrid }],
-  api: ({ editor, options: pluginOptions }) => {
-    const config =
-      (pluginOptions.initialState as TablePluginOptions | undefined) ??
-      pluginOptions;
-    const min = config.minColumnWidth ?? 48;
-    const columnWidths = (table: TableElement) =>
-      tableWidths(table, min, config.defaultTableWidth);
+  api: ({ editor }) => {
     const apiObj = {
       borders: (
         options?: Readonly<{ at?: unknown }>
-      ): TableBorderStates | null => readTableBorderStates(editor, options?.at),
-      canSortColumn: ({ at, colIndex }: TableSortOptions): boolean => {
-        const view = tableSelectionAt(editor, at);
-        return (
-          !!view &&
-          !!sortableRows(
-            editor,
-            view.table[0],
-            view.table[1],
-            view.root,
-            colIndex
-          )
-        );
-      },
+      ): TableBorderStates | null => tableBorders(editor, options),
+      canSortColumn: (options: TableSortOptions): boolean =>
+        tableCanSortColumn(editor, options),
       canMoveColumn: (options: TableMoveOptions): boolean =>
-        !editor.read.view.isReadOnly() &&
-        editor.read.transaction((tx) =>
-          tx.plugin(TablePlugin).moveColumn(options)
-        ),
+        tableCanMoveColumn(editor, options),
       canMoveRow: (options: TableMoveOptions): boolean =>
-        !editor.read.view.isReadOnly() &&
-        editor.read.transaction((tx) =>
-          tx.plugin(TablePlugin).moveRow(options)
-        ),
-      canMerge: (): boolean => {
-        if (editor.read.view.isReadOnly()) return false;
-        const selection = readTableSelectionInfo(editor);
-        return !!selection?.rectangular && selection.cells.length > 1;
-      },
+        tableCanMoveRow(editor, options),
+      canMerge: (): boolean => tableCanMerge(editor),
       canSplit: (
         options?: Readonly<{ at?: unknown; columns?: number; rows?: number }>
-      ): boolean =>
-        !editor.read.view.isReadOnly() &&
-        config.allowCellSpanEditing !== false &&
-        canSplitTableCells(editor, options),
+      ): boolean => tableCanSplit(editor, options),
       cell: (target?: unknown): TableCellInfo | null =>
-        readTableCellInfo(editor, target),
-      columnWidths,
-      header: (options: HeaderOptions = {}): boolean | 'mixed' | null => {
-        const target = headerTarget(editor, options);
-        if (!target) return null;
-        const first = target.cells[0][0].header === true;
-        return target.cells.every(([node]) => (node.header === true) === first)
-          ? first
-          : 'mixed';
-      },
+        tableCell(editor, target),
+      columnWidths: (table: TableElement) => tableColumnWidths(editor, table),
+      header: (options: HeaderOptions = {}): boolean | 'mixed' | null =>
+        tableHeader(editor, options),
       createResize: (
         table: TableElement,
         target: TableResizeTarget
-      ): ((delta: number) => TableResize) => {
-        if (isTableGridLocked(table)) {
-          throw new RangeError(
-            'Resolve the pending table change before resizing'
-          );
-        }
-        const { rowIndex, height, colIndex } = target;
-        if (rowIndex !== undefined) {
-          checkIndex('row', rowIndex, table.children.length);
-          checkSize('row height', height);
-          return (delta) => {
-            if (!Number.isFinite(delta)) {
-              throw new TypeError('Resize delta must be finite');
-            }
-            return { rowIndex, height: Math.max(1, height + delta) };
-          };
-        }
-        const widths = target.widths ?? columnWidths(table);
-        if (target.widths) {
-          if (widths.length !== TableMap.get(table).width) {
-            throw new TypeError('Expected one width per table column.');
-          }
-          for (const width of widths) checkSize('column width', width);
-        }
-        checkIndex('column', colIndex, widths.length);
-        const left = widths[colIndex];
-        const right = widths[colIndex + 1];
-        checkSize('column width', left);
-        if (right !== undefined) checkSize('column width', right);
-        return (delta) => {
-          if (!Number.isFinite(delta)) {
-            throw new TypeError('Resize delta must be finite');
-          }
-          const movement = Math.max(
-            Math.min(min - left, 0),
-            Math.min(
-              delta,
-              right === undefined ? Infinity : Math.max(0, right - min)
-            )
-          );
-          const columns: [TableColumnResize, ...TableColumnResize[]] = [
-            { colIndex, width: left + movement },
-          ];
-          if (right !== undefined) {
-            columns.push({ colIndex: colIndex + 1, width: right - movement });
-          }
-          if (target.widths && !table.columnWidths && !table.colSizes) {
-            for (const [index, width] of widths.entries()) {
-              if (index !== colIndex && index !== colIndex + 1) {
-                columns.push({ colIndex: index, width });
-              }
-            }
-          }
-          return { columns };
-        };
-      },
-      getMap: (table: ElementNode) => TableMap.get(table),
+      ): ((delta: number) => TableResize) =>
+        tableCreateResize(editor, table, target),
+      getMap: (table: ElementNode) => tableGetMap(editor, table),
       lockState: (options?: Readonly<{ at?: unknown }>): TableLockState =>
-        computeTableLockState(editor, options),
+        tableLockState(editor, options),
     };
     Object.defineProperty(apiObj, Symbol.for('platejs.txCommand'), {
       configurable: true,
@@ -236,7 +160,7 @@ const tablePlugin = definePlugin({
   shortcuts: {
     clearCells: {
       handler: ({ editor }: { readonly editor: Editor }): boolean => {
-        if (editor.read.selection()?.kind !== 'grid') return false;
+        if (selectionGet(editor)?.kind !== 'grid') return false;
         let cleared = false;
         const committed = editor.tx(
           (tx) => {
@@ -256,19 +180,14 @@ const tablePlugin = definePlugin({
 });
 
 /** Edit tables and paste or serialize a selection of cells. */
-export const TablePlugin = tablePlugin.extend(({ plugin }) => ({
+export const TablePlugin = tablePlugin.extend(() => ({
   api: ({ editor }) => ({
     pasteCells: (input: Pick<DataTransfer, 'getData'>) =>
-      pasteCells(editor, input),
-    serialize: ({ at, format }: { at?: unknown; format: TableFormat }) =>
-      serializeTable(
-        editor,
-        tableSelectionAt(editor, at),
-        format,
-        Array.isArray(at) || typeof at === 'string' || isElementNode(at)
-      ),
+      tablePasteCells(editor, input),
+    serialize: (options: { at?: unknown; format: TableFormat }) =>
+      tableSerialize(editor, options),
     selection: (options?: { at?: Selection | NodeKey | Path | ElementNode }) =>
-      tableSelectionAt(editor, options?.at),
+      tableSelection(editor, options),
   }),
   commands: ({ around }) => [
     around('insertBreak', ({ input, next, tx }) =>
@@ -278,22 +197,23 @@ export const TablePlugin = tablePlugin.extend(({ plugin }) => ({
       if (!tx) return next();
       return insertCellText(editor, tx, input) ?? next();
     }),
-    around('insertData', ({ editor, input, next }) => {
-      const { options } = plugin.of(editor);
-      const config = (options.initialState ?? options) as TablePluginOptions;
-      return aroundTableInsertData({ config, editor, input, next });
-    }),
-    around('replaceSlice', ({ editor, input, next, state }) => {
-      const { options } = plugin.of(editor);
-      const config = (options.initialState ?? options) as TablePluginOptions;
-      return aroundTableReplaceSlice({
-        config,
+    around('insertData', ({ editor, input, next }) =>
+      aroundTableInsertData({
+        config: resolveTableConfig(editor),
+        editor,
+        input,
+        next,
+      })
+    ),
+    around('replaceSlice', ({ editor, input, next, state }) =>
+      aroundTableReplaceSlice({
+        config: resolveTableConfig(editor),
         editor,
         input,
         next,
         runTx: (fn) => state.transaction(fn),
-      });
-    }),
+      })
+    ),
     ...(['deleteSlice', 'delete'] as const).map((command) =>
       around(command, ({ editor, input, next, state, tx: activeTx }) =>
         aroundTableDelete({

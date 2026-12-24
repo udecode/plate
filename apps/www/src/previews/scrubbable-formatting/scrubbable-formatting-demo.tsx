@@ -18,6 +18,12 @@ import {
   pathEquals,
   rangeEdges,
   rangeIsCollapsed,
+  nodesEntries,
+  nodesSet,
+  nodesUnset,
+  selectionGet,
+  valueGet,
+  valueReplace,
 } from 'platejs';
 import {
   EditorRoot,
@@ -247,7 +253,7 @@ const summarize = <T,>(rows: ReadonlyArray<readonly [T, number]>, def: T) => {
 };
 
 export const readScrubFormatting = (editor: PlateEditor) => {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const range = sel && !rangeIsCollapsed(sel) ? sel : null;
   const at = range ?? [];
   const [start, end] = range ? rangeEdges(range) : [];
@@ -255,7 +261,7 @@ export const readScrubFormatting = (editor: PlateEditor) => {
   const weights: Array<readonly [number, number]> = [];
   const slants: Array<readonly [number, number]> = [];
   const underlines: Array<readonly [number, number]> = [];
-  for (const [leaf, path] of editor.read.nodes.entries({
+  for (const [leaf, path] of nodesEntries(editor, {
     at,
     match: isTextNode,
   })) {
@@ -271,7 +277,7 @@ export const readScrubFormatting = (editor: PlateEditor) => {
   const aligns: Array<readonly [Align, number]> = [];
   const leadings: Array<readonly [number, number]> = [];
   let releaded = false;
-  for (const [block] of editor.read.nodes.entries({
+  for (const [block] of nodesEntries(editor, {
     at,
     match: isElementNode,
   })) {
@@ -354,7 +360,7 @@ export const applyScrubPatch = (
   history: 'merge' | 'new-batch' = 'new-batch'
 ) =>
   editor.update({ history }, (tx) => {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const at = sel && !rangeIsCollapsed(sel) ? sel : [];
     const o = { at, match: isTextNode, split: true };
     for (const [k, v, d] of [
@@ -363,14 +369,14 @@ export const applyScrubPatch = (
       ['scrubUnderline', patch.underline, DEFAULTS.underline],
     ] as const) {
       if (v === undefined) continue;
-      if (v === d) tx.nodes.unset(k, o);
-      else tx.nodes.set({ [k]: v }, o);
+      if (v === d) nodesUnset(tx, k, o);
+      else nodesSet(tx, { [k]: v }, o);
     }
     const block: Record<string, unknown> = {};
     if (patch.align) block.textAlign = patch.align;
     if (patch.lineHeight !== undefined) block.lineHeight = patch.lineHeight;
     if (Object.keys(block).length > 0) {
-      tx.nodes.set(block, { at, match: isElementNode });
+      nodesSet(tx, block, { at, match: isElementNode });
     }
   });
 
@@ -382,13 +388,13 @@ export const startScrub = (editor: PlateEditor, kind: Kind) => {
   const start = readScrubFormatting(editor);
   let opened = false;
   return (dx: number, dy: number) => {
-    const before = editor.read.value();
+    const before = valueGet(editor);
     applyScrubPatch(
       editor,
       dragScrubPatch(kind, start, dx, dy),
       opened ? 'merge' : 'new-batch'
     );
-    opened ||= editor.read.value() !== before;
+    opened ||= valueGet(editor) !== before;
   };
 };
 
@@ -945,7 +951,7 @@ export default function ScrubbableFormattingDemo() {
                   icon={RotateCcwIcon}
                   onClick={() =>
                     editor.update({ history: 'new-batch' }, (tx) =>
-                      tx.value.replace({ children: createInitialScrubValue() })
+                      valueReplace(tx, { children: createInitialScrubValue() })
                     )
                   }
                 >

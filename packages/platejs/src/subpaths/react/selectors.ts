@@ -12,6 +12,7 @@ import {
   HistoryReplayPort,
   type NodeKey,
   sameValue,
+  isEditorViewing,
 } from '../../core';
 import { countWork } from '../../core/ports';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
@@ -353,7 +354,7 @@ export function useEditorSelector<T>(
     [depsRef, subKey, target]
   );
   const getStoreStamp = () => {
-    const ver = target.read.version?.() ?? 0;
+    const ver = target?.state.version ?? 0;
     if (!parsed[5] && !parsed[4]) return ver;
     const dom = parsed[4] ? EDITOR_DOM_RUNTIME.get(target) : undefined;
     return `${ver}:${Number(parsed[5] && getEditorReadOnlyState(target))}:${Number(parsed[5] && getEditorViewingState(target))}:${Number(Boolean(dom?.focused))}:${Number(Boolean(dom?.composing))}`;
@@ -363,7 +364,7 @@ export function useEditorSelector<T>(
     return selector(
       caretStore?.resolveView(
         target,
-        follow === 'root' ? (target.read.view.root() ?? 'main') : undefined
+        follow === 'root' ? (target.state.root ?? 'main') : undefined
       ) ?? target
     );
   }, [caretStore, follow, selector, target]);
@@ -393,8 +394,8 @@ export function useEditorReadOnly(): boolean {
       (editor &&
         (getEditorReadOnlyState(editor) ||
           getEditorViewingState(editor) ||
-          editor.read.view.isReadOnly() ||
-          editor.read.view.isViewing()))
+          editor.state.readOnly ||
+          isEditorViewing(editor)))
     )
   );
 }

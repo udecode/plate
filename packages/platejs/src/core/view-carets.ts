@@ -6,6 +6,8 @@ import {
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { getOrInit, isFunction } from './plugin-utils';
+import { childrenGet, valueGet } from './queries/roots';
+import { selectionGet } from './queries/selection';
 import { trySelectionRoot } from './selection-root';
 import type { InternalSession } from './session';
 import {
@@ -97,7 +99,7 @@ function unwrapRootEditor(view: Editor): Editor {
 
 const getViewRootKey = (canonical: Editor): string =>
   VIEW_ROOTS.get(canonical) ??
-  normalizeBookmarkRoot(canonical.read?.view?.root?.()) ??
+  normalizeBookmarkRoot(canonical.state?.root) ??
   'main';
 
 const resolveView = (view: Editor, explicitRoot?: string) => {
@@ -419,7 +421,7 @@ function takeOwnership(
       rootEditor,
       state.owner,
       previous,
-      before ?? rootEditor.read.value(),
+      before ?? valueGet(rootEditor),
       state.generation
     );
   }
@@ -453,7 +455,7 @@ export function unregisterMountedView(view: Editor): void {
 export function registerMountedView(view: Editor, root?: string): () => void {
   const { canonical, rootEditor, rootKey } = resolveView(
     view,
-    root ?? canonicalView(view).read?.view?.root?.()
+    root ?? canonicalView(view)?.state.root
   );
   const prevRootKey = VIEW_ROOTS.get(canonical);
   if (prevRootKey !== undefined && prevRootKey !== rootKey) {
@@ -507,7 +509,7 @@ export function resolveParkedViewCaret(view: Editor): Selection | null {
   if (bookmark.selection.kind === 'raw') return bookmark.selection.selection;
   const session = getSessionForKeyLookup(rootEditor);
   if (!session) return null;
-  const children = canonical.read.children(bookmark.root);
+  const children = childrenGet(canonical, bookmark.root);
   const { anchor, focus } = bookmark.selection;
   const anchorHit = findLeafByKey(children, session, anchor.key);
   const focusHit =
@@ -544,7 +546,7 @@ export function keepViewBookmark(
     rootEditor,
     canonical,
     sel,
-    canonical.read.value(),
+    valueGet(canonical),
     receipt
   );
 }
@@ -561,7 +563,7 @@ export function claimViewCaret(
     rootEditor,
     canonical,
     rootKey,
-    rootEditor.read.selection()
+    selectionGet(rootEditor)
   );
   view.tx((tx) => tx.setSelection(sel), {
     origin: opts?.origin ?? 'view-caret:claim',

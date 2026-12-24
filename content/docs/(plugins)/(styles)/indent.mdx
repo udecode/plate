@@ -142,7 +142,9 @@ Plugin for indenting block elements. It injects an `indent` prop into the elemen
 
 ## API Reference
 
-### `editor.plugin(IndentPlugin).update.increase`
+Import standalone indent helpers from `platejs` (or `platejs/react`).
+
+### `indentIncrease`
 
 Indents the selected block(s) in the editor and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks.
 
@@ -150,9 +152,10 @@ Indents the selected block(s) in the editor and returns `true` when at least one
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
-### `editor.plugin(IndentPlugin).update.decrease`
+### `indentDecrease`
 
 Decreases the indentation of the selected blocks and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks, and outer list items clear their list fields.
 
@@ -160,11 +163,10 @@ Decreases the indentation of the selected blocks and returns `true` when at leas
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
-
-
-### `editor.plugin(IndentPlugin).update.set`
+### `indentSet`
 
 Sets a positive integer `indent` level on matching non-list blocks, clamped to `indentMax` when configured. Passing `0` or a negative number clears `indent`.
 
@@ -172,21 +174,22 @@ Sets a positive integer `indent` level on matching non-list blocks, clamped to `
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `level` | `number` | Target indent level. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
-### `editor.plugin(IndentPlugin).update.setParagraphIndent`
+### `indentSetParagraphIndent`
 
 Sets or clears continuous paragraph indents in CSS pixels on matching blocks and returns `true` when at least one writable block changed. Setting a positive `indentStart` replaces discrete `indent` on non-list blocks and clamps to `indentMax * offset` when `indentMax` is configured. List items and continuation blocks inside a list family ignore `indentStart` and `firstLineIndent` writes while still accepting `indentEnd`.
 
 ```tsx
-editor.plugin(IndentPlugin).update.setParagraphIndent({
+indentSetParagraphIndent(editor, {
   indentStart: 36,
   indentEnd: 24,
   firstLineIndent: 18,
 });
 
-editor.plugin(IndentPlugin).update.setParagraphIndent({
+indentSetParagraphIndent(editor, {
   indentStart: 36,
   firstLineIndent: -18,
 });
@@ -196,10 +199,11 @@ editor.plugin(IndentPlugin).update.setParagraphIndent({
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `values` | `ParagraphIndentInput` | Continuous pixel values (`indentStart`, `indentEnd`, `firstLineIndent`). Pass `0` or `null` to clear a property; omit keys to leave them unchanged. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
-### `editor.plugin(IndentPlugin).update.setTabStops`
+### `indentSetTabStops`
 
 Replaces custom `tabStops` (`Array<{ alignment: 'left' | 'center' | 'right'; positionPx: number }>`) on matching writable blocks and returns `true` when at least one block changed. Passing an empty list removes `tabStops`.
 
@@ -207,10 +211,11 @@ Replaces custom `tabStops` (`Array<{ alignment: 'left' | 'center' | 'right'; pos
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `stops` | `readonly ParagraphTabStop[]` | Custom tab stops positioned in CSS pixels from the paragraph's leading content edge (up to 64 stops; stops within `2px` collapse). |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
-### `editor.plugin(IndentPlugin).update.clear`
+### `indentClear`
 
 Removes `indentStart`, `indentEnd`, and `firstLineIndent` from matching blocks, and removes `indent` from matching non-list blocks while leaving list depth intact.
 
@@ -218,6 +223,7 @@ Removes `indentStart`, `indentEnd`, and `firstLineIndent` from matching blocks, 
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
 ## Types
@@ -246,16 +252,14 @@ Flat options for targeting blocks to indent, outdent, set, or clear.
 
 ## Toolbar buttons
 
-`IndentToolbarButton` renders a split button whose primary action calls `update.increase()` and whose popover edits Left (`indentStart`), Right (`indentEnd`), and Special (`None`, `First line`, or `Hanging` via `firstLineIndent`) indents in points. `OutdentToolbarButton` calls `update.decrease()`. Custom toolbar controls can call the plugin updates directly:
+`IndentToolbarButton` renders a split button whose primary action calls `indentIncrease(editor)` and whose popover edits Left (`indentStart`), Right (`indentEnd`), and Special (`None`, `First line`, or `Hanging` via `firstLineIndent`) indents in points. `OutdentToolbarButton` calls `indentDecrease(editor)`. Custom toolbar controls can call the standalone helpers directly:
 
 ```tsx
-import { IndentPlugin, useEditor } from 'platejs/react';
+import { indentDecrease, indentIncrease, useEditor } from 'platejs/react';
 
 const editor = useEditor();
-const { update } = editor.plugin(IndentPlugin);
-
 <>
-  <ToolbarButton onClick={() => update.increase()}>Indent</ToolbarButton>
-  <ToolbarButton onClick={() => update.decrease()}>Outdent</ToolbarButton>
+  <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
+  <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
 </>
 ```

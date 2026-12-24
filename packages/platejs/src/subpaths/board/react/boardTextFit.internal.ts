@@ -1,4 +1,9 @@
-import { BaseBoardPlugin, type BoardSize } from '../../../features/board';
+import { selectionSet } from '../../../core';
+import {
+  boardRemove,
+  boardShape,
+  type BoardSize,
+} from '../../../features/board';
 import type {
   BoardCamera,
   BoardToolbarClearance,
@@ -66,7 +71,6 @@ export const createBoardTextFit = ({
   surface: () => HTMLElement | null;
   writable: () => boolean;
 }>) => {
-  const boards = editor.plugin(BaseBoardPlugin);
   const observedText = new Map<HTMLElement, string>();
   const mountedText = new Map<string, HTMLElement>();
   const pendingConfirm = new Set<string>();
@@ -228,7 +232,7 @@ export const createBoardTextFit = ({
   ) => {
     if (!isConnected() || !writable() || suggesting()) return;
 
-    const latest = boards.read.shape(pending.id);
+    const latest = boardShape(editor, pending.id);
 
     if (!latest || latest.kind !== 'shape' || latest.node !== pending.node) {
       return;
@@ -240,8 +244,8 @@ export const createBoardTextFit = ({
 
     runWithoutSaving(mounted, () => {
       mounted.update((tx) => {
-        tx.plugin(BaseBoardPlugin).remove([pending.id]);
-        if (onlySelf) tx.selection.set(null);
+        boardRemove(tx, [pending.id]);
+        if (onlySelf) selectionSet(tx, null);
       });
     });
     if (onlySelf) deselectOnBoard();
@@ -269,7 +273,7 @@ export const createBoardTextFit = ({
 
     if (!pending) return;
 
-    const entry = boards.read.shape(pending.id);
+    const entry = boardShape(editor, pending.id);
 
     if (!entry || entry.kind !== 'shape' || entry.node !== pending.node) {
       ephemeralText = null;

@@ -5,14 +5,70 @@ import {
   type Editor,
   type ElementNode,
   getPlainText,
+  type InternalSession,
   isElementNode,
   isTextNode,
   type Path,
   pathEquals,
+  PromptEditorPolicyPort,
   type Transaction,
+  childrenGet,
+  getEditableElement,
+  getEditorRootElement,
+  nodeGet,
+  nodesSplit,
+  isEditorComposing,
+  selectionGet,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
+import { getRawSession } from '../../core/commit-pipeline';
+import {
+  getTxDraft,
+  TX_DRAFT,
+  TX_SURFACE_EDITOR,
+} from '../../core/tx-internal';
 
-/** Commit tag applied by `PromptEditorPlugin.api.syncValue` so change listeners skip controlled echoes. */
+interface PromptEditorRuntime {
+  readonly isTriggerActive: (target: Editor) => boolean;
+  readonly message: (target: Editor) => string;
+  readonly setMessage: (
+    tx: Transaction,
+    target: Editor,
+    message: string
+  ) => boolean;
+  readonly submit: (target: Editor) => boolean;
+  readonly syncValue: (target: Editor, value: string) => boolean;
+}
+
+const PROMPT_EDITOR_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<object, PromptEditorRuntime>();
+
+const resolvePromptEditor = (target: Editor | Transaction): Editor =>
+  (target as unknown as Record<symbol, Editor | undefined>)[
+    TX_SURFACE_EDITOR
+  ] ??
+  (TX_DRAFT in target
+    ? (getTxDraft(target as Transaction)?.params.editor as Editor)
+    : (target as Editor));
+
+const getPromptEditorRuntime = (editor: Editor): PromptEditorRuntime => {
+  const session = getRawSession(editor);
+  let rt = PROMPT_EDITOR_RUNTIMES.get(session);
+  if (!rt) {
+    // Ensure PromptEditorPlugin's `.extend(...)` hook initializes and registers the runtime.
+    const entry = editor.kit?.pluginsByKey?.get('prompt_editor');
+    if (entry) editor._resolvePlugin('prompt_editor', entry.handle);
+    rt = PROMPT_EDITOR_RUNTIMES.get(session);
+  }
+  if (!rt) {
+    throw new Error('PromptEditorPlugin is not installed on this editor.');
+  }
+  return rt;
+};
+
+/** Commit tag applied by `promptEditorSyncValue` so change listeners skip controlled echoes. */
 export const PROMPT_EDITOR_RECEIVE_TAG = 'prompt-editor-receive';
 
 const ACTIVE_AT_QUERY_RE = /(?:^|[\s"'])@[^\s]*$/;
@@ -126,7 +182,7 @@ interface DomFormLike {
 
 const defaultIsMenuOpen = (editor: Editor): boolean => {
   const root: DomElementLike | null | undefined =
-    editor.api?.dom?.root?.() ?? editor.api?.dom?.editable?.();
+    getEditorRootElement(editor) ?? getEditableElement(editor);
   if (!root) return false;
   const listboxId = root.getAttribute('aria-controls');
   if (!listboxId) return false;
@@ -139,7 +195,7 @@ const defaultIsMenuOpen = (editor: Editor): boolean => {
 };
 
 const defaultIsTriggerActive = (editor: Editor): boolean => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   if (
     !selection ||
     selection.kind !== 'text' ||
@@ -148,7 +204,7 @@ const defaultIsTriggerActive = (editor: Editor): boolean => {
   ) {
     return false;
   }
-  const node = editor.read.node(selection.anchor.path, selection.root);
+  const node = nodeGet(editor, selection.anchor.path, selection.root);
   if (!node || !isTextNode(node)) return false;
   const beforeCaret = node.text.slice(0, selection.anchor.offset);
   return ACTIVE_AT_QUERY_RE.test(beforeCaret);
@@ -225,7 +281,7 @@ const defaultParseValue = (message: string, editor: Editor): Descendant[] => {
 
 const submitClosestForm = (editor: Editor): boolean => {
   const root: DomElementLike | null | undefined =
-    editor.api?.dom?.root?.() ?? editor.api?.dom?.editable?.();
+    getEditorRootElement(editor) ?? getEditableElement(editor);
   const form = root?.closest?.('form');
   if (!form?.elements) return false;
 
@@ -495,8 +551,10 @@ function applySetMessageInTx(
       ? parsed
       : [{ children: [{ text: '' }], type: 'paragraph' }];
   const currentCount = tx.children().length;
-  if (currentCount > 0) tx.removeNodes([], 0, currentCount);
-  tx.insertNodes([], 0, children);
+  if (currentCount > 0) {
+    nodesReplaceChildren(tx, [], { at: [], count: currentCount, index: 0 });
+  }
+  nodesInsert(tx, children, { at: [0] });
   if (hadSelection) {
     const lastBlockIdx = children.length - 1;
     const lastBlock = children[lastBlockIdx];
@@ -530,7 +588,7 @@ export const PromptEditorPlugin = definePlugin({
       state.get('parseValue') ?? initial?.parseValue ?? defaultParseValue;
     return {
       setMessage: (value: string): boolean => {
-        const current = getSerialize()(editor.read.children(), editor);
+        const current = getSerialize()(childrenGet(editor), editor);
         if (current === value) return false;
         const committed = editor.tx((tx) => {
           applySetMessageInTx(tx, editor, getParse(), value);
@@ -552,10 +610,13 @@ export const PromptEditorPlugin = definePlugin({
 
   let commitSeq = 0;
   let receiveDepth = 0;
-  let lastSynced: {
-    children: readonly Descendant[];
-    value: string;
-  } | null = null;
+  const lastSyncedByRoot = new Map<
+    string,
+    {
+      children: readonly Descendant[];
+      value: string;
+    }
+  >();
 
   const getSerialize = () =>
     store.get('serializeValue') ??
@@ -573,78 +634,96 @@ export const PromptEditorPlugin = definePlugin({
     store.get('isKnownChip') ?? initial?.isKnownChip ?? (() => false);
   const getOnSubmit = () => store.get('onSubmit') ?? initial?.onSubmit ?? null;
 
-  const submit = (): boolean => {
-    const view = editor.read.view as
-      | {
-          readonly isComposing?: boolean | (() => boolean);
-          readonly isReadOnly?: () => boolean;
-        }
-      | undefined;
-    const composing =
-      typeof view?.isComposing === 'function'
-        ? view.isComposing()
-        : Boolean(view?.isComposing);
-    if (composing || view?.isReadOnly?.()) {
+  const isTriggerActiveFor = (target: Editor): boolean =>
+    getIsTriggerActive()(target);
+
+  const messageFor = (target: Editor): string =>
+    getSerialize()(childrenGet(target), target);
+
+  const submitFor = (target: Editor): boolean => {
+    if (isEditorComposing(target) || target.state.readOnly) {
       return false;
     }
-    if (getIsMenuOpen()(editor)) return false;
+    if (getIsMenuOpen()(target)) return false;
 
     const onSubmit = getOnSubmit();
     if (onSubmit) {
-      const message = getSerialize()(editor.read.children(), editor);
-      return onSubmit({ editor, message }) !== false;
+      const message = getSerialize()(childrenGet(target), target);
+      return onSubmit({ editor: target, message }) !== false;
     }
-    return submitClosestForm(editor);
+    return submitClosestForm(target);
   };
 
+  const syncValueFor = (target: Editor, value: string): boolean => {
+    if (target.state.readOnly) return false;
+    const rootKey = target.state.root ?? 'main';
+    const currentChildren = childrenGet(target);
+    const lastSynced = lastSyncedByRoot.get(rootKey);
+    if (
+      lastSynced &&
+      lastSynced.value === value &&
+      lastSynced.children === currentChildren
+    ) {
+      return false;
+    }
+    const currentMessage = getSerialize()(currentChildren, target);
+    if (currentMessage === value) {
+      lastSyncedByRoot.set(rootKey, { children: currentChildren, value });
+      return false;
+    }
+
+    const seqBefore = commitSeq;
+    receiveDepth += 1;
+    if (receiveDepth === 1) store.set('isReceiving', true);
+    try {
+      target.tx(
+        (tx) => {
+          applySetMessageInTx(tx, target, getParse(), value);
+        },
+        {
+          merge: false,
+          origin: PROMPT_EDITOR_RECEIVE_TAG,
+          save: false,
+          tags: [PROMPT_EDITOR_RECEIVE_TAG],
+        }
+      );
+    } finally {
+      receiveDepth -= 1;
+      if (receiveDepth === 0) store.set('isReceiving', false);
+    }
+
+    if (commitSeq === seqBefore + 1) {
+      lastSyncedByRoot.set(rootKey, { children: childrenGet(target), value });
+    } else {
+      lastSyncedByRoot.delete(rootKey);
+    }
+    return true;
+  };
+
+  const apiObj = {
+    getMessage: (): string => messageFor(editor),
+    isTriggerActive: (): boolean => isTriggerActiveFor(editor),
+    message: (): string => messageFor(editor),
+    submit: (): boolean => submitFor(editor),
+    syncValue: (value: string): boolean => syncValueFor(editor, value),
+  };
+
+  const rawSession = getRawSession(editor);
+  PROMPT_EDITOR_RUNTIMES.set(rawSession, {
+    isTriggerActive: isTriggerActiveFor,
+    message: messageFor,
+    setMessage: (tx: Transaction, target: Editor, message: string) =>
+      applySetMessageInTx(tx, target, getParse(), message),
+    submit: submitFor,
+    syncValue: syncValueFor,
+  });
+  (rawSession as InternalSession).replacePort(PromptEditorPolicyPort, {
+    isTriggerActive: (ed: Editor) =>
+      getPromptEditorRuntime(ed).isTriggerActive(ed),
+  });
+
   return {
-    api: () => ({
-      getMessage: (): string => getSerialize()(editor.read.children(), editor),
-      isTriggerActive: (): boolean => getIsTriggerActive()(editor),
-      message: (): string => getSerialize()(editor.read.children(), editor),
-      submit,
-      syncValue: (value: string): boolean => {
-        const currentChildren = editor.read.children();
-        if (
-          lastSynced &&
-          lastSynced.value === value &&
-          lastSynced.children === currentChildren
-        ) {
-          return false;
-        }
-        const currentMessage = getSerialize()(currentChildren, editor);
-        if (currentMessage === value) {
-          lastSynced = { children: currentChildren, value };
-          return false;
-        }
-
-        const seqBefore = commitSeq;
-        receiveDepth += 1;
-        if (receiveDepth === 1) store.set('isReceiving', true);
-        try {
-          editor.tx(
-            (tx) => {
-              applySetMessageInTx(tx, editor, getParse(), value);
-            },
-            {
-              merge: false,
-              origin: PROMPT_EDITOR_RECEIVE_TAG,
-              save: false,
-              tags: [PROMPT_EDITOR_RECEIVE_TAG],
-            }
-          );
-        } finally {
-          receiveDepth -= 1;
-          if (receiveDepth === 0) store.set('isReceiving', false);
-        }
-
-        lastSynced =
-          commitSeq === seqBefore + 1
-            ? { children: editor.read.children(), value }
-            : null;
-        return true;
-      },
-    }),
+    api: () => apiObj,
     commands: ({ around }) => [
       around('replaceSlice', ({ input, next }: any) => {
         const rawSlice = input?.slice;
@@ -653,7 +732,7 @@ export const PromptEditorPlugin = definePlugin({
 
         const mentionType = getMentionType(editor);
         const existingChips = mentionType
-          ? collectDocMentions(editor.read.children(), mentionType)
+          ? collectDocMentions(childrenGet(editor), mentionType)
           : new Set<string>();
         const isKnownChip = getIsKnownChip();
 
@@ -741,24 +820,24 @@ export const PromptEditorPlugin = definePlugin({
         if (commit?.docChanged) {
           commitSeq += 1;
           if (!commit.meta?.tags?.includes(PROMPT_EDITOR_RECEIVE_TAG)) {
-            lastSynced = null;
+            lastSyncedByRoot.clear();
           }
         }
       },
     },
     read: () => ({
       isTriggerActive: (): boolean => getIsTriggerActive()(editor),
-      message: (): string => getSerialize()(editor.read.children(), editor),
+      message: (): string => getSerialize()(childrenGet(editor), editor),
     }),
     shortcuts: {
       newline: {
         handler: () => {
-          if (editor.read.view?.isReadOnly?.()) return false;
+          if (editor?.state.readOnly) return false;
           editor.update((tx) => {
             const sel = tx.selection();
             const blockIdx =
               sel?.kind === 'text' ? (sel.anchor.path[0] ?? 0) : null;
-            tx.nodes.split();
+            nodesSplit(tx);
             if (blockIdx !== null) {
               const nextIdx = blockIdx + 1;
               if (tx.children()[nextIdx]) {
@@ -777,7 +856,7 @@ export const PromptEditorPlugin = definePlugin({
       send: {
         handler: () => {
           if (getIsMenuOpen()(editor)) return false;
-          submit();
+          submitFor(editor);
           return true;
         },
         keys: 'enter',
@@ -789,3 +868,36 @@ export const PromptEditorPlugin = definePlugin({
     }),
   };
 });
+
+/** Serializes the current prompt editor content on `editor` into a message string. */
+export const promptEditorMessage = (editor: Editor): string =>
+  getPromptEditorRuntime(editor).message(editor);
+
+/** Returns whether a prompt mention/slash trigger is active at the current caret on `editor`. */
+export const promptEditorIsTriggerActive = (editor: Editor): boolean =>
+  getPromptEditorRuntime(editor).isTriggerActive(editor);
+
+/** Submits the current prompt editor content via `onSubmit` or the enclosing form. */
+export const promptEditorSubmit = (editor: Editor): boolean =>
+  getPromptEditorRuntime(editor).submit(editor);
+
+/** Syncs a controlled string `value` into `editor` without echoing back to change listeners. */
+export const promptEditorSyncValue = (editor: Editor, value: string): boolean =>
+  getPromptEditorRuntime(editor).syncValue(editor, value);
+
+/** Replaces the prompt editor document with `message` on `target` (editor or transaction). */
+export const promptEditorSetMessage = (
+  target: Editor | Transaction,
+  message: string
+): boolean => {
+  const editor = resolvePromptEditor(target);
+  const rt = getPromptEditorRuntime(editor);
+  if (TX_DRAFT in target) {
+    return rt.setMessage(target as Transaction, editor, message);
+  }
+  let res = false;
+  editor.update((tx) => {
+    res = rt.setMessage(tx, editor, message);
+  });
+  return res;
+};

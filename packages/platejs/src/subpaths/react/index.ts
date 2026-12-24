@@ -92,7 +92,11 @@ export * from '../code-block/react/highlight';
 export * from '../list/react/markers';
 export * from '../basic/react/placeholder';
 export { type NavigationFlashTargetOptions } from './attributes';
-export { NavigationFeedbackPlugin } from '../navigation/react/feedback';
+export {
+  navigationFeedbackClear,
+  navigationFeedbackFlashTarget,
+  NavigationFeedbackPlugin,
+} from '../navigation/react/feedback';
 export {
   EditorProvider,
   type EditorProviderProps,

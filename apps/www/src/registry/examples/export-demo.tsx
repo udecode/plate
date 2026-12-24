@@ -7,9 +7,8 @@ import {
   MoreHorizontalIcon,
 } from 'lucide-react';
 import type { Descendant, Editor as PlateEditor, Value } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { encodeCommentAnchor } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { authoredSetView, authoredView } from 'platejs/authored';
+import { commentsApplyRemote, encodeCommentAnchor } from 'platejs/comments';
 import {
   BoldPlugin,
   createEditor,
@@ -75,8 +74,7 @@ function MoreMenu() {
   const editor = useEditor();
   const { browse, disabled, input } = useImportFilePicker();
   const suggesting = useEditorSelector(
-    (current) =>
-      current.plugin(AuthoredPlugin).read.view().intent === 'propose',
+    (current) => authoredView(current).intent === 'propose',
     { dependsOn: 'authored' }
   );
   const [open, setOpen] = React.useState(false);
@@ -101,9 +99,7 @@ function MoreMenu() {
           <DropdownMenuCheckboxItem
             checked={suggesting}
             onCheckedChange={(checked) =>
-              editor
-                .plugin(AuthoredPlugin)
-                .api.setView({ intent: checked ? 'propose' : 'edit' })
+              authoredSetView(editor, { intent: checked ? 'propose' : 'edit' })
             }
           >
             Suggesting
@@ -264,7 +260,7 @@ function createBriefEditor() {
   const path = [3, 0];
   const createdAt = '2026-12-18T10:05:00.000Z';
 
-  editor.plugin(CommentsPlugin).api.applyRemote({
+  commentsApplyRemote(editor, {
     upserts: [
       {
         anchor:

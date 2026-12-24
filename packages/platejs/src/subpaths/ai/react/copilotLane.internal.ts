@@ -1,4 +1,5 @@
 import type { Descendant, Editor, NodeKey, Point } from '../../../core';
+import { fieldGet, nodeGet, nodeKey } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 
 export type CopilotLaneAnchor = Readonly<{
@@ -132,13 +133,7 @@ export function flushCopilotLaneTxOps(editor: Editor): void {
   const owner = resolveCopilotOwnerEditor(editor);
   const reg = REGISTRIES.get(owner);
   if (!reg) return;
-  const readField = (
-    owner.read as {
-      readonly getField?: (f: typeof COPILOT_LANE_TX_FIELD) => number;
-    }
-  ).getField;
-  const committedToken =
-    typeof readField === 'function' ? readField(COPILOT_LANE_TX_FIELD) : null;
+  const committedToken = fieldGet(owner, COPILOT_LANE_TX_FIELD) ?? null;
   const ops =
     committedToken !== null && committedToken > 0
       ? reg.pendingTxOps.get(committedToken)
@@ -202,16 +197,17 @@ export function openCopilotSpeculativeLane<
 ): CopilotSpeculativeLane<TTail, TMeta> {
   const reg = getRegistry(editor);
   const laneAnchor = options.anchor;
-  const root = laneAnchor.root ?? editor.read.view.root() ?? 'main';
+  const root = laneAnchor.root ?? editor.state.root ?? 'main';
   const blockPath = options.anchor.at.path.slice(0, 1);
-  const blockNode = editor.read.node(
+  const blockNode = nodeGet(
+    editor,
     blockPath,
     root === 'main' ? undefined : root
   );
   const resolvedNodeKey =
     options.anchor.nodeKey ??
     (blockNode
-      ? editor.read.key(blockNode, root === 'main' ? undefined : root)
+      ? nodeKey(editor, blockNode, root === 'main' ? undefined : root)
       : null);
 
   let currentSnap: CopilotLaneSnapshot<TTail, TMeta> = Object.freeze({

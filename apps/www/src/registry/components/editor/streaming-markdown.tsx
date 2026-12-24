@@ -9,7 +9,11 @@ import {
   isTextNode,
   nodeLast,
 } from 'platejs';
-import { MarkdownPlugin } from 'platejs/markdown';
+import {
+  MarkdownPlugin,
+  markdownParseSlice,
+  markdownStream,
+} from 'platejs/markdown';
 import * as React from 'react';
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
 import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
@@ -94,17 +98,13 @@ function StreamingMarkdownStaticBlock({
   editorClassName?: string;
   fallbackClassName: string;
 }>) {
-  const markdownApi = React.useMemo(
-    () => editor.plugin(MarkdownPlugin).api,
-    [editor]
-  );
   const fragment = React.useMemo<Value | undefined>(() => {
-    const parsed = markdownApi.parseSlice(block, { lossPolicy: 'allow' });
+    const parsed = markdownParseSlice(editor, block, { lossPolicy: 'allow' });
 
     return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
       : undefined;
-  }, [block, markdownApi]);
+  }, [block, editor]);
 
   return fragment ? (
     <EditorStatic
@@ -139,13 +139,9 @@ export function StreamingMarkdown({
   tailSlot,
 }: StreamingMarkdownProps) {
   const deferred = React.useDeferredValue(markdown);
-  const markdownApi = React.useMemo(
-    () => editor.plugin(MarkdownPlugin).api,
-    [editor]
-  );
   const stream = React.useMemo(
-    () => (streaming ? markdownApi.stream({ lossPolicy: 'allow' }) : null),
-    [markdownApi, streaming]
+    () => (streaming ? markdownStream(editor, { lossPolicy: 'allow' }) : null),
+    [editor, streaming]
   );
 
   React.useEffect(() => () => stream?.reset(), [stream]);
@@ -180,12 +176,14 @@ export function StreamingMarkdown({
         : undefined;
     }
 
-    const parsed = markdownApi.parseSlice(tailSource, { lossPolicy: 'allow' });
+    const parsed = markdownParseSlice(editor, tailSource, {
+      lossPolicy: 'allow',
+    });
 
     return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
       : undefined;
-  }, [markdownApi, stream, tailSource]);
+  }, [editor, stream, tailSource]);
 
   const resolvedTailSlot = tailSlot ?? `${dataSlot}-tail`;
   const wrapperRef = React.useRef<HTMLDivElement>(null);

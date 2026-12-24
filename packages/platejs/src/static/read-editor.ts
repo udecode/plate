@@ -1,6 +1,8 @@
+import { valueGet } from '../core';
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
 import type { CompiledKit } from '../core/plugins';
+import { createEditorState, type ReadState } from '../core/reader';
 import {
   type Descendant,
   type DocumentValue,
@@ -11,6 +13,32 @@ import {
 import { EMPTY_STATIC_KIT } from './kit';
 import type { StaticReactNode } from './types';
 
+function attachScopedReaderState(
+  target: Record<string, unknown>,
+  source: Editor,
+  normalizedRoot: string | undefined
+): Editor {
+  const build = (): ReadState => {
+    const base = source['~state'];
+    return normalizedRoot !== undefined
+      ? { ...base, root: normalizedRoot }
+      : base;
+  };
+  Object.defineProperties(target, {
+    state: {
+      configurable: true,
+      enumerable: false,
+      get: () => createEditorState(build()),
+    },
+    '~state': {
+      configurable: true,
+      enumerable: false,
+      get: build,
+    },
+  });
+  return target as unknown as Editor;
+}
+
 export function scopeStaticEditorToRoot(
   baseEditor: Editor | undefined,
   targetRoot: string | undefined,
@@ -19,7 +47,7 @@ export function scopeStaticEditorToRoot(
   if (!baseEditor) return baseEditor;
   const normalizedTarget =
     targetRoot && targetRoot.length > 0 ? targetRoot : 'main';
-  const currentRoot = baseEditor.read?.view?.root?.() ?? 'main';
+  const currentRoot = baseEditor?.state?.root ?? 'main';
   let scoped: Editor = baseEditor;
   if (normalizedTarget !== currentRoot) {
     const baseRead = baseEditor.read as unknown as Record<string, unknown>;
@@ -64,35 +92,39 @@ export function scopeStaticEditorToRoot(
             : {}),
         }
       : undefined;
-    scoped = {
-      ...baseEditor,
-      read: {
-        ...baseRead,
-        ...(baseChildren
-          ? {
-              children: (r?: string) =>
-                baseChildren.call(baseRead, r ?? normalizedTarget),
-            }
-          : {}),
-        ...(baseNode
-          ? {
-              node: (at: Path, r?: string) =>
-                baseNode.call(baseRead, at, r ?? normalizedTarget),
-            }
-          : {}),
-        ...(baseKey
-          ? {
-              key: (target: unknown, r?: string) =>
-                baseKey.call(baseRead, target, r ?? normalizedTarget),
-            }
-          : {}),
-        ...(scopedNodes ? { nodes: scopedNodes } : {}),
-        view: {
-          ...baseView,
-          root: () => normalizedTarget,
+    scoped = attachScopedReaderState(
+      {
+        ...baseEditor,
+        read: {
+          ...baseRead,
+          ...(baseChildren
+            ? {
+                children: (r?: string) =>
+                  baseChildren.call(baseRead, r ?? normalizedTarget),
+              }
+            : {}),
+          ...(baseNode
+            ? {
+                node: (at: Path, r?: string) =>
+                  baseNode.call(baseRead, at, r ?? normalizedTarget),
+              }
+            : {}),
+          ...(baseKey
+            ? {
+                key: (target: unknown, r?: string) =>
+                  baseKey.call(baseRead, target, r ?? normalizedTarget),
+              }
+            : {}),
+          ...(scopedNodes ? { nodes: scopedNodes } : {}),
+          view: {
+            ...baseView,
+            root: () => normalizedTarget,
+          },
         },
       },
-    } as unknown as Editor;
+      baseEditor,
+      normalizedTarget === 'main' ? undefined : normalizedTarget
+    );
   }
   if (
     fallbackEditor &&
@@ -101,13 +133,17 @@ export function scopeStaticEditorToRoot(
     typeof scoped.plugin === 'function'
   ) {
     const scopedForPlugin = scoped;
-    return {
-      ...scopedForPlugin,
-      plugin: (handle: any) => {
-        const live = fallbackEditor.plugin(handle);
-        return live?.installed ? live : scopedForPlugin.plugin(handle);
+    return attachScopedReaderState(
+      {
+        ...scopedForPlugin,
+        plugin: (handle: any) => {
+          const live = fallbackEditor.plugin(handle);
+          return live?.installed ? live : scopedForPlugin.plugin(handle);
+        },
       },
-    };
+      scopedForPlugin,
+      undefined
+    );
   }
   return scoped;
 }
@@ -139,24 +175,37 @@ export function prefixKey(node: Descendant, previous: object | undefined) {
 
 export function withDocumentRead<T>(source: Editor | undefined, read: () => T) {
   if (!source) return read();
-  const descriptor = Object.getOwnPropertyDescriptor(source, 'read');
-  if (!descriptor?.configurable) {
-    throw new Error(
-      'Cannot guard source reads while a document view was reading'
-    );
-  }
-  Object.defineProperty(source, 'read', {
-    configurable: true,
-    get() {
+  const keys = ['read', 'state', '~state'] as const;
+  const saved: Array<readonly [string, PropertyDescriptor]> = [];
+  for (const k of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(source, k);
+    if (!descriptor) {
+      if (k === 'read') {
+        throw new Error(
+          'Cannot guard source reads while a document view was reading'
+        );
+      }
+      continue;
+    }
+    if (!descriptor.configurable) {
       throw new Error(
-        'Source editor accessed while a document view was reading'
+        'Cannot guard source reads while a document view was reading'
       );
-    },
-  });
+    }
+    saved.push([k, descriptor]);
+  }
+  const trap = () => {
+    throw new Error('Source editor accessed while a document view was reading');
+  };
+  for (const [k] of saved) {
+    Object.defineProperty(source, k, { configurable: true, get: trap });
+  }
   try {
     return read();
   } finally {
-    Object.defineProperty(source, 'read', descriptor);
+    for (const [k, descriptor] of saved) {
+      Object.defineProperty(source, k, descriptor);
+    }
   }
 }
 
@@ -176,7 +225,7 @@ export function staticView(
   if (!views) staticViews.set(owner, (views = new WeakMap()));
   const previous = views.get(first);
   if (previous) {
-    const value = previous.read.value();
+    const value = valueGet(previous);
     if (
       value.records === doc.records &&
       value.meta === doc.meta &&
@@ -512,5 +561,34 @@ export function createStaticReadEditor(
     },
     use: (handle: any) => (readEditorObj.plugin as (h: any) => any)(handle),
   };
+  const staticReadState: ReadState = {
+    destroyed: false,
+    doc,
+    docVersion: 0,
+    getField: (readEditorObj.read as { getField: ReadState['getField'] })
+      .getField,
+    getNodeKey: nodeKey,
+    isProjected: false,
+    readOnly: true,
+    root: rootName === 'main' ? undefined : rootName,
+    schema: effectiveKit.schema,
+    selection: null,
+    selectionVersion: 0,
+    storedMarks: null,
+    version: 0,
+  };
+  const staticEditorState = createEditorState(staticReadState);
+  Object.defineProperties(readEditorObj, {
+    state: {
+      configurable: true,
+      enumerable: false,
+      value: staticEditorState,
+    },
+    '~state': {
+      configurable: true,
+      enumerable: false,
+      value: staticReadState,
+    },
+  });
   return readEditorObj as unknown as Editor;
 }

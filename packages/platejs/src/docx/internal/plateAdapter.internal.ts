@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid';
 
 import { AuthoredPlugin, projectAuthoredDocument } from '../../authored';
+import { authoredView } from '../../authored/api';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
@@ -358,16 +359,11 @@ export const readAuthoredView = (
   editor: Editor
 ): Readonly<{ preview?: 'accepted' | 'proposed' }> | undefined => {
   try {
-    const inst = editor.plugin(AuthoredPlugin) as unknown as {
-      api?: { view?: () => { preview?: 'accepted' | 'proposed' } };
-      installed?: boolean;
-      read?: { view?: () => { preview?: 'accepted' | 'proposed' } };
-    };
-    if (typeof inst?.api?.view === 'function') {
-      return inst.api.view();
-    }
-    if (inst?.installed && typeof inst.read?.view === 'function') {
-      return inst.read.view();
+    if (
+      editor.getPort?.(AuthoredPolicyPort) ||
+      editor.plugin(AuthoredPlugin).installed
+    ) {
+      return authoredView(editor);
     }
   } catch {
     // ignore
@@ -2368,11 +2364,6 @@ export const getPlateRuntime = (editor: Editor): PlateRuntime => {
 
 export const getCompiledPlateModel = (editor: Editor): CompiledPlateModel =>
   getPlateRuntime(editor).model;
-
-export const getCompiledPlatePlugin = (
-  editor: Editor,
-  name: string
-): AdaptedPlugin | undefined => getPlateRuntime(editor).plugins[name];
 
 export type NodeMappingContribution = Readonly<{
   declaration: Readonly<Record<string, unknown>>;

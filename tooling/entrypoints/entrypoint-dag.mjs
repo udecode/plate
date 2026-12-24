@@ -31,9 +31,14 @@ export const entrypointDags = {
   '@platejs/test': {
     entrypoints: {
       device: headless(
-        privateDirectory('device', ['playwright', 'root'], [], {
-          peerDependencies: ['@playwright/test'],
-        })
+        privateDirectory(
+          'device',
+          ['playwright', 'root'],
+          ['platejs/testing'],
+          {
+            peerDependencies: ['@playwright/test'],
+          }
+        )
       ),
       playwright: headless(
         directory('playwright', ['root'], ['platejs', 'platejs/testing'], {
@@ -41,7 +46,7 @@ export const entrypointDags = {
         })
       ),
       react: client(
-        directory('react', [], ['platejs/react'], {
+        directory('react', [], ['platejs', 'platejs/react'], {
           peerDependencies: ['@testing-library/react', 'react', 'react-dom'],
         })
       ),

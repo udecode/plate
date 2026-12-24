@@ -13,6 +13,7 @@ import {
   SuperscriptIcon,
   UnderlineIcon,
 } from 'lucide-react';
+import { isEditorViewing } from 'platejs';
 import {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -89,7 +90,7 @@ export function FixedToolbarButtons({
   const page = React.useContext(FixedToolbarPage) ?? editor;
   const viewing = useEditorSelector(
     page,
-    (current) => current.read.view.isViewing(),
+    (current) => isEditorViewing(current),
     { dependsOn: 'readOnly' }
   );
   const readOnly = useEditorReadOnly();

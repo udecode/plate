@@ -124,50 +124,62 @@ const editor = createEditor({
 
 ## 转换
 
-每个字体插件都在插件入口上提供 `update.set(value)`、`update.toggle(value)`、`update.clear()`、`read.value()` 和 `read.isActive(value?)`（例如 `editor.plugin(FontColorPlugin).update.clear()` 或 `editor.update.color.clear()`）。
+从 `platejs`（或 `platejs/react`）导入独立字体辅助函数。每个字体插件都对应 `Set`、`Clear`、`Value` 和 `IsActive` 辅助函数（例如 `fontColorClear(editor)` 或 `fontColorValue(editor)`）。
 
-### `editor.update.backgroundColor.set`
+### `fontBackgroundColorSet`
 
 在选中的文本上设置字体背景色标记。
 
-<API name="editor.update.backgroundColor.set">
+<API name="fontBackgroundColorSet">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="value" type="string">
       要设置的背景色值（例如：`'#ff0000'`、`'red'`）。
     </APIItem>
   </APIParameters>
 </API>
 
-### `editor.update.color.set`
+### `fontColorSet`
 
 在选中的文本上设置字体颜色标记。
 
-<API name="editor.update.color.set">
+<API name="fontColorSet">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="value" type="string">
       要设置的颜色值（例如：`'#0000ff'`、`'blue'`）。
     </APIItem>
   </APIParameters>
 </API>
 
-### `editor.update.fontFamily.set`
+### `fontFamilySet`
 
 在选中的文本上设置字体标记。
 
-<API name="editor.update.fontFamily.set">
+<API name="fontFamilySet">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="value" type="string">
       要设置的字体值（例如：`'Arial'`、`'Times New Roman'`）。
     </APIItem>
   </APIParameters>
 </API>
 
-### `editor.update.fontSize.set`
+### `fontSizeSet`
 
 在选中的文本上设置字体大小标记。
 
-<API name="editor.update.fontSize.set">
+<API name="fontSizeSet">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="value" type="string">
       要设置的字体大小值（例如：`'16px'`、`'1.2em'`）。
     </APIItem>

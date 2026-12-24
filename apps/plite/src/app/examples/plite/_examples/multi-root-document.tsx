@@ -1,8 +1,10 @@
 import {
+  childrenGet,
   definePlugin,
   defineStateField,
   type EditorCommit,
-  type Descendant,
+  type Reader,
+  lastCommitGet,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -45,11 +47,8 @@ const documentTitlePlugin = definePlugin('documentTitle', {
   stateFields: [documentTitle],
 });
 
-const rootText = (state: {
-  nodes: { children: () => readonly Descendant[] };
-}) =>
-  state.nodes
-    .children()
+const rootText = (reader: Reader) =>
+  childrenGet(reader)
     .map((node) => {
       const children =
         'children' in node && Array.isArray(node.children) ? node.children : [];
@@ -130,9 +129,7 @@ const RootStatus = ({
   root?: string;
 }) => {
   const rootEditor = useRootEditor(root);
-  const text = useEditorSelector(rootEditor, (current) =>
-    rootText(current.read)
-  );
+  const text = useEditorSelector(rootEditor, (current) => rootText(current));
 
   return (
     <Badge
@@ -190,7 +187,7 @@ const MultiRootPanel = () => {
   const title = useStateFieldValue(documentTitle);
   const setTitleField = useSetStateField(documentTitle);
   const commitSummary = useEditorSelector((current) =>
-    formatCommit(current.read.lastCommit())
+    formatCommit(lastCommitGet(current))
   );
 
   const setTitle = (value: string) => {

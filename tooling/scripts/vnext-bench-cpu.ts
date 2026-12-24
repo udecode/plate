@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { nodesSplit, textInsertAt } from 'platejs';
 
 GlobalRegistrator.register();
 
@@ -71,7 +72,9 @@ const type200Ms = measureMedian(() => {
   });
   const t0 = performance.now();
   for (let i = 0; i < 200; i += 1) {
-    ed.tx((tx) => tx.insertText([250, 0], 10 + i, 'a'), { merge: true });
+    ed.tx((tx) => textInsertAt(tx, { offset: 10 + i, path: [250, 0] }, 'a'), {
+      merge: true,
+    });
   }
   const elapsed = performance.now() - t0;
   unhook();
@@ -91,7 +94,9 @@ const isolatedType200Ms = (() => {
   let cursor = 10;
   const median = measureMedian(() => {
     for (let i = 0; i < 200; i += 1) {
-      ed.tx((tx) => tx.insertText([250, 0], cursor, 'a'), { merge: true });
+      ed.tx((tx) => textInsertAt(tx, { offset: cursor, path: [250, 0] }, 'a'), {
+        merge: true,
+      });
       cursor += 1;
     }
   });
@@ -104,7 +109,7 @@ const isolatedType200Ms = (() => {
 const splitJoin100Ms = measureMedian(() => {
   const ed = createEditor(kit, makeBlocks(50));
   for (let i = 0; i < 100; i += 1) {
-    ed.tx((tx) => tx.splitNode([10, 0], 8));
+    ed.tx((tx) => nodesSplit(tx, { at: [10, 0], position: 8 }));
     ed.tx((tx) => tx.joinNodes([11]));
   }
   ed.destroy();

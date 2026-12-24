@@ -1,3 +1,4 @@
+import { valueGet } from '../core';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
 import { type AnyPlugin, getPluginExtendFns } from '../core/plugins';
@@ -106,9 +107,8 @@ function renderStaticHtmlSync(
 
   const resolvedDoc: DocumentValue = Array.isArray(effectiveSource)
     ? { children: effectiveSource }
-    : 'read' in effectiveSource &&
-        typeof effectiveSource.read?.value === 'function'
-      ? effectiveSource.read.value()
+    : '~state' in effectiveSource
+      ? valueGet(effectiveSource)
       : (effectiveSource as DocumentValue);
 
   if (effectiveKit && !live) validateStaticDocument(effectiveKit, resolvedDoc);
@@ -257,9 +257,8 @@ function renderStaticHtmlSync(
     } else {
       const initialValue = Array.isArray(effectiveSource)
         ? effectiveSource
-        : 'read' in effectiveSource &&
-            typeof effectiveSource.read?.value === 'function'
-          ? effectiveSource.read.value()
+        : '~state' in effectiveSource
+          ? valueGet(effectiveSource)
           : (effectiveSource as DocumentValue);
       const docValue: DocumentValue = Array.isArray(initialValue)
         ? { children: initialValue }
@@ -374,13 +373,15 @@ export function renderStaticHtml(
     ) {
       return rendered;
     }
-    const plugin = source.kit.pluginsByKey.get('ink');
-    if (!plugin) return rendered;
-    const ink = source.plugin(plugin.handle).read;
-    if (typeof ink.overlayStaticHtml !== 'function') return rendered;
+    const inkEntry = source.kit.pluginsByKey.get('ink');
+    const inkPortal = inkEntry && source.plugin(inkEntry.handle);
+    const overlayStaticHtml = (
+      inkPortal?.installed ? Reflect.get(inkPortal, 'read') : undefined
+    )?.overlayStaticHtml as ((html: string) => string) | undefined;
+    if (typeof overlayStaticHtml !== 'function') return rendered;
     return rendered.then((result) => ({
       ...result,
-      data: ink.overlayStaticHtml(result.data),
+      data: overlayStaticHtml(result.data),
     }));
   } catch (error) {
     return Promise.reject(

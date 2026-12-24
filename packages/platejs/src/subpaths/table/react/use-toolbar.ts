@@ -12,11 +12,17 @@ import {
   getPlainText,
   isElementNode,
   type NodeKey,
+  getEditableElement,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  selectionGet,
 } from '../../../core';
 import {
-  BaseTablePlugin,
   type TableElement,
   TableMap,
+  tableCanSplit,
+  tableLockState,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../features/table';
 import { isTableGridLocked } from '../../../features/table/presentation.internal';
@@ -132,14 +138,14 @@ const resolveTableHostElement = (
   editor: Editor,
   tableNodeKey: TableNodeKey
 ): HTMLElement | null => {
-  const entry = editor.read.nodes.get(tableNodeKey as NodeKey);
+  const entry = nodesGet(editor, tableNodeKey as NodeKey);
   const tableNode =
     entry && isElementNode(entry[0]) && entry[0].type === 'table'
       ? entry[0]
       : null;
   if (!tableNode) return null;
   const editable =
-    (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
+    (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
   return resolveTableDomNode(editor, editable, tableNodeKey, tableNode);
 };
 
@@ -165,7 +171,7 @@ const resolveInsideTableKey = (
   target: Element
 ): TableNodeKey | null => {
   const editable =
-    (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
+    (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
   if (!editable?.contains(target)) return null;
 
   const wrapperEl = target.closest('[data-table-wrapper="true"]');
@@ -182,7 +188,7 @@ const resolveInsideTableKey = (
   while (cur && editable.contains(cur)) {
     const key = cur.getAttribute('data-editor-node-key');
     if (key) {
-      const entry = editor.read.nodes.get(key);
+      const entry = nodesGet(editor, key);
       if (entry && isElementNode(entry[0]) && entry[0].type === 'table') {
         return isInsideTableTarget(editor, key, target) ? key : null;
       }
@@ -196,7 +202,7 @@ const resolveInsideTableKey = (
 const getSelectionTableKey = (editor: Editor): TableNodeKey | null => {
   const tableSel = readActiveTableSelection(editor);
   if (tableSel?.tableKey) return tableSel.tableKey;
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (!sel) return null;
   const root =
     'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
@@ -211,9 +217,9 @@ const getSelectionTableKey = (editor: Editor): TableNodeKey | null => {
   if (!candidatePath) return null;
   for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
     const prefix = candidatePath.slice(0, depth);
-    const node = editor.read.node(prefix, root);
+    const node = nodeGet(editor, prefix, root);
     if (node && isElementNode(node) && node.type === 'table') {
-      return editor.read.key(node, root);
+      return nodeKey(editor, node, root);
     }
   }
   return null;
@@ -265,7 +271,7 @@ function syncTableToolbarDismissalListeners(
   }
 
   const editableEl =
-    (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
+    (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
   const doc =
     activeBarDoc ??
     editableEl?.ownerDocument ??
@@ -280,7 +286,7 @@ function syncTableToolbarDismissalListeners(
     if (pointerEvent.button !== 0 || pointerEvent.ctrlKey) return;
 
     const editable =
-      (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
+      (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
     if (editable && !editable.isConnected) {
       setDismissedTableToolbar(editor, null);
       return;
@@ -331,7 +337,7 @@ function syncTableToolbarDismissalListeners(
     if (store.dismissedTableKey === null) return;
 
     const editable =
-      (editor.api?.dom?.editable?.() as HTMLElement | null | undefined) ?? null;
+      (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
     if (editable && !editable.isConnected) {
       setDismissedTableToolbar(editor, null);
       return;
@@ -354,7 +360,7 @@ function syncTableToolbarDismissalListeners(
     const key = store.dismissedTableKey;
     if (key === null) return;
 
-    const entry = editor.read.nodes.get(key as NodeKey);
+    const entry = nodesGet(editor, key as NodeKey);
     const liveTable =
       entry && isElementNode(entry[0]) && entry[0].type === 'table'
         ? entry[0]
@@ -565,18 +571,18 @@ export function useTableToolbarState(
       const viewState = readAuthoredViewState(innerEditor);
       const liveTable =
         resolveTableLocation(innerEditor, tableNodeKey)?.element ?? null;
-      const tablePlugin = innerEditor.plugin(BaseTablePlugin);
-      const tableApi = tablePlugin.installed ? tablePlugin.api : null;
-      const nextLockState = tableApi
-        ? tableApi.lockState(
+      const hasTable = innerEditor.kit.pluginsByKey.has('table');
+      const nextLockState = hasTable
+        ? tableLockState(
+            innerEditor,
             isFloatingMode && liveTable ? { at: liveTable } : undefined
           )
         : UNLOCKED_TABLE_LOCK_STATE;
       const nextCanSubdivide =
-        !tableApi || options.singleCell === false
+        !hasTable || options.singleCell === false
           ? false
-          : tableApi.canSplit({ columns: 2 });
-      const nextCanUnmerge = tableApi ? tableApi.canSplit() : false;
+          : tableCanSplit(innerEditor, { columns: 2 });
+      const nextCanUnmerge = hasTable ? tableCanSplit(innerEditor) : false;
       return {
         authoredPreview: viewState.authoredPreview,
         canSubdivideSelection: nextCanSubdivide,
@@ -689,7 +695,7 @@ export function useTableToolbarState(
     copy,
     element,
     gridLocked: effectiveGridLocked,
-    installed: Boolean(editor?.plugin(BaseTablePlugin).installed),
+    installed: Boolean(editor?.kit.pluginsByKey.has('table')),
     isDisabled,
     lockState,
     readOnly,

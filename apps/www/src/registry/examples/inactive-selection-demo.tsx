@@ -2,8 +2,28 @@
 
 import { cn } from 'cn';
 import { LinkIcon } from 'lucide-react';
-import { isTextNode } from 'platejs';
-import { EditorRoot, LinkPlugin, useCreateEditor } from 'platejs/react';
+import {
+  isTextNode,
+  focusEditor,
+  nodesAbove,
+  nodesFind,
+  pointsAfter,
+  rangesGet,
+  scrollEditorIntoView,
+  selectionCollapse,
+  selectionGet,
+  selectionIsExpanded,
+  selectionSet,
+  textString,
+  valueReplace,
+} from 'platejs';
+import {
+  EditorRoot,
+  LinkPlugin,
+  useCreateEditor,
+  linkParseDraft,
+  linkUpsert,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -34,13 +54,13 @@ export default function InactiveSelectionDemo() {
     initialValue: inactiveSelectionValue,
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...ListKit, ...LinkKit],
   });
-  const parsed = editor.plugin(LinkPlugin).api.parseDraft(draft?.url ?? '');
+  const parsed = linkParseDraft(editor, draft?.url ?? '');
 
   const selectedLink = () => {
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     return selection
-      ? editor.read.nodes.above({ at: selection, type: LinkPlugin })
+      ? nodesAbove(editor, { at: selection, type: LinkPlugin })
       : undefined;
   };
 
@@ -48,15 +68,19 @@ export default function InactiveSelectionDemo() {
     const link = selectedLink();
 
     if (link) {
-      const range = editor.read.ranges.get(link[1]);
+      const range = rangesGet(editor, link[1]);
 
-      if (range) editor.update.selection.set(range);
+      if (range && !editor.state.readOnly) {
+        editor.update((tx) => {
+          selectionSet(tx, range);
+        });
+      }
 
       return;
     }
 
     const { phrase } = suggestedLink;
-    const entry = editor.read.nodes.find({
+    const entry = nodesFind(editor, {
       at: [],
       match: (node) => isTextNode(node) && node.text.includes(phrase),
     });
@@ -66,37 +90,45 @@ export default function InactiveSelectionDemo() {
     const [{ text }, path] = entry;
     const start = text.indexOf(phrase);
 
-    editor.update.selection.set({
-      anchor: { offset: start, path },
-      focus: { offset: start + phrase.length, path },
-    });
+    if (!editor.state.readOnly) {
+      editor.update((tx) => {
+        selectionSet(tx, {
+          anchor: { offset: start, path },
+          focus: { offset: start + phrase.length, path },
+        });
+      });
+    }
   };
 
   const openDraft = () => {
-    const suggested = !editor.read.selection.isExpanded();
+    const suggested = !selectionIsExpanded(editor);
 
     if (suggested) selectLinkTarget();
     // The selection is painted only when the editor itself loses focus to a
     // marked control, so focus it before the URL field takes over.
-    editor.api.dom.focus();
+    focusEditor(editor);
 
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     if (selection) {
-      editor.api.dom.scrollIntoView(selection.focus, {
+      scrollEditorIntoView(editor, selection.focus, {
         scrollMode: 'if-needed',
       });
     }
     setDraft({
-      phrase: selection ? editor.read.text.string(selection) : '',
+      phrase: selection ? textString(editor, selection) : '',
       suggested,
       url: selectedLink()?.[0].url ?? suggestedLink.url,
     });
   };
 
   const cancelDraft = () => {
-    if (draft?.suggested) editor.update.selection.collapse({ edge: 'end' });
-    editor.api.dom.focus();
+    if (draft?.suggested && !editor.state.readOnly) {
+      editor.update((tx) => {
+        selectionCollapse(tx, { edge: 'end' });
+      });
+    }
+    focusEditor(editor);
   };
 
   const applyDraft = (event: React.SubmitEvent) => {
@@ -105,21 +137,21 @@ export default function InactiveSelectionDemo() {
     if (!parsed.ok) return;
 
     editor.update((tx) => {
-      tx.plugin(LinkPlugin).upsert({ url: parsed.url });
+      linkUpsert(tx, { url: parsed.url });
 
       const selection = tx.selection();
       const link =
-        selection && tx.nodes.above({ at: selection, type: LinkPlugin });
-      const after = link && tx.points.after(link[1]);
+        selection && nodesAbove(tx, { at: selection, type: LinkPlugin });
+      const after = link && pointsAfter(tx, link[1]);
 
-      if (after) tx.selection.set(after);
+      if (after) selectionSet(tx, after);
     });
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   const reset = () => {
     editor.update((tx) => {
-      tx.value.replace({ children: inactiveSelectionValue });
+      valueReplace(tx, { children: inactiveSelectionValue });
     });
     setEdited(false);
   };

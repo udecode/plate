@@ -2,17 +2,26 @@ import {
   AuthoredPolicyPort,
   type Commit,
   ContentSlice,
+  deselectEditor as coreDeselectEditor,
   type Descendant,
   type Editor as CoreEditor,
   type ElementNode,
+  insertClipboardData as coreInsertClipboardData,
   isElementNode,
   LockPolicyPort,
   type NodeKey,
   type Path,
+  type PortToken,
+  readClipboardSlice as coreReadClipboardSlice,
   subscribeEditorViewState as coreSubscribeEditorViewState,
   type Transaction,
+  writeClipboardSelection as coreWriteClipboardSelection,
+  nodesGet,
+  nodesPath,
+  valueGet,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { runHistoryMeta } from '../../../core/queries/editor';
 import {
   clearDOMSelection,
   isComposingKeyEvent,
@@ -23,8 +32,9 @@ import {
 import {
   findUniqueShapeHolder,
   getBoardPresentationToken,
+  readInstalledBoardNodeType,
 } from '../../../features/board/vnextBoardCore.internal';
-import { BaseUploadPlugin } from '../../../features/upload';
+import { BaseUploadPlugin, uploadAdmit } from '../../../features/upload';
 import {
   type BasePluginInput,
   createEditorView,
@@ -313,7 +323,7 @@ export const isBoardRootNonWritable = (
 
   if (!lock) return false;
   if (lock.isRootLocked(root)) return true;
-  const boardPath = editor.read.nodes.path(boardKey);
+  const boardPath = nodesPath(editor, boardKey);
 
   return Boolean(boardPath && lock.isPathLocked(boardPath));
 };
@@ -332,16 +342,16 @@ export const hasNonWritableAt = (
 
   if (!lock) return false;
   if (typeof target === 'string' || typeof target === 'number') {
-    let found = editor.read.nodes.get(target, 'main');
+    let found = nodesGet(editor, target, 'main');
     let foundRoot: string | undefined = found ? 'main' : undefined;
 
     if (!found) {
-      const { roots } = editor.read.value();
+      const { roots } = valueGet(editor);
 
       if (roots) {
         for (const rootName of Object.keys(roots)) {
           if (!Object.hasOwn(roots, rootName)) continue;
-          const hit = editor.read.nodes.get(target, rootName);
+          const hit = nodesGet(editor, target, rootName);
 
           if (hit) {
             found = hit;
@@ -445,6 +455,15 @@ export const pastedUploadFiles = ({
 const IMAGE_URL_RE =
   /^(?:https?:\/\/\S+\.(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#]\S*)?|data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/iu;
 
+const MEDIA_NORMALIZE_PORT: PortToken<
+  (type: string, rawUrl: string) => { readonly url: string } | undefined
+> = Object.freeze({
+  description: 'media.normalizeUrl',
+  id:
+    /*#__PURE__*/
+    Symbol.for('platejs.port.media.normalizeUrl'),
+});
+
 export const readImageLink = (
   editor: RuntimeEditor,
   rawText: string
@@ -452,26 +471,29 @@ export const readImageLink = (
   const text = rawText.trim();
 
   if (!text || !IMAGE_URL_RE.test(text)) return undefined;
-  const plugin =
-    editor.kit.pluginsByKey.get('image') ?? editor.kit.pluginsByKey.get('img');
-  if (!plugin) return undefined;
-  const image = editor.plugin(plugin.handle);
-  const api = image.api as {
-    normalizeUrl?: (url: string) => { url: string } | undefined;
-  };
-  const normalized = api.normalizeUrl?.(text);
+  const imageType =
+    readInstalledBoardNodeType(editor, 'image') ??
+    readInstalledBoardNodeType(editor, 'img');
+  if (!imageType) return undefined;
+  const normalizePort = editor.getPort(MEDIA_NORMALIZE_PORT);
+  const normalized = normalizePort ? normalizePort('image', text) : undefined;
   if (!normalized) return undefined;
 
   return {
     children: [{ text: '' }],
-    type: image.schema.type,
+    type: imageType,
     url: normalized.url,
   };
 };
 
 export const uploadDraftsOf = (editor: RuntimeEditor, tx: Transaction) =>
-  editor.plugin(BaseUploadPlugin).installed
-    ? tx.plugin(BaseUploadPlugin)
+  editor.kit?.pluginsByKey?.has(BaseUploadPlugin.key)
+    ? {
+        admit: (
+          files: FileList | readonly File[],
+          opts?: { readonly kind?: 'audio' | 'file' | 'image' | 'video' }
+        ) => uploadAdmit(tx, files, opts),
+      }
     : undefined;
 
 export const getPluginNodeClass = (type?: string): string | undefined =>
@@ -527,38 +549,13 @@ export const announceBoardMessage = (host: HTMLElement, text: string): void => {
 export const insertClipboardData = (
   editor: RuntimeEditor,
   data: DataTransfer
-): boolean => {
-  const api = editor.api as {
-    readonly clipboard?: {
-      readonly insertData?: (dataTransfer: DataTransfer) => unknown;
-    };
-    readonly dom?: {
-      readonly clipboard?: {
-        readonly insertData?: (dataTransfer: DataTransfer) => unknown;
-      };
-    };
-  };
-  const fn = api.dom?.clipboard?.insertData ?? api.clipboard?.insertData;
-
-  if (typeof fn !== 'function') return false;
-
-  return fn(data) !== false;
-};
+): boolean => coreInsertClipboardData(editor as CoreEditor, data);
 
 export const runWithoutSaving = (
   editor: RuntimeEditor,
   fn: () => void
 ): void => {
-  const update = editor.update as {
-    readonly history?: { readonly withoutSaving?: (run: () => void) => void };
-  };
-
-  if (typeof update.history?.withoutSaving === 'function') {
-    update.history.withoutSaving(fn);
-
-    return;
-  }
-  fn();
+  runHistoryMeta(editor as CoreEditor, { save: false }, fn);
 };
 
 export const runWithHistoryMerge = <T>(
@@ -582,37 +579,14 @@ export const runWithHistoryMerge = <T>(
 };
 
 export const deselectEditor = (editor: RuntimeEditor): void => {
-  const api = editor.api as {
-    readonly deselect?: () => void;
-    readonly dom?: { readonly deselect?: () => void };
-  };
-
-  if (typeof api.dom?.deselect === 'function') {
-    api.dom.deselect();
-
-    return;
-  }
-  api.deselect?.();
+  coreDeselectEditor(editor as CoreEditor);
 };
 
 export const writeSelectionToClipboard = (
   editor: RuntimeEditor,
   data: DataTransfer
 ): void => {
-  const api = editor.api as {
-    readonly clipboard?: {
-      readonly writeSelection?: (dataTransfer: DataTransfer) => void;
-    };
-    readonly dom?: {
-      readonly clipboard?: {
-        readonly writeSelection?: (dataTransfer: DataTransfer) => void;
-      };
-    };
-  };
-  const fn =
-    api.dom?.clipboard?.writeSelection ?? api.clipboard?.writeSelection;
-
-  fn?.(data);
+  coreWriteClipboardSelection(editor as CoreEditor, data);
 };
 
 export type ClipboardSliceReadResult =
@@ -623,24 +597,11 @@ export const readSliceFromClipboard = (
   editor: RuntimeEditor,
   data: DataTransfer
 ): ClipboardSliceReadResult => {
-  const api = editor.api as {
-    readonly clipboard?: {
-      readonly readSlice?: (
-        dataTransfer: DataTransfer
-      ) => ClipboardSliceReadResult | ContentSlice | null | undefined;
-    };
-    readonly dom?: {
-      readonly clipboard?: {
-        readonly readSlice?: (
-          dataTransfer: DataTransfer
-        ) => ClipboardSliceReadResult | ContentSlice | null | undefined;
-      };
-    };
-  };
-  const fn = api.dom?.clipboard?.readSlice ?? api.clipboard?.readSlice;
-
-  if (typeof fn !== 'function') return { kind: 'empty' };
-  const result = fn(data);
+  const result = coreReadClipboardSlice(editor as CoreEditor, data) as
+    | ClipboardSliceReadResult
+    | ContentSlice
+    | null
+    | undefined;
 
   if (!result || typeof result !== 'object') return { kind: 'empty' };
   if ('kind' in result && typeof result.kind === 'string') {

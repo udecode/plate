@@ -16,6 +16,7 @@ callback 在其契约支持时会接收当前插件的 context：
 
 ```ts
 import { definePlugin, schema } from 'platejs/react';
+import { nodesInsert } from 'platejs';
 
 export type UploadPluginState = {
   active: boolean;
@@ -39,7 +40,7 @@ export const UploadPlugin = definePlugin("upload", {
     isReady: () => !!state.selection(),
   }),
   update: ({ tx, schema }) => ({
-    insert: () => tx.nodes.insert({ children: [{ text: "" }], type: schema.type }),
+    insert: () => nodesInsert(tx, { children: [{ text: "" }], type: schema.type }),
   }),
 });
 ```
@@ -744,7 +745,7 @@ export const MyPlugin = definePlugin("myPlugin", {
     getData: () => String(store.get("customOption")),
   }),
   update: ({ tx }) => ({
-    run: () => tx.selection.collapse(),
+    run: () => selectionCollapse(tx),
   }),
 });
 

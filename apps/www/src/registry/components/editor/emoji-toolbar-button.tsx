@@ -1,6 +1,7 @@
 'use client';
 
 import { SmileIcon } from 'lucide-react';
+import { selectionGet, textInsert } from 'platejs';
 import { useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
@@ -17,10 +18,10 @@ export function EmojiToolbarButton(
   return (
     <EmojiPicker
       onEmojiSelect={(emoji) => {
-        if (editor.read.view.isReadOnly() || !editor.read.selection()) return;
+        if (editor.state.readOnly || !selectionGet(editor)) return;
 
         editor.update({ history: 'new-batch' }, (tx) => {
-          tx.text.insert(emoji);
+          textInsert(tx, emoji);
         });
       }}
     >

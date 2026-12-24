@@ -4,11 +4,15 @@ import {
   isTextNode,
   rangeEnd,
   rangeStart,
+  nodesAbove,
+  nodesById,
+  schemaGet,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { VIEW_LOCAL_PORTS } from '../../../core/view-local-ports';
 import {
-  BaseInkPlugin,
+  inkAdd,
+  inkStrokeText,
   type InkBox,
   type InkBrush,
   type InkDirection,
@@ -305,13 +309,13 @@ const resolveTargetRange = (
   if (relocated.status === 'orphaned') return null;
 
   const startOffset = pointOffsetInBlock(
-    editor.read.schema,
+    editor.state.schema,
     blockNode,
     blockPath,
     rangeStart(relocated.range)
   );
   const endOffset = pointOffsetInBlock(
-    editor.read.schema,
+    editor.state.schema,
     blockNode,
     blockPath,
     rangeEnd(relocated.range)
@@ -407,7 +411,7 @@ const measureInkAnchorInternal = (
     return null;
   }
   const view = host.view ?? editor;
-  const { schema } = view.read;
+  const schema = schemaGet(view);
 
   let blockId = target.blockId ?? '';
   let relocatedDocRange: Range | null = null;
@@ -436,7 +440,7 @@ const measureInkAnchorInternal = (
 
     relocatedDocRange = relocated.range;
     const startPoint = rangeStart(relocatedDocRange);
-    const lowest = view.read.nodes.above({
+    const lowest = nodesAbove(view, {
       at: startPoint.path,
       match: (node) => isElementNode(node) && !schema.isInline(node),
       mode: 'lowest',
@@ -457,7 +461,7 @@ const measureInkAnchorInternal = (
 
   if (!blockId) return null;
 
-  const entry = view.read((state) => state.nodes.byId(blockId));
+  const entry = view.read((state) => nodesById(state, blockId));
 
   if (!entry) return null;
 
@@ -589,7 +593,7 @@ const measureInkAnchorInternal = (
     };
   }
 
-  const binding = view.plugin(BaseInkPlugin).read.strokeText(blockId);
+  const binding = inkStrokeText(view, blockId);
   if (binding?.mode === 'stroke' && !binding.textModified) return null;
   if (!measured || !inkElementSpans(element, textBlock.text)) return null;
 
@@ -761,8 +765,8 @@ export const addAnchoredInkMark = (
   const view = resolveInkHost(editor).view ?? editor;
 
   if (
-    editor.read.view.isReadOnly() ||
-    view.read.view.isReadOnly() ||
+    editor.state.readOnly ||
+    view.state.readOnly ||
     readShownPreview(editor) !== undefined ||
     readShownPreview(view) !== undefined ||
     !Array.isArray(input.samples) ||
@@ -843,9 +847,9 @@ export const addAnchoredInkMark = (
   const policy = input.history === undefined ? {} : { history: input.history };
 
   editor.update(policy, (tx) => {
-    if (!tx.nodes.byId(anchor.blockId)) return;
+    if (!nodesById(tx, anchor.blockId)) return;
 
-    markId = tx.plugin(BaseInkPlugin).add({
+    markId = inkAdd(tx, {
       at,
       blocks: [
         {

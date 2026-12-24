@@ -18,6 +18,14 @@ import {
   isTextNode,
   pathEquals,
   pathParent,
+  focusEditor,
+  getEditableElement,
+  isEditorFocused,
+  nodesGet,
+  pointsStart,
+  scrollEditorIntoView,
+  selectionSet,
+  textInsert,
 } from 'platejs';
 import {
   type BibliographyEntry,
@@ -37,9 +45,17 @@ import {
   isValidCitationKeys,
   parseBibTeX,
 } from 'platejs/citations';
-import { createPageFootnotesLens } from 'platejs/footnote';
-import { FootnotePlugin, useFootnoteLabel } from 'platejs/footnote/react';
-import { BaseLockPlugin } from 'platejs/lock';
+import {
+  createPageFootnotesLens,
+  footnoteSelectDefinition,
+  footnoteDefinitions,
+} from 'platejs/footnote';
+import {
+  FootnotePlugin,
+  useFootnoteLabel,
+  footnoteFocusReference,
+} from 'platejs/footnote/react';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type Editor,
@@ -79,6 +95,7 @@ import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   BaseCitationPlugin,
+  insertCitation,
   BaseCitationTargetPlugin,
 } from './citation-plugin';
 
@@ -352,14 +369,14 @@ export const CitationGroundingPlugin = definePlugin('citationGrounding', {
       if (marks.length === 0 || !isTextNode(node)) return EMPTY_DECORATIONS;
 
       const blockPath = pathParent(path);
-      const root = view.read((state) => state.view.root()) ?? 'main';
+      const root = view.state.root ?? 'main';
       const blockMarks = marks.filter(
         ({ finding }) =>
           finding.root === root &&
           pathEquals(pathParent(finding.path), blockPath)
       );
       const block =
-        blockMarks.length > 0 ? view.read.nodes.get(blockPath)?.[0] : undefined;
+        blockMarks.length > 0 ? nodesGet(view, blockPath)?.[0] : undefined;
 
       if (!isElementNode(block)) return EMPTY_DECORATIONS;
 
@@ -556,7 +573,7 @@ export function CitationWorkspaceProvider({
     (finding: GroundingFinding, bottom: number) => {
       if (finding.path.length === 0) return;
 
-      editor.api.dom.scrollIntoView(pathParent(finding.path), {
+      scrollEditorIntoView(editor, pathParent(finding.path), {
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
           ? 'auto'
           : 'smooth',
@@ -571,7 +588,7 @@ export function CitationWorkspaceProvider({
   const inspectFinding = React.useCallback(
     (finding: GroundingFinding) => {
       const key = getFindingKey(finding);
-      const editable = editor.api.dom.editable();
+      const editable = getEditableElement(editor);
       const canvas = editable?.getBoundingClientRect();
       const panel = panelRef.current?.getBoundingClientRect();
       const panelBeside =
@@ -598,7 +615,7 @@ export function CitationWorkspaceProvider({
       const corrections = resolveCorrections(finding);
       const block =
         finding.path.length > 0
-          ? editor.read.nodes.get(pathParent(finding.path))?.[0]
+          ? nodesGet(editor, pathParent(finding.path))?.[0]
           : undefined;
 
       if (!corrections || !isElementNode(block)) return;
@@ -617,7 +634,7 @@ export function CitationWorkspaceProvider({
         for (const edit of edits) {
           const ranges = claim.toRanges(edit);
 
-          tx.text.insert(edit.to, {
+          textInsert(tx, edit.to, {
             at: {
               anchor: ranges[0].anchor,
               focus: (ranges.at(-1) ?? ranges[0]).focus,
@@ -845,7 +862,7 @@ function GroundingClaimPopover({ anchor }: { anchor: ClaimAnchor | null }) {
         data-slot="grounding-claim-popover"
         onInitialFocus={(event) => {
           // A click on the claim keeps its caret, so the figure stays editable.
-          if (editor.api.dom.isFocused()) event.preventDefault();
+          if (isEditorFocused(editor)) event.preventDefault();
         }}
         role="dialog"
         sideOffset={8}
@@ -940,10 +957,10 @@ export function CitationElement(
         return;
       }
       if (!readOnly) {
-        const startPoint = editor.read.points.start(target.path);
+        const startPoint = pointsStart(editor, target.path);
         if (startPoint) {
           editor.update((tx) => {
-            tx.selection.set({
+            selectionSet(tx, {
               anchor: startPoint,
               focus: startPoint,
             });
@@ -1174,7 +1191,8 @@ function CitationComboboxContent() {
             <InlineComboboxItem
               key={item.key}
               onSelect={(tx) => {
-                tx.plugin(CitationPlugin).insertCitation(
+                insertCitation(
+                  tx,
                   { keys: [item.key] },
                   { trailingSpace: true }
                 );
@@ -1198,7 +1216,8 @@ function CitationComboboxContent() {
             <InlineComboboxItem
               key={item.key}
               onSelect={(tx) => {
-                tx.plugin(CitationPlugin).insertCitation(
+                insertCitation(
+                  tx,
                   { keys: [item.key] },
                   { trailingSpace: true }
                 );
@@ -1224,9 +1243,9 @@ function SidenoteLensFocus({ refId }: { refId: string }) {
 
   React.useLayoutEffect(() => {
     lensEditor.update((tx) => {
-      tx.plugin(FootnotePlugin).selectDefinition({ ref: refId });
+      footnoteSelectDefinition(tx, { ref: refId });
     });
-    lensEditor.api.dom.focus();
+    focusEditor(lensEditor);
   }, [lensEditor, refId]);
 
   return null;
@@ -1243,10 +1262,9 @@ function SidenoteInlineEditor({
 }) {
   const modelEditor = useModelEditor();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const hostRoot = useEditorSelector(
-    (current) => current.read((state) => state.view.root()),
-    { dependsOn: ['state'] }
-  );
+  const hostRoot = useEditorSelector((current) => current.state.root, {
+    dependsOn: ['state'],
+  });
   const lens = React.useMemo(
     () =>
       createPageFootnotesLens([refId], {
@@ -1370,7 +1388,7 @@ export function TufteSidenoteLayout({
         return [] as Array<{ locked: boolean; ref: string; text: string }>;
       }
       const lock = editor.plugin(BaseLockPlugin);
-      const defs = fn.read.definitions();
+      const defs = footnoteDefinitions(editor);
       const seen = new Set<string>();
       const out: Array<{ locked: boolean; ref: string; text: string }> = [];
       for (const [node, defPath] of defs) {
@@ -1378,7 +1396,7 @@ export function TufteSidenoteLayout({
         if (!ref || seen.has(ref)) continue;
         seen.add(ref);
         const text = extractPlainText(node).trim();
-        const locked = Boolean(lock.installed && lock.read.isLocked(defPath));
+        const locked = Boolean(lock.installed && isLocked(editor, defPath));
         out.push({ locked, ref, text });
       }
       return out;
@@ -1502,7 +1520,10 @@ export function TufteSidenoteLayout({
                         setEditingRef(null);
                         const fn = editor.plugin(FootnotePlugin);
                         if (fn.installed) {
-                          fn.api.focusReference({ index: 0, ref: def.ref });
+                          footnoteFocusReference(editor, {
+                            index: 0,
+                            ref: def.ref,
+                          });
                         }
                       }}
                       title="Back to text"
@@ -1519,7 +1540,10 @@ export function TufteSidenoteLayout({
                             setEditingRef(null);
                             const fn = editor.plugin(FootnotePlugin);
                             if (fn.installed) {
-                              fn.api.focusReference({ index: 0, ref: def.ref });
+                              footnoteFocusReference(editor, {
+                                index: 0,
+                                ref: def.ref,
+                              });
                             }
                             return;
                           }
@@ -1539,7 +1563,10 @@ export function TufteSidenoteLayout({
                       requestAnimationFrame(() => {
                         const fn = editor.plugin(FootnotePlugin);
                         if (fn.installed) {
-                          fn.api.focusReference({ index: 0, ref: def.ref });
+                          footnoteFocusReference(editor, {
+                            index: 0,
+                            ref: def.ref,
+                          });
                         }
                       });
                     }}

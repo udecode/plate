@@ -29,7 +29,7 @@ A document's top level holds only `children`, `roots`, `meta` and `records`. `re
 
 ## Application schema
 
-Persistence uses a named envelope read from `editor.read.persisted()`. Validate unknown JSON at persistence boundaries with `isPersistedDocument(value)` from `platejs`:
+Persistence uses a named envelope read from `persistedGet(editor)`. Validate unknown JSON at persistence boundaries with `isPersistedDocument(value)` from `platejs`:
 
 ~~~ts
 type PersistedDocument = {
@@ -391,11 +391,11 @@ for pure tree checks and location math. Inside editor callbacks, grouped `state`
 and `tx` methods also understand the active root, schema, and draft.
 
 ```ts
-import { isElementNode, nodeText } from 'platejs';
+import { isElementNode, nodeText, nodesAbove } from 'platejs';
 
 const label = nodeText(element);
 const isElement = isElementNode(value);
-const link = editor.read.nodes.above({ type: 'link' });
+const link = nodesAbove(editor, { type: 'link' });
 ```
 
 Use a live node directly as a supported `at` target when a component already

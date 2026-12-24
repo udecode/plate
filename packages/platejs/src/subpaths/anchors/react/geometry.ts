@@ -13,6 +13,13 @@ import {
   pathEquals,
   pathCompare,
   selectionRoot,
+  childrenGet,
+  getEditableElement,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  resolveDOMNode,
+  toDOMRange,
 } from '../../../core';
 import {
   type ViewportRect,
@@ -164,15 +171,15 @@ function resolveLineBoxDomNode(
   editable?: HTMLElement | null
 ): HTMLElement | null {
   if (key != null) {
-    const byKey = editor.api?.dom?.resolveDOMNode?.(key);
+    const byKey = resolveDOMNode(editor, key);
     if (isHTMLElementNode(byKey)) return byKey;
   }
   if (node) {
-    const byNode = editor.api?.dom?.resolveDOMNode?.(node);
+    const byNode = resolveDOMNode(editor, node);
     if (isHTMLElementNode(byNode)) return byNode;
   }
   if (path && path.length > 0) {
-    const byPath = editor.api?.dom?.resolveDOMNode?.(path);
+    const byPath = resolveDOMNode(editor, path);
     if (isHTMLElementNode(byPath)) return byPath;
   }
   if (key != null && editable) {
@@ -201,9 +208,9 @@ function resolveLineBoxElement(
     if (editor) {
       const registered = EDITOR_DOM_RUNTIME.get(editor)?.anchors.get(target);
       if (registered) return registered;
-      const hit = editor.read.nodes.get(target);
+      const hit = nodesGet(editor, target);
       if (hit) {
-        const key = editor.read.key(hit[0]);
+        const key = nodeKey(editor, hit[0]);
         const domEl = resolveLineBoxDomNode(
           editor,
           key,
@@ -226,9 +233,9 @@ function resolveLineBoxElement(
       if (target.kind === 'element') return target.element;
       if (target.kind === 'node-id') {
         if (editor) {
-          const hit = editor.read.nodes.get(target.id, target.root);
+          const hit = nodesGet(editor, target.id, target.root);
           if (hit) {
-            const key = editor.read.key(hit[0], target.root);
+            const key = nodeKey(editor, hit[0], target.root);
             const domEl = resolveLineBoxDomNode(
               editor,
               key,
@@ -251,7 +258,7 @@ function resolveLineBoxElement(
       }
       if (target.kind === 'node-key') {
         if (editor) {
-          const byKey = editor.api?.dom?.resolveDOMNode?.(target.key);
+          const byKey = resolveDOMNode(editor, target.key);
           if (
             typeof HTMLElement !== 'undefined' &&
             byKey instanceof HTMLElement
@@ -260,7 +267,7 @@ function resolveLineBoxElement(
           }
           const path = resolveNodeKeyPath(editor, target.key);
           if (path) {
-            const node = editor.read.node(path, target.root) ?? null;
+            const node = nodeGet(editor, path, target.root) ?? null;
             const domEl = resolveLineBoxDomNode(
               editor,
               target.key,
@@ -279,8 +286,8 @@ function resolveLineBoxElement(
         );
       }
       if ((target.kind === 'path' || target.kind === 'node-path') && editor) {
-        const key = editor.read.key(target.path, target.root);
-        const node = editor.read.node(target.path, target.root) ?? null;
+        const key = nodeKey(editor, target.path, target.root);
+        const node = nodeGet(editor, target.path, target.root) ?? null;
         const domEl = resolveLineBoxDomNode(
           editor,
           key,
@@ -579,8 +586,8 @@ export function isRangeValidInEditor(
   } catch {
     return false;
   }
-  const aEntry = editor.read.nodes.get(range.anchor.path, root);
-  const fEntry = editor.read.nodes.get(range.focus.path, root);
+  const aEntry = nodesGet(editor, range.anchor.path, root);
+  const fEntry = nodesGet(editor, range.focus.path, root);
   if (!aEntry || !fEntry) return false;
   const [aNode] = aEntry;
   const [fNode] = fEntry;
@@ -649,7 +656,7 @@ function fuzzyRelocateQuoteInEditor(
       }
     }
   };
-  walk(editor.read.children(root), []);
+  walk(childrenGet(editor, root), []);
   if (fullText.length === 0) return null;
 
   const maxDist = Math.max(1, Math.ceil(exact.length * maxErrorRatio));
@@ -692,7 +699,7 @@ export function resolveRangeAnchorTarget(
     const targetRoot =
       target.root ?? (typeof quoteRoot === 'string' ? quoteRoot : undefined);
     const res = relocateTextQuoteAnchorInNodes(
-      editor.read.children(targetRoot),
+      childrenGet(editor, targetRoot),
       target.quote
     );
     if (res.status === 'found' || res.status === 'exact') {
@@ -737,7 +744,7 @@ export function measureResolvedRangeAnchorGeometry(
   explicitClipRect?: ViewportRect | null
 ): RangeAnchorGeometry | null {
   if (!isRangeValidInEditor(editor, range)) return null;
-  const domRange = editor.api?.dom?.toDOMRange?.(range);
+  const domRange = toDOMRange(editor, range);
   if (!domRange) return null;
 
   const isCollapsed =
@@ -1005,7 +1012,7 @@ function linearizeModelBlockText(editor: CoreEditor, node: Descendant): string {
       return;
     }
     if (!isElementNode(cur)) return;
-    if (editor.read.schema.isVoid(cur)) {
+    if (editor.state.schema.isVoid(cur)) {
       parts.push(LINE_BOX_VOID_SENTINEL);
       return;
     }
@@ -1502,20 +1509,20 @@ function resolveLineBoxModelNode(
 ): Descendant | null {
   if (!target || typeof target !== 'object') {
     if (typeof target === 'string') {
-      return editor.read.nodes.get(target)?.[0] ?? null;
+      return nodesGet(editor, target)?.[0] ?? null;
     }
     return null;
   }
   if ('kind' in target) {
     if (target.kind === 'node-id') {
-      return editor.read.nodes.get(target.id, target.root)?.[0] ?? null;
+      return nodesGet(editor, target.id, target.root)?.[0] ?? null;
     }
     if (target.kind === 'node-key') {
       const p = resolveNodeKeyPath(editor, target.key);
-      return p ? (editor.read.node(p, target.root) ?? null) : null;
+      return p ? (nodeGet(editor, p, target.root) ?? null) : null;
     }
     if (target.kind === 'path' || target.kind === 'node-path') {
-      return editor.read.node(target.path, target.root) ?? null;
+      return nodeGet(editor, target.path, target.root) ?? null;
     }
   }
   return null;
@@ -1638,7 +1645,7 @@ export function measureLineBoxAnchors(
     const editable =
       options?.editable ??
       EDITOR_DOM_RUNTIME.get(editorOrTarget)?.editableElement ??
-      editorOrTarget.api?.dom?.editable?.() ??
+      getEditableElement(editorOrTarget) ??
       null;
     const container =
       options && 'container' in options ? (options.container ?? null) : null;
@@ -1716,7 +1723,7 @@ export function measureRangeAnchors(
     optsObj?.editable ??
     (editor
       ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-        editor.api?.dom?.editable?.() ??
+        getEditableElement(editor) ??
         null)
       : null);
 

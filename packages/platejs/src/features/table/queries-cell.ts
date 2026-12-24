@@ -6,6 +6,11 @@ import {
   type Path,
   type Transaction,
   nodeText,
+  nodeGet,
+  nodesGet,
+  selectionGet,
+  valueGet,
+  nodesMove,
 } from '../../core';
 import { compileTableGrid } from './grid-cache.internal';
 import { buildTableSlotGrid } from './grid-layout.internal';
@@ -112,11 +117,11 @@ export function findTableAndCellInEditor(
 } | null {
   for (let depth = path.length; depth >= 1; depth -= 1) {
     const prefix = path.slice(0, depth);
-    const node = editor.read.node(prefix, root);
+    const node = nodeGet(editor, prefix, root);
     if (node && isElementNode(node) && isCellElement(node)) {
       if (depth < 3) return null;
       const tablePath = prefix.slice(0, depth - 2);
-      const tableNode = editor.read.node(tablePath, root);
+      const tableNode = nodeGet(editor, tablePath, root);
       if (
         !tableNode ||
         !isElementNode(tableNode) ||
@@ -147,22 +152,19 @@ export function resolveTableTarget(
   const target =
     typeof at === 'object' && 'id' in at && !('children' in at) ? at.id : at;
   if (typeof target !== 'string' && !isElementNode(target)) return null;
-  const current = fallback ?? editor.read.view.root() ?? 'main';
+  const current = fallback ?? editor.state.root ?? 'main';
   const find = (root: string) => {
-    const entry = editor.read.nodes.get(target, root);
+    const entry = nodesGet(editor, target, root);
     return entry
       ? {
           path: entry[1],
-          root: root === 'main' && !editor.read.view.root() ? undefined : root,
+          root: root === 'main' && !editor.state.root ? undefined : root,
         }
       : null;
   };
   const direct = find(current);
   if (direct) return direct;
-  for (const root of [
-    'main',
-    ...Object.keys(editor.read.value().roots ?? {}),
-  ]) {
+  for (const root of ['main', ...Object.keys(valueGet(editor).roots ?? {})]) {
     if (root === current) continue;
     const match = find(root);
     if (match) return match;
@@ -180,7 +182,7 @@ export function resolveTableEntryForTarget(
   const { path: candidatePath, root } = target;
   for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
     const prefix = candidatePath.slice(0, depth);
-    const node = editor.read.node(prefix, root);
+    const node = nodeGet(editor, prefix, root);
     if (node && isElementNode(node) && node.type === 'table') {
       return [node as TableElement, prefix, root];
     }
@@ -193,10 +195,10 @@ export function sortableRows(
   table: TableElement,
   path: Path,
   root: string | undefined,
-  colIndex: number
+  colIndex: number | undefined
 ) {
   if (
-    editor.read.view.isReadOnly() ||
+    editor.state.readOnly ||
     editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting' ||
     editor
       .getPort(LockPolicyPort)
@@ -208,6 +210,7 @@ export function sortableRows(
   const grid = buildTableSlotGrid(table);
   if (
     !grid ||
+    typeof colIndex !== 'number' ||
     !Number.isSafeInteger(colIndex) ||
     colIndex < 0 ||
     colIndex >= grid.w
@@ -260,7 +263,11 @@ export function sortTableRows(
   for (const [to, { index }] of keys.entries()) {
     if (order[to] === index) continue;
     const from = order.indexOf(index, to + 1);
-    tx.moveNode([...path, first + from], [...path, first + to], root, root);
+    nodesMove(tx, {
+      at: [...path, first + from],
+      to: [...path, first + to],
+      root,
+    });
     order.splice(from, 1);
     order.splice(to, 0, index);
     changed = true;
@@ -272,7 +279,7 @@ export function readTableCellInfo(
   editor: Editor,
   target?: unknown
 ): TableCellInfo | null {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   let root: string | undefined =
     sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
   let path: Path | null = null;
@@ -304,7 +311,7 @@ export function readTableCellInfo(
   const found = findTableAndCellInEditor(editor, path, root);
   if (!found) return null;
 
-  const grid = compileTableGrid(found.table, editor.read.revision());
+  const grid = compileTableGrid(found.table, editor.state.version);
   const logicalCol =
     grid?.byPhysical.get(`${found.rowIdx}:${found.colIdx}`)?.c ?? found.colIdx;
   const colSpan = getColSpan(found.cell);

@@ -17,6 +17,16 @@ export {
   type PaginationReactPluginConfigOptions,
   type PaginationReactPluginHandle,
 } from './plugin';
+export {
+  paginationGetEnabled,
+  paginationGetPage,
+  paginationGetPageGap,
+  paginationIsEnabled,
+  paginationSetEnabled,
+  paginationSetPage,
+  paginationSetPageGap,
+  paginationToggle,
+} from './plugin-base';
 export { PaginationSurface } from './surface';
 export type {
   PageBox,

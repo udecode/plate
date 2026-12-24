@@ -10,6 +10,7 @@ import {
   linkUrlValidation,
   locateAt,
   property,
+  type Transaction,
   txLocate,
   isElementNode,
   isTextNode,
@@ -17,9 +18,22 @@ import {
   pathEquals,
   rangeIsCollapsed,
   selectionRoot,
+  nodesAbove,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  nodesSet,
+  nodesUnset,
+  pointsAfter,
+  pointsEnd,
+  selectionSet,
+  textDelete,
+  textInsert,
+  marksGet,
+  selectionGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseLockPlugin } from 'platejs/lock';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type SmartChipAppearance,
   isCanonicalSmartChipUrl,
@@ -56,6 +70,103 @@ type PasteSmartChipMatch = Readonly<{
  * so no resolved external title, status, assignee, CI state, or CRM amount ever
  * enters the shared CRDT document JSON.
  */
+/** Inserts a smart chip inline node inside `tx`. */
+export function insertSmartChip(
+  tx: Transaction,
+  input: Readonly<{ appearance?: SmartChipAppearance; url: string }>,
+  options: SmartChipInsertOptions = {},
+  type: string = SMART_CHIP_TYPE
+): boolean {
+  const parsed = parseSmartChipUrl(input.url);
+  if (!parsed || !linkUrlValidation.validate(parsed.canonicalUrl)) {
+    return false;
+  }
+  const appearance = isValidSmartChipAppearance(input.appearance)
+    ? input.appearance
+    : undefined;
+
+  const { trailingSpace, ...insertOptions } = options;
+  const useCurrentSelection = insertOptions.at === undefined;
+  const shouldSelect = insertOptions.select !== false;
+
+  nodesInsert(
+    tx,
+    {
+      ...(appearance ? { appearance } : {}),
+      children: [{ text: '' }],
+      type,
+      url: parsed.canonicalUrl,
+    },
+    insertOptions
+  );
+
+  if (!useCurrentSelection || !shouldSelect) {
+    return true;
+  }
+
+  const selection = tx.selection();
+  if (!selection) return true;
+
+  const chipEntry = nodesAbove(tx, {
+    at: selection.focus,
+    type,
+  });
+
+  if (chipEntry) {
+    const [chipNode] = chipEntry;
+    const afterPoint = pointsAfter(tx, chipNode);
+    if (afterPoint) {
+      selectionSet(tx, afterPoint);
+    }
+  }
+
+  if (trailingSpace) {
+    const nextSelection = tx.selection();
+    if (nextSelection) {
+      const blockEntry = nodesAbove(tx, {
+        at: nextSelection.focus,
+        match: (node) => isElementNode(node) && tx.schema.isBlock(node),
+      });
+      if (blockEntry) {
+        const [blockNode] = blockEntry;
+        const blockEnd = pointsEnd(tx, blockNode);
+        if (
+          blockEnd &&
+          pathEquals(nextSelection.focus.path, blockEnd.path) &&
+          nextSelection.focus.offset === blockEnd.offset
+        ) {
+          textInsert(tx, ' ');
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+/** Updates a smart chip's appearance inside `tx`. */
+export function setSmartChipAppearance(
+  tx: Transaction,
+  appearance: SmartChipAppearance,
+  options?: Readonly<{ at?: Path }>,
+  type: string = SMART_CHIP_TYPE
+): boolean {
+  if (!isValidSmartChipAppearance(appearance)) return false;
+  const targetAt = options?.at ?? tx.selection()?.anchor;
+  if (!targetAt) return false;
+  const chipEntry =
+    (options?.at ? nodesGet(tx, options.at, { type }) : undefined) ??
+    nodesAbove(tx, { at: targetAt, type });
+  if (!chipEntry) return false;
+  const [, chipPath] = chipEntry;
+  if (appearance === 'inline') {
+    nodesUnset(tx, 'appearance', { at: chipPath });
+  } else {
+    nodesSet(tx, { appearance }, { at: chipPath });
+  }
+  return true;
+}
+
 export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
   formats: ({ defineFormats }) =>
     defineFormats({
@@ -187,91 +298,12 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
       (
         input: Readonly<{ appearance?: SmartChipAppearance; url: string }>,
         options: SmartChipInsertOptions = {}
-      ) => {
-        const parsed = parseSmartChipUrl(input.url);
-        if (!parsed || !linkUrlValidation.validate(parsed.canonicalUrl)) {
-          return false;
-        }
-        const appearance = isValidSmartChipAppearance(input.appearance)
-          ? input.appearance
-          : undefined;
-
-        const { trailingSpace, ...insertOptions } = options;
-        const useCurrentSelection = insertOptions.at === undefined;
-        const shouldSelect = insertOptions.select !== false;
-
-        tx.nodes.insert(
-          {
-            ...(appearance ? { appearance } : {}),
-            children: [{ text: '' }],
-            type,
-            url: parsed.canonicalUrl,
-          },
-          insertOptions
-        );
-
-        if (!useCurrentSelection || !shouldSelect) {
-          return true;
-        }
-
-        const selection = tx.selection();
-        if (!selection) return true;
-
-        const chipEntry = tx.nodes.above({
-          at: selection.focus,
-          type,
-        });
-
-        if (chipEntry) {
-          const [chipNode] = chipEntry;
-          const afterPoint = tx.points.after(chipNode);
-          if (afterPoint) {
-            tx.selection.set(afterPoint);
-          }
-        }
-
-        if (trailingSpace) {
-          const nextSelection = tx.selection();
-          if (nextSelection) {
-            const blockEntry = tx.nodes.above({
-              at: nextSelection.focus,
-              match: (node) => isElementNode(node) && tx.schema.isBlock(node),
-            });
-            if (blockEntry) {
-              const [blockNode] = blockEntry;
-              const blockEnd = tx.points.end(blockNode);
-              if (
-                blockEnd &&
-                pathEquals(nextSelection.focus.path, blockEnd.path) &&
-                nextSelection.focus.offset === blockEnd.offset
-              ) {
-                tx.text.insert(' ');
-              }
-            }
-          }
-        }
-
-        return true;
-      }
+      ) => insertSmartChip(tx, input, options, type)
     ),
     setAppearance: txLocate(
       locateAt(1),
-      (appearance: SmartChipAppearance, options?: Readonly<{ at?: Path }>) => {
-        if (!isValidSmartChipAppearance(appearance)) return false;
-        const targetAt = options?.at ?? tx.selection()?.anchor;
-        if (!targetAt) return false;
-        const chipEntry =
-          (options?.at ? tx.nodes.get(options.at, { type }) : undefined) ??
-          tx.nodes.above({ at: targetAt, type });
-        if (!chipEntry) return false;
-        const [, chipPath] = chipEntry;
-        if (appearance === 'inline') {
-          tx.nodes.unset('appearance', { at: chipPath });
-        } else {
-          tx.nodes.set({ appearance }, { at: chipPath });
-        }
-        return true;
-      }
+      (appearance: SmartChipAppearance, options?: Readonly<{ at?: Path }>) =>
+        setSmartChipAppearance(tx, appearance, options, type)
     ),
   }),
 });
@@ -290,7 +322,7 @@ export const SmartChipRules = {
         if (!selection || !rangeIsCollapsed(selection)) return;
         if (match.root !== selectionRoot(selection)) return;
 
-        const blockEntry = tx.nodes.above({
+        const blockEntry = nodesAbove(tx, {
           at: selection.anchor,
           match: (node) => isElementNode(node) && tx.schema.isBlock(node),
         });
@@ -303,13 +335,10 @@ export const SmartChipRules = {
             : undefined;
         if (blockId !== match.blockKey) return;
 
-        if (match.hasLockPlugin) {
-          const lock = tx.plugin(BaseLockPlugin);
-          if (lock.isLocked(selection)) return;
-        }
+        if (match.hasLockPlugin && isLocked(tx, selection)) return;
 
         if (match.hasLinkPlugin) {
-          let linkEntry = tx.nodes.above({
+          let linkEntry = nodesAbove(tx, {
             at: selection.anchor,
             type: BaseLinkPlugin,
           });
@@ -321,7 +350,7 @@ export const SmartChipRules = {
             const idx = selection.anchor.path.at(-1) ?? 0;
             if (idx > 0) {
               const prevPath = [...selection.anchor.path.slice(0, -1), idx - 1];
-              const prevEntry = tx.nodes.get(prevPath, {
+              const prevEntry = nodesGet(tx, prevPath, {
                 type: BaseLinkPlugin,
               });
               if (prevEntry) linkEntry = prevEntry;
@@ -338,9 +367,10 @@ export const SmartChipRules = {
               linkParsed?.canonicalUrl === match.canonicalUrl &&
               (linkText === match.rawText || linkText === match.canonicalUrl)
             ) {
-              const afterLink = tx.points.after(linkNode);
+              const afterLink = pointsAfter(tx, linkNode);
               if (!afterLink) return;
-              tx.nodes.insert(
+              nodesInsert(
+                tx,
                 {
                   children: [{ text: '' }],
                   type: SMART_CHIP_TYPE,
@@ -348,17 +378,17 @@ export const SmartChipRules = {
                 },
                 { at: afterLink, select: true }
               );
-              tx.nodes.remove({ at: linkNode });
+              nodesRemove(tx, { at: linkNode });
               const nextSelection = tx.selection();
               if (nextSelection) {
-                const chipEntry = tx.nodes.above({
+                const chipEntry = nodesAbove(tx, {
                   at: nextSelection.focus,
                   type: SMART_CHIP_TYPE,
                 });
                 if (chipEntry) {
-                  const afterPoint = tx.points.after(chipEntry[0]);
+                  const afterPoint = pointsAfter(tx, chipEntry[0]);
                   if (afterPoint) {
-                    tx.selection.set(afterPoint);
+                    selectionSet(tx, afterPoint);
                   }
                 }
               }
@@ -367,7 +397,7 @@ export const SmartChipRules = {
           }
         }
 
-        const leafEntry = tx.nodes.get(selection.anchor);
+        const leafEntry = nodesGet(tx, selection.anchor);
         if (!leafEntry || !isTextNode(leafEntry[0])) return;
 
         const leafText = leafEntry[0].text;
@@ -384,8 +414,8 @@ export const SmartChipRules = {
           anchor: { ...selection.anchor, offset: startOffset },
           focus: { ...selection.anchor, offset: endOffset },
         };
-        tx.text.delete({ at: deleteRange });
-        tx.nodes.insert({
+        textDelete(tx, { at: deleteRange });
+        nodesInsert(tx, {
           children: [{ text: '' }],
           type: SMART_CHIP_TYPE,
           url: match.canonicalUrl,
@@ -393,14 +423,14 @@ export const SmartChipRules = {
 
         const nextSelection = tx.selection();
         if (nextSelection) {
-          const chipEntry = tx.nodes.above({
+          const chipEntry = nodesAbove(tx, {
             at: nextSelection.focus,
             type: SMART_CHIP_TYPE,
           });
           if (chipEntry) {
-            const afterPoint = tx.points.after(chipEntry[0]);
+            const afterPoint = pointsAfter(tx, chipEntry[0]);
             if (afterPoint) {
-              tx.selection.set(afterPoint);
+              selectionSet(tx, afterPoint);
             }
           }
         }
@@ -416,20 +446,22 @@ export const SmartChipRules = {
           return undefined;
         }
 
-        const selection = context.editor.read.selection();
+        const selection = selectionGet(context.editor);
         if (!selection || !rangeIsCollapsed(selection)) return undefined;
 
-        const activeMarks = context.editor.read.marks();
+        const activeMarks = marksGet(context.editor);
         if (activeMarks && 'code' in activeMarks && activeMarks.code === true) {
           return undefined;
         }
 
         const lock = context.editor.plugin(BaseLockPlugin);
-        if (lock.installed && lock.read.isLocked(selection)) return undefined;
+        if (lock.installed && isLocked(context.editor, selection)) {
+          return undefined;
+        }
 
         const authored = context.editor.plugin(AuthoredPlugin);
         if (authored.installed) {
-          const view = authored.read.view();
+          const view = authoredView(context.editor);
           if (view.intent === 'propose') return undefined;
           if (
             'projection' in view &&
@@ -443,7 +475,7 @@ export const SmartChipRules = {
         const linkPlugin = context.editor.plugin(BaseLinkPlugin);
         if (
           linkPlugin.installed &&
-          context.editor.read.nodes.above({
+          nodesAbove(context.editor, {
             at: selection.anchor,
             type: BaseLinkPlugin,
           })
@@ -451,10 +483,10 @@ export const SmartChipRules = {
           return undefined;
         }
 
-        const blockEntry = context.editor.read.nodes.above({
+        const blockEntry = nodesAbove(context.editor, {
           at: selection.anchor,
           match: (node) =>
-            isElementNode(node) && context.editor.read.schema.isBlock(node),
+            isElementNode(node) && context.editor.state.schema.isBlock(node),
         });
         if (!blockEntry) return undefined;
 

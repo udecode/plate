@@ -68,15 +68,16 @@ const editor = createEditor({
 ```tsx
 import { TabbablePlugin } from 'platejs/tabbable/react';
 import { createEditor } from 'platejs/react';
+import { selectionIsExpanded } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件,
     TabbablePlugin.configure({
       initialState: {
-        query: ({ editor }) => !editor.read.selection.isExpanded(),
+        query: ({ editor }) => !selectionIsExpanded(editor),
         globalEventListener: true,
-        isTabbable: ({ editor, entry }) => editor.read.schema.isVoid(entry.node),
+        isTabbable: ({ editor, entry }) => editor.state.schema.isVoid(entry.node),
       },
     }),
   ],
@@ -104,7 +105,7 @@ Indent 会在每个段落上消费 `Tab` 和 `Shift+Tab`，因此 `TabbableKit` 
 ```tsx
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }) => !editor.read.selection.isExpanded(),
+    query: ({ editor }) => !selectionIsExpanded(editor),
   },
 });
 ```
@@ -113,8 +114,8 @@ TabbablePlugin.configure({
 
 ```tsx
 query: ({ editor }) =>
-  editor.read.nodes.some({
-    match: (node) => editor.read.schema.isVoid(node),
+  nodesSome(editor, {
+    match: (node) => editor.state.schema.isVoid(node),
   }),
 ```
 
@@ -128,7 +129,7 @@ query: ({ editor }) =>
 // 启用CUSTOM_ELEMENT内的可聚焦DOM元素
 isTabbable: ({ editor, entry }) =>
   entry.node.type === CUSTOM_ELEMENT ||
-  editor.read.schema.isVoid(entry.node),
+  editor.state.schema.isVoid(entry.node),
 ```
 
 ### 编辑器外部的DOM元素
@@ -145,7 +146,7 @@ isTabbable: ({ editor, entry }) =>
 // 将.my-popover内的按钮添加到可聚焦列表
 globalEventListener: true,
 insertTabbableEntries: ({ editor }) => {
-  const selectedEntry = editor.read.nodes.above();
+  const selectedEntry = nodesAbove(editor);
 
   if (!selectedEntry) return [];
 
@@ -182,7 +183,7 @@ insertTabbableEntries: ({ editor }) => {
   </APIItem>
   <APIItem name="isTabbable" type="(context: TabbableEventContext & { entry: TabbableEntry }) => boolean" optional>
     判断元素是否应可聚焦。
-    - **默认值:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`
+    - **默认值:** `({ editor, entry }) => editor.state.schema.isVoid(entry.node)`
   </APIItem>
 </APIOptions>
 </API>

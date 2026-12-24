@@ -16,6 +16,7 @@ import {
   pathCompare,
   pathEquals,
   type Selection,
+  nodeKey as plateNodeKey,
 } from '../../../core';
 import { isObj, isString } from '../../../core/plugin-utils';
 import {
@@ -404,7 +405,7 @@ export function applyInjectNodeProps(
   readOnly?: boolean
 ): void {
   if (!editor.kit.injects?.length) return;
-  const isReadOnly = Boolean(readOnly || editor.read.readOnly?.());
+  const isReadOnly = Boolean(readOnly || editor?.state.readOnly);
   for (const entry of editor.kit.injects) {
     if (
       (isReadOnly &&
@@ -586,7 +587,7 @@ export function renderTableRowsRange(
     const rowNode = node.children[r];
     if (!isElementNode(rowNode)) continue;
     const rowPath = [...path, r];
-    const rowKey = editor.read.key(rowNode) ?? (r as unknown as NodeKey);
+    const rowKey = plateNodeKey(editor, rowNode) ?? (r as unknown as NodeKey);
     const rowContainer = getTableChildContainer(rowDoms[r] ?? null);
     const cellDoms = getDirectTableDomChildren(rowContainer);
     const RowComp =
@@ -598,7 +599,8 @@ export function renderTableRowsRange(
       const cellNode = rowNode.children[c];
       if (!isElementNode(cellNode)) continue;
       const cellPath = [...rowPath, c];
-      const cellKey = editor.read.key(cellNode) ?? (c as unknown as NodeKey);
+      const cellKey =
+        plateNodeKey(editor, cellNode) ?? (c as unknown as NodeKey);
       const cellDom = cellDoms[c] ?? null;
       const cellContent = getTableChildContainer(cellDom);
       const CellComp =

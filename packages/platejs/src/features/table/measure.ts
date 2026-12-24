@@ -3,6 +3,7 @@ import {
   type ElementNode,
   isElementNode,
   type Path,
+  resolveDOMNode,
 } from '../../core';
 import { isTableRowNode, TableMap } from './table-map';
 
@@ -146,18 +147,8 @@ export function measureDomTableWidthsFromEditor(
   columnCount: number
 ): number[] | null {
   if (columnCount <= 0) return null;
-  const domApi = (
-    editor as unknown as {
-      readonly api?: {
-        readonly dom?: {
-          readonly resolveDOMNode?: (target: unknown) => unknown;
-        };
-      };
-    }
-  ).api?.dom;
-  if (!domApi?.resolveDOMNode) return null;
   const raw =
-    domApi.resolveDOMNode(table) ?? domApi.resolveDOMNode(tablePath) ?? null;
+    resolveDOMNode(editor, table) ?? resolveDOMNode(editor, tablePath) ?? null;
   if (!raw || typeof raw !== 'object') return null;
   const host = raw as {
     readonly querySelector?: (sel: string) => unknown;

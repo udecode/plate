@@ -11,6 +11,7 @@ import {
   TableIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
+import { recordGet } from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
@@ -319,14 +320,12 @@ export function readSupertagRecord(
     title: string;
   }>
 ): SupertagDocumentRecord {
-  const props = editor?.read.records.get(
-    supertagPropsRecordSet,
-    SUPERTAG_PROPS_RECORD_KEY
-  );
-  const tagRow = editor?.read.records.get(
-    supertagTagsRecordSet,
-    SUPERTAG_TAGS_RECORD_KEY
-  );
+  const props = editor
+    ? recordGet(editor, supertagPropsRecordSet, SUPERTAG_PROPS_RECORD_KEY)
+    : undefined;
+  const tagRow = editor
+    ? recordGet(editor, supertagTagsRecordSet, SUPERTAG_TAGS_RECORD_KEY)
+    : undefined;
   const properties: Record<string, SupertagScalarValue> = {};
   for (const [key, raw] of Object.entries(props ?? {})) {
     const value = toScalar(raw);

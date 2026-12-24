@@ -1,3 +1,6 @@
+import { buildSurfaceIO } from './clipboard';
+import { InsertBreak, InsertText } from './commands';
+import type { EditorSurfaceRuntime } from './commit-pipeline';
 import { definePlugin } from './define-plugin';
 import { createEditorApi } from './editor-api';
 import { createEditorRead } from './editor-read';
@@ -21,6 +24,10 @@ export const StandardSurfacesPlugin =
       surfaces: inputSurfaces(createEditorRead, createEditorApi, {
         buildCommitSummary,
         collectDirtyStateKeys,
+        getClipboard: (rt: EditorSurfaceRuntime) =>
+          buildSurfaceIO(rt).clipboard,
+        InsertBreak,
+        InsertText,
         normalizeInitialRecords: normalizeInitialRecordsRich,
         resolveCommitTags,
         validateCommitSchemaSteps: validateCommitSchemaStepsRich,

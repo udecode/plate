@@ -115,10 +115,8 @@ Discussion 按区块组合未解决的记录，并在每个区块内按时间排
 审阅卡片决定它所显示的卡片：
 
 ```tsx
-import { AuthoredPlugin } from 'platejs/authored';
-
-const authored = editor.plugin(AuthoredPlugin);
-const result = authored.update.decide({
+import { AuthoredPlugin, authoredDecide } from 'platejs/authored';
+const result = authoredDecide(editor, {
   action: 'accept',
   groups: [card],
 });
@@ -144,16 +142,16 @@ const result = authored.update.decide({
 
 ```tsx
 import { CommentsPlugin } from 'platejs/comments/react';
+import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-const result = await comments.createThread({
+const result = await commentsCreateThread(editor, {
   body,
   excerpt: 'insert suggestion',
   target: { id: changeId, type: 'change' },
 });
 
 if (result.status === 'applied') {
-  comments.setActive([result.value]);
+  commentsSetActive(editor, [result.value]);
 }
 ```
 
@@ -169,7 +167,7 @@ if (result.status === 'applied') {
 
 将 `initialComments` 传给各个新编辑器，锚点须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `BaseCommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
 
-保存时，将 `editor.plugin(CommentsPlugin).api.anchors()` 与 `editor.read.value()` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
+保存时，将 `commentsAnchors(editor)` 与 `valueGet(editor)` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
 
 ## API 参考
 

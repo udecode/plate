@@ -18,7 +18,7 @@ docs:
 - Resets alignment, line height, paragraph spacing, indents, pagination flow flags, and paragraph borders and shading on blocks the selection fully covers.
 - Keeps list depth, heading levels, links, comments and suggestions.
 - At a caret, clears the styles the next typed text would get.
-- `Mod+\` shortcut and a bound `editor.update.formatting.clear` method.
+- `Mod+\` shortcut and a standalone `formattingClear` helper.
 - `formatting` plugin point for block styles that other plugins add.
 
 </PackageInfo>
@@ -88,8 +88,8 @@ export const editor = createEditor({
 `clear` works on the selection, or on the range you pass as `at`.
 
 ```tsx
-editor.update.formatting.clear();
-editor.update.formatting.clear({
+formattingClear(editor);
+formattingClear(editor, {
   at: {
     anchor: { offset: 0, path: [0, 0] },
     focus: { offset: 5, path: [0, 0] },
@@ -144,11 +144,11 @@ The line height, text align, and indent plugins contribute their keys this way. 
 
 | Surface | Owner | What It Does |
 | --- | --- | --- |
-| `BaseFormattingPlugin` | `platejs` | Headless plugin with the `clear` update method. |
+| `BaseFormattingPlugin` | `platejs` | Headless formatting plugin paired with `formattingClear`. |
 | `FormattingPlugin` | `platejs/react` | React plugin with the `Mod+\` shortcut. |
 | `formatting` | `platejs` | Plugin point for block styles and the blocks that keep them. |
 | `FormattingKit` | Registry kit | Adds `FormattingPlugin`. |
-| `ClearFormattingToolbarButton` | Registry UI | Toolbar button that calls `formatting.clear` and shows the shortcut. |
+| `ClearFormattingToolbarButton` | Registry UI | Toolbar button that calls `formattingClear(editor)` and shows the shortcut. |
 
 ## API Reference
 
@@ -156,15 +156,14 @@ The line height, text align, and indent plugins contribute their keys this way. 
 | --- | --- | --- |
 | `FormattingPlugin` | `platejs/react` | React clear formatting plugin. |
 | `BaseFormattingPlugin` | `platejs` | Headless clear formatting plugin. |
-| `editor.update.formatting.clear(options?)` | `platejs` | Clears formatting in the selection or `options.at`. |
-| `tx.formatting.clear(options?)` | `platejs` | Transaction form for a larger atomic update. |
+| `formattingClear(editor, options?)` | `platejs` | Clears formatting in the selection or `options.at` (accepts `editor` or `tx`). |
 | `formatting.of(contribution)` | `platejs` | Contributes `block` keys and `keeps` predicates from a plugin. |
 
 ## Options
 
 | Option | Surface | Use |
 | --- | --- | --- |
-| `at` | `formatting.clear` | Range to clear. Defaults to the selection. |
+| `at` | `formattingClear` | Range to clear. Defaults to the selection. |
 | `block` | `formatting.of` | Element properties to remove from fully covered blocks. |
 | `keeps` | `formatting.of` | Per property, a predicate given `{ index, node, path, siblings }` that keeps the property on that block. |
 

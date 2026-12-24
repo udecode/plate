@@ -11,11 +11,25 @@ import {
   EyeIcon,
   GitBranchIcon,
 } from 'lucide-react';
-import { type Editor, isElementNode, nodeText } from 'platejs';
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardGeoPlugin,
+  type Editor,
+  isElementNode,
+  nodeText,
+  childrenGet,
+  nodesById,
+  nodesGet,
+  nodesIsContent,
+  nodesReplaceChildren,
+  nodesSet,
+  uniqueHolder,
+} from 'platejs';
+import {
   BaseBoardPlugin,
+  boardArrowInsert,
+  boardArrowSetEnd,
+  boardGeoInsert,
+  boardRemove,
+  boardShapes,
 } from 'platejs/board';
 import {
   type ExplainerBoardShapeLike,
@@ -67,46 +81,47 @@ const labelParagraph = (text: string) => [
 
 const readExplainerBoard = (editor: Editor, boardId: string) => {
   const board = editor.plugin(BaseBoardPlugin);
-  const entry = board.installed ? editor.read.nodes.byId(boardId) : null;
+  const entry = board.installed ? nodesById(editor, boardId) : null;
 
   if (!entry || entry.node.type !== board.schema.type) return null;
 
-  const shapes: ExplainerBoardShapeLike[] = board.read
-    .shapes(entry.key)
-    .flatMap((member): ExplainerBoardShapeLike[] => {
-      const label = nodeText(member.node);
+  const shapes: ExplainerBoardShapeLike[] = boardShapes(
+    editor,
+    entry.key
+  ).flatMap((member): ExplainerBoardShapeLike[] => {
+    const label = nodeText(member.node);
 
-      if (member.kind === 'arrow') {
-        const startShapeId = boundShapeOf(member.start);
-        const endShapeId = boundShapeOf(member.end);
-
-        return [
-          {
-            ...(endShapeId ? { endShapeId } : {}),
-            kind: 'arrow',
-            label,
-            shapeId: member.id,
-            ...(startShapeId ? { startShapeId } : {}),
-            x: 0,
-            y: 0,
-          },
-        ];
-      }
-      if (member.kind !== 'shape') return [];
+    if (member.kind === 'arrow') {
+      const startShapeId = boundShapeOf(member.start);
+      const endShapeId = boundShapeOf(member.end);
 
       return [
         {
-          height: member.size.height,
-          kind: 'geo',
+          ...(endShapeId ? { endShapeId } : {}),
+          kind: 'arrow',
           label,
           shapeId: member.id,
-          tone: toneOfStroke(member.node.strokeColor),
-          width: member.size.width,
-          x: member.place.x,
-          y: member.place.y,
+          ...(startShapeId ? { startShapeId } : {}),
+          x: 0,
+          y: 0,
         },
       ];
-    });
+    }
+    if (member.kind !== 'shape') return [];
+
+    return [
+      {
+        height: member.size.height,
+        kind: 'geo',
+        label,
+        shapeId: member.id,
+        tone: toneOfStroke(member.node.strokeColor),
+        width: member.size.width,
+        x: member.place.x,
+        y: member.place.y,
+      },
+    ];
+  });
 
   return { key: entry.key, shapes };
 };
@@ -117,7 +132,7 @@ export const findFirstBoardId = (editor: Editor): string | null => {
 
   if (!board.installed) return null;
 
-  for (const node of editor.read.children()) {
+  for (const node of childrenGet(editor)) {
     if (
       isElementNode(node) &&
       node.type === board.schema.type &&
@@ -172,23 +187,23 @@ export const syncDiagramToBoard = (
 
     // Insert generates a random id; pin the derived one so the next sync finds it.
     const pin = (generated: string | undefined, shapeId: string) => {
-      const holder = generated ? tx.unique.holder('shapeId', generated) : null;
+      const holder = generated ? uniqueHolder(tx, 'shapeId', generated) : null;
 
-      if (holder) tx.nodes.set({ shapeId }, { at: holder.key });
+      if (holder) nodesSet(tx, { shapeId }, { at: holder.key });
     };
 
-    if (stale.length > 0) tx.plugin(BaseBoardPlugin).remove(stale);
+    if (stale.length > 0) boardRemove(tx, stale);
 
     // Shapes first: arrows bind to their ids.
     for (const node of plan.nodes) {
       const strokeColor = TONE_STROKE[node.tone];
       const current = existing.get(node.shapeId);
-      const holder = current ? tx.unique.holder('shapeId', node.shapeId) : null;
+      const holder = current ? uniqueHolder(tx, 'shapeId', node.shapeId) : null;
 
       if (holder) {
-        tx.nodes.set({ strokeColor }, { at: holder.key });
+        nodesSet(tx, { strokeColor }, { at: holder.key });
         if (current?.label !== node.label) {
-          tx.nodes.replaceChildren(labelParagraph(node.label), {
+          nodesReplaceChildren(tx, labelParagraph(node.label), {
             at: holder.key,
           });
         }
@@ -196,7 +211,8 @@ export const syncDiagramToBoard = (
       }
 
       pin(
-        tx.plugin(BaseBoardGeoPlugin).insert(
+        boardGeoInsert(
+          tx,
           {
             children: labelParagraph(node.label),
             geo: 'rectangle',
@@ -217,24 +233,17 @@ export const syncDiagramToBoard = (
 
       if (current) {
         if (current.startShapeId !== arrow.startShapeId) {
-          tx.plugin(BaseBoardArrowPlugin).setEnd(
-            arrow.shapeId,
-            'start',
-            arrow.startShapeId
-          );
+          boardArrowSetEnd(tx, arrow.shapeId, 'start', arrow.startShapeId);
         }
         if (current.endShapeId !== arrow.endShapeId) {
-          tx.plugin(BaseBoardArrowPlugin).setEnd(
-            arrow.shapeId,
-            'end',
-            arrow.endShapeId
-          );
+          boardArrowSetEnd(tx, arrow.shapeId, 'end', arrow.endShapeId);
         }
         continue;
       }
 
       pin(
-        tx.plugin(BaseBoardArrowPlugin).insert(
+        boardArrowInsert(
+          tx,
           {
             ...(arrow.label ? { children: labelParagraph(arrow.label) } : {}),
             end: arrow.endShapeId,
@@ -849,7 +858,7 @@ function useLiveSource(element: CodeBlockElementProps['element']) {
 
   return useEditorSelector(
     (current) => {
-      const node = current.read.nodes.get(nodeKey)?.[0] ?? element;
+      const node = nodesGet(current, nodeKey)?.[0] ?? element;
 
       if (!isElementNode(node)) {
         return nodeText(node);
@@ -858,7 +867,7 @@ function useLiveSource(element: CodeBlockElementProps['element']) {
       let text = '';
 
       for (const child of node.children) {
-        if (current.read.nodes.isContent(child)) {
+        if (nodesIsContent(current, child)) {
           text += nodeText(child);
         }
       }

@@ -4,6 +4,7 @@ import {
   type Editor,
   isElementNode,
   sameValue,
+  valueGet,
 } from '../../core';
 import { shapeIdOf } from './boardCopy.internal';
 import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
@@ -663,7 +664,7 @@ export function syncBoardRootToLwwStore(
   }>
 ): readonly BoardGraphMutationResult[] {
   const actorId = options?.actorId ?? 'local';
-  const doc = editor.read.value();
+  const doc = valueGet(editor);
   const rootChildren =
     doc.roots && Object.hasOwn(doc.roots, boardRoot)
       ? doc.roots[boardRoot]

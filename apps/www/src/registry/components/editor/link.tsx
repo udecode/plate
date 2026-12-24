@@ -17,20 +17,36 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
+  type Editor,
   getLinkHref,
   isValidBookmarkSlug,
+  linkParseDraft,
   LinkRules,
+  linkUnwrap,
+  linkUpsert,
   type NodeKey,
   type Path,
   isElementNode,
   nodeText,
   nodeTexts,
   selectionRoot,
+  focusEditor,
+  isEditorFocused,
+  nodesAbove,
+  nodesBlock,
+  nodesGet,
+  resolveDOMNode,
+  scrollEditorIntoView,
+  selectionGet,
+  selectionIsAcrossBlocks,
+  selectionIsCollapsed,
+  textString,
+  resolveWindow,
 } from 'platejs';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { useActiveCommentIds } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   BookmarkPlugin,
   type EditableSiblingProps,
@@ -44,6 +60,9 @@ import {
   useIsomorphicLayoutEffect,
   usePluginStore,
   useSelectionGeometry,
+  bookmarkSet,
+  bookmarkList,
+  linkGetAttributes,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -73,11 +92,10 @@ import {
 } from '@/registry/lib/link-anchors';
 
 export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
-  const { api } = props.editor.plugin(LinkPlugin);
   const readOnly = useEditorReadOnly();
   const onNavigate = useLinkNavigation();
   const attributes = usePluginStore(LinkPlugin, () =>
-    api.getAttributes(props.element)
+    linkGetAttributes(props.editor, props.element)
   );
 
   return (
@@ -138,7 +156,7 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
             jumpToInternalAnchor(props.editor, attributes.href);
             return;
           }
-          (props.editor.api.dom.resolveWindow() ?? window).open(
+          (resolveWindow(props.editor) ?? window).open(
             attributes.href,
             '_blank',
             'noopener,noreferrer'
@@ -281,443 +299,457 @@ const linkFloatingOptions = {
   strategy: 'fixed',
 } satisfies UseFloatingRectOptions;
 
+export { decodeLinkUrl } from '@/registry/lib/link-anchors';
+
 export const linkPlugin = LinkPlugin.extend({
   initialState: initialLinkState,
-})
-  .extend({
-    api: ({ editor, store }) => ({
-      /**
-       * Whether the link at `at` takes edits: its block is not locked and, in
-       * a reviewed document, the link outlives its pending changes.
-       */
-      canEditLink: (at: Path, root?: string) =>
-        canEditNodeAt(editor, at, {
-          root,
-          type: editor.plugin(LinkPlugin).schema.type,
-        }),
-      /** Closes the form, back to the link actions when the caret is in a link. */
-      closeForm: () => {
-        const ui = store.get('ui');
-
-        if (ui.kind !== 'form') return false;
-
-        const selection = editor.read.selection();
-        const inLink =
-          !!selection &&
-          editor.read.selection.isCollapsed() &&
-          !!editor.read.nodes.above({ at: selection, type: LinkPlugin });
-
-        store.set({
-          ui: inLink
-            ? { editorId: ui.editorId, kind: 'view' }
-            : { kind: 'closed' },
-        });
-
+}).extend(({ editor, store }) => ({
+  on: {
+    focus: () => {
+      closeLinkForm(editor);
+    },
+  },
+  shortcuts: {
+    dismiss: {
+      keys: 'escape',
+      handler: () => {
+        if (store.get('ui').kind === 'closed') return false;
+        hideLinkToolbar(editor);
         return true;
       },
-      decodeUrl: decodeLinkUrl,
-      hide: () => {
-        store.set({ ui: { kind: 'closed' } });
-      },
-    }),
-  })
-  .extend({
-    api: ({ api, editor, store, update }) => ({
-      submit: ({
-        pendingBookmark,
-      }: { pendingBookmark?: PendingBookmarkAnchor } = {}) => {
-        const ui = store.get('ui');
+    },
+    trigger: {
+      keys: 'mod+k',
+      handler: ({ editor: current }) => triggerLink(current),
+    },
+  },
+}));
 
-        if (ui.kind !== 'form' || editor.read.view.isReadOnly()) {
-          return undefined;
+/** Whether the editor has the full floating link form installed (not bare `LinkPlugin`). */
+export function hasLinkForm(editor: Editor): boolean {
+  const portal = editor.plugin(linkPlugin);
+
+  return portal.installed && portal.store.get('ui') !== undefined;
+}
+
+/**
+ * Whether the link at `at` takes edits: its block is not locked and, in
+ * a reviewed document, the link outlives its pending changes.
+ */
+export function canEditLink(editor: Editor, at: Path, root?: string): boolean {
+  return canEditNodeAt(editor, at, {
+    root,
+    type: editor.plugin(LinkPlugin).schema.type,
+  });
+}
+
+/** Closes the form, back to the link actions when the caret is in a link. */
+export function closeLinkForm(editor: Editor): boolean {
+  if (!hasLinkForm(editor)) return false;
+
+  const { store } = editor.plugin(linkPlugin);
+  const ui = store.get('ui');
+
+  if (ui.kind !== 'form') return false;
+
+  const selection = selectionGet(editor);
+  const inLink =
+    !!selection &&
+    selectionIsCollapsed(editor) &&
+    !!nodesAbove(editor, { at: selection, type: LinkPlugin });
+
+  store.set({
+    ui: inLink ? { editorId: ui.editorId, kind: 'view' } : { kind: 'closed' },
+  });
+
+  return true;
+}
+
+export function hideLinkToolbar(editor: Editor): void {
+  if (!hasLinkForm(editor)) return;
+
+  editor.plugin(linkPlugin).store.set({ ui: { kind: 'closed' } });
+}
+
+export function submitLinkForm(
+  editor: Editor,
+  { pendingBookmark }: { pendingBookmark?: PendingBookmarkAnchor } = {}
+): boolean | undefined {
+  if (!hasLinkForm(editor)) return undefined;
+
+  const { store } = editor.plugin(linkPlugin);
+  const ui = store.get('ui');
+
+  if (ui.kind !== 'form' || editor.state.readOnly) {
+    return undefined;
+  }
+
+  // Saves the draft and returns why it could not, or null once saved.
+  const save = (): string | null => {
+    if (pendingBookmark) {
+      const bookmarks = editor.plugin(BookmarkPlugin);
+      const isInsert = ui.mode === 'insert';
+
+      if (isInsert) {
+        const selection = selectionGet(editor);
+        const lock = editor.plugin(BaseLockPlugin);
+
+        if (!selection || (lock.installed && isLocked(editor, selection))) {
+          return LOCKED_LINK;
         }
+      } else {
+        const editEntry =
+          ui.linkKey === null
+            ? undefined
+            : nodesGet(editor, ui.linkKey, { type: linkPlugin });
 
-        // Saves the draft and returns why it could not, or null once saved.
-        const save = (): string | null => {
-          if (pendingBookmark) {
-            const bookmarks = editor.plugin(BookmarkPlugin);
-            const isInsert = ui.mode === 'insert';
+        if (!editEntry || !canEditLink(editor, editEntry[1], ui.linkRoot)) {
+          return LOCKED_LINK;
+        }
+      }
 
-            if (isInsert) {
-              const selection = editor.read.selection();
-              const lock = editor.plugin(BaseLockPlugin);
+      try {
+        const outcome = editor.update.result((tx): string | null => {
+          const headingEntry = nodesGet(tx, pendingBookmark.key);
 
-              if (
-                !selection ||
-                (lock.installed && lock.read.isLocked(selection))
-              ) {
-                return LOCKED_LINK;
-              }
-            } else {
-              const editEntry =
-                ui.linkKey === null
-                  ? undefined
-                  : editor.read.nodes.get(ui.linkKey, { type: linkPlugin });
-
-              if (!editEntry || !api.canEditLink(editEntry[1], ui.linkRoot)) {
-                return LOCKED_LINK;
-              }
-            }
-
-            try {
-              const outcome = editor.update.result((tx): string | null => {
-                const headingEntry = tx.nodes.get(pendingBookmark.key);
-
-                if (!headingEntry || !isElementNode(headingEntry[0])) {
-                  return LOCKED_LINK;
-                }
-
-                const [headingNode, headingPath] = headingEntry;
-                let resolvedUrl: string;
-                let slugToMint: string | undefined;
-
-                if (isValidBookmarkSlug(headingNode.bookmark)) {
-                  resolvedUrl = `#${headingNode.bookmark}`;
-                } else if (isDurableAnchorId(headingNode.id)) {
-                  resolvedUrl = encodeHeadingAnchorHref(headingNode.id);
-                } else {
-                  if (!bookmarks.installed) return LOCKED_LINK;
-
-                  const existing = bookmarks.read
-                    .list(
-                      pendingBookmark.root
-                        ? { root: pendingBookmark.root }
-                        : undefined
-                    )
-                    .map((item) => item.slug);
-
-                  slugToMint = deriveUniqueBookmarkSlug(
-                    pendingBookmark.title,
-                    existing
-                  );
-                  resolvedUrl = `#${slugToMint}`;
-                }
-
-                if (isInsert) {
-                  const inserted = tx.plugin(linkPlugin).upsert({
-                    text: ui.text,
-                    url: resolvedUrl,
-                    ...(ui.newTab ? { target: '_blank' } : {}),
-                  });
-
-                  if (!inserted) return REFUSED_LINK;
-                } else {
-                  const editEntry =
-                    ui.linkKey === null
-                      ? undefined
-                      : tx.nodes.get(ui.linkKey, { type: linkPlugin });
-
-                  if (!editEntry) return LOCKED_LINK;
-
-                  const [liveLink, path] = editEntry;
-                  const targetAt = ui.linkRoot
-                    ? { offset: 0, path: [...path, 0], root: ui.linkRoot }
-                    : path;
-                  const updated = tx.plugin(linkPlugin).upsert({
-                    at: targetAt,
-                    text: ui.text,
-                    url: resolvedUrl,
-                    ...(ui.newTabDirty
-                      ? { target: ui.newTab ? '_blank' : null }
-                      : {}),
-                  });
-
-                  if (!updated && resolvedUrl !== liveLink.url) {
-                    return REFUSED_LINK;
-                  }
-                }
-
-                if (slugToMint !== undefined) {
-                  const liveHeading = tx.nodes.get(pendingBookmark.key);
-                  const liveHeadingNode = liveHeading?.[0] ?? headingNode;
-                  const liveHeadingPath = liveHeading?.[1] ?? headingPath;
-                  const firstText =
-                    pendingBookmark.root && isElementNode(liveHeadingNode)
-                      ? nodeTexts(liveHeadingNode).next().value
-                      : undefined;
-                  const headingAt = pendingBookmark.root
-                    ? firstText
-                      ? {
-                          offset: 0,
-                          path: [...liveHeadingPath, ...firstText[1]],
-                          root: pendingBookmark.root,
-                        }
-                      : undefined
-                    : liveHeadingPath;
-                  const minted =
-                    headingAt !== undefined &&
-                    tx
-                      .plugin(BookmarkPlugin)
-                      .set(slugToMint, { at: headingAt });
-
-                  if (!minted) {
-                    throw new PendingBookmarkRollbackError();
-                  }
-                }
-
-                return null;
-              });
-
-              if (outcome.status === 'refused') return REFUSED_LINK;
-
-              return outcome.value;
-            } catch (error) {
-              if (error instanceof PendingBookmarkRollbackError) {
-                return LOCKED_LINK;
-              }
-              throw error;
-            }
-          }
-
-          if (ui.mode === 'insert') {
-            const draft = api.parseDraft(ui.url);
-
-            if (!draft.ok) return draftErrorMessage(draft.reason);
-
-            const selection = editor.read.selection();
-            const lock = editor.plugin(BaseLockPlugin);
-
-            if (
-              !selection ||
-              (lock.installed && lock.read.isLocked(selection))
-            ) {
-              return LOCKED_LINK;
-            }
-
-            return update.upsert({
-              text: ui.text,
-              url: draft.url,
-              ...(ui.newTab ? { target: '_blank' } : {}),
-            })
-              ? null
-              : REFUSED_LINK;
-          }
-
-          // The link the form opened on, wherever the selection went since.
-          const entry =
-            ui.linkKey === null
-              ? undefined
-              : editor.read.nodes.get(ui.linkKey, { type: linkPlugin });
-
-          if (!entry || !api.canEditLink(entry[1], ui.linkRoot)) {
+          if (!headingEntry || !isElementNode(headingEntry[0])) {
             return LOCKED_LINK;
           }
 
-          const [liveLink, path] = entry;
-          const targetAt = ui.linkRoot
-            ? { offset: 0, path: [...path, 0], root: ui.linkRoot }
-            : path;
+          const [headingNode, headingPath] = headingEntry;
+          let resolvedUrl: string;
+          let slugToMint: string | undefined;
 
-          // A stored link the policy would refuse today still takes a new
-          // label or target, as long as its address is left alone.
-          const isUneditedUrl =
-            !ui.urlDirty ||
-            ui.url === liveLink.url ||
-            ui.url === api.decodeUrl(liveLink.url);
-          const draft = isUneditedUrl
-            ? ({ ok: true, url: liveLink.url } as const)
-            : api.parseDraft(ui.url);
+          if (isValidBookmarkSlug(headingNode.bookmark)) {
+            resolvedUrl = `#${headingNode.bookmark}`;
+          } else if (isDurableAnchorId(headingNode.id)) {
+            resolvedUrl = encodeHeadingAnchorHref(headingNode.id);
+          } else {
+            if (!bookmarks.installed) return LOCKED_LINK;
 
-          if (!draft.ok) return draftErrorMessage(draft.reason);
+            const existing = bookmarkList(
+              editor,
+              pendingBookmark.root ? { root: pendingBookmark.root } : undefined
+            ).map((item) => item.slug);
 
-          // An unchanged link saves nothing, which is not a refusal.
-          const urlMatchesLive = draft.url === liveLink.url;
-          const outcome = editor.update.result((tx) =>
-            tx.plugin(linkPlugin).upsert({
+            slugToMint = deriveUniqueBookmarkSlug(
+              pendingBookmark.title,
+              existing
+            );
+            resolvedUrl = `#${slugToMint}`;
+          }
+
+          if (isInsert) {
+            const inserted = linkUpsert(tx, {
+              text: ui.text,
+              url: resolvedUrl,
+              ...(ui.newTab ? { target: '_blank' } : {}),
+            });
+
+            if (!inserted) return REFUSED_LINK;
+          } else {
+            const editEntry =
+              ui.linkKey === null
+                ? undefined
+                : nodesGet(tx, ui.linkKey, { type: linkPlugin });
+
+            if (!editEntry) return LOCKED_LINK;
+
+            const [liveLink, path] = editEntry;
+            const targetAt = ui.linkRoot
+              ? { offset: 0, path: [...path, 0], root: ui.linkRoot }
+              : path;
+            const updated = linkUpsert(tx, {
               at: targetAt,
               text: ui.text,
-              url: draft.url,
+              url: resolvedUrl,
               ...(ui.newTabDirty
                 ? { target: ui.newTab ? '_blank' : null }
                 : {}),
-            })
-          );
+            });
 
-          if (outcome.status === 'refused') return REFUSED_LINK;
-
-          return outcome.value || urlMatchesLive ? null : REFUSED_LINK;
-        };
-        const error = save();
-
-        if (error !== null) {
-          store.set({ ui: { ...ui, error } });
-
-          return undefined;
-        }
-
-        api.closeForm();
-        // Focus in the same task as the tap so a phone keeps its keyboard up.
-        editor.api.dom.focus();
-
-        return true;
-      },
-      triggerEdit: () => {
-        const selection = editor.read.selection();
-
-        if (!selection) return undefined;
-
-        const entry = editor.read.nodes.above({
-          at: selection,
-          type: linkPlugin,
-        });
-
-        if (!entry) return undefined;
-
-        const [link, path] = entry;
-        const linkRoot = selectionRoot(selection);
-
-        if (!api.canEditLink(path, linkRoot)) return false;
-
-        const linkText = nodeText(link);
-        const initialText = linkText === link.url ? '' : linkText;
-
-        nextFormOpenId += 1;
-        store.set({
-          ui: {
-            editorId: editor.id,
-            error: null,
-            initialTarget: link.target,
-            initialText,
-            initialUrl: link.url,
-            kind: 'form',
-            linkKey: editor.key(link),
-            linkRoot,
-            mode: 'edit',
-            newTab: link.target === '_blank',
-            newTabDirty: false,
-            openId: nextFormOpenId,
-            text: initialText,
-            url: link.url,
-            urlDirty: false,
-          },
-        });
-
-        return true;
-      },
-      triggerInsert: ({ focused }: { focused?: boolean } = {}) => {
-        if (!focused || store.get('ui').kind === 'form') return undefined;
-        if (editor.read.selection.isAcrossBlocks()) return undefined;
-
-        const selection = editor.read.selection();
-
-        if (!selection) return undefined;
-
-        const lock = editor.plugin(BaseLockPlugin);
-
-        if (lock.installed && lock.read.isLocked(selection)) return undefined;
-        // A selection that already holds links still opens Insert link: the
-        // saved link replaces them in one step.
-        const linkType = editor.plugin(LinkPlugin).schema.type;
-        const enclosingBlock = editor.read.nodes.block({ at: selection });
-        if (
-          (enclosingBlock &&
-            !editor.read.schema.canInsert(enclosingBlock[0].type, linkType)) ||
-          !editor.read.schema.canWrap(
-            {
-              children: [{ text: '' }],
-              type: linkType,
-              url: 'https://example.com',
-            },
-            { replace: true, split: true }
-          )
-        ) {
-          return undefined;
-        }
-
-        const initialText = editor.read.text.string(selection);
-        const linkRoot = selectionRoot(selection);
-
-        nextFormOpenId += 1;
-        store.set({
-          ui: {
-            editorId: editor.id,
-            error: null,
-            initialTarget: undefined,
-            initialText,
-            initialUrl: '',
-            kind: 'form',
-            linkKey: null,
-            linkRoot,
-            mode: 'insert',
-            newTab: false,
-            newTabDirty: false,
-            openId: nextFormOpenId,
-            text: initialText,
-            url: '',
-            urlDirty: false,
-          },
-        });
-
-        return true;
-      },
-      unlink: () => {
-        const selection = editor.read.selection();
-        const entry =
-          selection &&
-          editor.read.nodes.above({ at: selection, type: linkPlugin });
-
-        if (!entry || editor.read.view.isReadOnly()) {
-          return undefined;
-        }
-
-        const linkRoot = selectionRoot(selection);
-
-        if (!api.canEditLink(entry[1], linkRoot)) {
-          return undefined;
-        }
-
-        update.unwrap({
-          at: linkRoot
-            ? { offset: 0, path: [...entry[1], 0], root: linkRoot }
-            : entry[1],
-        });
-        api.hide();
-        editor.api.dom.focus();
-
-        return true;
-      },
-    }),
-  })
-  .extend({
-    api: ({ api, editor }) => ({
-      trigger: ({
-        focused = editor.read.view.isFocused(),
-      }: { focused?: boolean } = {}) => {
-        if (editor.read.view.isReadOnly() || !focused) return false;
-
-        const opened =
-          (api.triggerEdit() ?? api.triggerInsert({ focused })) === true;
-
-        if (opened) {
-          const focus = editor.read.selection()?.focus;
-
-          if (focus) {
-            editor.api.dom.scrollIntoView(focus);
+            if (!updated && resolvedUrl !== liveLink.url) {
+              return REFUSED_LINK;
+            }
           }
-        }
 
-        return opened;
-      },
-    }),
-  })
-  .extend(({ api, store }) => ({
-    on: {
-      focus: () => {
-        api.closeForm();
-      },
+          if (slugToMint !== undefined) {
+            const liveHeading = nodesGet(tx, pendingBookmark.key);
+            const liveHeadingNode = liveHeading?.[0] ?? headingNode;
+            const liveHeadingPath = liveHeading?.[1] ?? headingPath;
+            const firstText =
+              pendingBookmark.root && isElementNode(liveHeadingNode)
+                ? nodeTexts(liveHeadingNode).next().value
+                : undefined;
+            const headingAt = pendingBookmark.root
+              ? firstText
+                ? {
+                    offset: 0,
+                    path: [...liveHeadingPath, ...firstText[1]],
+                    root: pendingBookmark.root,
+                  }
+                : undefined
+              : liveHeadingPath;
+            const minted =
+              headingAt !== undefined &&
+              bookmarkSet(tx, slugToMint, { at: headingAt });
+
+            if (!minted) {
+              throw new PendingBookmarkRollbackError();
+            }
+          }
+
+          return null;
+        });
+
+        if (outcome.status === 'refused') return REFUSED_LINK;
+
+        return outcome.value;
+      } catch (error) {
+        if (error instanceof PendingBookmarkRollbackError) {
+          return LOCKED_LINK;
+        }
+        throw error;
+      }
+    }
+
+    if (ui.mode === 'insert') {
+      const parsed = linkParseDraft(editor, ui.url);
+
+      if (!parsed.ok) return draftErrorMessage(parsed.reason);
+
+      const selection = selectionGet(editor);
+      const lock = editor.plugin(BaseLockPlugin);
+
+      if (!selection || (lock.installed && isLocked(editor, selection))) {
+        return LOCKED_LINK;
+      }
+
+      return linkUpsert(editor, {
+        text: ui.text,
+        url: parsed.url,
+        ...(ui.newTab ? { target: '_blank' } : {}),
+      })
+        ? null
+        : REFUSED_LINK;
+    }
+
+    // The link the form opened on, wherever the selection went since.
+    const entry =
+      ui.linkKey === null
+        ? undefined
+        : nodesGet(editor, ui.linkKey, { type: linkPlugin });
+
+    if (!entry || !canEditLink(editor, entry[1], ui.linkRoot)) {
+      return LOCKED_LINK;
+    }
+
+    const [liveLink, path] = entry;
+    const targetAt = ui.linkRoot
+      ? { offset: 0, path: [...path, 0], root: ui.linkRoot }
+      : path;
+
+    // A stored link the policy would refuse today still takes a new
+    // label or target, as long as its address is left alone.
+    const isUneditedUrl =
+      !ui.urlDirty ||
+      ui.url === liveLink.url ||
+      ui.url === decodeLinkUrl(liveLink.url);
+    const parsed = isUneditedUrl
+      ? ({ ok: true, url: liveLink.url } as const)
+      : linkParseDraft(editor, ui.url);
+
+    if (!parsed.ok) return draftErrorMessage(parsed.reason);
+
+    // An unchanged link saves nothing, which is not a refusal.
+    const urlMatchesLive = parsed.url === liveLink.url;
+    const outcome = editor.update.result((tx) =>
+      linkUpsert(tx, {
+        at: targetAt,
+        text: ui.text,
+        url: parsed.url,
+        ...(ui.newTabDirty ? { target: ui.newTab ? '_blank' : null } : {}),
+      })
+    );
+
+    if (outcome.status === 'refused') return REFUSED_LINK;
+
+    return outcome.value || urlMatchesLive ? null : REFUSED_LINK;
+  };
+  const error = save();
+
+  if (error !== null) {
+    store.set({ ui: { ...ui, error } });
+
+    return undefined;
+  }
+
+  closeLinkForm(editor);
+  // Focus in the same task as the tap so a phone keeps its keyboard up.
+  focusEditor(editor);
+
+  return true;
+}
+
+export function triggerLinkEdit(editor: Editor): boolean | undefined {
+  if (!hasLinkForm(editor)) return undefined;
+
+  const { store } = editor.plugin(linkPlugin);
+  const selection = selectionGet(editor);
+
+  if (!selection) return undefined;
+
+  const entry = nodesAbove(editor, {
+    at: selection,
+    type: linkPlugin,
+  });
+
+  if (!entry) return undefined;
+
+  const [link, path] = entry;
+  const linkRoot = selectionRoot(selection);
+
+  if (!canEditLink(editor, path, linkRoot)) return false;
+
+  const linkText = nodeText(link);
+  const initialText = linkText === link.url ? '' : linkText;
+
+  nextFormOpenId += 1;
+  store.set({
+    ui: {
+      editorId: editor.id,
+      error: null,
+      initialTarget: link.target,
+      initialText,
+      initialUrl: link.url,
+      kind: 'form',
+      linkKey: editor.key(link),
+      linkRoot,
+      mode: 'edit',
+      newTab: link.target === '_blank',
+      newTabDirty: false,
+      openId: nextFormOpenId,
+      text: initialText,
+      url: link.url,
+      urlDirty: false,
     },
-    shortcuts: {
-      dismiss: {
-        keys: 'escape',
-        handler: () => {
-          if (store.get('ui').kind === 'closed') return false;
-          api.hide();
-          return true;
-        },
+  });
+
+  return true;
+}
+
+export function triggerLinkInsert(
+  editor: Editor,
+  { focused }: { focused?: boolean } = {}
+): boolean | undefined {
+  if (!hasLinkForm(editor)) return undefined;
+
+  const { store } = editor.plugin(linkPlugin);
+
+  if (!focused || store.get('ui').kind === 'form') return undefined;
+  if (selectionIsAcrossBlocks(editor)) return undefined;
+
+  const selection = selectionGet(editor);
+
+  if (!selection) return undefined;
+
+  const lock = editor.plugin(BaseLockPlugin);
+
+  if (lock.installed && isLocked(editor, selection)) return undefined;
+  // A selection that already holds links still opens Insert link: the
+  // saved link replaces them in one step.
+  const linkType = editor.plugin(LinkPlugin).schema.type;
+  const enclosingBlock = nodesBlock(editor, { at: selection });
+  if (
+    (enclosingBlock &&
+      !editor.state.schema.canInsert(enclosingBlock[0].type, linkType)) ||
+    !editor.state.schema.canWrap(
+      {
+        children: [{ text: '' }],
+        type: linkType,
+        url: 'https://example.com',
       },
-      trigger: { keys: 'mod+k' },
+      { replace: true, split: true }
+    )
+  ) {
+    return undefined;
+  }
+
+  const initialText = textString(editor, selection);
+  const linkRoot = selectionRoot(selection);
+
+  nextFormOpenId += 1;
+  store.set({
+    ui: {
+      editorId: editor.id,
+      error: null,
+      initialTarget: undefined,
+      initialText,
+      initialUrl: '',
+      kind: 'form',
+      linkKey: null,
+      linkRoot,
+      mode: 'insert',
+      newTab: false,
+      newTabDirty: false,
+      openId: nextFormOpenId,
+      text: initialText,
+      url: '',
+      urlDirty: false,
     },
-  }));
+  });
+
+  return true;
+}
+
+export function unlinkLink(editor: Editor): boolean | undefined {
+  if (!hasLinkForm(editor)) return undefined;
+
+  const selection = selectionGet(editor);
+  const entry =
+    selection && nodesAbove(editor, { at: selection, type: linkPlugin });
+
+  if (!entry || editor.state.readOnly) {
+    return undefined;
+  }
+
+  const linkRoot = selectionRoot(selection);
+
+  if (!canEditLink(editor, entry[1], linkRoot)) {
+    return undefined;
+  }
+
+  linkUnwrap(editor, {
+    at: linkRoot
+      ? { offset: 0, path: [...entry[1], 0], root: linkRoot }
+      : entry[1],
+  });
+  hideLinkToolbar(editor);
+  focusEditor(editor);
+
+  return true;
+}
+
+export function triggerLink(
+  editor: Editor,
+  { focused = isEditorFocused(editor) }: { focused?: boolean } = {}
+): boolean {
+  if (!hasLinkForm(editor) || editor.state.readOnly || !focused) return false;
+
+  const opened =
+    (triggerLinkEdit(editor) ?? triggerLinkInsert(editor, { focused })) ===
+    true;
+
+  if (opened) {
+    const focus = selectionGet(editor)?.focus;
+
+    if (focus) {
+      scrollEditorIntoView(editor, focus);
+    }
+  }
+
+  return opened;
+}
 
 const preventFocusLoss = (event: React.MouseEvent) => {
   event.preventDefault();
@@ -752,18 +784,18 @@ function FloatingLinkInput({
 
 export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
-  const { api, store } = editor.plugin(linkPlugin);
+  const { store } = editor.plugin(linkPlugin);
   const readOnly = useEditorReadOnly();
   const ui = usePluginStore(linkPlugin, 'ui');
   const activeCommentIds = useActiveCommentIds();
   const { activeId: activeSuggestionId } = useActiveAuthored();
   const selectedLink = useEditorSelector(
     (innerEditor) => {
-      const selection = innerEditor.read.selection();
+      const selection = selectionGet(innerEditor);
 
-      if (!selection || !innerEditor.read.selection.isCollapsed()) return null;
+      if (!selection || !selectionIsCollapsed(innerEditor)) return null;
 
-      const entry = innerEditor.read.nodes.above({
+      const entry = nodesAbove(innerEditor, {
         at: selection,
         type: linkPlugin,
       });
@@ -771,9 +803,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
       if (!entry) return null;
 
       return {
-        editable: innerEditor
-          .plugin(linkPlugin)
-          .api.canEditLink(entry[1], selectionRoot(selection)),
+        editable: canEditLink(innerEditor, entry[1], selectionRoot(selection)),
         key: innerEditor.key(entry[0]),
         url: entry[0].url,
       };
@@ -815,8 +845,8 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
       return;
     }
 
-    const entry = editor.read.nodes.get(anchorLinkKey, { type: linkPlugin });
-    const domNode = entry ? editor.api.dom.resolveDOMNode(entry[0]) : null;
+    const entry = nodesGet(editor, anchorLinkKey, { type: linkPlugin });
+    const domNode = entry ? resolveDOMNode(editor, entry[0]) : null;
     const ownerElement =
       editableElement?.ownerDocument?.defaultView?.Element ?? Element;
 
@@ -868,18 +898,18 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
           editableElement.contains(rawTarget);
 
         if (!insideEditable) {
-          api.hide();
+          hideLinkToolbar(editor);
           return;
         }
       }
 
       if (current.kind === 'form' && current.mode === 'insert') {
-        api.hide();
-        if (reason !== 'outside-press') editor.api.dom.focus();
+        hideLinkToolbar(editor);
+        if (reason !== 'outside-press') focusEditor(editor);
         return;
       }
 
-      api.closeForm();
+      closeLinkForm(editor);
     },
     open,
     ...linkFloatingOptions,
@@ -894,7 +924,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
 
     if (readOnly) {
       if (current.kind !== 'closed' && current.editorId === editor.id) {
-        api.hide();
+        hideLinkToolbar(editor);
       }
 
       return;
@@ -906,8 +936,8 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
 
       return;
     }
-    if (current.kind === 'view') api.hide();
-  }, [api, editor, readOnly, selectedLinkKey, store]);
+    if (current.kind === 'view') hideLinkToolbar(editor);
+  }, [editor, readOnly, selectedLinkKey, store]);
 
   React.useEffect(() => {
     const ownerDocument = floatingElement?.ownerDocument;
@@ -925,7 +955,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
         while (active?.shadowRoot?.activeElement) {
           active = active.shadowRoot.activeElement;
         }
-        if (active?.localName === 'iframe') api.closeForm();
+        if (active?.localName === 'iframe') closeLinkForm(editor);
       }, 0);
     };
 
@@ -934,7 +964,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
       view.removeEventListener('blur', onBlur);
       globalThis.clearTimeout(timeout);
     };
-  }, [api, floatingElement]);
+  }, [editor, floatingElement]);
 
   if (!open || !floating.portalRoot) return null;
 
@@ -951,7 +981,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
             event.relatedTarget !== null &&
             !event.currentTarget.contains(event.relatedTarget);
 
-          if (focusLeftForm) api.closeForm();
+          if (focusLeftForm) closeLinkForm(editor);
         },
         onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
           if (
@@ -969,16 +999,16 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
             if (focusables[0] === event.target) {
               event.preventDefault();
               event.stopPropagation();
-              if (!api.closeForm()) api.hide();
-              editor.api.dom.focus();
+              if (!closeLinkForm(editor)) hideLinkToolbar(editor);
+              focusEditor(editor);
               return;
             }
           }
           if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
           event.preventDefault();
           event.stopPropagation();
-          if (!api.closeForm()) api.hide();
-          editor.api.dom.focus();
+          if (!closeLinkForm(editor)) hideLinkToolbar(editor);
+          focusEditor(editor);
         },
         style: { ...floating.style, zIndex: 50 },
       })}
@@ -1024,7 +1054,6 @@ function splitExternalLinkDisplay(
 
 function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   const editor = useEditor();
-  const { api } = editor.plugin(linkPlugin);
   const allowedSchemes = usePluginStore(linkPlugin, 'allowedSchemes');
   const onNavigate = useLinkNavigation();
   const [copied, setCopied] = React.useState(false);
@@ -1091,14 +1120,14 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
             if (isAnchor) {
               event.preventDefault();
               jumpToInternalAnchor(editor, href);
-              api.hide();
+              hideLinkToolbar(editor);
 
               return;
             }
 
             if (onNavigate?.(href, event) === true) {
               event.preventDefault();
-              api.hide();
+              hideLinkToolbar(editor);
             }
           }}
           onFocus={(event) => {
@@ -1185,7 +1214,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
             type="button"
             variant="ghost"
             onClick={() => {
-              api.triggerEdit();
+              triggerLinkEdit(editor);
             }}
           >
             <Pencil />
@@ -1198,7 +1227,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
             type="button"
             variant="ghost"
             onClick={() => {
-              api.unlink();
+              unlinkLink(editor);
             }}
             onMouseDown={preventFocusLoss}
           >
@@ -1212,7 +1241,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
 
 function LinkForm({ shown }: { shown: boolean }) {
   const editor = useEditor();
-  const { api, store } = editor.plugin(linkPlugin);
+  const { store } = editor.plugin(linkPlugin);
   const ui = usePluginStore(linkPlugin, 'ui');
   const errorId = React.useId();
   const listId = React.useId();
@@ -1298,7 +1327,8 @@ function LinkForm({ shown }: { shown: boolean }) {
         urlDirty: true,
       },
     });
-    const ok = api.submit(
+    const ok = submitLinkForm(
+      editor,
       suggestion.pendingBookmark
         ? { pendingBookmark: suggestion.pendingBookmark }
         : undefined
@@ -1320,7 +1350,7 @@ function LinkForm({ shown }: { shown: boolean }) {
 
     event.preventDefault();
     event.stopPropagation();
-    api.submit();
+    submitLinkForm(editor);
   };
 
   const onUrlKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1560,7 +1590,7 @@ function LinkForm({ shown }: { shown: boolean }) {
           size="xs"
           type="button"
           onClick={() => {
-            api.submit();
+            submitLinkForm(editor);
           }}
           onMouseDown={preventFocusLoss}
         >

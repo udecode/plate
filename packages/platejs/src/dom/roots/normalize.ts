@@ -5,6 +5,11 @@ import {
   pathEquals,
   type Point,
   type Selection,
+  blockAt,
+  nodeGet,
+  nodeKey,
+  nodesPath,
+  selectionGet,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import {
@@ -94,7 +99,7 @@ export function clampSelectionToRoot(e: Ed, k: string, sel: Sel | null) {
   const r = nk(k);
   const ed = edFor(e, r);
   const cl = (p: Point): Point | null => {
-    const lf = ed.read.node(p.path, r);
+    const lf = nodeGet(ed, p.path, r);
     if (!lf || !isTextNode(lf)) return null;
     return {
       offset: Math.max(0, Math.min(p.offset, lf.text.length)),
@@ -217,9 +222,9 @@ export function readOwner(
   if (key) {
     const oR = nk(oRoot);
     const oEd = edFor(e, oR);
-    const same = path.length && String(oEd.read.key(path, oR)) === key;
-    const live = same ? path : oEd.read.nodes.path(key, oR);
-    const m = live ? elRefChild(oEd.read.node(live, oR), ck) : null;
+    const same = path.length && String(nodeKey(oEd, path, oR)) === key;
+    const live = same ? path : nodesPath(oEd, key, oR);
+    const m = live ? elRefChild(nodeGet(oEd, live, oR), ck) : null;
     if (live && m !== null) {
       path = live;
       slot ??= m;
@@ -406,7 +411,7 @@ export function resolveLineEdgePointInEditable(
       dOff = hit.offset;
     }
   }
-  const blk = (i: number) => ed.read.blockAt(i, norm);
+  const blk = (i: number) => blockAt(ed, i, norm);
   const pt = dn && el.contains(dn) ? fromDom(el, blk, dn, dOff) : null;
   return (
     pt ?? getRootBoundaryPoint(e, rk, x <= left.rect.left ? 'start' : 'end')
@@ -446,7 +451,7 @@ export function writeSelectionToMountedEditable(
   if (!dom) return false;
   const ed = edFor(e, norm);
   const h = S.MOUNTED_HANDLE_BY_EDITABLE.get(el);
-  const eq = sameRootSel(ed.read.selection(), sel, k);
+  const eq = sameRootSel(selectionGet(ed), sel, k);
   const proj = S.readProjectedViewSelection(ed);
   const sup = (el as El & { __edVirtualHideSuppress?: boolean })
     .__edVirtualHideSuppress;
@@ -466,7 +471,7 @@ export function writeSelectionToMountedEditable(
     }
   }
   const sv = blockSlotView(el, h);
-  const blk = (i: number) => ed.read.blockAt(i, norm);
+  const blk = (i: number) => blockAt(ed, i, norm);
   const a = toDom(sv, sel.anchor, null, blk);
   const f = toDom(sv, sel.focus, null, blk);
   if (!a?.[0].isConnected || !f?.[0].isConnected) return false;

@@ -319,6 +319,16 @@ function installSuggestNodesOverride(ctx: AuthoredTxContext): void {
       }
     },
     replaceChildren: (nodes, opts) => {
+      if (
+        nodes.length === 0 &&
+        Array.isArray(opts?.at) &&
+        typeof opts.index === 'number' &&
+        typeof opts.count === 'number' &&
+        opts.count > 0
+      ) {
+        ctx.tx.removeNodes(opts.at, opts.index, opts.count, opts.root);
+        return;
+      }
       const table = Array.isArray(opts?.at)
         ? getNodeAtDoc(ctx.tx.getValue(), opts.at, opts.root)
         : null;

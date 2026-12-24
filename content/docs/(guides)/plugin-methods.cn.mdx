@@ -36,6 +36,7 @@ declaration 或前一阶段新增的类型才使用 `.extend()`。
 
 ```tsx title="counter-plugin.tsx" showLineNumbers
 import { definePlugin, usePluginStore } from 'platejs/react';
+import { textInsert } from 'platejs';
 
 export type CounterPluginState = {
   value: number;
@@ -53,7 +54,7 @@ export const CounterPlugin = definePlugin('counter', {
   },
   update: ({ store, tx }) => ({
     insertLabel: () => {
-      tx.text.insert(`Count: ${store.get('value')}`);
+      textInsert(tx, `Count: ${store.get('value')}`);
     },
   }),
 });
@@ -70,33 +71,32 @@ export function CounterValue() {
 }
 ```
 
-让 constructor 推断新增的 API、read、selector 和 update group。只有包使用者
-需要该合约时，才保留导出的 state type。
+在插件旁导出独立辅助函数，让调用方按需导入并在事务中直接组合：
 
-解析后，具体编辑器通过可读名称暴露插件 API。通用包代码使用类型化 portal。
+```ts title="counter-helpers.ts" showLineNumbers
+import { type Editor, type Transaction, textInsert } from 'platejs';
 
-```ts
-editor.api.counter.isEmpty();
-editor.plugin(CounterPlugin).api.isEmpty();
-editor.plugin(CounterPlugin).update.insertLabel();
+import { CounterPlugin } from './counter-plugin';
+
+export function counterIsEmpty(editor: Editor): boolean {
+  return editor.plugin(CounterPlugin).store.get('value') === 0;
+}
+
+export function counterInsertLabel(editor: Editor): void {
+  const count = editor.plugin(CounterPlugin).store.get('value');
+
+  editor.update((tx) => {
+    textInsert(tx, `Count: ${count}`);
+  });
+}
+
+export function counterInsertPair(tx: Transaction, count: number): void {
+  textInsert(tx, `Count: ${count}`);
+  textInsert(tx, `Count: ${count}`);
+}
 ```
 
-后续 update 贡献通过活动事务 selector 复用前一个 update。调用方不应依赖
-descriptor 时，传入 capability name：
-
-```ts
-.extend(() => ({
-  update: ({ tx }) => ({
-    insertPair: () => {
-      tx.plugin(CounterPlugin.name).insertLabel();
-      tx.plugin(CounterPlugin.name).insertLabel();
-    },
-  }),
-}))
-```
-
-该 selector 会复用活动事务。在这里调用 editor portal 的一次性 update 会打开
-嵌套事务。
+直接向独立辅助函数传入 `tx` 即可复用活动事务，避免打开嵌套事务。
 
 ## 命令 [#commands]
 
@@ -145,8 +145,8 @@ name 投影它。不要发布两份实现。
 当操作需要可拦截、带类型的复用意图时，使用 `platejs` 的
 `defineCommand`。构建器返回 `false` 或冻结的 `TransactionSpec`。
 `state.transaction(...)` 构建 spec 但不发布；
-`editor.update.command(descriptor, input)` 在一次 update 中应用处理后的
-spec，编辑器拒绝该 update 时返回 `undefined`。像 `editor.update.text.insert(...)` 这样由命令支撑的一次性更新会运行已安装的命令处理器，而对应的 `tx.text.insert(...)` 是用于原子组合的原语，绝不会重新派发命令。
+`tx.run(descriptor, input)` 在一次 update 中应用处理后的
+spec，编辑器拒绝该 update 时返回 `undefined`。像 `tx.run(InsertText, ...)` 这样由命令支撑的一次性更新会运行已安装的命令处理器，而对应的 `tx.run(InsertText, ...)` 是用于原子组合的原语，绝不会重新派发命令。
 
 `state.transaction(...)` 和 `state.transaction.extend(...)` 的 callback
 必须同步完成。返回 Promise 或 thenable 会抛错并丢弃 draft。先完成异步工作，
@@ -161,15 +161,16 @@ handler 顺序；descriptor 会保留 input inference。
 
 ### 拒绝处理与预检
 
-当准入检查通过 `EditorRefusalError` 拒绝更新（例如只读模式、schema 准入、锁定块、字段角色、Suggesting 或 sync 开启阶段）时，Plate 会回滚草稿并且不发布提交。`editor.update(...)` 和 `editor.update.command(...)` 返回 `undefined`，并通知拒绝监听器而不是抛出异常。`TypeError` 等意外程序错误不是拒绝，它们会回滚草稿并重新抛出。
+当准入检查通过 `EditorRefusalError` 拒绝更新（例如只读模式、schema 准入、锁定块、字段角色、Suggesting 或 sync 开启阶段）时，Plate 会回滚草稿并且不发布提交。`editor.update(...)` 和 `tx.run(...)` 返回 `undefined`，并通知拒绝监听器而不是抛出异常。`TypeError` 等意外程序错误不是拒绝，它们会回滚草稿并重新抛出。
 
 当调用方需要区分 `committed`、`unchanged` 和 `refused`，且不想触发 UI 拒绝监听器时，使用 `editor.update.result(policy?, fn)`：
 
 ```ts title="refusal-handling.ts" showLineNumbers
 import { isLockRefusal } from 'platejs/lock';
+import { textInsert } from 'platejs';
 
 const outcome = editor.update.result((tx) => {
-  tx.text.insert('Updated');
+  textInsert(tx, 'Updated');
 });
 
 if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
@@ -177,14 +178,14 @@ if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
 }
 ```
 
-在启用控件或打开弹窗前，使用 `editor.can(fn)` 或 `editor.can.command(descriptor, input)` 预检可用性。两者都在隔离的试运行草稿上执行修正、schema 准入和纯准入检查，不提交、不修改实时状态，也不通知监听器。两者均可在 `editor.read(...)` 和 `useEditorSelector(...)` 内调用，只捕获编辑器拒绝（`EditorRefusalError`、schema 准入和只读拒绝），并重新抛出程序错误。请仅传入纯事务回调。
+在启用控件或打开弹窗前，使用 `editor.can(fn)` 预检可用性。它会在隔离的试运行草稿上执行修正、schema 准入和纯准入检查，不提交、不修改实时状态，也不通知监听器。它可在 `editor.read(...)` 和 `useEditorSelector(...)` 内调用，只捕获编辑器拒绝（`EditorRefusalError`、schema 准入和只读拒绝），并重新抛出程序错误。请仅传入纯事务回调。
 
 ```ts title="preflight.ts" showLineNumbers
-import { editorCommands } from 'platejs';
+import { InsertBreak, toggleMark } from 'platejs';
 
-const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBreak = editor.can((tx) => tx.run(InsertBreak));
 const canBold = editor.can((tx) => {
-  tx.marks.toggle('bold');
+  toggleMark(tx, 'bold');
 });
 ```
 
@@ -204,7 +205,7 @@ proposed 文档，也就是接受所有待定建议后的文档上运行命令�
 没有位置时返回 `null`，命令什么也不做：
 
 ```ts title="clear-highlight.ts" showLineNumbers
-import { defineCommand, type Location } from 'platejs';
+import { defineCommand, type Location, nodesUnset } from 'platejs';
 
 export const clearHighlight = defineCommand<{ at?: Location }>(
   'highlight.clear',
@@ -218,7 +219,7 @@ export const clearHighlight = defineCommand<{ at?: Location }>(
     },
     build: ({ input, state }) =>
       state.transaction((tx) => {
-        tx.nodes.unset('highlight', {
+        nodesUnset(tx, 'highlight', {
           at: input.at ?? [],
           match: (node) => Boolean(Reflect.get(node, 'highlight')),
         });
@@ -240,22 +241,21 @@ import {
   locateAt,
   txLocate,
   txSelection,
-  type Location,
-} from 'platejs';
+  type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
 
 export const HighlightPlugin = definePlugin('highlight', {
   update: ({ tx }) => ({
     clear: txLocate(locateAt(0), ({ at = [] }: { at?: Location } = {}) => {
-      tx.nodes.unset('highlight', {
+      nodesUnset(tx, 'highlight', {
         at,
         match: (node) => Boolean(Reflect.get(node, 'highlight')),
       });
     }),
     setColor: txLocate(false, (color: string) => {
-      tx.marks.add('highlight', color);
+      marksAdd(tx, 'highlight', color);
     }),
     toStart: txSelection(() => {
-      tx.selection.collapse({ edge: 'start' });
+      selectionCollapse(tx, { edge: 'start' });
     }),
   }),
 });

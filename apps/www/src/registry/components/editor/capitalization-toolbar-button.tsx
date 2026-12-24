@@ -1,13 +1,20 @@
 'use client';
 
 import { TypeIcon } from 'lucide-react';
-import { type TextCapitalization, rangeIsCollapsed } from 'platejs';
+import {
+  type TextCapitalization,
+  rangeIsCollapsed,
+  focusEditor,
+  selectionGet,
+  selectionNodeMode,
+} from 'platejs';
 import {
   FormattingPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
+  formattingCapitalize,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -56,9 +63,9 @@ function MountedCapitalizationToolbarButton(
   const formatting = editor.plugin(FormattingPlugin);
   const hasExpandedSelection = useEditorSelector(
     (current) => {
-      if (current.read.selection.nodeMode() !== null) return true;
+      if (selectionNodeMode(current) !== null) return true;
 
-      const selection = current.read.selection();
+      const selection = selectionGet(current);
 
       return !!selection && !rangeIsCollapsed(selection);
     },
@@ -93,7 +100,7 @@ function MountedCapitalizationToolbarButton(
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
         {CAPITALIZATION_ITEMS.map((item) => (
@@ -102,11 +109,11 @@ function MountedCapitalizationToolbarButton(
             className="flex items-center justify-between gap-3"
             disabled={disabled}
             onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
+              if (editor.state.readOnly) return;
 
-              editor.plugin(FormattingPlugin).update.capitalize(item.value);
+              formattingCapitalize(editor, item.value);
               setOpen(false);
-              editor.api.dom.focus();
+              focusEditor(editor);
             }}
           >
             <span>{item.label}</span>

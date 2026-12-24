@@ -13,7 +13,19 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  focusEditor,
+  getEditableElement,
+  nodesInsert,
+  resolveEventRange,
+  rootsCreate,
+  rootsReplace,
+  selectionSet,
+  fieldGet,
+  indexGet,
+  valueGet,
+} from 'platejs';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
 import {
   type PageChromeConfig,
@@ -42,6 +54,8 @@ import {
   normalizePageMargins,
   pageSettingsCodec,
   paginationPageField,
+  paginationGetPage,
+  paginationSetPage,
 } from 'platejs/pagination';
 import {
   type PageBox,
@@ -55,6 +69,7 @@ import {
   useLayoutIntrospector,
   usePageLayout,
   usePageOfBlock,
+  paginationSetEnabled,
 } from 'platejs/pagination/react';
 import {
   BookmarkPlugin as PlateBookmarkPlugin,
@@ -281,7 +296,7 @@ const usePageSettings = (): PageSettings => {
     (e) => {
       if (!e.plugin(PaginationPlugin).installed) return null;
       try {
-        return e.read.getField(paginationPageField);
+        return fieldGet(e, paginationPageField);
       } catch {
         return null;
       }
@@ -310,14 +325,14 @@ export function ensureStoryRoots(
 ) {
   const pagination = editor.plugin(PaginationPlugin);
   if (!pagination.installed) return;
-  const fallback = pagination.api.getPage();
+  const fallback = paginationGetPage(editor);
   editor.update((tx) => {
     const page = tx.getField(paginationPageField) ?? fallback;
     const roots = tx.value().roots ?? {};
     for (const area of ['header', 'footer'] as const) {
       const key = `${area}:${slot}` as const;
       if (roots[key] === undefined) {
-        tx.roots.create(key, [{ children: [{ text: '' }], type: 'paragraph' }]);
+        rootsCreate(tx, key, [{ children: [{ text: '' }], type: 'paragraph' }]);
       }
     }
     tx.setField(
@@ -377,7 +392,7 @@ export function PageChromeStoryEditor({
     modelEditor.update((tx) => {
       const selection = tx.selection();
       if (selection && tx.view.root() === rootKey) {
-        tx.nodes.insert(token);
+        nodesInsert(tx, token);
         return;
       }
       const existing = tx.value().roots?.[rootKey];
@@ -393,10 +408,10 @@ export function PageChromeStoryEditor({
           type: 'paragraph',
         });
       }
-      tx.roots.replace(rootKey, next);
+      rootsReplace(tx, rootKey, next);
     });
     const editable =
-      modelEditor.api.dom.editable(rootKey) ??
+      getEditableElement(modelEditor, rootKey) ??
       ref.current?.querySelector<HTMLElement>('[data-editor="true"]');
     editable?.focus({ preventScroll: true });
   };
@@ -414,7 +429,7 @@ export function PageChromeStoryEditor({
       consumedPointRef.current = initialPoint;
 
       const editable =
-        modelEditor.api.dom.editable(rootKey) ??
+        getEditableElement(modelEditor, rootKey) ??
         ref.current?.querySelector<HTMLElement>('[data-editor="true"]') ??
         null;
       if (!editable || !editable.isConnected) return;
@@ -435,17 +450,19 @@ export function PageChromeStoryEditor({
         rect.bottom - 1,
         Math.max(rect.top + 1, rect.top + padTop + initialPoint.offsetY)
       );
-      const range = modelEditor.api.dom.resolveEventRange({
+      const range = resolveEventRange(modelEditor, {
         clientX,
         clientY,
         target: editable,
       });
 
       if (range) {
-        modelEditor.update((tx) => {
-          tx.selection.set(range);
-        });
-        modelEditor.api.dom.focus({ preventScroll: true, root: rootKey });
+        if (!modelEditor.state.readOnly) {
+          modelEditor.update((tx) => {
+            selectionSet(tx, range);
+          });
+        }
+        focusEditor(modelEditor, { preventScroll: true, root: rootKey });
         if (getActiveElement(editable.ownerDocument) !== editable) {
           editable.focus({ preventScroll: true });
         }
@@ -482,7 +499,7 @@ export function PageChromeStoryEditor({
           hadFocus &&
           (!activeAfterUnmount || activeAfterUnmount === ownerDocument.body)
         ) {
-          editor.api.dom.focus();
+          focusEditor(editor);
         }
       });
     };
@@ -549,8 +566,8 @@ export function PageChromeStoryEditor({
                 } else {
                   const pagination = editor.plugin(PaginationPlugin);
                   if (!pagination.installed) return;
-                  const current = pagination.api.getPage();
-                  pagination.api.setPage({
+                  const current = paginationGetPage(editor);
+                  paginationSetPage(editor, {
                     ...current,
                     differentFirstPage: false,
                   });
@@ -600,11 +617,11 @@ export function PageChromeStoryEditor({
                 onSelect={() => {
                   const pagination = editor.plugin(PaginationPlugin);
                   const current = pagination.installed
-                    ? pagination.api.getPage()
+                    ? paginationGetPage(editor)
                     : DEFAULT_PAGE_SETTINGS;
                   removeStoryArea(editor, area, slot, current);
                   setActive(null);
-                  editor.api.dom.focus();
+                  focusEditor(editor);
                 }}
               >
                 <Trash2Icon className="size-3.5" />
@@ -624,7 +641,7 @@ export function PageChromeStoryEditor({
           if (event.key !== 'Escape') return false;
           event.preventDefault();
           setActive(null);
-          editor.api.dom.focus();
+          focusEditor(editor);
           return true;
         }}
         onMouseDown={(event) => event.stopPropagation()}
@@ -645,7 +662,7 @@ export function PageChromeStoryBand({
   const isAuthoredPreview = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
+      const view = authored.installed ? authoredView(current) : null;
 
       return view !== null && 'preview' in view;
     },
@@ -885,7 +902,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
 
   const existingRoots = useEditorSelector(
     (e) => {
-      const { roots } = e.read.value();
+      const { roots } = valueGet(e);
       const hasHeaderNum = hasPageNumberField(
         roots?.[page.headerRoots?.default ?? 'header:default']
       );
@@ -1130,7 +1147,7 @@ export function PageChromeContent({
   ...rest
 }: PageChromeContentProps) {
   const insidePagination = useIsInsidePagination();
-  const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
+  const currentRoot = useEditorSelector((e) => e.state.root ?? 'main');
   const isMatched = matchRoot ? matchRoot(currentRoot) : currentRoot === 'main';
 
   if (insidePagination || !isMatched) {
@@ -1173,7 +1190,7 @@ function PageChromeMainContent({
   const base = usePageSettings();
   const breaks = useEditorSelector(
     editor,
-    (e) => e.read.index(pageChromeSectionBreaksIndex, currentRoot),
+    (e) => indexGet(e, pageChromeSectionBreaksIndex, currentRoot),
     {
       dependsOn: { index: pageChromeSectionBreaksIndex, key: currentRoot },
       equalityFn: Object.is,
@@ -1192,7 +1209,7 @@ function PageChromeMainContent({
   );
   const printRoots = useEditorSelector(
     editor,
-    (e) => e.read.index(pageChromePrintRootsIndex, printRootKeys),
+    (e) => indexGet(e, pageChromePrintRootsIndex, printRootKeys),
     {
       dependsOn: { index: pageChromePrintRootsIndex, key: printRootKeys },
       equalityFn: Object.is,
@@ -1308,7 +1325,7 @@ export function PageSetupPopover({
   const pagination = editor.plugin(PaginationPlugin);
   const setPage = (patch: Partial<PageSettings>) => {
     if (!pagination.installed) return;
-    pagination.api.setPage({ ...page, ...patch });
+    paginationSetPage(editor, { ...page, ...patch });
   };
 
   return (
@@ -1338,7 +1355,7 @@ export function PageSetupPopover({
             variant={paged ? 'secondary' : 'ghost'}
             onClick={() => {
               setActive(null);
-              if (pagination.installed) pagination.api.setEnabled(true);
+              if (pagination.installed) paginationSetEnabled(editor, true);
             }}
           >
             <FileTextIcon /> Paged
@@ -1351,7 +1368,7 @@ export function PageSetupPopover({
             variant={!paged ? 'secondary' : 'ghost'}
             onClick={() => {
               setActive(null);
-              if (pagination.installed) pagination.api.setEnabled(false);
+              if (pagination.installed) paginationSetEnabled(editor, false);
             }}
           >
             <ScrollTextIcon /> Pageless
@@ -1568,7 +1585,7 @@ export function SectionBreakElement(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
+  const currentRoot = useEditorSelector((e) => e.state.root ?? 'main');
   const path = usePath();
   const { element } = props;
   const lineNumbers = element.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG;
@@ -1653,7 +1670,7 @@ export function InlineCaptionElement(
     ? element.captionKind
     : 'figure';
   const number = useEditorSelector(
-    (e) => getCaptionNumber(e.read.value().children, path),
+    (e) => getCaptionNumber(valueGet(e).children, path),
     {
       dependsOn: 'document',
     }
@@ -1714,8 +1731,8 @@ export function CrossRefElement(
     });
   const { target, targetBlockKey } = useEditorSelector(
     (e) => {
-      const doc = e.read.value();
-      const viewRoot = e.read.view.root();
+      const doc = valueGet(e);
+      const viewRoot = e.state.root;
       const children = viewRoot?.startsWith('tab:')
         ? (doc.roots?.[viewRoot] ?? doc.children)
         : doc.children;
@@ -1789,7 +1806,7 @@ export function TableOfCaptionsElement(
   const kind = element.captionKind ?? 'all';
   const entries = useEditorSelector(
     (e) =>
-      readPageChromeIndex(e.read.value().children).captions.filter(
+      readPageChromeIndex(valueGet(e).children).captions.filter(
         (caption) => kind === 'all' || caption.captionKind === kind
       ),
     {

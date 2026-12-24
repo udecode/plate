@@ -1,10 +1,14 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from '@platejs/test';
-import { createEditor, type EditorDocumentValue, type Value } from 'platejs';
+import {
+  createEditor,
+  type EditorDocumentValue,
+  type Value,
+  valueGet,
+} from 'platejs';
 import {
   applyFieldValues,
-  BaseFieldPlugin,
   fieldSubmission,
   startFieldValues,
   type FieldKind,
@@ -12,6 +16,8 @@ import {
   type FieldSettings,
   type FieldSubmission,
   type FieldValue,
+  fieldList,
+  fieldUpdate,
 } from 'platejs/field';
 
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
@@ -256,18 +262,18 @@ const headless = (document: EditorDocumentValue) =>
   });
 
 export const documentFields = (document: EditorDocumentValue) =>
-  headless(document).plugin(BaseFieldPlugin).read.fields();
+  fieldList(headless(document));
 
 const withoutAnswers = (document: EditorDocumentValue) => {
   const author = headless(document);
 
   author.update((tx) => {
-    for (const { fieldId } of author.plugin(BaseFieldPlugin).read.fields()) {
-      tx.plugin(BaseFieldPlugin).update(fieldId, { value: undefined });
+    for (const { fieldId } of fieldList(author)) {
+      fieldUpdate(tx, fieldId, { value: undefined });
     }
   });
 
-  return author.read.value();
+  return valueGet(author);
 };
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>

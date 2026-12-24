@@ -1,6 +1,7 @@
 import {
   type CodecEntry,
   definePlugin,
+  type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
@@ -8,7 +9,22 @@ import {
   isElementNode,
   isTextNode,
   pluginNodeType,
+  type Transaction,
+  nodesInsert,
+  selectionGet,
+  textInsert,
 } from '../../core';
+import {
+  isTransactionTarget,
+  resolveEditorFromTarget,
+} from '../../core/tx-internal';
+
+/** Input payload required to insert an inline mention element. */
+export type MentionInsertInput = Readonly<{
+  label?: string;
+  ref: string;
+  value?: string;
+}>;
 
 /** Inline void element node referencing a mentioned entity. */
 export interface MentionElement extends ElementNode {
@@ -43,7 +59,7 @@ function applyMentionInsert(
   options?: MentionInsertOptions
 ): boolean {
   if (!input) return false;
-  const sel = tx.selection() ?? editor.read.selection();
+  const sel = tx.selection() ?? selectionGet(editor);
   if (!sel || sel.kind !== 'text') return false;
   if (!isNonBlank(input.ref)) {
     throw new TypeError('Mention ref must be a non-empty string');
@@ -55,7 +71,7 @@ function applyMentionInsert(
     type: 'mention',
     ...(input.value !== undefined ? { value: input.value } : {}),
   };
-  tx.nodes.insert(mentionNode);
+  nodesInsert(tx, mentionNode);
   if (options?.trailingSpace && options.select !== false) {
     const caret = tx.selection();
     if (caret?.kind !== 'text') return false;
@@ -63,10 +79,34 @@ function applyMentionInsert(
     const parent = getNodeAtDoc(tx.getValue(), path.slice(0, -1), caret.root);
     if (isElementNode(parent) && path.at(-1) === parent.children.length - 1) {
       const tail = parent.children.at(-1);
-      if (isTextNode(tail) && tail.text.length === offset) tx.text.insert(' ');
+      if (isTextNode(tail) && tail.text.length === offset) textInsert(tx, ' ');
     }
   }
   return true;
+}
+
+/** Inserts an inline mention element at the active text selection on `target`. */
+export function mentionInsert(
+  target: Editor | Transaction,
+  input?: MentionInsertInput,
+  options?: MentionInsertOptions
+): boolean {
+  if (isTransactionTarget(target)) {
+    return applyMentionInsert(
+      target,
+      resolveEditorFromTarget(target),
+      input,
+      options
+    );
+  }
+  let ok = false;
+  target.tx(
+    (tx) => {
+      ok = applyMentionInsert(tx, target, input, options);
+    },
+    { merge: false, origin: 'mention:insert' }
+  );
+  return ok;
 }
 
 /** Headless plugin providing inline mention elements and insertion commands. */
@@ -74,30 +114,15 @@ export const BaseMentionPlugin = definePlugin({
   __nodeType: pluginNodeType<MentionElement>(),
   commands: ({ editor }) => ({
     insert: (
-      input?: Readonly<{ label?: string; ref: string; value?: string }>,
+      input?: MentionInsertInput,
       options?: MentionInsertOptions
-    ): boolean => {
-      let ok = false;
-      editor.tx(
-        (tx) => {
-          ok = applyMentionInsert(tx, editor, input, options);
-        },
-        { merge: false, origin: 'mention:insert' }
-      );
-      return ok;
-    },
+    ): boolean => mentionInsert(editor, input, options),
   }),
-  update: ({ editor, tx }) => ({
+  update: ({ tx }) => ({
     insert: (
-      input?: Readonly<{ label?: string; ref: string; value?: string }>,
+      input?: MentionInsertInput,
       options?: MentionInsertOptions
-    ): boolean =>
-      applyMentionInsert(
-        tx as import('../../core').Transaction,
-        editor as import('../../core').Editor,
-        input,
-        options
-      ),
+    ): boolean => mentionInsert(tx as Transaction, input, options),
   }),
   dom: {
     element: (el) => {

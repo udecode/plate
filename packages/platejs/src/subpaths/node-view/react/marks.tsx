@@ -8,6 +8,9 @@ import {
   type Path,
   pathEquals,
   type TextNode,
+  nodeGet,
+  nodesGet,
+  selectionGet,
 } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
 import { isObj } from '../../../core/plugin-utils';
@@ -30,14 +33,14 @@ export const getPluginRender = (
   | undefined => entry?.options.render ?? entry?.handle.spec.render;
 
 export function isCodeBoundary(editor: Editor, leaf: TextNode) {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   return Boolean(
     leaf.code &&
     sel?.kind === 'text' &&
     sel.anchor.offset === sel.focus.offset &&
     pathEquals(sel.anchor.path, sel.focus.path) &&
     (sel.anchor.offset === 0 || sel.anchor.offset === leaf.text.length) &&
-    editor.read.node(sel.anchor.path, sel.root) === leaf
+    nodeGet(editor, sel.anchor.path, sel.root) === leaf
   );
 }
 
@@ -155,7 +158,7 @@ export function readMarkProps(
 function createMarkSnapshot(editor: Editor, editable: HTMLElement) {
   let cached: { hosts: HTMLElement[]; version: number } | undefined;
   return () => {
-    const version = editor.read.docVersion();
+    const version = editor.state.docVersion;
     const hosts = Array.from(
       editable.querySelectorAll<HTMLElement>('[data-editor-dom-sync-reason]')
     ).filter((h) => h.closest('[data-editor]') === editable);
@@ -197,7 +200,7 @@ export function ReactMarkPortals({
     null,
     ...hosts.map((host) => {
       const key = host.dataset.editorNodeKey;
-      const entry = key ? editor.read.nodes.get(key) : null;
+      const entry = key ? nodesGet(editor, key) : null;
       const contentDOM =
         entry && isTextNode(entry[0])
           ? host.querySelector<HTMLElement>('[data-editor-leaf]')

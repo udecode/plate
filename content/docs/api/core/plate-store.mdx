@@ -21,10 +21,11 @@ Hooks use the editor selected by the nearest `EditorContent`, `EditorRoot`, `Edi
 
 ```tsx
 import { useEditorSelector } from 'platejs/react';
+import { childrenGet } from 'platejs';
 
 export function EditorStatus() {
   const count = useEditorSelector(
-    (editor) => editor.read.children().length,
+    (editor) => childrenGet(editor).length,
     { dependsOn: 'document' }
   );
 

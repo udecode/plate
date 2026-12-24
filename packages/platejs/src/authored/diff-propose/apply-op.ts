@@ -11,6 +11,10 @@ import {
   sameValue,
   type TextNode,
   type Transaction,
+  nodesUnwrap,
+  nodesWrap,
+  textDeleteAt,
+  textInsertAt,
 } from '../../core';
 import { getBlockPlainText } from '../review/inline';
 import {
@@ -199,15 +203,20 @@ function applySingleLeafWordDiff(
   for (let h = hunks.length - 1; h >= 0; h -= 1) {
     const hunk = hunks[h];
     if (hunk.insStr.length > 0) {
-      tx.insertText(
-        [...blockPath, 0],
-        hunk.offset + hunk.delLen,
+      textInsertAt(
+        tx,
+        { offset: hunk.offset + hunk.delLen, path: [...blockPath, 0] },
         hunk.insStr,
         root
       );
     }
     if (hunk.delLen > 0) {
-      tx.deleteText([...blockPath, 0], hunk.offset, hunk.delLen, root);
+      textDeleteAt(
+        tx,
+        { offset: hunk.offset, path: [...blockPath, 0] },
+        hunk.delLen,
+        root
+      );
     }
   }
 }
@@ -306,7 +315,7 @@ function applyInlineElementDiff(
     tx.setNodeProps([...blockPath, upd.childIdx], upd.patch, root);
   }
   for (const u of toUnwrap) {
-    tx.nodes.unwrap({ at: [...blockPath, u.childIdx], root });
+    nodesUnwrap(tx, { at: [...blockPath, u.childIdx], root });
   }
   const sortedWraps = [...toWrap].sort((a, b) => b.start - a.start);
   for (const w of sortedWraps) {
@@ -345,7 +354,8 @@ function applyInlineElementDiff(
       if (k === 'children' || k === 'authored' || k === 'id') continue;
       wrapperProps[k] = cloneValue(v);
     }
-    tx.nodes.wrap(
+    nodesWrap(
+      tx,
       { ...wrapperProps, children: [], type: w.node.type },
       { at: [...blockPath, targetCi], root }
     );

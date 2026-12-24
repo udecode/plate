@@ -162,23 +162,23 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 
 ### Control connection state and recovery
 
-Use `editor.api.sync` to toggle online state, await convergence, recover from terminal stops, or resolve kept conflict items programmatically:
+Use standalone sync helpers from `platejs/sync` to toggle online state, await convergence, recover from terminal stops, or resolve kept conflict items programmatically:
 
 ```tsx
 // Pause and resume sync, then wait until caught up with unsent === 0
-editor.api.sync.setOnline(false);
-editor.api.sync.setOnline(true);
-await editor.api.sync.whenSynced();
+syncSetOnline(editor, false);
+syncSetOnline(editor, true);
+await syncWhenSynced(editor);
 
 // Retry after auth/open-failed stops, or recover after epoch/ahead stops
-editor.api.sync.restart();
-await editor.api.sync.recover();
+syncRestart(editor);
+await syncRecover(editor);
 
 // Inspect or resolve kept conflict items
-for (const item of editor.api.sync.kept()) {
+for (const item of syncKept(editor)) {
   const fullText = item.text;
   const rawChange = item.exportChange();
-  await editor.api.sync.decide(item.id, "apply");
+  await syncDecide(editor, item.id, "apply");
 }
 ```
 
@@ -255,7 +255,7 @@ export const DocumentRoom = syncRoom({
 - **Server-authoritative federated sync mounts (`platejs/sync/server`):** Apply external SaaS or SQL updates inside one atomic `server.run` settlement with `applyExternalMountInbound(server, options)` under trusted `origin: 'mount:<adapterId>'` (preventing self-echo triggers), and drain entity-key outbox intents with `deliverExternalMountOutbox(server, options)` (re-planning outbound patches from current live fields under single-in-flight optimistic concurrency so stale retries never regress remote state).
 - **`lens(grant, { room })`:** Return an `EditorLens` (defined with `defineLens`, including optional sub-block `text.mask`) or `null` for any `'read'`, `'suggest'`, or `'edit'` grant. When `lens` returns a lens, it takes precedence over `projectRead` for that grant. The server streams ID-anchored `projectDocumentChange` deltas, emits zero wire frames and zero version bumps on hidden-only commits, lifts submitted changes back into canonical coordinates with `liftLensChange` (converting plain `'suggest'` edits into canonical authored proposals when `AuthoredPlugin` is installed), reconciles server-rewritten origin echoes through `txId`, fences grant transitions with `projectionToken`, remaps presence coordinates across `text.mask` while suppressing cursors on hidden blocks or inside masked spans, and strips `pointer`, `viewport`, `followPeerId`, and `reservation` presence fields bidirectionally.
 - **`projectRead(document, grant)` and `projectionKey?(grant)`:** Transform a cloned `JsonEditorValue` for `access: 'read'` peers when `lens` is unset or returns `null`. Projected read peers receive schema-validated snapshots only, stay isolated from canonical outboxes, suppress presence selections, `pointer`, `viewport`, `followPeerId`, and `reservation` bidirectionally, and fail closed (`1011`) per viewer if a projection throws or violates schema.
-- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. When `projectRead` is active on the room, `broadcast` fails closed and excludes projected peers both when `match` is omitted and when `match` is a `SyncPeerMatch` object; pass an explicit synchronous `(grant, peer) => boolean` predicate returning literal `true` to opt projected peers in. Subscribe on the client with `editor.api.sync.subscribeEvent(listener)` (held in order behind document frames during IME composition, capped at 64 held events), or mount the copied `@plate/agent-trace-drawer` component to inspect `'agent-trace'` events emitted from `createSyncServerAgent({ onTrace })`.
+- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. When `projectRead` is active on the room, `broadcast` fails closed and excludes projected peers both when `match` is omitted and when `match` is a `SyncPeerMatch` object; pass an explicit synchronous `(grant, peer) => boolean` predicate returning literal `true` to opt projected peers in. Subscribe on the client with `syncSubscribeEvent(editor, listener)` (held in order behind document frames during IME composition, capped at 64 held events), or mount the copied `@plate/agent-trace-drawer` component to inspect `'agent-trace'` events emitted from `createSyncServerAgent({ onTrace })`.
 - **`server.setPresence(room, grant, presence, options?)` and `server.listActorLeases(room)`:** Persist (`SyncServerPresenceInput`: `{ selection?, pointer?, viewport?, followPeerId?, reservation?, meta?, ttlMs?, version? }`, full-replace on every call, `ttlMs` in `1000..300000`) or clear (`null`) a durable TTL-leased headless actor presence record in `SyncStorage` (`maxActorLeases` default `256`, max `1024`). Optional soft reservations (`{ blocks?, ranges?, mode?: 'exclusive' | 'shared' }`, up to `64` blocks, `16` single-block `{ blockId, start, end }` ranges, and `4096` UTF-8 bytes) reject conflicting exclusive reservations with `{ ok: false, reason: 'conflict', conflicts }` containing only overlapping targets, verify writable lens access when scoped, and remap range offsets across canonical edits. Active leases fan out on `p:` frames (batched within `256 KiB` per frame on join), remap selections into each active `lens` view while stripping `pointer`, `viewport`, `followPeerId`, and `reservation` on projected recipients, hydrate on cold servers across Memory, PostgreSQL, and Cloudflare Durable Objects, and expire automatically.
 - **`server.getDocument(room, options?)`:** Turn-free read returning `SyncDocumentSnapshot | null` (`{ digest, document, epoch, projected?, revision?, schema, version }`), safe to call inside `onAdmit` or `onSettled`. When `projectRead` or `lens` is configured, `getDocument` fails closed unless you pass `{ grant }` (for a projected snapshot, which omits canonical `revision`) or `{ raw: true }` (for explicit trusted server access).
 - **Turn fencing, mutation budgets, and soft reservation checks (`SyncServerTurnOptions`):** Pass `ifHead: { epoch, version?, revision? }`, `lease: { generation, leaseId? }`, `budget: { maxBytes?, maxOps?, maxTouchedBlocks? }`, `respectReservations: true | { leaseId? }`, `idempotencyKey`, `cause`, `origin`, or `hopDepth` to `server.run` or `server.update` (or pass `budget` and `respectReservations` to `createSyncServerAgent` in `platejs/ai`). Exceeded budgets refuse before triggers, `onAdmit`, or storage writes with `reason: 'policy'` and `code: 'budget-bytes' | 'budget-ops' | 'budget-blocks'`; conflicting exclusive reservations refuse with `reason: 'lease'` and `code: 'lease-conflict'`.
@@ -292,7 +292,7 @@ To build custom cursor UI directly on `platejs/sync/react`:
 - `useSyncRemotePointer(peer, options?)` subscribes to one peer's `SyncRemotePointer` (`{ actor, meta?, peer, pointer: { x, y, surface? } }`) or `null`, isolating re-renders to that peer (`options?: { editor?, surface? }`).
 - `useSyncRemoteViewportIds(options?)`, `useSyncRemoteViewport(peer, options?)`, `useSyncRemoteSpotlightIds(options?)`, and `useSyncRemoteFollowerIds(targetPeer?, editor?)` subscribe to isolated remote viewport, spotlight (`viewport.spotlight === true`), and follower channels (`useSyncRemoteFollowerIds()` defaults to local `useSyncStatus().peer`).
 - `useSyncRemoteReservationIds(editor?)` and `useSyncRemoteReservation(peer, editor?)` subscribe to active server-leased soft block and range reservations.
-- `editor.api.sync.remoteCursors()`, `editor.api.sync.remotePointers(surface?)`, `editor.api.sync.remoteViewports(surface?)`, `editor.api.sync.remoteSpotlightIds(surface?)`, `editor.api.sync.remoteFollowerIds(targetPeer)`, `editor.api.sync.remoteReservations()`, and their matching `subscribeRemote*` methods expose headless snapshots and invalidation callbacks.
+- `syncRemoteCursors(editor)`, `syncRemotePointers(editor, surface?)`, `syncRemoteViewports(editor, surface?)`, `syncRemoteSpotlightIds(editor, surface?)`, `syncRemoteFollowerIds(editor, targetPeer)`, `syncRemoteReservations(editor)`, and their matching `subscribeRemote*` methods expose headless snapshots and invalidation callbacks.
 
 ## Multi-tab coordination
 
@@ -351,21 +351,21 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | `initial`         | `SyncDocumentSnapshot`      | Optional SSR snapshot from `server.getDocument()` for immediate first paint and delta catch-up. |
 | `delegatedActors` | `readonly SyncDelegatedActorMatcher[]` | Optional actor IDs or `{ prefix: string }` matchers (ending in `:` or `/`) this session may act on behalf of (suggest or direct edit per server `SyncGrant.delegatedActors`). |
 
-### `editor.api.sync`
+### Sync functions (`platejs/sync`)
 
-| Method                             | Description                                                                                                       |
+| Function                           | Description                                                                                                       |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `status()`                         | Returns `SyncStatus`: `{ access?, connection, decide?, peer?, stalled, stoppedReason?, unsent, version }`.        |
-| `subscribeStatus(listener)`        | Subscribes to status snapshot changes. Returns an unsubscribe function.                                           |
-| `setOnline(online)`                | Switches the sync client offline (`false`) or online (`true`).                                                    |
-| `whenSynced()`                     | Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy.                  |
-| `restart()`                        | Reconnects with a fresh token or retries a failed open. No-op on `'epoch'`, `'ahead'`, or `'invalid'` stops.      |
-| `recover()`                        | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
-| `kept()`                           | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
-| `subscribeKept(listener)`          | Subscribes to kept conflict list changes.                                                                         |
-| `decide(id, action)`               | Resolves a kept conflict item with `'apply'`, `'suggest'` (landing a plain edit as a tracked suggestion and returning `{ status: 'suggested', seq }`), or `'discard'`. |
-| `remoteCursor(peer)`               | Returns the projected `SyncRemoteCursor` (`{ actor, meta?, peer, selection }`) for `peer`, or `null`.            |
-| `remoteCursors()`                  | Returns all active remote cursors projected onto the current document.                                            |
+| `syncStatus(editor)`               | Returns `SyncStatus`: `{ access?, connection, decide?, peer?, stalled, stoppedReason?, unsent, version }`.        |
+| `syncSubscribeStatus(editor, fn)`  | Subscribes to status snapshot changes. Returns an unsubscribe function.                                           |
+| `syncSetOnline(editor, online)`    | Switches the sync client offline (`false`) or online (`true`).                                                    |
+| `syncWhenSynced(editor)`           | Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy.                  |
+| `syncRestart(editor)`              | Reconnects with a fresh token or retries a failed open. No-op on `'epoch'`, `'ahead'`, or `'invalid'` stops.      |
+| `syncRecover(editor)`              | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
+| `syncKept(editor)`                 | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
+| `syncSubscribeKept(editor, fn)`    | Subscribes to kept conflict list changes.                                                                         |
+| `syncDecide(editor, id, action)`   | Resolves a kept conflict item with `'apply'`, `'suggest'` (landing a plain edit as a tracked suggestion and returning `{ status: 'suggested', seq }`), or `'discard'`. |
+| `syncRemoteCursor(editor, peer)`   | Returns the projected `SyncRemoteCursor` (`{ actor, meta?, peer, selection }`) for `peer`, or `null`.            |
+| `syncRemoteCursors(editor)`        | Returns all active remote cursors projected onto the current document.                                            |
 | `remotePointer(peer, surface?)`    | Returns the active `SyncRemotePointer` (`{ actor, meta?, peer, pointer }`) for `peer` matching `surface` (or any surface when omitted), or `null`. |
 | `remotePointers(surface?)`         | Returns all active remote spatial pointers (filtered to `surface` when provided, sorted by peer ID).              |
 | `setPresenceMeta(meta \| null)`    | Advertises a plain JSON metadata object (`<= 256` UTF-8 bytes, masked under `projectRead`) on live non-preview views, or clears it with `null`. |

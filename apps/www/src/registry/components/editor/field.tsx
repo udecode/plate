@@ -24,6 +24,10 @@ import {
   type FieldSettings,
   type FieldTest,
   type FieldValue,
+  fieldList,
+  fieldRead,
+  fieldUpdate,
+  fieldConditionTargets,
 } from 'platejs/field';
 import { FieldPlugin, useFieldRead } from 'platejs/field/react';
 import {
@@ -263,7 +267,7 @@ const adjacentFillFieldId = (
   currentFieldId: string,
   direction: -1 | 1
 ) => {
-  const fields = editor.plugin(FieldPlugin).read.fields();
+  const fields = fieldList(editor);
 
   return adjacentFillFieldIdFrom(
     fields,
@@ -284,17 +288,14 @@ export const focusNextRequiredField = (
 
   if (!handles) return null;
 
-  const target = editor
-    .plugin(FieldPlugin)
-    .read.fields()
-    .find(
-      ({ applies, fieldId, node }) =>
-        node.role === fillRole &&
-        node.required === true &&
-        applies === true &&
-        !fillsField(node, node.value) &&
-        handles.get(fieldId)?.canFill() === true
-    );
+  const target = fieldList(editor).find(
+    ({ applies, fieldId, node }) =>
+      node.role === fillRole &&
+      node.required === true &&
+      applies === true &&
+      !fillsField(node, node.value) &&
+      handles.get(fieldId)?.canFill() === true
+  );
 
   if (!target) return null;
 
@@ -365,14 +366,10 @@ const saveAnswer = (
   value?: FieldValue
 ) =>
   editor.update((tx) => {
-    tx.plugin(FieldPlugin).update(fieldId, { value });
+    fieldUpdate(tx, fieldId, { value });
 
     return true;
-  }) &&
-  sameFieldValue(
-    editor.plugin(FieldPlugin).read.field(fieldId)?.node.value,
-    value
-  );
+  }) && sameFieldValue(fieldRead(editor, fieldId)?.node.value, value);
 
 const describeWordField = (instruction: string, keyword: string): string => {
   if (keyword === 'PAGE') return 'Page number (updates per page)';
@@ -985,7 +982,7 @@ function FieldAnswerForm({
   const { hasNext, hasPrev, mirroredCount, requiredIndex, requiredTotal } =
     useEditorSelector(
       (innerEditor) => {
-        const all = innerEditor.plugin(FieldPlugin).read.fields();
+        const all = fieldList(innerEditor);
         const count =
           name === undefined
             ? 1
@@ -1248,16 +1245,12 @@ function FieldSettingsForm({
   });
 
   const update = (patch: FieldPatch) =>
-    editor.update((tx) => tx.plugin(FieldPlugin).update(fieldId, patch));
+    editor.update((tx) => fieldUpdate(tx, fieldId, patch));
   const { fields, targetIds } = useEditorSelector(
-    (innerEditor) => {
-      const { read } = innerEditor.plugin(FieldPlugin);
-
-      return {
-        fields: read.fields(),
-        targetIds: read.conditionTargets(fieldId),
-      };
-    },
+    (innerEditor) => ({
+      fields: fieldList(innerEditor),
+      targetIds: fieldConditionTargets(innerEditor, fieldId),
+    }),
     { dependsOn: ['properties', 'structure', 'configuration'] }
   );
   const byId = new Map<string, (typeof fields)[number]>();
@@ -1643,46 +1636,46 @@ function FieldNameInput({
   const editor = useEditor();
   const { fieldId, name } = element;
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = React.useState<{
+  const [nameDraft, setNameDraft] = React.useState<{
     refused: 'invalid' | 'write' | false;
     stored?: string;
     text: string;
   } | null>(null);
 
-  if (draft && draft.stored !== name) setDraft(null);
+  if (nameDraft && nameDraft.stored !== name) setNameDraft(null);
 
   const write = (focusOnRefusal = false) => {
-    if (!draft) return 'written';
+    if (!nameDraft) return 'written';
 
-    const next = draft.text === '' ? undefined : draft.text;
+    const next = nameDraft.text === '' ? undefined : nameDraft.text;
 
     if (next === name) {
-      setDraft(null);
+      setNameDraft(null);
 
       return 'written';
     }
 
     try {
       const committed = editor.update((tx) => {
-        tx.plugin(FieldPlugin).update(fieldId, { name: next });
+        fieldUpdate(tx, fieldId, { name: next });
 
         return true;
       });
 
       if (!committed) {
-        setDraft({ ...draft, refused: 'write' });
+        setNameDraft({ ...nameDraft, refused: 'write' });
         if (focusOnRefusal) inputRef.current?.focus();
 
         return 'refused';
       }
 
-      setDraft(null);
+      setNameDraft(null);
 
       return 'written';
     } catch (error) {
       if (!(error instanceof EditorSchemaValidationError)) throw error;
 
-      setDraft({ ...draft, refused: 'invalid' });
+      setNameDraft({ ...nameDraft, refused: 'invalid' });
       if (focusOnRefusal) inputRef.current?.focus();
 
       return 'refused';
@@ -1698,12 +1691,18 @@ function FieldNameInput({
         ref={inputRef}
         id={`${fieldId}-name`}
         className="h-8"
-        aria-describedby={draft?.refused ? `${fieldId}-name-error` : undefined}
-        aria-invalid={Boolean(draft?.refused) || undefined}
-        value={draft?.text ?? name ?? ''}
+        aria-describedby={
+          nameDraft?.refused ? `${fieldId}-name-error` : undefined
+        }
+        aria-invalid={Boolean(nameDraft?.refused) || undefined}
+        value={nameDraft?.text ?? name ?? ''}
         onBlur={() => write(false)}
         onChange={(event) =>
-          setDraft({ refused: false, stored: name, text: event.target.value })
+          setNameDraft({
+            refused: false,
+            stored: name,
+            text: event.target.value,
+          })
         }
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
@@ -1711,13 +1710,13 @@ function FieldNameInput({
           }
         }}
       />
-      {draft?.refused && (
+      {nameDraft?.refused && (
         <p
           id={`${fieldId}-name-error`}
           className="col-start-2 text-xs text-destructive"
           role="alert"
         >
-          {draft.refused === 'write'
+          {nameDraft.refused === 'write'
             ? 'Not saved.'
             : 'A name cannot start or end with a space or hold a tab, a line break or another control character.'}
         </p>
@@ -1729,13 +1728,17 @@ function FieldNameInput({
 type CountDraft = Readonly<{ badInput: boolean; text: string }>;
 
 const parseCount = (
-  draft: CountDraft | null,
+  fieldDraft: CountDraft | null,
   stored: number | undefined
 ): { invalid: boolean; value?: number } => {
-  if (!draft || draft.badInput) return { invalid: false, value: stored };
-  if (draft.text.trim() === '') return { invalid: false, value: undefined };
+  if (!fieldDraft || fieldDraft.badInput) {
+    return { invalid: false, value: stored };
+  }
+  if (fieldDraft.text.trim() === '') {
+    return { invalid: false, value: undefined };
+  }
 
-  const parsed = Number(draft.text);
+  const parsed = Number(fieldDraft.text);
 
   return Number.isInteger(parsed)
     ? { invalid: false, value: parsed }
@@ -1920,7 +1923,7 @@ function FieldCountsInput({
 
     if ('min' in patch || 'max' in patch) {
       const committed = editor.update((tx) => {
-        tx.plugin(FieldPlugin).update(fieldId, patch);
+        fieldUpdate(tx, fieldId, patch);
 
         return true;
       });

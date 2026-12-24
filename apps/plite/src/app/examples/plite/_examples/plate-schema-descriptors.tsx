@@ -1,6 +1,15 @@
 'use client';
 
-import { HtmlPlugin, ContentSlice, property, schema } from 'platejs';
+import {
+  HtmlPlugin,
+  ContentSlice,
+  property,
+  schema,
+  childrenGet,
+  htmlParseSlice,
+  insertClipboardData,
+  valueReplace,
+} from 'platejs';
 import { writeDataTransferFragment } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
@@ -178,9 +187,9 @@ const PlateSchemaDescriptorControls = () => {
   const [codecLabel, setCodecLabel] = useState('initial');
   const [encodedSlice, setEncodedSlice] = useState('');
   const document = useEditorSelector((innerEditor) =>
-    JSON.stringify(innerEditor.read.children())
+    JSON.stringify(childrenGet(innerEditor))
   );
-  const advancedMark = editor.read.schema.property({
+  const advancedMark = editor.state.schema.property({
     key: editor.plugin(AdvancedMarkPlugin).schema.key,
     placement: 'text',
   });
@@ -188,135 +197,143 @@ const PlateSchemaDescriptorControls = () => {
     const data = new DataTransfer();
 
     data.setData(CODEC_PROOF_FORMAT, JSON.stringify({ kind }));
-    editor.api.dom.clipboard.insertData(data);
+    insertClipboardData(editor, data);
   };
   const insertMarkdownMime = () => {
     const data = new DataTransfer();
 
     data.setData('text/markdown', '**Markdown MIME**');
     data.setData('text/plain', 'plain loser');
-    editor.api.dom.clipboard.insertData(data);
+    insertClipboardData(editor, data);
   };
   const resetInlineTarget = () => {
-    editor.update.value.replace({
-      children: [
-        {
-          children: [{ text: 'left  right' }],
-          type: 'paragraph',
+    editor.update((tx) => {
+      valueReplace(tx, {
+        children: [
+          {
+            children: [{ text: 'left  right' }],
+            type: 'paragraph',
+          },
+        ],
+        selection: {
+          anchor: { offset: 5, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+          kind: 'text',
         },
-      ],
-      selection: {
-        anchor: { offset: 5, path: [0, 0] },
-        focus: { offset: 5, path: [0, 0] },
-        kind: 'text',
-      },
+      });
     });
   };
   const resetBlockTarget = () => {
-    editor.update.value.replace({
-      children: [{ children: [{ text: '' }], type: 'paragraph' }],
-      selection: {
-        anchor: { offset: 0, path: [0, 0] },
-        focus: { offset: 0, path: [0, 0] },
-        kind: 'text',
-      },
+    editor.update((tx) => {
+      valueReplace(tx, {
+        children: [{ children: [{ text: '' }], type: 'paragraph' }],
+        selection: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 0, path: [0, 0] },
+          kind: 'text',
+        },
+      });
     });
   };
   const loadRichDescriptorDocument = () => {
-    editor.update.value.replace({
-      children: [
-        {
-          children: [
-            {
-              bold: true,
-              schemaAdvanced: 'rich-proof',
-              text: 'Rich descriptor text',
-            },
-            { text: ' with ' },
-            {
-              children: [{ text: 'a link' }],
-              target: '_self',
-              type: editor.plugin(LinkPlugin).schema.type,
-              url: 'https://example.com/docs',
-            },
-          ],
-          type: 'paragraph',
-        },
-        {
-          children: [{ text: 'Modern list item' }],
-          indent: 1,
-          listType: 'bulleted',
-          type: 'paragraph',
-        },
-        {
-          children: [
-            {
-              children: [
-                {
-                  backgroundColor: '#fef3c7',
-                  borders: {
-                    bottom: {
-                      color: '#92400e',
-                      width: 2,
-                      style: 'solid',
+    editor.update((tx) => {
+      valueReplace(tx, {
+        children: [
+          {
+            children: [
+              {
+                bold: true,
+                schemaAdvanced: 'rich-proof',
+                text: 'Rich descriptor text',
+              },
+              { text: ' with ' },
+              {
+                children: [{ text: 'a link' }],
+                target: '_self',
+                type: editor.plugin(LinkPlugin).schema.type,
+                url: 'https://example.com/docs',
+              },
+            ],
+            type: 'paragraph',
+          },
+          {
+            children: [{ text: 'Modern list item' }],
+            indent: 1,
+            listType: 'bulleted',
+            type: 'paragraph',
+          },
+          {
+            children: [
+              {
+                children: [
+                  {
+                    backgroundColor: '#fef3c7',
+                    borders: {
+                      bottom: {
+                        color: '#92400e',
+                        width: 2,
+                        style: 'solid',
+                      },
                     },
+                    children: [
+                      {
+                        children: [{ text: 'Table cell' }],
+                        type: 'paragraph',
+                      },
+                    ],
+                    type: 'tableCell',
                   },
-                  children: [
-                    {
-                      children: [{ text: 'Table cell' }],
-                      type: 'paragraph',
-                    },
-                  ],
-                  type: 'tableCell',
-                },
-              ],
-              height: 44,
-              type: 'tableRow',
-            },
-          ],
-          columnWidths: [180],
-          marginLeft: 12,
-          type: 'table',
-        },
-        {
-          children: [{ text: 'const codec = true;\n' }],
-          language: 'typescript',
-          type: editor.plugin(CodeBlockPlugin).schema.type,
-        },
-        {
-          alt: 'Plate codec image',
-          children: [{ text: 'Image caption' }],
-          naturalHeight: 180,
-          naturalWidth: 320,
-          type: editor.plugin(ImagePlugin).schema.type,
-          url: 'https://example.com/plate-codec.png',
-          width: '50%',
-        },
-        {
-          children: [{ text: 'Media caption' }],
-          provider: 'youtube',
-          sourceUrl: 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
-          type: editor.plugin(MediaEmbedPlugin).schema.type,
-          url: 'https://www.youtube.com/embed/M7lc1UVf-VE',
-          width: 480,
-        },
-      ],
-      selection: null,
+                ],
+                height: 44,
+                type: 'tableRow',
+              },
+            ],
+            columnWidths: [180],
+            marginLeft: 12,
+            type: 'table',
+          },
+          {
+            children: [{ text: 'const codec = true;\n' }],
+            language: 'typescript',
+            type: editor.plugin(CodeBlockPlugin).schema.type,
+          },
+          {
+            alt: 'Plate codec image',
+            children: [{ text: 'Image caption' }],
+            naturalHeight: 180,
+            naturalWidth: 320,
+            type: editor.plugin(ImagePlugin).schema.type,
+            url: 'https://example.com/plate-codec.png',
+            width: '50%',
+          },
+          {
+            children: [{ text: 'Media caption' }],
+            provider: 'youtube',
+            sourceUrl: 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+            type: editor.plugin(MediaEmbedPlugin).schema.type,
+            url: 'https://www.youtube.com/embed/M7lc1UVf-VE',
+            width: 480,
+          },
+        ],
+        selection: null,
+      });
     });
   };
   const resetCodeTarget = () => {
-    editor.update.value.replace({
-      children: [
-        {
-          children: [{ text: 'left  right' }],
-          type: editor.plugin(CodeBlockPlugin).schema.type,
+    editor.update((tx) => {
+      valueReplace(tx, {
+        children: [
+          {
+            children: [{ text: 'left  right' }],
+            type: editor.plugin(CodeBlockPlugin).schema.type,
+          },
+        ],
+        selection: {
+          anchor: { offset: 5, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+          kind: 'text',
         },
-      ],
-      selection: {
-        anchor: { offset: 5, path: [0, 0] },
-        focus: { offset: 5, path: [0, 0] },
-        kind: 'text',
-      },
+      });
     });
   };
   const encodeRootedSlice = () => {
@@ -359,15 +376,18 @@ const PlateSchemaDescriptorControls = () => {
         <button
           className="rounded border px-3 py-1"
           onClick={() => {
-            const result = editor.api.html.parseSlice(
+            const result = htmlParseSlice(
+              editor,
               '<p><strong><span style="font-size: 22px"><mark data-schema-advanced="proof">Descriptor proof</mark></span></strong></p>'
             );
 
             if (!result.ok) return;
 
-            editor.update.value.replace({
-              children: result.slice.content,
-              selection: null,
+            editor.update((tx) => {
+              valueReplace(tx, {
+                children: result.slice.content,
+                selection: null,
+              });
             });
           }}
           type="button"
@@ -471,7 +491,7 @@ const PlateSchemaDescriptorControls = () => {
 const ApplicationRootControls = () => {
   const editor = useEditor();
   const document = useEditorSelector((innerEditor) =>
-    JSON.stringify(innerEditor.read.children())
+    JSON.stringify(childrenGet(innerEditor))
   );
 
   return (
@@ -480,15 +500,18 @@ const ApplicationRootControls = () => {
         className="w-fit rounded border px-3 py-1"
         contentEditable={false}
         onClick={() => {
-          const result = editor.api.html.parseSlice(
+          const result = htmlParseSlice(
+            editor,
             '<span>HTML inside the application root</span>'
           );
 
           if (!result.ok) return;
 
-          editor.update.value.replace({
-            children: result.slice.content,
-            selection: null,
+          editor.update((tx) => {
+            valueReplace(tx, {
+              children: result.slice.content,
+              selection: null,
+            });
           });
         }}
         type="button"

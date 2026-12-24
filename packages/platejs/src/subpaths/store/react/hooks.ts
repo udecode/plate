@@ -1,6 +1,7 @@
 import { useMemo, useCallback } from 'react';
 
 import type { Editor as CoreEditor } from '../../../core';
+import { fieldGet, indexGet, isEditorViewing } from '../../../core';
 import { subscribeReactCommits } from '../../../react/context';
 import {
   useContextOrControllerEditor,
@@ -61,7 +62,7 @@ export function useEditorIndex<T>(
     | { readonly equalityFn?: (next: T, previous: T) => boolean }
 ): T {
   return useEditorSelector(
-    (ed) => ed.read.index(index, rootKey),
+    (ed) => indexGet(ed, index, rootKey),
     typeof options === 'function'
       ? options
       : (options?.equalityFn ?? index.equals ?? Object.is)
@@ -415,7 +416,7 @@ export function useStateFieldValue<T>(
   field: EditorStateField<T> | { readonly initial: () => T },
   options?: UseStateFieldValueOptions<T>
 ): T {
-  return useEditorSelector((ed) => ed.read.getField(field), options);
+  return useEditorSelector((ed) => fieldGet(ed, field), options);
 }
 
 /** Returns a stable setter callback for updating an EditorStateField in a transaction. */
@@ -425,13 +426,13 @@ export function useSetStateField<T>(
   const editor = useEditor();
   return useCallback(
     (value: T | ((previous: T) => T), _policy?: Record<string, unknown>) => {
-      if (editor.read.view.isReadOnly() || editor.read.view.isViewing()) {
+      if (editor.state.readOnly || isEditorViewing(editor)) {
         throw new Error('Cannot set a field in a read-only editor.');
       }
       editor.tx((tx) => {
         const next =
           typeof value === 'function'
-            ? (value as (prev: T) => T)(editor.read.getField(field))
+            ? (value as (prev: T) => T)(fieldGet(editor, field))
             : value;
         tx.setField(field, next);
       });

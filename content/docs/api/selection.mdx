@@ -3,7 +3,7 @@ title: Selection
 description: "Read active ranges, check node membership, and run semantic selection writes."
 ---
 
-`editor.read.selection()` returns the active Slate-shaped range. Plate owns the
+`selectionGet(editor)` returns the active selection (`EditorSelection | null`), and `selectionRange(editor)` returns its representative range. Plate owns the
 complete serializable selection state: text selection, directional exact node
 selection, canonical multi-range text selection, 2D grid cell selection, or
 rootless record selection. Plugins cannot add selection kinds.
@@ -27,19 +27,18 @@ Import the flat selection helpers (`isSelection`, `isTextSelection`,
 
 ## Editor reads
 
-#### `editor.read.selection() => Range | null`
+#### `selectionRange(reader) => Range | null`
 
-Read the active range or `null`. The same callable is available as
-`state.selection()` and `tx.selection()` inside read and update callbacks. The
+Read the active representative range or `null` from `editor` or a transaction `tx`. The
 returned object contains only `anchor` and `focus`; it has no selection-kind tag
 or plugin payload.
 
-Use it directly wherever a Slate `Range` is expected.
+Use it directly wherever a `Range` is expected.
 
 ```typescript
-import { rangeIsExpanded } from "platejs";
+import { rangeIsExpanded, selectionGet } from "platejs";
 
-const selection = editor.read.selection();
+const selection = selectionGet(editor);
 
 if (selection) {
   const { anchor, focus } = selection;
@@ -47,56 +46,50 @@ if (selection) {
 }
 ```
 
-For a node selection, `selection()` returns the directed representative range
+For a node selection, `selectionRange(editor)` returns the directed representative range
 between its anchor and focus nodes. Read exact disjoint membership with
-`selection.nodes()` and one exact range per node with `selection.ranges()`.
-Range predicates such as `selection.isExpanded()`, `isWithinBlock()`, and
-`isAcrossBlocks()` inspect that same representative range. Use `nodes()` for
+`selectionNodeEntries(editor)` and one exact range per node with `selectionRanges(editor)`.
+Range predicates such as `selectionIsExpanded(editor)`, `selectionIsWithinBlock(editor)`, and
+`selectionIsAcrossBlocks(editor)` inspect that same representative range. Use `selectionNodeEntries(editor)` for
 exact node-selection membership instead of treating those predicates as a
 selection-kind test.
 
-#### `editor.read.selection.value() => Selection`
+#### `selectionGet(reader) => Selection`
 
-Read the complete serializable selection (`GridCellSelection | MultiRangeSelection | NodeSelection | RecordSelection | TextSelection | null`).
+Read the complete serializable selection (`GridCellSelection | MultiRangeSelection | NodeSelection | RecordSelection | TextSelection | null`) from `editor` or `tx`.
 On a model editor, this returns the active selection in any root, preserving
 named roots and exact structured selection fields. On a root-scoped view editor, it
-returns the selection for that view's root or `null`. Use `state.selection.value()`
-or `tx.selection.value()` inside a read or update callback.
+returns the selection for that view's root or `null`.
 
-#### `editor.read.selection.grid(selection?: GridCellSelection) => ResolvedGridSelection | null`
+#### `selectionGridCells(reader, selection?: GridCellSelection) => ResolvedGridSelection | null`
 
 Resolve the active `GridCellSelection` (or an explicit `GridCellSelection`) against
 the schema-declared grid structure into its span-closed 2D bounds, `gridPath`,
 and row-major `cellPaths`. Returns `null` when no grid selection is active or
-the endpoints do not resolve inside one grid. Use `state.selection.grid()` or
-`tx.selection.grid()` inside a read or update callback.
+the endpoints do not resolve inside one grid.
 
-#### `editor.read.selection.nodeMode() => NodeSelectionMode | null`
+#### `selectionNodeMode(reader) => NodeSelectionMode | null`
 
 Read how the current node selection was made: `'block'` for block gestures or
 `'object'` for one selected object. Text selections and a missing
-selection return `null`. Use `state.selection.nodeMode()` or
-`tx.selection.nodeMode()` inside a read or update callback.
+selection return `null`.
 
 ```typescript
 type NodeSelectionMode = "block" | "object";
 ```
 
-#### `editor.read.selection.ranges() => readonly Range[]`
+#### `selectionRanges(reader) => readonly Range[]`
 
 Read every exact range in the current selection. Text selections return one
 range, multi-range selections return their ascending disjoint ranges, and node
 or grid selections return one range per selected node or cell. Each result is a
 plain `Range`. A missing selection returns an empty array.
 
-Use `state.selection.ranges()` or `tx.selection.ranges()` inside a read or
-update callback.
-
 ## Editor updates
 
-#### `editor.update.selection.setNodes(targets, options?)`
+#### `selectionSetNodes(tx, targets, options?)`
 
-Select live nodes by `Path`, `NodeKey`, or live descendant. The editor resolves
+Select live nodes by `Path`, `NodeKey`, or live descendant inside `editor.update((tx) => { ... })`. The editor resolves
 every target in one root, sorts and deduplicates the paths, and drops descendants
 of selected ancestors. An empty collection clears the selection. A missing or
 foreign target rejects the whole update.
@@ -111,11 +104,8 @@ must hold one selectable element that is not void and whose schema marks it
 `object` or `atom`; any other target rejects the update.
 
 ```typescript
-editor.update.selection.setNodes([image], { mode: "object" });
+editor.update((tx) => { selectionSetNodes(tx, [image], { mode: "object" }); });
 ```
-
-Use `tx.selection.setNodes(targets)` when earlier writes in the same transaction
-create or move the targets.
 
 ## Static helpers
 
@@ -174,7 +164,7 @@ Create a detached node selection. `options.mode` is required: `'block'` or
 Descendants of selected ancestors are removed. An `'object'` selection holds
 exactly one path after that. `anchorPath` and `focusPath` preserve direction and
 must both be exact members. Live editor code uses
-`selection.setNodes(targets, { anchor, focus, mode })` instead.
+`selectionSetNodes(tx, targets, { anchor, focus, mode })` instead.
 
 ```typescript
 selectionNodes([[0], [2]], { mode: "block" });
@@ -184,10 +174,10 @@ selectionNodes([[1]], { mode: "object", root: "header" });
 Mapping keeps an object selection while its node survives as an object, and
 turns it into a block selection when the node stops being one.
 
-Read exact selected entries with `editor.read.selection.nodes()` or
-`tx.selection.nodes()`. Use `editor.read.nodes.blocks()` to project the active
-selection to schema blocks. `ranges()` projects one range per selected node,
-while `contains` and `intersects` evaluate those exact projections.
+Read exact selected entries with `selectionNodeEntries(editor)` or
+`selectionNodeEntries(tx)`. Use `nodesBlocks(editor)` to project the active
+selection to schema blocks. `selectionRanges(editor)` projects one range per selected node,
+while `selectionContains` and `selectionIntersects` evaluate those exact projections.
 
 ## Selection bookmarks
 
@@ -216,14 +206,13 @@ Pass `{ base }` to `mapSelectionBookmark` when mapping through an unbound
 
 ## Editor validation
 
-#### `state.selection.isValid(value: unknown) => value is Selection`
+#### `selectionIsValid(reader, value: unknown) => value is Selection`
 
-Validate a complete built-in selection against the current document. The direct read form is
-`editor.read.selection.isValid(value)`.
+Validate a complete built-in selection against the current document.
 
 ```typescript
-if (editor.read.selection.isValid(input)) {
-  editor.update.selection.set(input);
+if (selectionIsValid(editor, input)) {
+  editor.update((tx) => { selectionSet(tx, input); });
 }
 ```
 

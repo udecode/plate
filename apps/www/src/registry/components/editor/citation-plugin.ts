@@ -7,12 +7,22 @@ import {
   property,
   schema,
   target,
+  type Transaction,
   txLocate,
   isTextNode,
   pathEquals,
   pathIsDescendant,
   pathNext,
   pathParent,
+  indexGet,
+  nodesBlock,
+  nodesGet,
+  nodesInsert,
+  pointEquals,
+  pointsAfter,
+  pointsEnd,
+  selectionSet,
+  textInsert,
 } from 'platejs';
 import {
   type CitationDocumentLike,
@@ -123,7 +133,7 @@ export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
         }
 
         const resolved = editor
-          ? editor.read.index(citationTargetsIndex).get(nodeValue.label)
+          ? indexGet(editor, citationTargetsIndex).get(nodeValue.label)
           : undefined;
 
         return {
@@ -206,6 +216,69 @@ export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
  * - Declares `render: { readsDocument: true }` so `EditorStatic` re-renders derived
  *   numbers and bibliography labels when targets shift.
  */
+/** Inserts an inline citation node inside `tx`. */
+export function insertCitation(
+  tx: Transaction,
+  input: CitationInsertInput,
+  options: CitationInsertOptions = {},
+  type: string = CITATION_TYPE
+): void {
+  if (!isValidCitationKeys(input.keys)) {
+    throw new Error('Citation requires 1 to 16 valid unique keys.');
+  }
+  const { trailingSpace, ...insertOptions } = options;
+  const node = {
+    children: [{ text: '' }],
+    ...(input.form ? { form: input.form } : {}),
+    keys: [...input.keys],
+    ...(input.locator && isValidCitationTextProp(input.locator)
+      ? { locator: input.locator }
+      : {}),
+    ...(input.prefix && isValidCitationTextProp(input.prefix)
+      ? { prefix: input.prefix }
+      : {}),
+    ...(input.suffix && isValidCitationTextProp(input.suffix)
+      ? { suffix: input.suffix }
+      : {}),
+    type,
+  };
+  nodesInsert(tx, node, insertOptions);
+
+  if (insertOptions.at !== undefined || insertOptions.select !== undefined) {
+    return;
+  }
+
+  const caret = tx.selection();
+  if (!caret) return;
+  const inlinePath = pathParent(caret.anchor.path);
+  const inlineNode = nodesGet(tx, inlinePath)?.[0] as
+    | { type?: unknown }
+    | undefined;
+  if (inlineNode?.type !== type) return;
+
+  const blockPath = nodesBlock(tx, { at: inlinePath })?.[1];
+  const after = pointsAfter(tx, inlinePath);
+  const blockEnd = blockPath ? pointsEnd(tx, blockPath) : null;
+  const isAtBlockEnd =
+    Boolean(trailingSpace) &&
+    blockPath !== undefined &&
+    (!after ||
+      !pathIsDescendant(after.path, blockPath) ||
+      Boolean(blockEnd && pointEquals(after, blockEnd)));
+
+  if (after && pathEquals(pathParent(after.path), pathParent(inlinePath))) {
+    selectionSet(tx, { anchor: after, focus: after });
+  } else {
+    const point = { offset: 0, path: pathNext(inlinePath) };
+    nodesInsert(tx, { text: '' }, { at: point.path });
+    selectionSet(tx, { anchor: point, focus: point });
+  }
+
+  if (isAtBlockEnd) {
+    textInsert(tx, ' ');
+  }
+}
+
 export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
   render: {
     readsDocument: true,
@@ -468,67 +541,8 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
   update: ({ schema: { type }, tx }) => ({
     insertCitation: txLocate(
       locateAt(1),
-      (input: CitationInsertInput, options: CitationInsertOptions = {}) => {
-        if (!isValidCitationKeys(input.keys)) {
-          throw new Error('Citation requires 1 to 16 valid unique keys.');
-        }
-        const { trailingSpace, ...insertOptions } = options;
-        const node = {
-          children: [{ text: '' }],
-          ...(input.form ? { form: input.form } : {}),
-          keys: [...input.keys],
-          ...(input.locator && isValidCitationTextProp(input.locator)
-            ? { locator: input.locator }
-            : {}),
-          ...(input.prefix && isValidCitationTextProp(input.prefix)
-            ? { prefix: input.prefix }
-            : {}),
-          ...(input.suffix && isValidCitationTextProp(input.suffix)
-            ? { suffix: input.suffix }
-            : {}),
-          type,
-        };
-        tx.nodes.insert(node, insertOptions);
-
-        if (
-          insertOptions.at !== undefined ||
-          insertOptions.select !== undefined
-        ) {
-          return;
-        }
-
-        const caret = tx.selection();
-        if (!caret) return;
-        const inlinePath = pathParent(caret.anchor.path);
-        const inlineNode = tx.nodes.get(inlinePath)?.[0] as
-          | { type?: unknown }
-          | undefined;
-        if (inlineNode?.type !== type) return;
-
-        const blockPath = tx.nodes.block({ at: inlinePath })?.[1];
-        const after = tx.points.after(inlinePath);
-        const isAtBlockEnd =
-          Boolean(trailingSpace) &&
-          blockPath !== undefined &&
-          (!after ||
-            !pathIsDescendant(after.path, blockPath) ||
-            tx.points.isEnd(after, blockPath));
-
-        if (
-          after &&
-          pathEquals(pathParent(after.path), pathParent(inlinePath))
-        ) {
-          tx.selection.set({ anchor: after, focus: after });
-        } else {
-          const point = { offset: 0, path: pathNext(inlinePath) };
-          tx.nodes.insert({ text: '' }, { at: point.path });
-          tx.selection.set({ anchor: point, focus: point });
-        }
-
-        if (isAtBlockEnd) {
-          tx.text.insert(' ');
-        }
-      }
+      (input: CitationInsertInput, options: CitationInsertOptions = {}) =>
+        insertCitation(tx, input, options, type)
     ),
   }),
 });

@@ -1,5 +1,6 @@
 'use client';
 
+import { focusEditor, getEditableElement, selectionSetNodes } from 'platejs';
 import { AudioPlugin } from 'platejs/media';
 import {
   type EditorElementProps,
@@ -59,16 +60,18 @@ export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
                     // The native controls take focus once a click ends, so arrow
                     // keys would drive the player. Select the audio and give the
                     // keyboard back to the editor without restoring a stale text range.
-                    editor.update.selection.setNodes([props.element], {
-                      mode: 'object',
+                    editor.update((tx) => {
+                      selectionSetNodes(tx, [props.element], {
+                        mode: 'object',
+                      });
                     });
-                    const editable = editor.api.dom.editable();
+                    const editable = getEditableElement(editor);
 
                     editable?.ownerDocument.getSelection()?.removeAllRanges();
                     if (editable?.isConnected) {
                       editable.focus({ preventScroll: true });
                     } else {
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }
                     editable?.ownerDocument.getSelection()?.removeAllRanges();
                   }}

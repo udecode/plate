@@ -10,7 +10,7 @@ Plate 默认通过 `HistoryPlugin` 追踪线性撤销与重做历史。若需在
 ## 使用方式 [#usage]
 
 ```typescript
-import { createEditor, HistoryPlugin } from "platejs";
+import { createEditor, HistoryPlugin, canUndo as plateCanUndo, historyPending, InsertText, undo } from "platejs";
 
 const editor = createEditor({
   plugins: [
@@ -20,20 +20,20 @@ const editor = createEditor({
   ],
 });
 
-const canUndo = editor.read.history.hasUndo();
-const pending = editor.read.history.pending();
+const canUndo = plateCanUndo(editor);
+const pending = historyPending(editor);
 
-const result = editor.api.history.undo();
+const result = undo(editor);
 const outcome = result.status === "pending" ? await result.settled : result;
 
-editor.update({ history: "skip" }).text.insert("draft");
+editor.update({ history: "skip" }, (tx) => { tx.run(InsertText, { text: "draft" }); });
 ```
 
 `maxDepth` 默认为 `100`，`newBatchDelay` 默认为 `500` 毫秒。文档批次同步应用并返回 `{ status: "applied" }` 或 `{ status: "empty" }`。包含会话效果的批次在异步所有者完成前返回 `{ status: "pending", settled }`；等待期间编辑、选区与协作照常进行。
 
 使用 `editor.update({ history: "isolate" | "skip" | "merge" | "new-batch" }, fn)` 或事务内的 `tx.history.isolate()`、`tx.history.skip()`、`tx.history.merge()`、`tx.history.newBatch()` 控制单次更新的分组行为。
 
-界面上的撤销/重做按钮使用 [`useEditorHistory`](/cn/docs/api/react-hooks)。可通过 `editor.read.history()`、`hasUndo(filter?)`、`hasRedo(filter?)` 和 `entries(branch?, filter?)` 读取不可变栈。若需跨刷新持久化本地文档历史，可使用 `platejs/history` 导出的 `History.toJSON(editor)`、`History.fromJSON(editor, json, { value: savedDoc })` 与 `tx.history.restore(decoded)` 编解码 v8 历史包（要求完全匹配的 schema fingerprint）。核心更新与效果合约请参阅 [Editor API](/cn/docs/api/editor-api) 与 [Editor Transactions](/cn/docs/api/editor-transforms)。
+界面上的撤销/重做按钮使用 [`useEditorHistory`](/cn/docs/api/react-hooks)。可通过 `historySnapshot(editor)`、`hasUndo(filter?)`、`hasRedo(filter?)` 和 `entries(branch?, filter?)` 读取不可变栈。若需跨刷新持久化本地文档历史，可使用 `platejs/history` 导出的 `History.toJSON(editor)`、`History.fromJSON(editor, json, { value: savedDoc })` 与 `tx.history.restore(decoded)` 编解码 v8 历史包（要求完全匹配的 schema fingerprint）。核心更新与效果合约请参阅 [Editor API](/cn/docs/api/editor-api) 与 [Editor Transactions](/cn/docs/api/editor-transforms)。
 
 ## 全局快捷键与外部表面 [#global-shortcuts-and-foreign-surfaces]
 
@@ -79,10 +79,10 @@ function DatabaseSurface({ databaseId }: { databaseId: string }) {
 
 ## 外部会话历史 [#external-session-history]
 
-当撤销和重做需要回放文档之外的状态时，声明 `history: "session"` 效果，并通过 `editor.api.history.register` 在每个编辑器实例上绑定实时 `replay` 与可选的同步回放前 `flush` 所有者：
+当撤销和重做需要回放文档之外的状态时，声明 `history: "session"` 效果，并通过 `historyRegister` 在每个编辑器实例上绑定实时 `replay` 与可选的同步回放前 `flush` 所有者：
 
 ```tsx showLineNumbers {5-9,12-30,33-34}
-import { createEditor, defineEffect } from "platejs";
+import { createEditor, defineEffect, historyRecord, historyRegister } from "platejs";
 
 type TitleStep = Readonly<{ after: string; before: string }>;
 
@@ -93,7 +93,7 @@ const titleEffect = defineEffect<TitleStep>({
 });
 
 const editor = createEditor();
-const dispose = editor.api.history.register(titleEffect, {
+const dispose = historyRegister(editor, titleEffect, {
   flush: () => flushDebouncedTitleEdit(),
   replay: async ({ after, before }) => {
     if (store.title !== before) {
@@ -115,7 +115,7 @@ const dispose = editor.api.history.register(titleEffect, {
 
 const previous = store.title;
 store.title = "Roadmap";
-editor.api.history.record(titleEffect, { after: "Roadmap", before: previous });
+historyRecord(editor, titleEffect, { after: "Roadmap", before: previous });
 ```
 
 先更新本地状态再调用 `record`，并在组件卸载或编辑器销毁时调用 `dispose()`。
@@ -129,10 +129,10 @@ editor.api.history.record(titleEffect, { after: "Roadmap", before: previous });
 
 ### 伴随文档更新与在途写入 [#companion-document-updates-and-in-flight-writes]
 
-当会话步骤需要同时以原子方式提交同步文档变更（块、记录、共享状态字段或命名根）时，向 `editor.api.history.record` 传入 `options.update`：
+当会话步骤需要同时以原子方式提交同步文档变更（块、记录、共享状态字段或命名根）时，向 `historyRecord` 传入 `options.update`：
 
 ```typescript
-editor.api.history.record(pageSetupEffect, step, {
+historyRecord(editor, pageSetupEffect, step, {
   update: (tx) => {
     tx.setField(layoutField, nextLayout);
   },
@@ -145,11 +145,12 @@ History 会在调用 `replay` 之前按视图权限、lens 边界、准入检查
 
 ```typescript
 import type { EditorEffectHistoryReplayResult } from "platejs";
+import { historyRecord } from 'platejs';
 
 const firstWrite: Promise<EditorEffectHistoryReplayResult<CellStep>> =
   writeCell(step);
 
-editor.api.history.record(cellEffect, step, { firstWrite });
+historyRecord(editor, cellEffect, step, { firstWrite });
 ```
 
 `record` 会立即返回 `{ status: "recorded" }`，由 History 监听 `firstWrite`：结算前暂存被清空的重做分支（`hasRedo()` 返回 `false`，`redo()` 返回 `{ status: "busy" }`），当 `firstWrite` 解析为 `{ status: "blocked" }` 或 `{ status: "skipped" }` 时自动撤回步骤并恢复暂存重做（除非 `cascade: false`，否则级联等待中的撤销），遇到 `{ status: "applied", value }` 或拒绝时保留步骤，并在撤销时通过 `context.firstWrite` 传给 `replay`（重做时为 `null`）。
@@ -169,7 +170,7 @@ editor.api.history.record(cellEffect, step, { firstWrite });
 在插件的 `stateFields` 中注册一个 `history: "skip"` 的本地 `defineStateField`；取消时清除该字段，接受时在同一次常规更新中清除预览并写入真正的文档编辑：
 
 ```typescript
-import { definePlugin, defineStateField } from "platejs";
+import { definePlugin, defineStateField, textInsert } from "platejs";
 
 const previewReplacement = defineStateField<string | null>({
   history: "skip",
@@ -183,7 +184,7 @@ const PreviewPlugin = definePlugin("preview", {
 
 editor.update((tx) => {
   tx.setField(previewReplacement, null);
-  tx.text.insert(acceptedText, { at: selectedRange });
+  textInsert(tx, acceptedText, { at: selectedRange });
 });
 ```
 
@@ -192,11 +193,11 @@ editor.update((tx) => {
 在 `editor.update(...)` 上附加 `author` 和 `origin` 可在同一编辑器内隔离撤销作用域。仅当 `(author, origin)` 均匹配时连续编辑才会合并，新编辑也仅清空同一作用域内的重做记录。
 
 ```typescript
-editor.update({ author: "alice", origin: "user" }).text.insert("Hello");
-editor.update({ author: "agent-b", origin: "ai" }).text.insert(" world");
+editor.update({ author: "alice", origin: "user" }, (tx) => { tx.run(InsertText, { text: "Hello" }); });
+editor.update({ author: "agent-b", origin: "ai" }, (tx) => { tx.run(InsertText, { text: " world" }); });
 
-editor.api.history.undo({ authors: ["alice"], onMissingParent: "block" });
-editor.api.history.revert({ author: "agent-b", kind: "author" });
+undo(editor, { authors: ["alice"], onMissingParent: "block" });
+historyRevert(editor, { author: "agent-b", kind: "author" });
 ```
 
 使用 `onMissingParent: "block"`（默认）可在并发编辑删除目标容器时保留条目并检查 `missingParents`，或使用 `"skip"` 丢弃孤立步骤并应用其余步骤。若任意匹配批次包含会话效果，`revert()` 返回 `{ status: "blocked", reason: "session-effect-unsupported" }`。

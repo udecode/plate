@@ -16,15 +16,24 @@ import {
   isElementList,
   isElementNode,
   isTextNode,
+  nodesInsert,
+  nodesReplaceChildren,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredChange,
+  authoredDecide,
+  authoredChanges,
+  authoredPropose,
+  authoredWithdraw,
+} from 'platejs/authored';
 import {
   type DeckJsonNode,
   type DeckSlide,
   type DeckThemeTokens,
   extractDeckNodeText,
 } from 'platejs/deck';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { markdownParseInline, markdownParseSlice } from 'platejs/markdown';
 
 import {
   type DeckAspectRatio,
@@ -606,7 +615,7 @@ function collectInlineNodes(
     }
 
     if (isElementNode(node)) {
-      if (editor.read.schema.isInline(node)) {
+      if (editor.state.schema.isInline(node)) {
         out.push(node);
       } else {
         if (out.length > 0) out.push({ text: ' ' });
@@ -630,14 +639,17 @@ export function parseDeckInlineMarkdown(
   if (!INLINE_MARKDOWN_HINT_RE.test(source)) return [{ text: source }];
 
   const editor = getDeckInlineMarkdownEditor();
-  const { api } = editor.plugin(MarkdownPlugin);
-  const inlineResult = api.parseInline(source, { lossPolicy: 'allow' });
+  const inlineResult = markdownParseInline(editor, source, {
+    lossPolicy: 'allow',
+  });
 
   if (inlineResult.ok && inlineResult.slice.content.length > 0) {
     return inlineResult.slice.content;
   }
 
-  const sliceResult = api.parseSlice(source, { lossPolicy: 'allow' });
+  const sliceResult = markdownParseSlice(editor, source, {
+    lossPolicy: 'allow',
+  });
 
   if (sliceResult.ok && sliceResult.slice.content.length > 0) {
     const flattened: DeckJsonNode[] = [];
@@ -1700,7 +1712,7 @@ export function hasPendingDeckLayoutProposal(
 
   if (!authored.installed) return false;
 
-  return Boolean(authored.read.change(changeId));
+  return Boolean(authoredChange(editor, changeId));
 }
 
 /**
@@ -1717,7 +1729,7 @@ export function applyDeckLayoutPlan(
     mode?: DeckLayoutApplyMode;
   }> = {}
 ): DeckLayoutApplyResult {
-  const allowLiveBlock = editor.read.schema.isVoid({
+  const allowLiveBlock = editor.state.schema.isVoid({
     children: [{ text: '' }],
     type: 'liveBlock',
   });
@@ -1742,16 +1754,16 @@ export function applyDeckLayoutPlan(
       : requestedMode;
 
   if (effectiveMode === 'propose') {
-    const existing = editor.plugin(AuthoredPlugin).read.change(changeId);
+    const existing = authoredChange(editor, changeId);
 
     createEditorView(editor, { authorId }).update((tx) => {
       tx.history.newBatch();
 
       if (existing) {
-        tx.plugin(AuthoredPlugin).withdraw([existing]);
+        authoredWithdraw(tx, [existing]);
       }
 
-      tx.plugin(AuthoredPlugin).propose({
+      authoredPropose(tx, {
         changeId,
         data: {
           reason: `Deck layout (${plan.slides.length} slides · ${plan.source})`,
@@ -1761,7 +1773,7 @@ export function applyDeckLayoutPlan(
       const insertStart = tx.value().children.length;
 
       for (let idx = 0; idx < blocks.length; idx += 1) {
-        tx.nodes.insert(blocks[idx], {
+        nodesInsert(tx, blocks[idx], {
           at: [insertStart + idx],
         });
       }
@@ -1779,14 +1791,14 @@ export function applyDeckLayoutPlan(
     tx.history.newBatch();
 
     if (effectiveMode === 'replace') {
-      tx.nodes.replaceChildren(blocks, { at: [] });
+      nodesReplaceChildren(tx, blocks, { at: [] });
       return;
     }
 
     const insertStart = tx.value().children.length;
 
     for (let idx = 0; idx < blocks.length; idx += 1) {
-      tx.nodes.insert(blocks[idx], {
+      nodesInsert(tx, blocks[idx], {
         at: [insertStart + idx],
       });
     }
@@ -1810,13 +1822,13 @@ export function decideDeckLayoutProposal(
 
   if (!authored.installed) return false;
 
-  const existing = authored.read.change(changeId);
+  const existing = authoredChange(editor, changeId);
 
   if (!existing) return false;
 
   editor.update((tx) => {
     tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).decide([{ action, changes: [existing] }]);
+    authoredDecide(tx, [{ action, changes: [existing] }]);
   });
 
   return true;
@@ -1831,13 +1843,13 @@ export function decideAllPendingDeckProposals(
 
   if (!authored.installed) return 0;
 
-  const pending = authored.read.changes().items;
+  const pending = authoredChanges(editor).items;
 
   if (pending.length === 0) return 0;
 
   editor.update((tx) => {
     tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).decide([{ action, changes: [...pending] }]);
+    authoredDecide(tx, [{ action, changes: [...pending] }]);
   });
 
   return pending.length;

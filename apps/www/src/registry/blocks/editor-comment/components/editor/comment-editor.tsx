@@ -18,12 +18,22 @@ import {
 import {
   BoldRules,
   CodeRules,
+  codeIsActive,
+  codeToggle,
   type Descendant,
   HtmlPlugin,
   ItalicRules,
   StrikethroughRules,
+  strikethroughIsActive,
+  strikethroughToggle,
   type Value,
   isElementNode,
+  childrenGet,
+  focusEditor,
+  pointsStart,
+  selectionSet,
+  textInsert,
+  valueReplace,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin } from 'platejs/mention';
@@ -262,9 +272,9 @@ function MentionTriggerButton() {
       size="sm"
       tooltip="Mention (@)"
       onClick={() => {
-        editor.api.dom.focus();
+        focusEditor(editor);
         editor.update((tx) => {
-          tx.text.insert('@');
+          textInsert(tx, '@');
         });
       }}
     >
@@ -276,10 +286,16 @@ function MentionTriggerButton() {
 const OVERFLOW_MARKS = [
   {
     icon: <StrikethroughIcon />,
+    isActive: strikethroughIsActive,
     label: 'Strikethrough',
-    plugin: StrikethroughPlugin,
+    toggle: strikethroughToggle,
   },
-  { icon: <Code2Icon />, label: 'Inline code', plugin: CodePlugin },
+  {
+    icon: <Code2Icon />,
+    isActive: codeIsActive,
+    label: 'Inline code',
+    toggle: codeToggle,
+  },
 ] as const;
 
 /** Holds the tools that `COMPACT_HIDDEN` drops from narrow footers. */
@@ -287,9 +303,7 @@ function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
   const editor = useEditor();
   const activeLabels = useEditorSelector(
     (current) =>
-      OVERFLOW_MARKS.filter(({ plugin }) =>
-        current.plugin(plugin).read.isActive()
-      )
+      OVERFLOW_MARKS.filter(({ isActive }) => isActive(current))
         .map(({ label }) => label)
         .join('|'),
     { dependsOn: ['document', 'selection', 'marks'] }
@@ -310,14 +324,11 @@ function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
         align="end"
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          focusEditor(editor);
         }}
       >
-        {OVERFLOW_MARKS.map(({ icon, label, plugin }) => (
-          <DropdownMenuItem
-            key={label}
-            onSelect={() => editor.plugin(plugin).update.toggle()}
-          >
+        {OVERFLOW_MARKS.map(({ icon, label, toggle }) => (
+          <DropdownMenuItem key={label} onSelect={() => toggle(editor)}>
             {icon}
             {label}
             {activeLabels.split('|').includes(label) && (
@@ -328,7 +339,7 @@ function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
         <DropdownMenuItem
           onSelect={() =>
             editor.update((tx) => {
-              tx.text.insert('@');
+              textInsert(tx, '@');
             })
           }
         >
@@ -354,7 +365,7 @@ function CommentSubmitButton({
   submitLabel: string;
 }) {
   const hasText = useEditorSelector(
-    (current) => extractCommentParts(current.read.children()).length > 0,
+    (current) => extractCommentParts(childrenGet(current)).length > 0,
     { dependsOn: 'document' }
   );
 
@@ -413,7 +424,7 @@ export function CommentEditor({
   });
 
   const handleSubmit = () => {
-    const nodes = editor.read.children();
+    const nodes = childrenGet(editor);
     const parts = extractCommentParts(nodes);
     const text = serializeCommentParts(parts);
 
@@ -422,11 +433,11 @@ export function CommentEditor({
     onSubmit?.({ attachments, nodes: [...nodes], parts, text });
     clearFiles();
     editor.update({ history: 'skip' }, (tx) => {
-      tx.value.replace({ children: EMPTY_COMMENT_VALUE });
-      const start = tx.points.start([]);
-      if (start) tx.selection.set(start);
+      valueReplace(tx, { children: EMPTY_COMMENT_VALUE });
+      const start = pointsStart(tx, []);
+      if (start) selectionSet(tx, start);
     });
-    editor.api.dom.focus();
+    focusEditor(editor);
   };
 
   return (

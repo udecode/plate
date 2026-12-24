@@ -2,10 +2,12 @@
 
 import { cn } from 'cn';
 import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
+import { selectionSet } from 'platejs';
 import { createSyncServerAgent } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
+import { syncSetOnline, syncWhenSynced } from 'platejs/sync';
 import { useSyncStatus } from 'platejs/sync/react';
 import {
   createSyncServer,
@@ -122,12 +124,14 @@ const createDemoRuntime = () => {
     room: ROOM,
   });
   // Park each teammate's caret on its own block so each pane opens with the other's live cursor.
-  void Promise.all(editors.map((editor) => editor.api.sync.whenSynced()))
+  void Promise.all(editors.map((editor) => syncWhenSynced(editor)))
     .then(() => {
       for (const [index, editor] of editors.entries()) {
         const [block, leaf, offset] = PEERS[index].caret;
         const pt = { offset, path: [block, leaf] };
-        editor.update.selection.set({ anchor: pt, focus: pt });
+        editor.update((tx) => {
+          selectionSet(tx, { anchor: pt, focus: pt });
+        });
       }
     })
     .catch(() => {});
@@ -395,7 +399,7 @@ function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
             aria-label={`${offline ? 'Reconnect' : 'Disconnect'} ${peer.name}`}
             className="h-6 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground sm:px-2"
             data-connection-action={offline ? 'connect' : 'disconnect'}
-            onClick={() => editor.api.sync.setOnline(offline)}
+            onClick={() => syncSetOnline(editor, offline)}
             size="xs"
             title={offline ? 'Reconnect' : 'Go offline'}
             variant="ghost"

@@ -9,7 +9,7 @@ Transforms are transaction helpers used inside `editor.update(...)`.
 
 ```javascript
 editor.update((tx) => {
-  tx.text.insert("Hello");
+  textInsert(tx, "Hello");
 });
 ```
 
@@ -57,11 +57,11 @@ type NodeSelectorOptions = {
 
 ## Node methods
 
-Use node methods from `tx.nodes`.
+Import pure node verbs directly from `platejs` and pass `tx` as the first argument.
 
-#### `tx.nodes.insert(nodes: Descendant | Descendant[], options?)`
+#### `nodesInsert(tx, nodes: Descendant | Descendant[], options?)`
 
-Insert nodes at `options.at` or the transaction target.
+Insert nodes at `options.at` or the transaction target. Use `tx.run(InsertNodes, { nodes, options })` when installed plugin command overrides must also run.
 
 Options: `at`, `mode`, `hanging`, `select`, `split`, `voids`.
 
@@ -71,23 +71,23 @@ Options: `at`, `mode`, `hanging`, `select`, `split`, `voids`.
 
 ```javascript
 editor.update((tx) => {
-  tx.nodes.insert({ type: targetType, children: [{ text: "" }] }, { at: [0] });
+  nodesInsert(tx, { type: targetType, children: [{ text: "" }] }, { at: [0] });
 });
 ```
 
-#### `tx.nodes.remove(options?)`
+#### `nodesRemove(tx, options?)`
 
-Remove nodes at `options.at` or the transaction target.
+Remove nodes at `options.at` or the transaction target. Use `tx.run(RemoveNodes, { options })` when installed plugin command overrides must also run.
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `voids`.
 
-#### `tx.nodes.merge(options?)`
+#### `nodesMerge(tx, options?)`
 
 Merge a node with the previous node at the same depth.
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `voids`.
 
-#### `tx.nodes.split(options?)`
+#### `nodesSplit(tx, options?)`
 
 Split nodes at a location.
 
@@ -97,24 +97,24 @@ Options: `at`, `type`, `match`, `mode`, `always`, `height`, `position`, `voids`.
 - `height?: number`: Split at an ancestor height.
 - `position?: number`: Split at an explicit child position.
 
-#### `tx.nodes.wrap(element: ElementNode, options?)`
+#### `nodesWrap(tx, element: ElementNode, options?)`
 
 Wrap matching nodes in `element`. Returns whether the document changed. With no `match` or `type`, an inline `element` over a range wraps only where the element that would hold the wrapper accepts it and the wrapper accepts the nodes it would move. It returns `false` when it can wrap nowhere in the range. With `split`, it runs from the first character or inline void the range holds to the last. It leaves out an inline element the range only touches at its edge and every block whose part of the range holds none. It also stops short of a read-only inline at either end, though an inline element around one can still move into the wrapper whole. That wrap ignores `voids`, so it never wraps anything inside a void or read-only element. In that wrap, an inline element the range crosses into or out of moves into the wrapper whole, and a range inside one inline element wraps inside it. With `split`, a wrap with `match` or `type` splits at the range's edges. When one match holds another, as `mode: 'all'` allows, the wrapper goes around the outer one, even when it holds text outside the range.
 
 Options: `at`, `type`, `match`, `mode`, `split`, `voids`.
 
-#### `tx.nodes.unwrap(options?)`
+#### `nodesUnwrap(tx, options?)`
 
 Unwrap matching nodes. Returns whether the document changed. With `split`, it cuts an inline element that holds text, such as a link, at the range's edges and unwraps only the selected part; at a caret or a point it unwraps the whole element.
 
 Options: `at`, `type`, `match`, `mode`, `split`, `voids`.
 
-#### `tx.nodes.set(props, options?)`
+#### `nodesSet(tx, props, options?)`
 
-Set properties on matching nodes.
+Set properties on matching nodes. Use `tx.run(SetNodes, { props, options })` when installed plugin command overrides must also run.
 
 ```ts
-tx.nodes.set(props: Partial<Descendant>, options?);
+nodesSet(tx, props: Partial<Descendant>, options?);
 ```
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`, `compare`,
@@ -126,43 +126,36 @@ Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`, `compare`,
 Pass an exact node as `at` to preserve its property inference.
 
 ```typescript
-editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+editor.update((tx) => { nodesSet(tx, { icon: "🔥" }, { at: calloutElement }); });
 ```
 
 Set one or several properties in the same patch. Their values are inferred from
 the editor's closed `Value` type:
 
 ```ts
-editor.update.nodes.set({ indent: 2 });
+editor.update((tx) => { nodesSet(tx, { indent: 2 }); });
 ```
 
 Use `undefined` to remove a property in the same atomic patch:
 
 ```ts
-editor.update.nodes.set({ indent: undefined, listStyle: undefined });
+editor.update((tx) => { nodesSet(tx, { indent: undefined, listStyle: undefined }); });
 ```
 
 For an aliased persisted property, use its exact schema key as a computed object
 key. Prefix handles cannot address one property.
 
-#### `tx.nodes.unset(props, options?)`
+#### `nodesUnset(tx, props, options?)`
 
 Unset properties on matching nodes.
 
 ```ts
-tx.nodes.unset(key | key[], options?);
-tx.nodes.unset(propertyHandle, options?);
+nodesUnset(tx, keyOrKeys, options?);
 ```
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`.
 
-#### `tx.nodes.lift(options?)`
-
-Lift matching nodes upward in the document tree.
-
-Options: `at`, `type`, `match`, `mode`, `voids`.
-
-#### `tx.nodes.move(options)`
+#### `nodesMove(tx, options)`
 
 Move nodes from `options.at` to `options.to`.
 
@@ -172,10 +165,9 @@ Options: `at`, `type`, `match`, `mode`, `to`, `voids`.
 
 ## Block methods
 
-Use semantic block mutations from `tx.blocks` inside a transaction or from
-`editor.update.blocks` for a direct update.
+Import semantic block verbs (`blocksInsert`, `blocksDuplicate`, `blocksReset`, `blocksSet`) from `platejs` and call them inside `editor.update((tx) => ...)`.
 
-#### `tx.blocks.insert(blocks, options?)`
+#### `blocksInsert(tx, blocks, options?)`
 
 Insert one or more block elements after a block, before a block or at a path,
 and return the keys of the top-level blocks that landed, in order. Without a
@@ -214,30 +206,27 @@ Options:
   remain intact.
 
 ```typescript
-const inserted = editor.update.blocks.insert(
-  {
+const inserted = editor.update((tx) => blocksInsert(tx, {
     type: "callout",
     children: [{ type: "paragraph", children: [{ text: "" }] }],
-  },
-  { after: calloutElement, select: true }
-);
+  }, { after: calloutElement, select: true }));
 
 if (!inserted) {
   // The callout does not fit next to calloutElement.
 } else {
   const [callout] = inserted;
 
-  editor.update.nodes.set({ icon: "💡" }, { at: callout });
+  editor.update((tx) => { nodesSet(tx, { icon: "💡" }, { at: callout }); });
 }
 ```
 
-#### `tx.blocks.duplicate(options?)`
+#### `blocksDuplicate(tx, options?)`
 
 Duplicate the targeted blocks after the last matching block. The copy runs
 `editorReads.slice.export`, then `editorReads.slice.landing` with a `beside`
 target, so read middleware shapes it as it shapes a paste.
 
-#### `tx.blocks.reset(options?)`
+#### `blocksReset(tx, options?)`
 
 Reset each targeted block to the default element declared by its immediate
 parent, or by its document root for a top-level block. The mutation preserves
@@ -272,15 +261,15 @@ Options:
 
 ```typescript
 editor.update((tx) => {
-  if (!tx.blocks.reset({ unset: ["level"] })) return;
-  tx.plugin(BaseListPlugin).clear();
+  if (!blocksReset(tx, { unset: ["level"] })) return;
+  listClear(tx);
 });
 ```
 
-#### `tx.blocks.set(props, options?)`
+#### `blocksSet(tx, props, options?)`
 
 Set properties on the targeted schema blocks. When `at` is omitted, the active
-selection is the target. Use `tx.nodes.set` when the target is not specifically
+selection is the target. Use `nodesSet(tx, props, options)` when the target is not specifically
 a block.
 
 `props` can also be a function that receives each targeted block and returns
@@ -289,20 +278,8 @@ the selection changes as a whole or not at all. Returns `false` when a patch is
 not allowed or nothing changes.
 
 ```typescript
-editor.update.blocks.set((node) =>
-  node.type === "summary" ? { level: 2 } : { level: 2, type: "heading" }
-);
-```
-
-#### `tx.blocks.toggle(props, options?)`
-
-Toggle targeted blocks between the complete `props` shape and their immediate
-parent or document-root default block shape. Turning blocks off resets them as
-`tx.blocks.reset` does, so it returns `false` and changes nothing when one
-target has no default it can become.
-
-```typescript
-editor.update.blocks.toggle({ type: "heading", level: 2 });
+editor.update((tx) => blocksSet(tx, (node) =>
+  node.type === "summary" ? { level: 2 } : { level: 2, type: "heading" }));
 ```
 
 Pass `{ wrap: true }` to wrap or unwrap the targeted blocks instead. Adjacent
@@ -310,9 +287,9 @@ targeted blocks with the same parent share one wrapper.
 
 ## Break methods
 
-Use break methods from `tx.break`.
+Import `breakExit` and `breakInsert` (or `InsertBreak` for overridable breaks) from `platejs`.
 
-#### `tx.break.exit(options?)`
+#### `breakExit(tx, options?)`
 
 Leave the nearest structure around the selected block and insert the default
 block that the structure's parent declares at that position.
@@ -335,7 +312,7 @@ The method inserts the new block after the structure, or before it with
 `before: true`, and selects it.
 
 ```typescript
-editor.update.break.exit();
+editor.update((tx) => { breakExit(tx); });
 ```
 
 Returns `false` without changing the document when the selection is not a
@@ -350,19 +327,15 @@ Options:
   the selected block when it owns its exit, then its ancestors. The selected
   block is the fallback.
 
-#### `tx.break.insert()`
+#### `breakInsert(tx, options?)`
 
-Insert a block break at the transaction target.
-
-#### `tx.break.insertSoft()`
-
-Insert a soft break at the transaction target.
+Insert a block break at the transaction target. Use `tx.run(InsertBreak, options)` when installed plugin command overrides must also run.
 
 ## Fragment methods
 
-Use `tx.fragment` to read the fragment at a range or the current selection.
+Use `fragmentGet(reader, options?)` to read the fragment at a range or the current selection.
 
-#### `tx.fragment(options?)`
+#### `fragmentGet(reader, options?)`
 
 Read the fragment at `options.at` or the current selection.
 
@@ -374,12 +347,12 @@ Options:
 
 ## Slice methods
 
-Within a callback transaction, use `tx.slice` to fit parsed or imported content
-at its replacement range or delete the selected slice. Use
-`editor.update.slice.replace` or `editor.update.slice.delete` when installed
+Within a callback transaction, use `sliceReplace` or `sliceDelete` to fit parsed or imported content
+at its replacement range or delete the selected slice directly. Use
+`tx.run(ReplaceSlice, { slice, ...options })` or `tx.run(DeleteSlice, options)` when installed
 command policy must also run.
 
-#### `tx.slice.delete(options?)`
+#### `sliceDelete(tx, options?)`
 
 Delete the slice at `options.at` or the transaction target.
 
@@ -388,7 +361,7 @@ Options:
 - `at?: NodeTarget`: Location or live descendant to delete. Defaults to the transaction target.
 - `direction?: 'forward' | 'backward'`: Direction used for collapsed deletion.
 
-#### `tx.slice.replace(slice: ContentSlice, options?)`
+#### `sliceReplace(tx, slice: ContentSlice, options?)`
 
 Fit and atomically replace content at `options.at` or the transaction target.
 The slice's optional `roots` map carries detached transitive secondary roots.
@@ -406,16 +379,16 @@ Options:
 - `hanging?: boolean`: Preserve hanging range edges instead of un-hanging first.
 - `voids?: boolean`: Allow replacement inside void elements.
 
-The one-shot `editor.update.slice.replace` method runs command handlers and the
+Running `tx.run(ReplaceSlice, { slice, ...options })` executes command handlers and the
 [paste landing read](/docs/api/core/plate-plugin).
-Its callback transaction form fits content directly and bypasses that command
-policy, as does `editor.read.slice.fit`.
+The direct `sliceReplace(tx, slice, options)` verb fits content directly and bypasses command
+policy, as does `sliceFitContent(editor, slice, options)`.
 
 ## Text methods
 
-#### `tx.text.insert(text: string, options?)`
+#### `textInsert(tx, text: string, options?)`
 
-Insert text at `options.at` or the transaction target.
+Insert text at `options.at` or the transaction target. Use `tx.run(InsertText, { text, ...options })` when installed plugin command overrides must also run.
 
 Options:
 
@@ -425,9 +398,9 @@ Options:
 When `at` is an expanded range, the inserted text replaces the range and the
 selection moves after the inserted text.
 
-#### `tx.text.delete(options?)`
+#### `textDelete(tx, options?)`
 
-Delete text at `options.at` or the transaction target.
+Delete text at `options.at` or the transaction target. Use `tx.run(Delete, options)` when installed plugin command overrides must also run.
 
 Options:
 
@@ -441,22 +414,22 @@ Options:
 
 ```javascript
 editor.update((tx) => {
-  tx.text.delete({ reverse: true, unit: "word" });
+  textDelete(tx, { reverse: true, unit: "word" });
 });
 ```
 
-#### `tx.text.deleteBackward(options?)`
+#### `textDeleteBackward(tx, options?)`
 
-Delete before the transaction target.
+Delete before the transaction target. Use `tx.run(Delete, { ...options, direction: 'backward' })` when installed plugin command overrides must also run.
 
 Options:
 
 - `unit?: 'character' | 'word' | 'line' | 'block'`: Unit to delete. Defaults
   to one character.
 
-#### `tx.text.deleteForward(options?)`
+#### `textDeleteForward(tx, options?)`
 
-Delete after the transaction target.
+Delete after the transaction target. Use `tx.run(Delete, { ...options, direction: 'forward' })` when installed plugin command overrides must also run.
 
 Options:
 
@@ -465,26 +438,25 @@ Options:
 
 ## Selection methods
 
-`tx.selection` reads the transaction selection and exposes the same query
-predicates as `editor.read.selection`: `contains(target)`,
-`intersects(target)`, `isCollapsed()`, `isExpanded()`,
-`isWithinBlock(options?)`, `isAcrossBlocks(options?)`,
-`isAtBlockStart(options?)`, and `isAtBlockEnd(options?)`.
+Import pure selection query helpers (`selectionGet`, `selectionContains`,
+`selectionIntersects`, `selectionIsCollapsed`, `selectionIsExpanded`,
+`selectionIsWithinBlock`, `selectionIsAcrossBlocks`,
+`selectionIsAtBlockStart`, `selectionIsAtBlockEnd`) and verbs (`selectionSet`, `selectionSetNodes`, `selectionCollapse`, `selectionMove`) from `platejs`.
 
-#### `tx.selection.set(target: EditorSelection | Location | null)`
+#### `selectionSet(tx, target: EditorSelection | Location | null)`
 
 Set the selection to a new target.
 
 ```javascript
 editor.update((tx) => {
-  tx.selection.set({
+  selectionSet(tx, {
     anchor: { path: [0, 0], offset: 0 },
     focus: { path: [1, 0], offset: 0 },
   });
 });
 ```
 
-#### `tx.selection.setNodes(targets: readonly (Path | NodeKey | Descendant)[], options?)`
+#### `selectionSetNodes(tx, targets: readonly (Path | NodeKey | Descendant)[], options?)`
 
 Select live nodes in the transaction draft. The transaction resolves every
 target in one root and canonicalizes exact membership. An empty collection
@@ -492,19 +464,19 @@ clears the selection.
 
 ```javascript
 editor.update((tx) => {
-  tx.nodes.insert(blocks, { at: [2] });
-  tx.selection.setNodes(blocks);
+  nodesInsert(tx, blocks, { at: [2] });
+  selectionSetNodes(tx, blocks);
 });
 ```
 
 `options` takes `{ anchor, focus }` to keep direction and `mode`, which
 defaults to `'block'`; pass `'object'` when the user selected one object itself.
 
-#### `tx.selection.set(null)`
+#### `selectionSet(tx, null)`
 
 Clear the selection.
 
-#### `tx.selection.collapse(options?)`
+#### `selectionCollapse(tx, options?)`
 
 Collapse the selection to a single point.
 
@@ -512,9 +484,9 @@ Options:
 
 - `edge?: 'anchor' | 'focus' | 'start' | 'end'`: Edge to collapse to.
 
-#### `tx.selection.move(options?)`
+#### `selectionMove(tx, options?)`
 
-Move the selection by offset, character, word, or line.
+Move the selection by offset, character, word, or line. Use `tx.run(MoveSelection, options)` when installed plugin command overrides must also run.
 
 Options:
 
@@ -523,65 +495,57 @@ Options:
 - `reverse?: boolean`: Move backward.
 - `edge?: 'anchor' | 'focus' | 'start' | 'end'`: Selection edge to move.
 
-#### `tx.selection.setPoint(props: Partial<Point>, options?)`
-
-Set properties on one selection point.
-
-Options:
-
-- `edge?: 'anchor' | 'focus' | 'start' | 'end'`: Selection edge to update.
-
 ## Mark methods
 
-#### `tx.marks()`
+#### `marksGet(reader)`
 
-Return the active marks for the transaction.
+Return the active marks for the editor or transaction.
 
-#### `tx.marks.add(key: string, value: unknown)`
+#### `marksAdd(tx, key: string, value: unknown)`
 
 Add a mark to the current selection or pending marks.
 
-#### `tx.marks.remove(key: string)`
+#### `marksRemove(tx, key: string)`
 
 Remove a mark from the current selection or pending marks.
 
-#### `tx.marks.set(marks: Record<string, unknown> | null)`
+#### `marksSetStored(tx, marks: Record<string, unknown> | null)`
 
 Replace the pending insertion marks. Use `{}` to force plain inserted text at a
 collapsed selection, or `null` to let inserted text inherit from the selected
 text position.
 
-#### `tx.marks.toggle(key: string, value?)`
+#### `toggleMark(tx, key: string, value?)`
 
-Toggle a mark for the current selection or pending marks.
+Toggle a mark for the current selection or pending marks. Use `tx.run(ToggleMark, { key, value })` when installed plugin command overrides must also run.
 Mutual exclusion belongs to the text-property declarations in the editor
 schema.
 
 ## Value and root methods
 
-Use value and root methods for whole-root or whole-document replacement. Normal
-typing commands should use `tx.text`, `tx.nodes`, `tx.fragment`, or
-`tx.selection`.
+Use value and root verbs for whole-root or whole-document replacement. Normal
+typing commands should use `textInsert`, `nodesInsert`, `fragmentGet`, or
+`selectionSet`.
 
-For one-shot snapshot imports, call the direct update method:
+For one-shot snapshot imports, call `valueReplace` inside `editor.update(...)`:
 
 ```javascript
-editor.update({ history: "skip" }).value.replace({
+editor.update({ history: "skip" }, (tx) => { valueReplace(tx, {
   children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
   selection: "end",
-});
+}); });
 ```
 
 `selection` accepts a range, `null`, `"start"`, or `"end"`. Configure history
-and tags through `editor.update(policy)` before calling the direct method.
+and tags through the commit meta argument of `editor.update(meta, (tx) => ...)`.
 
-#### `tx.value.replace(input: SnapshotInput)`
+#### `valueReplace(tx, input: SnapshotInput)`
 
 Replace the complete serializable document inside a larger transaction.
 
 ```javascript
 editor.update((tx) => {
-  tx.value.replace({
+  valueReplace(tx, {
     children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
     selection: null,
   });
@@ -591,21 +555,21 @@ editor.update((tx) => {
 The input is complete: omitted named roots are deleted and omitted persisted
 meta fields reset to their declared initial values. It holds `children`,
 `roots`, `meta` and `selection`, or a persisted envelope of `document`, `schema`
-and `selection`, and `replace` refuses any other field. Omitted selection is
+and `selection`, and `valueReplace` refuses any other field. Omitted selection is
 cleared. Invalid combined content returns `false` and publishes nothing. Use
-`tx.roots` for a partial named-root change and `tx.setField` for one metadata
+`rootsCreate`/`rootsReplace`/`rootsDelete` for partial named-root changes and `tx.setField` for one metadata
 field.
 
-#### `tx.roots.create(root: NamedRootKey, children: Descendant[])`
+#### `rootsCreate(tx, root: NamedRootKey, children: Descendant[])`
 
 Create a named root.
 
-#### `tx.roots.fork(root: NamedRootKey, options: { at: NodeTarget; slot: string })`
+#### `rootsFork(tx, root: NamedRootKey, options: { at: NodeTarget; slot: string })`
 
 Give the element at `at` its own root, named `root`, from the root its `slot`
-shows. When no other slot on any surviving element holds the old root, `fork`
+shows. When no other slot on any surviving element holds the old root, `rootsFork`
 moves that root under `root` and keeps nested exclusive roots and element
-properties intact. When another holder remains, `fork` copies the root and any
+properties intact. When another holder remains, `rootsFork` copies the root and any
 nested exclusive roots, renews `unique` properties and their references
 together, drops `copy: 'drop'` properties, and keeps nested shared roots
 linked. A text or node selection shown through that slot (or in a copied nested
@@ -616,13 +580,13 @@ Throws without changing the document if `root` is invalid or already exists,
 `at` does not resolve to an element, `slot` has no declared content root, or
 the slot's root is missing from the document.
 
-#### `tx.roots.replace(root: NamedRootKey, children: Descendant[])`
+#### `rootsReplace(tx, root: NamedRootKey, children: Descendant[])`
 
 Replace an existing named root.
 
-#### `tx.roots.delete(root: NamedRootKey)`
+#### `rootsDelete(tx, root: NamedRootKey)`
 
-Delete an extra root. The primary document is not deleted through `tx.roots`.
+Delete an extra root. The primary document is not deleted through `rootsDelete`.
 
 ## State field methods
 
@@ -648,16 +612,15 @@ Emit a typed `push` or `skip` effect. Installed state fields reduce effects
 during the same transaction. Effect descriptors define history policy,
 inversion, and mapping through canonical document changes. An effect defined
 with `history: "session"` binds its replay owner through
-`editor.api.history.register` and records through `editor.api.history.record`
+`historyRegister(editor, ...)` and records through `historyRecord(editor, ...)`
 outside any update; `emit` throws on it.
 
 ## Correction methods
 
-#### `editor.update.value.repair()`
+#### `valueRepair(tx)`
 
-Repair every document root with the installed corrections. This maintenance
-method starts a history-skipped update, cannot run inside another update, and
-publishes no commit when the value is already canonical. Ordinary grouped
+Repair every document root with the installed corrections inside `editor.update({ history: 'skip' }, (tx) => { valueRepair(tx); })`. This maintenance
+helper cannot run inside another update and publishes no commit when the value is already canonical. Ordinary grouped
 updates run deterministic corrections over ranges changed by the transaction.
 
 ## Canonical change methods

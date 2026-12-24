@@ -1,10 +1,13 @@
 import {
+  AuthoredPolicyPort,
   type Editor,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
   type Path,
   type Transaction,
+  selectionSetNodes,
+  nodesSet,
 } from '../../core';
 import {
   directionsForBorderTarget,
@@ -71,14 +74,21 @@ function resizeTableTx(
 ): boolean {
   const { tx, ed } = u;
   const resolved = resolveTablePathForTx(u, input.at);
-  if (!resolved || (isTableGridLocked(resolved.table) && !ed.api.authored)) {
+  if (
+    !resolved ||
+    (isTableGridLocked(resolved.table) && !ed.getPort(AuthoredPolicyPort))
+  ) {
     return false;
   }
   const { table, path, root } = resolved;
   if (input.rowIndex !== undefined) {
     checkIndex('row', input.rowIndex, table.children.length);
     checkSize('row height', input.height);
-    tx.setNodeProps([...path, input.rowIndex], { height: input.height }, root);
+    nodesSet(
+      tx,
+      { height: input.height },
+      { at: [...path, input.rowIndex], root }
+    );
   } else {
     const count = TableMap.get(table).width;
     const widths = Array.from(
@@ -90,7 +100,7 @@ function resizeTableTx(
       checkSize('column width', width);
       widths[colIndex] = width;
     }
-    tx.setNodeProps(path, { columnWidths: widths }, root);
+    nodesSet(tx, { columnWidths: widths }, { at: path, root });
   }
   return true;
 }
@@ -161,7 +171,11 @@ function writeBordersTx(
   }
   if (updates.size === 0) return false;
   for (const entry of updates.values()) {
-    tx.setNodeProps(entry.path, { borders: entry.borders }, scope.root);
+    nodesSet(
+      tx,
+      { borders: entry.borders },
+      { at: entry.path, root: scope.root }
+    );
   }
   return true;
 }
@@ -230,7 +244,8 @@ function toggleBordersTx(
   );
 }
 
-type TableSetStyleOptions = Readonly<{
+/** Styling properties accepted when updating table visual presets. */
+export type TableSetStyleOptions = Readonly<{
   at?: unknown;
   borderStyle?: TableBorderStyle;
   density?: TableDensity;
@@ -263,7 +278,7 @@ function setStyleTx(u: TableUpdateCtx, options: TableSetStyleOptions): boolean {
     if (resolved.table[key] !== next) patch[key] = next;
   }
   if (Object.keys(patch).length === 0) return false;
-  u.tx.setNodeProps(resolved.path, patch, resolved.root);
+  nodesSet(u.tx, patch, { at: resolved.path, root: resolved.root });
   return true;
 }
 
@@ -279,10 +294,10 @@ function distributeColumnsTx(
   const stored = resolved.table.columnWidths ?? resolved.table.colSizes;
   if (width == null) {
     if (!stored) return false;
-    tx.setNodeProps(
-      resolved.path,
+    nodesSet(
+      tx,
       { colSizes: undefined, columnWidths: undefined },
-      resolved.root
+      { at: resolved.path, root: resolved.root }
     );
     return true;
   }
@@ -300,10 +315,10 @@ function distributeColumnsTx(
   ) {
     return false;
   }
-  tx.setNodeProps(
-    resolved.path,
+  nodesSet(
+    tx,
     { colSizes: widths, columnWidths: widths },
-    resolved.root
+    { at: resolved.path, root: resolved.root }
   );
   return true;
 }
@@ -316,10 +331,10 @@ function setCellBackgroundTx(
   if (!scope || scope.cells.length === 0) return false;
   const color = options.color ?? undefined;
   for (const item of scope.cells) {
-    u.tx.setNodeProps(
-      item.path,
+    nodesSet(
+      u.tx,
       { background: color, backgroundColor: color },
-      scope.root
+      { at: item.path, root: scope.root }
     );
   }
   return true;
@@ -349,13 +364,14 @@ function setCellVerticalAlignTx(
   let changed = false;
   for (const item of scope.cells) {
     if (item.cell.verticalAlign === verticalAlign) continue;
-    u.tx.setNodeProps(item.path, { verticalAlign }, scope.root);
+    nodesSet(u.tx, { verticalAlign }, { at: item.path, root: scope.root });
     changed = true;
   }
   return changed;
 }
 
-type TableSelectOptions = Readonly<
+/** Target descriptor for programmatic table cell/row/column/table selection. */
+export type TableSelectOptions = Readonly<
   | { anchor: unknown; focus: unknown }
   | { at?: unknown; colIndex: number }
   | { at?: unknown; rowIndex: number }
@@ -370,7 +386,7 @@ function selectTx(u: TableUpdateCtx, options: TableSelectOptions): boolean {
   ) {
     throw new TypeError('Invalid table selection scope.');
   }
-  let root = ed.read.view.root() ?? getSelectionRoot(u);
+  let root = ed.state.root ?? getSelectionRoot(u);
   if ('at' in options && options.at !== undefined) {
     const target = resolveTableTarget(ed, options.at, root);
     if (!target) return false;
@@ -432,7 +448,7 @@ function selectTx(u: TableUpdateCtx, options: TableSelectOptions): boolean {
     if (cellPaths.length === 0) return false;
     const first = cellPaths[0];
     const last = cellPaths.at(-1) ?? first;
-    tx.selection.setNodes(cellPaths, {
+    selectionSetNodes(tx, cellPaths, {
       anchor: first,
       focus: last,
       root: root ?? 'main',
@@ -588,7 +604,7 @@ function toggleHeaderTx(
   options: HeaderOptions & { header?: boolean } = {}
 ): boolean {
   const { tx, ed } = u;
-  if (ed.read.view.isReadOnly()) return false;
+  if (ed.state.readOnly) return false;
   const target = headerTarget(ed, options);
   if (!target || isTableGridLocked(target.table)) return false;
   const { cells, root } = target;
@@ -596,7 +612,7 @@ function toggleHeaderTx(
   let changed = false;
   for (const [cell, path] of cells) {
     if ((cell.header === true) === next) continue;
-    tx.setNodeProps(path, { header: next ? true : undefined }, root);
+    nodesSet(tx, { header: next ? true : undefined }, { at: path, root });
     changed = true;
   }
   return changed;

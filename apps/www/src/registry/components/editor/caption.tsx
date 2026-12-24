@@ -8,6 +8,12 @@ import {
   isRange,
   nodeText,
   pathIsDescendant,
+  focusEditor,
+  nodesGet,
+  pointsStart,
+  selectionGet,
+  selectionNodeEntries,
+  selectionSet,
 } from 'platejs';
 import {
   type RenderElementProps,
@@ -42,9 +48,9 @@ const captionVariants = cva('max-w-full', {
 function useCaptionFocused(path: Path) {
   return useEditorSelector((editor) => {
     // A media NodeSelection also reads as a caret at the caption start.
-    if (editor.read.selection.nodes().length > 0) return false;
+    if (selectionNodeEntries(editor).length > 0) return false;
 
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
 
     return (
       isRange(selection) &&
@@ -74,8 +80,7 @@ export function Caption({
   const nodeKey = editor.key(element);
   const width = 'width' in element ? element.width : undefined;
   const empty = useEditorSelector(
-    (current) =>
-      nodeText(current.read.nodes.get(path)?.[0] ?? element).length === 0,
+    (current) => nodeText(nodesGet(current, path)?.[0] ?? element).length === 0,
     { dependsOn: { nodeKey } }
   );
   const focused = useCaptionFocused(path);
@@ -123,12 +128,16 @@ export function CaptionButton({
 
         if (event.defaultPrevented) return;
 
-        const point = editor.read.points.start(element);
+        const point = pointsStart(editor, element);
 
         if (!point) return;
 
-        editor.update.selection.set(point);
-        editor.api.dom.focus();
+        if (!editor.state.readOnly) {
+          editor.update((tx) => {
+            selectionSet(tx, point);
+          });
+        }
+        focusEditor(editor);
       }}
     />
   );

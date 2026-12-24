@@ -16,11 +16,13 @@ import {
   type SchemaIdentity,
   type SessionHost,
   type Step,
+  SyncEventPort,
   SyncPolicyPort,
 } from '../core';
 import { cloneDocument } from '../core/clone';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import { registerCollabHistory } from '../history/rebase';
+import { SyncApiPort, SyncApiResolverPort } from './api';
 import type {
   SyncKeptItem,
   SyncPresenceMeta,
@@ -50,6 +52,7 @@ import {
   type WireEnvelopeV4,
 } from './wire';
 
+export * from './api';
 export * from './compat-contracts';
 export * from './ot';
 export * from './wire';
@@ -699,14 +702,14 @@ export function createSyncCapability(
         return (
           host.getEditor?.() as
             | {
-                readonly read?: {
+                readonly state?: {
                   readonly schema?: {
                     readonly identity?: () => SchemaIdentity;
                   };
                 };
               }
             | undefined
-        )?.read?.schema?.identity?.();
+        )?.state?.schema?.identity?.();
       };
 
       const clearRemoteCursors = () => {
@@ -882,7 +885,7 @@ export function createSyncCapability(
       host.registerPort(SyncPolicyPort, {
         getActorAccess: resolveEffectiveActorAccess,
         getRevision: () => state.revision,
-        isReadOnly: () => state.readOnly,
+        isReadOnly: () => state.readOnly || syncStatus.access === 'read',
       });
 
       const trimLog = () => {
@@ -1903,6 +1906,13 @@ export function createSyncCapability(
       };
 
       host.registerPort(SYNC_INTERNAL_PORT, api);
+      host.registerPort(
+        SyncApiPort,
+        api as unknown as import('./api').ResolvedSyncApi
+      );
+      host.registerPort(SyncEventPort, (ed, listener) =>
+        (ed.getPort(SyncApiResolverPort)?.(ed) ?? api).subscribeEvent(listener)
+      );
 
       const hydrateSnapshotValue = (
         targetValue: DocumentValue,

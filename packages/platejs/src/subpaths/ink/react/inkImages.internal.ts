@@ -1,9 +1,6 @@
-import {
-  BaseInkPlugin,
-  type InkCopy,
-  type InkMark,
-  type InkPassage,
-} from '../../../features/ink';
+import { nodesById } from '../../../core';
+import type { InkCopy, InkMark, InkPassage } from '../../../features/ink';
+import { createBaseInkRead } from '../../../features/ink/lib/baseInkRuntime.internal';
 import {
   type InkLiveBlock,
   inkHolds,
@@ -458,9 +455,9 @@ const capturePassage = (
 ): CapturedPassage | null => {
   if (!Number.isFinite(maxSide) || maxSide <= 0 || !passage.block) return null;
 
-  const { read } = view.plugin(BaseInkPlugin);
+  const read = createBaseInkRead(view);
   const blockId = passage.block;
-  const holder = view.read((state) => state.nodes.byId(blockId));
+  const holder = nodesById(view, blockId);
   const element = holder
     ? resolveInkDOMNode(view, holder.key, holder.path)
     : null;
@@ -485,21 +482,21 @@ const capturePassage = (
       copyIndex: number,
       primaryIndex: number
     ): InkLiveBlock | undefined => {
-      const sibling = view.read((state) => state.nodes.byId(copy.block));
+      const sibling = view.read((state) => nodesById(state, copy.block));
       const siblingEl =
         sibling && resolveInkDOMNode(view, sibling.key, sibling.path);
 
       if (!sibling || !siblingEl) return undefined;
       if (copy.lines.length === 0) {
         return voidLiveOf(
-          view.read.schema,
+          view.state.schema,
           sibling.node,
           siblingEl,
           blockOrigin
         );
       }
 
-      const siblingNow = inkText(view.read.schema, sibling.node);
+      const siblingNow = inkText(view.state.schema, sibling.node);
 
       if (offscreenCtx && inkHolds(copy, siblingNow) && copy.width > 0) {
         const primaryMarkBlock =
@@ -618,7 +615,7 @@ const capturePassage = (
   };
 
   const voidLive = voidLiveOf(
-    view.read.schema,
+    view.state.schema,
     holder.node,
     element,
     blockOrigin
@@ -662,7 +659,7 @@ const capturePassage = (
     );
   }
 
-  const now = inkText(view.read.schema, holder.node);
+  const now = inkText(view.state.schema, holder.node);
   const measuredLive = measureInkBlock(element, now.text, blockOrigin);
 
   if (!measuredLive || measuredLive.lines.length === 0) return null;

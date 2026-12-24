@@ -1,6 +1,6 @@
 import React, { createElement, useContext, useLayoutEffect } from 'react';
 
-import { isElementNode, isTextNode } from '../core';
+import { isElementNode, isTextNode, nodeGet } from '../core';
 import {
   ElementProvider,
   PortalContainerContext,
@@ -18,7 +18,7 @@ export function adaptUnknownWidget(
     const portal = useContext(PortalContainerContext);
     const path = resolveNodePath(editor, node, nodeKey, root) ?? [0];
     const parent =
-      path.length > 1 ? editor.read.node(path.slice(0, -1), root) : null;
+      path.length > 1 ? nodeGet(editor, path.slice(0, -1), root) : null;
     const inline = Boolean(
       parent && isElementNode(parent) && parent.children.some(isTextNode)
     );

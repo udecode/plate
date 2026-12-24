@@ -1,3 +1,4 @@
+import { getNodeAt } from '../clone';
 import {
   getTxScope,
   HIDDEN_VIEW_SEL,
@@ -14,12 +15,15 @@ import type { Transaction } from '../tx-types';
 import { optRoot } from '../tx-utils';
 import { isElementNode, isTextNode, type Path, type Point } from '../types';
 
+/** Splits matching nodes at the target location or current selection in a transaction. */
 export const nodesSplit = (
   tx: Transaction,
   opts?: {
     readonly always?: boolean;
     readonly at?: any;
+    readonly match?: (node: any, path: Path) => boolean;
     readonly position?: number;
+    readonly props?: Readonly<Record<string, unknown>>;
     readonly root?: string;
   }
 ) => {
@@ -41,12 +45,30 @@ export const nodesSplit = (
     Array.isArray(opts?.at) &&
     typeof opts?.position === 'number'
   ) {
-    const pt = scope.toRawTextPoint(opts.at, opts.position, opts.root, 0);
-    effectiveOpts = {
-      ...effectiveOpts,
-      at: pt.path,
-      position: pt.offset,
-    };
+    const viewNode = getNodeAt(
+      scope.getViewChildren(scope.resolveRoot(opts.root)),
+      opts.at
+    );
+    if (isElementNode(viewNode)) {
+      const rawParent = scope.toRawPath(opts.at, 'node', opts.root);
+      const rawChild = scope.toRawPath(
+        [...opts.at, opts.position],
+        'insert',
+        opts.root
+      );
+      effectiveOpts = {
+        ...effectiveOpts,
+        at: rawParent,
+        position: rawChild.at(-1) ?? opts.position,
+      };
+    } else {
+      const pt = scope.toRawTextPoint(opts.at, opts.position, opts.root, 0);
+      effectiveOpts = {
+        ...effectiveOpts,
+        at: pt.path,
+        position: pt.offset,
+      };
+    }
   }
   if (isTxIntercepted(draft, nodesSplit)) {
     draft.txHandle.nodes.split(effectiveOpts);
@@ -105,7 +127,7 @@ export const nodesSplit = (
     rawTx.splitNode(
       rawAt as Path,
       effectiveOpts?.position ?? 0,
-      undefined,
+      effectiveOpts?.props,
       effectiveOpts?.root
     );
   }

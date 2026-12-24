@@ -1,4 +1,9 @@
-import { definePlugin, type Descendant, type DocumentValue } from '../core';
+import {
+  definePlugin,
+  type Descendant,
+  type DocumentValue,
+  valueGet,
+} from '../core';
 import {
   projectAuthoredNodes,
   projectDocumentAuthored,
@@ -6,14 +11,14 @@ import {
   type SuggestionRecord,
 } from './projection';
 
-/** Opt-in plugin exposing pure authored projection and suggestion-reading helpers on `editor.api.authoredProjection`. */
+/** Opt-in plugin exposing pure authored projection and suggestion-reading helpers on `AuthoredProjectionPlugin`. */
 export const AuthoredProjectionPlugin =
   /*#__PURE__*/
   definePlugin({
     api: ({ editor }) => ({
       projectDocument: (
         mode: 'accepted' | 'proposed',
-        value: DocumentValue = editor.read.value(),
+        value: DocumentValue = valueGet(editor),
         strict?: boolean
       ) =>
         projectDocumentAuthored(
@@ -26,11 +31,11 @@ export const AuthoredProjectionPlugin =
         nodes: readonly Descendant[],
         mode: 'accepted' | 'proposed',
         suggestions: readonly SuggestionRecord[] = readSuggestionsFromValue(
-          editor.read.value()
+          valueGet(editor)
         ),
         targetRoot?: string
       ) => projectAuthoredNodes(nodes, suggestions, mode, targetRoot),
-      readSuggestions: (value: DocumentValue = editor.read.value()) =>
+      readSuggestions: (value: DocumentValue = valueGet(editor)) =>
         readSuggestionsFromValue(value),
     }),
     key: 'authoredProjection',

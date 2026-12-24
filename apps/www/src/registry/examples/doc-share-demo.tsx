@@ -3,7 +3,8 @@
 import { cn } from 'cn';
 import { Columns2Icon, GitCompareArrowsIcon } from 'lucide-react';
 import type { InitialValue } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { valueGet, valueReplace } from 'platejs';
+import { authoredSetView } from 'platejs/authored';
 import type { DocShareStoredRole } from 'platejs/doc-share';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -21,6 +22,7 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {
   CommentTaskAnchorsPlugin,
   CommentTasksPanel,
+  setActiveCommentTaskAnchor,
   DocActiveSuggestionSync,
   DocPresenceStack,
   DocReviewSuggestionCard,
@@ -94,18 +96,16 @@ export default function DocShareDemo() {
   const isDesktop = () => matchMedia('(min-width: 768px)').matches;
   const switchRole = (next: DocShareStoredRole) => {
     if (next === role) return;
-    setStartValue(editor.read.value());
+    setStartValue(valueGet(editor));
     setRole(next);
   };
 
   React.useEffect(() => {
-    editor
-      .plugin(AuthoredPlugin)
-      .api.setView({ intent: suggestOnly ? 'propose' : 'edit' });
+    authoredSetView(editor, { intent: suggestOnly ? 'propose' : 'edit' });
   }, [editor, suggestOnly]);
 
   React.useEffect(() => {
-    editor.plugin(CommentTaskAnchorsPlugin).api.setActive(activeThread);
+    setActiveCommentTaskAnchor(editor, activeThread);
   }, [editor, activeThread]);
 
   return (
@@ -268,7 +268,9 @@ export default function DocShareDemo() {
                     onRestore={({ snapshotRef = '' }) => {
                       const children = VERSION_SNAPSHOTS[snapshotRef];
                       if (children) {
-                        editor.update.value.replace({ children });
+                        editor.update((tx) => {
+                          valueReplace(tx, { children });
+                        });
                       }
                     }}
                     onVersionsChange={(versions) => patch({ versions })}

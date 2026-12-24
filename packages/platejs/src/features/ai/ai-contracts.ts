@@ -1,4 +1,9 @@
-import { type AuthoredMark, AuthoredPlugin } from '../../authored';
+import {
+  authoredChange,
+  authoredChanges,
+  authoredDecide,
+  type AuthoredMark,
+} from '../../authored';
 import {
   AuthoredPolicyPort,
   cloneValue,
@@ -7,6 +12,7 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  EditorMarkdownApiPort,
   type ElementNode,
   getNodeAtDoc,
   getPlainText,
@@ -30,8 +36,19 @@ import {
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot,
+  childrenGet,
+  nodeGet,
+  nodesById,
+  recordGet,
+  selectionGet,
+  textDeleteAt,
+  textInsertAt,
+  valueGet,
+  nodesInsert,
+  nodesReplaceChildren,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
+import { getLegacyEditorRead } from '../../core/editor-read';
 import { normalizeRoot } from '../../core/step-validate';
 import { serializeMarkdown } from '../../markdown';
 import { clipCitationSnippet } from './citations';
@@ -719,7 +736,7 @@ function projectBlocksForTarget(
 ) {
   if ('read' in target) {
     const rawDoc = getRawDocumentValue(target);
-    const readDoc = target.read.value();
+    const readDoc = valueGet(target);
     const editorHasProjection =
       ('kit' in target && (target.kit.hookMask & HOOK_PROJECT_READ) !== 0) ||
       rawDoc !== readDoc;
@@ -762,11 +779,7 @@ const SELECTION_START_MARKER = '<Selection>';
 const SELECTION_END_MARKER = '</Selection>';
 
 function isEditorReadOnly(editor: Editor): boolean {
-  const read = editor.read as Editor['read'] & {
-    readonly readOnly?: () => boolean;
-    readonly view?: { readonly isReadOnly?: () => boolean };
-  };
-  return Boolean(read.readOnly?.() || read.view?.isReadOnly?.());
+  return Boolean(editor.state.readOnly);
 }
 
 function isNodeLockedFlag(node: Descendant | null | undefined): boolean {
@@ -840,11 +853,10 @@ export function decideChange(
   decision: 'accept' | 'reject'
 ): boolean {
   if (!changeId || isEditorReadOnly(editor)) return false;
-  const authored = editor.plugin(AuthoredPlugin);
-  if (authored.installed) {
-    const groupChanges = authored.api.changes({ group: changeId }).items;
+  if (editor.kit.pluginsByKey.has('authored')) {
+    const groupChanges = authoredChanges(editor, { group: changeId }).items;
     const singleChange =
-      groupChanges.length === 0 ? authored.api.change(changeId) : null;
+      groupChanges.length === 0 ? authoredChange(editor, changeId) : null;
     const changes =
       groupChanges.length > 0
         ? groupChanges
@@ -852,8 +864,8 @@ export function decideChange(
           ? [singleChange]
           : [];
     if (changes.length > 0) {
-      const res = authored.commands.decide({ action: decision, changes });
-      return res?.status === 'applied' && !authored.api.change(changeId);
+      const res = authoredDecide(editor, { action: decision, changes });
+      return res?.status === 'applied' && !authoredChange(editor, changeId);
     }
   }
   const port = editor.getPort(AuthoredPolicyPort) as
@@ -864,7 +876,7 @@ export function decideChange(
       ? port.acceptSuggestion(changeId)
       : port.rejectSuggestion(changeId);
   }
-  const sug = editor.read.record('suggestions', changeId) as
+  const sug = recordGet(editor, 'suggestions', changeId) as
     | AiSuggestionRecord
     | undefined;
   if (!sug) return false;
@@ -890,11 +902,21 @@ export function decideChange(
     (tx) => {
       const clamped = Math.max(0, Math.min(sug.offset, rawLeaf.text.length));
       if (sug.kind === 'insert') {
-        tx.insertText(sug.path, clamped, sug.text, docRoot);
+        textInsertAt(
+          tx,
+          { offset: clamped, path: sug.path },
+          sug.text,
+          docRoot
+        );
       } else if (sug.kind === 'delete') {
         const delLen = Math.min(sug.text.length, rawLeaf.text.length - clamped);
         if (delLen > 0) {
-          tx.deleteText(sug.path, clamped, delLen, docRoot);
+          textDeleteAt(
+            tx,
+            { offset: clamped, path: sug.path },
+            delLen,
+            docRoot
+          );
         }
       }
       tx.deleteRecord('suggestions', changeId);
@@ -1220,7 +1242,7 @@ export function writeProposal(
   let targetRoot: string | undefined;
 
   if (!targetPath || !targetNode) {
-    const byId = editor.read.nodes.byId?.(options.blockId);
+    const byId = nodesById(editor, options.blockId);
     if (byId && isElementNode(byId.node)) {
       targetPath = byId.path;
       targetNode = byId.node;
@@ -1262,9 +1284,17 @@ export function writeProposal(
         const liveNode = getNodeAtDoc(tx.getValue(), targetPath, targetRoot);
         if (!liveNode || !isElementNode(liveNode)) return;
         if (liveNode.children.length > 0) {
-          tx.removeNodes(targetPath, 0, liveNode.children.length, targetRoot);
+          nodesReplaceChildren(tx, [], {
+            at: targetPath,
+            count: liveNode.children.length,
+            index: 0,
+            root: targetRoot,
+          });
         }
-        tx.insertNodes(targetPath, 0, nextChildren, targetRoot);
+        nodesInsert(tx, nextChildren, {
+          at: [...targetPath, 0],
+          root: targetRoot,
+        });
       },
       {
         merge: false,
@@ -1324,12 +1354,10 @@ export function resolveAISelectedBlocks(
   explicitSelection?: Selection | null
 ): AISelectedBlocksResult {
   const sel =
-    explicitSelection === undefined
-      ? editor.read.selection()
-      : explicitSelection;
+    explicitSelection === undefined ? selectionGet(editor) : explicitSelection;
   if (!sel) return { entries: [], partialLockedContainer: false };
   const root = normalizeRoot(selectionRoot(sel));
-  const rootNodes = readRootNodesSafe(editor.read.value(), root);
+  const rootNodes = readRootNodesSafe(valueGet(editor), root);
   if (rootNodes.length === 0) {
     return { entries: [], partialLockedContainer: false };
   }
@@ -1337,7 +1365,7 @@ export function resolveAISelectedBlocks(
   if (isNodeSelection(sel)) {
     const entries: Array<readonly [ElementNode, Path]> = [];
     for (const p of sel.paths) {
-      const node = getNodeAtDoc(editor.read.value(), p, root);
+      const node = getNodeAtDoc(valueGet(editor), p, root);
       if (node && isElementNode(node)) entries.push([node, p]);
     }
     entries.sort(([, a], [, b]) => pathCompare(a, b));
@@ -1425,20 +1453,21 @@ function serializeNodesWithEditorMarkdown(
   nodes: readonly Descendant[],
   lens?: AIVisibilityLens
 ): string {
-  const mdEntry = editor.kit?.pluginsByKey?.get('markdown');
-  const mdApi = mdEntry
-    ? (editor.plugin(mdEntry.handle).api as
-        | {
-            readonly serialize?: (
-              options?: Readonly<{
-                readonly document?: DocumentValue;
-                projection?: 'proposed';
-              }>
-            ) => unknown;
-          }
-        | undefined)
-    : undefined;
-  const fullProjected = projectDocumentWithLens(editor.read.value(), lens);
+  const markdownEntry = editor.kit?.pluginsByKey?.get('markdown');
+  const mdApi = (editor.getPort(EditorMarkdownApiPort) ??
+    (markdownEntry
+      ? editor._resolvePlugin('markdown', markdownEntry.handle).api
+      : undefined)) as
+    | {
+        readonly serialize?: (
+          options?: Readonly<{
+            readonly document?: DocumentValue;
+            projection?: 'proposed';
+          }>
+        ) => unknown;
+      }
+    | undefined;
+  const fullProjected = projectDocumentWithLens(valueGet(editor), lens);
   const serializeOne = (targetNodes: readonly Descendant[]): string => {
     const doc: DocumentValue = {
       children: targetNodes,
@@ -1576,8 +1605,8 @@ export function hasEditableAISelection(
 
   if (
     !isRange(sel) ||
-    !editor.read.node(sel.anchor.path, root) ||
-    !editor.read.node(sel.focus.path, root)
+    !nodeGet(editor, sel.anchor.path, root) ||
+    !nodeGet(editor, sel.focus.path, root)
   ) {
     return false;
   }
@@ -1833,9 +1862,9 @@ function mapSelectionPointToProjected(
 }
 
 function resolveSelectionContext(editor: Editor, lens?: AIVisibilityLens) {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const root = sel ? normalizeRoot(selectionRoot(sel)) : undefined;
-  const readNodes = readRootNodesSafe(editor.read.value(), root);
+  const readNodes = readRootNodesSafe(valueGet(editor), root);
   const { byReadIndex } = projectBlocksForTarget(editor, lens, root);
   return { byReadIndex, readNodes, root, sel };
 }
@@ -2148,7 +2177,7 @@ export function readWorkspaceAiRecordRefs(
   const maxRecords = options?.maxRecords ?? 100;
   const refs: AIContextRecordRef[] = [];
   const seen = new Set<string>();
-  const topBlocks = editor.read.children().slice(0, limit);
+  const topBlocks = childrenGet(editor).slice(0, limit);
   const walk = (nodes: readonly Descendant[], basePath: Path) => {
     for (let i = 0; i < nodes.length && refs.length < maxRecords; i += 1) {
       const node = nodes[i];
@@ -2160,7 +2189,7 @@ export function readWorkspaceAiRecordRefs(
           blockId,
           node,
           path,
-          read: editor.read,
+          read: getLegacyEditorRead(editor),
         });
         if (!extracted) continue;
         for (const ref of Array.isArray(extracted) ? extracted : [extracted]) {

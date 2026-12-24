@@ -1,4 +1,5 @@
 import type { Editor } from '../../core';
+import { valueGet } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import type { AuthoredComparisonImportResult } from '../types';
 import { createApplyComparisonOp, updateComparisonIndexMap } from './apply-op';
@@ -22,7 +23,7 @@ export function proposeAuthoredComparison(
   const { indexMaps, ops } = planComparisonOps(
     beforeDoc,
     afterDoc,
-    editor.read.value()
+    valueGet(editor)
   );
   if (ops.length === 0) {
     return { conflicts: [], importedCount: 0, status: 'unchanged' };

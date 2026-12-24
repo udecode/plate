@@ -16,11 +16,24 @@ import {
   SmilePlusIcon,
   TrashIcon,
 } from 'lucide-react';
-import { createEditor, type DecorationAttributes, type Value } from 'platejs';
+import {
+  createEditor,
+  type DecorationAttributes,
+  type Value,
+  focusEditor,
+} from 'platejs';
 import {
   type CommentData,
   type CommentMessage,
   type CommentThread,
+  commentsEdit,
+  commentsGetThread,
+  commentsRemoveMessage,
+  commentsRemoveThread,
+  commentsReopen,
+  commentsReply,
+  commentsResolve,
+  commentsSetData,
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
@@ -170,8 +183,7 @@ export function CommentThreadCard({
   showResolve?: boolean;
 }) {
   const editor = useEditor();
-  const commentsPortal = editor.plugin(CommentsPlugin);
-  const comments = commentsPortal.installed ? commentsPortal.api : null;
+  const hasComments = editor.plugin(CommentsPlugin).installed;
   const thread = useCommentThread(id);
   const articleRef = React.useRef<HTMLElement>(null);
   const replyFocusRef = React.useRef<(() => void) | null>(null);
@@ -193,7 +205,7 @@ export function CommentThreadCard({
       handledAutoFocusRef.current = false;
       return;
     }
-    if (handledAutoFocusRef.current || !comments || !thread) return;
+    if (handledAutoFocusRef.current || !hasComments || !thread) return;
 
     handledAutoFocusRef.current = true;
     const article = articleRef.current;
@@ -210,11 +222,11 @@ export function CommentThreadCard({
         if (target) {
           target.focus({ preventScroll: true });
         } else {
-          editor.api.dom.focus();
+          focusEditor(editor);
         }
       }
     }
-  }, [autoFocusReply, comments, editor, thread]);
+  }, [autoFocusReply, editor, hasComments, thread]);
   React.useEffect(() => {
     unmountedRef.current = false;
     return () => {
@@ -243,7 +255,7 @@ export function CommentThreadCard({
     (blocked: boolean) => setInteraction('reply', blocked),
     [setInteraction]
   );
-  if (!comments || !thread) return null;
+  if (!hasComments || !thread) return null;
 
   const activeEditingId =
     editingId !== null &&
@@ -322,7 +334,7 @@ export function CommentThreadCard({
             }}
             onInteractionChange={setReplyInteraction}
             onSubmit={async (body) => {
-              const result = await comments.reply(id, body);
+              const result = await commentsReply(editor, id, body);
               if (result.status === 'applied') {
                 setReplyDraft(editor, id, null);
               }
@@ -436,8 +448,7 @@ function CommentMessageRow({
   threadLength: number;
 }) {
   const editor = useEditor();
-  const commentsPortal = editor.plugin(CommentsPlugin);
-  const comments = commentsPortal.installed ? commentsPortal.api : null;
+  const hasComments = editor.plugin(CommentsPlugin).installed;
   const userDirectory = useUserDirectory();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [reactionMenuOpen, setReactionMenuOpen] = React.useState(false);
@@ -473,7 +484,7 @@ function CommentMessageRow({
       })),
     [currentUserId, reactions, userDirectory]
   );
-  if (!comments) return null;
+  if (!hasComments) return null;
   const mutate = async (operation: CommentThreadAction) => {
     if (submitting.current) return;
     submitting.current = true;
@@ -482,8 +493,12 @@ function CommentMessageRow({
     onInteractionChange(`${message.id}:action`, true);
     try {
       const result = await (operation === 'remove'
-        ? comments.removeMessage(id, message.id)
-        : comments[operation](id));
+        ? commentsRemoveMessage(editor, id, message.id)
+        : operation === 'resolve'
+          ? commentsResolve(editor, id)
+          : operation === 'reopen'
+            ? commentsReopen(editor, id)
+            : commentsRemoveThread(editor, id));
       if (result.status !== 'applied') {
         setFailure(describeCommentFailure(result));
         return;
@@ -506,12 +521,12 @@ function CommentMessageRow({
     setReactionMenuOpen(false);
     onInteractionChange(`${message.id}:action`, true);
     try {
-      const liveMessage = comments
-        .getThread(id)
-        ?.messages.find((entry) => entry.id === message.id);
+      const liveMessage = commentsGetThread(editor, id)?.messages.find(
+        (entry) => entry.id === message.id
+      );
       const latestData = liveMessage ? liveMessage.data : message.data;
       const nextData = buildNextReactionData(latestData, emoji, currentUserId);
-      const result = await comments.setData(id, nextData, {
+      const result = await commentsSetData(editor, id, nextData, {
         messageId: message.id,
       });
       if (result.status !== 'applied') {
@@ -721,7 +736,7 @@ function CommentMessageRow({
             initialBody={message.body}
             onCancel={() => onEditingChange(null)}
             onSubmit={async (body) => {
-              const saved = await comments.edit(id, message.id, body);
+              const saved = await commentsEdit(editor, id, message.id, body);
               if (saved.status === 'applied') onEditingChange(null);
               return saved;
             }}

@@ -4,7 +4,14 @@ import {
   type Point,
   type TextSelection,
   nodeNodes,
+  blockCount,
+  childrenGet,
+  nodeGet,
+  nodesSplit,
+  textDelete,
+  textInsert,
 } from '../core';
+import { getSurfaceClipboard } from '../core/clipboard';
 import {
   isCollapsedSelection,
   orderedSelectionPoints,
@@ -47,13 +54,13 @@ function applyUnmountedEdit(
         : 'input:delete';
   editor.tx(
     (tx) => {
-      tx.text.delete({ root: normViewRoot });
+      textDelete(tx, { root: normViewRoot });
       const after = tx.selection();
       if (after?.kind !== 'text' || !isCollapsedSelection(after)) {
         tx.setSelection(env.selAt(startPt, startPt));
       }
-      if (insertStr) tx.text.insert(insertStr, { root: normViewRoot });
-      else if (kind === 'break') tx.nodes.split({ root: normViewRoot });
+      if (insertStr) textInsert(tx, insertStr, { root: normViewRoot });
+      else if (kind === 'break') nodesSplit(tx, { root: normViewRoot });
     },
     { origin }
   );
@@ -81,7 +88,7 @@ function handleBoundaryKeyDown(
     return;
   }
   const { anchor, focus } = sel;
-  const cur = editor.read.node(focus.path, normViewRoot);
+  const cur = nodeGet(editor, focus.path, normViewRoot);
   const curBoundary = cur && isTextNode(cur) ? env.findBoundary(focus.path) : 0;
   if (
     curBoundary === 0 ||
@@ -114,7 +121,7 @@ function handleBoundaryKeyDown(
   } else {
     let skipped = false;
     for (const [node, path] of nodeNodes(
-      editor.read.children(normViewRoot),
+      childrenGet(editor, normViewRoot),
       fwd ? { from: focus.path } : { reverse: true, to: focus.path }
     )) {
       if (
@@ -159,7 +166,7 @@ function handleVirtualizedVerticalShift(
 ): boolean {
   const { ctx, doc } = env;
   const { editor, el, handle, normViewRoot } = ctx;
-  const total = editor.read.blockCount(normViewRoot);
+  const total = blockCount(editor, normViewRoot);
   const nextIdx = Math.max(
     0,
     Math.min(total - 1, (sel.focus.path[0] ?? 0) + (down ? 1 : -1))
@@ -213,13 +220,15 @@ export function attachUnmountedBoundaryEvents(
   const { ctx, doc, on } = env;
   const { editor, el, normViewRoot } = ctx;
 
-  const clipboard = editor.api?.dom?.clipboard;
+  const clipboard = getSurfaceClipboard(editor);
   const originalWrite = clipboard?.writeSelection;
-  const writeSelection = (data?: Pick<DataTransfer, 'setData'>) => {
+  const writeSelection: NonNullable<typeof originalWrite> = (data) => {
     const text = projection.filteredCopyText();
-    if (text === null) return originalWrite?.(data);
-    if (text) data?.setData('text/plain', text);
-    return null;
+    if (text === null) {
+      return originalWrite?.(data) ?? { content: [], openEnd: 0, openStart: 0 };
+    }
+    if (text) data?.setData?.('text/plain', text);
+    return null as unknown as ReturnType<NonNullable<typeof originalWrite>>;
   };
   if (clipboard && typeof originalWrite === 'function') {
     clipboard.writeSelection = writeSelection;
@@ -285,7 +294,7 @@ export function attachUnmountedBoundaryEvents(
     state.drag = mkDrag(sel.anchor);
     if (virtualized) {
       state.forceViewport = false;
-      state.preferPinned = editor.read.blockCount(normViewRoot) < 1000;
+      state.preferPinned = blockCount(editor, normViewRoot) < 1000;
       if (state.preferPinned) {
         projection.syncSelectionPins([
           sel.anchor.path[0] ?? 0,
@@ -564,7 +573,7 @@ export function attachUnmountedBoundaryEvents(
 
   return () => {
     stopDragScroll();
-    if (clipboard?.writeSelection === writeSelection) {
+    if (clipboard?.writeSelection === writeSelection && originalWrite) {
       clipboard.writeSelection = originalWrite;
     }
   };

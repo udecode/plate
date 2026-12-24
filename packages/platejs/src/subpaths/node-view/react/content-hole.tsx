@@ -11,6 +11,7 @@ import {
   type Editor,
   type Path,
   pathStartsWith,
+  selectionGet,
 } from '../../../core';
 import { getMountedViewsForEditor } from '../../../dom/drag-registry';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../../../dom/platform';
@@ -266,7 +267,7 @@ function mountContentDOMHost(
     !stateRef.current.readOnly &&
     editable
   ) {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const { path: widgetPath, root: curRoot } = stateRef.current;
     if (
       sel?.kind === 'text' &&

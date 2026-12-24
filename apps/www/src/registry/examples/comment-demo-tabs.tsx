@@ -7,10 +7,17 @@ import {
   MoreHorizontalIcon,
 } from 'lucide-react';
 import type { InitialValue } from 'platejs';
-import type {
-  CommentAnchors,
-  CommentsPluginState,
-  SavedComments,
+import { valueGet } from 'platejs';
+import {
+  type CommentAnchors,
+  type CommentsPluginState,
+  type SavedComments,
+  commentsAnchors,
+  commentsAttachment,
+  commentsGetSnapshot,
+  commentsSubscribeAnchors,
+  commentsSubscribeAttachments,
+  commentsSubscribeSnapshot,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { PointerPlugin } from 'platejs/dnd';
@@ -117,22 +124,22 @@ function CommentCountsTrigger({
   compactMobile?: boolean;
   version?: number;
 }) {
-  const comments = useEditor().plugin(CommentsPlugin).api;
+  const editor = useEditor();
   const subscribe = React.useCallback(
     (onChange: () => void) => {
-      const a = comments.subscribeSnapshot(onChange);
-      const b = comments.subscribeAttachments(onChange);
+      const a = commentsSubscribeSnapshot(editor, onChange);
+      const b = commentsSubscribeAttachments(editor, onChange);
       return () => {
         a();
         b();
       };
     },
-    [comments]
+    [editor]
   );
   const readSummary = React.useCallback(() => {
-    const { threadIds, visibleThreadIds } = comments.getSnapshot();
+    const { threadIds, visibleThreadIds } = commentsGetSnapshot(editor);
     const attached = visibleThreadIds.filter((id) => {
-      const att = comments.attachment(id);
+      const att = commentsAttachment(editor, id);
       return att?.type === 'range' && att.status === 'attached';
     }).length;
     return `${attached} open\0${formatCommentCounts(
@@ -141,7 +148,7 @@ function CommentCountsTrigger({
       threadIds.length - visibleThreadIds.length,
       version
     )}`;
-  }, [comments, version]);
+  }, [editor, version]);
   const [shortCount, fullCounts] = React.useSyncExternalStore(
     subscribe,
     readSummary,
@@ -333,7 +340,7 @@ export function CommentPersistenceTab() {
   );
 
   React.useEffect(
-    () => editor.plugin(CommentsPlugin).api.subscribeAnchors(markDirty),
+    () => commentsSubscribeAnchors(editor, markDirty),
     [editor, markDirty]
   );
 
@@ -345,8 +352,8 @@ export function CommentPersistenceTab() {
         const version = saved.version + 1;
         setSaved(
           structuredClone({
-            commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-            document: editor.read.value(),
+            commentAnchors: commentsAnchors(editor),
+            document: valueGet(editor),
             version,
           })
         );

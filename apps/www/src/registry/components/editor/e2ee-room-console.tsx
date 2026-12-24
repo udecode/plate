@@ -20,7 +20,7 @@ import {
   TabletIcon,
   UsersIcon,
 } from 'lucide-react';
-import { type Descendant, nodeText } from 'platejs';
+import { type Descendant, type Editor, nodeText, valueGet } from 'platejs';
 import {
   createEscrowKeyBundle,
   createPairingCommitment,
@@ -66,6 +66,10 @@ import {
   unwrapEpochKey,
   verifyKeyEpochGraph,
   type VersionVector,
+  LOCAL_SYNC_INTERNAL_PORT,
+  localSyncStatus,
+  localSyncSubscribe,
+  localSyncWhenReady,
 } from 'platejs/sync';
 import * as React from 'react';
 
@@ -405,13 +409,10 @@ type RoomDocSpec = Readonly<{ docId: string; label: string; title: string }>;
 
 type RoomSyncPlugin = ReturnType<typeof LocalSyncPlugin.create>;
 
-type RoomEditor = Readonly<{
-  api: Readonly<{ localSync: LocalSyncApi }>;
-  destroy: () => void;
-  read: Readonly<{
-    value: () => Readonly<{ children: readonly Descendant[] }>;
+type RoomEditor = Editor &
+  Readonly<{
+    api: Readonly<{ localSync: LocalSyncApi }>;
   }>;
-}>;
 
 /**
  * Boots an E2EE room: one blind relay, one signed genesis epoch per linked
@@ -530,7 +531,7 @@ export async function createE2eeRoom<
 
   await Promise.all(
     roomDocs.flatMap((doc) =>
-      doc.devices.map(({ editor }) => editor.api.localSync.whenReady())
+      doc.devices.map(({ editor }) => localSyncWhenReady(editor))
     )
   );
 
@@ -785,8 +786,7 @@ const toMarkdown = (nodes: readonly Descendant[]) =>
 const phrasesOf = (room: E2eeRoom) =>
   room.docs.flatMap((doc) =>
     doc.devices.flatMap(({ editor }) =>
-      editor.read
-        .value()
+      valueGet(editor)
         .children.map((node) => nodeText(node).trim())
         .filter((text) => text.length >= 8)
     )
@@ -918,10 +918,15 @@ export function E2eeRoomConsole({
   const rotateRoom = (intent?: RoomRotationIntent) =>
     room.journal
       .rotate(
-        room.docs.map((doc) => ({
-          docId: doc.docId,
-          localSync: doc.devices[0].editor.api.localSync,
-        })),
+        room.docs.map((doc) => {
+          const localSync = doc.devices[0].editor.getPort(
+            LOCAL_SYNC_INTERNAL_PORT
+          );
+          if (!localSync) {
+            throw new Error(`Missing local sync port for doc ${doc.docId}`);
+          }
+          return { docId: doc.docId, localSync };
+        }),
         intent
       )
       .then((result) => result.every(({ status }) => status === 'rotated'));
@@ -998,7 +1003,7 @@ export function E2eeRoomConsole({
         },
         payload: {
           docs: room.docs.map((doc) => {
-            const nodes = doc.devices[0].editor.read.value().children;
+            const nodes = valueGet(doc.devices[0].editor).children;
 
             return {
               docId: doc.docId,
@@ -1723,11 +1728,18 @@ export function E2eeRoomConsole({
 }
 
 function PairedDeviceStatus({ editor }: { editor: RoomEditor }) {
-  const api = editor.api.localSync;
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => localSyncSubscribe(editor, onStoreChange),
+    [editor]
+  );
+  const getSnapshot = React.useCallback(
+    () => localSyncStatus(editor),
+    [editor]
+  );
   const status = React.useSyncExternalStore(
-    api.subscribe,
-    api.status,
-    api.status
+    subscribe,
+    getSnapshot,
+    getSnapshot
   );
 
   return (

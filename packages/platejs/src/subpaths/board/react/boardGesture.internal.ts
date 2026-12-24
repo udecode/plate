@@ -1,6 +1,6 @@
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardStrokePlugin,
+  boardArrowInsert,
+  boardStrokeInsert,
   type BoardArrowEndInput,
   type BoardPlace,
 } from '../../../features/board';
@@ -676,7 +676,8 @@ export const attachBoardGestures = (
     }
     if (done.kind === 'pen') {
       core.write((tx) =>
-        tx.plugin(BaseBoardStrokePlugin).insert(
+        boardStrokeInsert(
+          tx,
           {
             ...core.styleFor(boardTypesOf(core.editor).stroke(), done.style),
             points: done.points,
@@ -689,7 +690,8 @@ export const attachBoardGestures = (
         const end = arrowEndAt(core.boardPointAt(done.pointer));
 
         core.insertAndSelect((tx) =>
-          tx.plugin(BaseBoardArrowPlugin).insert(
+          boardArrowInsert(
+            tx,
             {
               ...core.styleFor(boardTypesOf(core.editor).arrow(), done.style),
               end,

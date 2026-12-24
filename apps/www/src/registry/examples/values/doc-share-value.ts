@@ -3,8 +3,11 @@ import {
   BaseParagraphPlugin,
   createEditor,
   type Value,
+  textDelete,
+  textInsert,
+  valueGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import {
   type DocCommentTaskRecord,
   type DocMemberRecord,
@@ -82,23 +85,23 @@ export function createLiveSpecValue() {
   const at = (block: number, offset: number) => ({ offset, path: [block, 0] });
   fixture.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({
+    authoredPropose(tx, {
       changeId: 'retention-180',
       data: { reason: 'Align retention with DPA §4.2' },
     });
-    tx.text.insert('180', { at: at(6, 30) });
-    tx.text.delete({ at: { anchor: at(6, 28), focus: at(6, 30) } });
+    textInsert(tx, '180', { at: at(6, 30) });
+    textDelete(tx, { at: { anchor: at(6, 28), focus: at(6, 30) } });
   });
   fixture.update((tx) => {
     tx.history.skip();
-    tx.authored.propose({
+    authoredPropose(tx, {
       changeId: 'export-scope',
       data: { reason: 'Name the export EU counsel asked about' },
     });
-    tx.text.insert('nightly S3 ', { at: at(11, 47) });
+    textInsert(tx, 'nightly S3 ', { at: at(11, 47) });
   });
 
-  return fixture.read.value();
+  return valueGet(fixture);
 }
 
 /** The spec passage each task's comment thread is anchored to, by `threadId`. */

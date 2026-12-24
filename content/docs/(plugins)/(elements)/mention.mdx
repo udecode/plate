@@ -115,13 +115,10 @@ Call the mention update from the item's `onSelect`. The popup removes the typed 
 ```tsx
 <InlineComboboxItem
   onSelect={(tx) => {
-    tx.plugin(MentionPlugin).insert(
-      {
+    mentionInsert(tx, {
         label: item.label,
         ref: item.ref,
-      },
-      { trailingSpace: true }
-    );
+      }, { trailingSpace: true });
   }}
 >
   {item.label}

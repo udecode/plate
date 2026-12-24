@@ -2,6 +2,57 @@ export type {
   PluginFormatRegistry,
   PluginDataTransferFormatDeclaration,
 } from './transfer-formats';
+export {
+  autoScrollEditorDrag,
+  autoScrollUpdate,
+  blurEditor,
+  deselectEditor,
+  findEventRange,
+  focusEditor,
+  getEditableElement,
+  getEditorRootElement,
+  hasEditorDrag,
+  indicateEditorDrag,
+  isEditorComposing,
+  isEditorDragging,
+  redrawEditorBlocks,
+  resolveDOMNode,
+  resolveDOMPoint,
+  resolveDOMRange,
+  resolveEditorDragTarget,
+  resolveEventRange,
+  resolveNode,
+  resolvePoint,
+  resolveRange,
+  resolveRangeRect,
+  resolveWindow,
+  revealEditorTarget,
+  scrollEditor,
+  scrollEditorIntoView,
+  selectEditorDOM,
+  startEditorDrag,
+  toDOMNode,
+  toDOMRange,
+  toEditorRange,
+  toNode,
+  toPath,
+  visibleRect,
+} from './api-dom';
+export * from './api-html';
+export {
+  type ClipboardDataReader,
+  type ClipboardDataWriter,
+  type ClipboardReadResult,
+  type WriteClipboardSliceOptions,
+  cutClipboard,
+  insertClipboardData,
+  readClipboardSlice,
+  transferCopy,
+  transferCut,
+  transferMove,
+  writeClipboardSelection,
+  writeClipboardSlice,
+} from './clipboard';
 export * from './chunk-list';
 export {
   UNSAFE_OBJECT_KEYS,
@@ -124,12 +175,89 @@ export {
   rootsGet,
   valueGet,
 } from './queries/nodes';
+export {
+  canRedo,
+  canUndo,
+  canUpdate,
+  chunksGet,
+  hasHistory,
+  hasPlugin,
+  historyClear,
+  historyNewBatch,
+  historyPending,
+  historyRecord,
+  historyRegister,
+  historyRevert,
+  historySkip,
+  historySnapshot,
+  historyWithoutMerging,
+  historyWithoutSaving,
+  indexGet,
+  isEditorFocused,
+  isEditorProjected,
+  isEditorViewing,
+  lastCommitGet,
+  persistedGet,
+  reconfigurePlugins,
+  redo,
+  settleInput,
+  subscribeTypedText,
+  transferCheck,
+  transferNodes,
+  undo,
+  uniqueHolder,
+} from './queries/editor';
 export * from './queries/points';
 export * from './queries/ranges';
 export * from './queries/schema';
 export * from './queries/selection';
 export * from './queries/slice';
 export * from './queries/text';
+export {
+  blocksDuplicate,
+  blocksInsert,
+  blocksReset,
+  blocksSet,
+} from './verbs/blocks';
+export { breakExit, breakInsert } from './verbs/break';
+export {
+  textDelete,
+  textDeleteBackward,
+  textDeleteForward,
+} from './verbs/delete';
+export { nodesInsert } from './verbs/insert';
+export {
+  marksAdd,
+  marksRemove,
+  marksSet,
+  marksSetStored,
+  toggleMark,
+} from './verbs/marks';
+export { nodesMerge, nodesMove, nodesRemove } from './verbs/remove';
+export {
+  rootsCreate,
+  rootsDelete,
+  rootsFork,
+  rootsReplace,
+} from './verbs/roots';
+export {
+  selectionCollapse,
+  selectionMove,
+  selectionSet,
+  selectionSetNodes,
+} from './verbs/selection';
+export {
+  nodesReplace,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesUnset,
+} from './verbs/set';
+export { sliceDelete, sliceReplace } from './verbs/slice';
+export { nodesSplit } from './verbs/split';
+export { textInsert } from './verbs/text';
+export { textDeleteAt, textInsertAt } from './verbs/text-at';
+export { valueRepair, valueReplace } from './verbs/value';
+export { nodesUnwrap, nodesWrap } from './verbs/wrap';
 export {
   createEditorState,
   type EditorState,

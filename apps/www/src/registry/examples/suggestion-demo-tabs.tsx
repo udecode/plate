@@ -1,9 +1,15 @@
 'use client';
 
 import type { InitialValue } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { nodesInsert, nodesSet, persistedGet } from 'platejs';
+import {
+  authoredView,
+  authoredPropose,
+  authoredSetView,
+} from 'platejs/authored';
 import { useAuthoredGroups } from 'platejs/authored/react';
 import type { SavedComments } from 'platejs/comments';
+import { commentsAnchors, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
   BoldPlugin,
@@ -74,13 +80,14 @@ export function SuggestionFormatTab() {
     // Fixed IDs render the same on the server and the client.
     current.update((tx) => {
       tx.history.skip();
-      tx.authored.propose({ changeId: 'bold-sentence' });
-      tx.nodes.set({ bold: true }, { at: [0, 0] });
+      authoredPropose(tx, { changeId: 'bold-sentence' });
+      nodesSet(tx, { bold: true }, { at: [0, 0] });
     });
     current.update((tx) => {
       tx.history.skip();
-      tx.authored.propose({ changeId: 'added-paragraph' });
-      tx.nodes.insert(
+      authoredPropose(tx, { changeId: 'added-paragraph' });
+      nodesInsert(
+        tx,
         {
           type: 'paragraph',
           children: [{ text: 'A proposed paragraph adds the missing detail.' }],
@@ -184,8 +191,9 @@ export function SuggestionTableTab() {
     // Fixed IDs render the same on the server and the client.
     current.update((tx) => {
       tx.history.skip();
-      tx.authored.propose({ changeId: 'added-table-row' });
-      tx.nodes.insert(
+      authoredPropose(tx, { changeId: 'added-table-row' });
+      nodesInsert(
+        tx,
         {
           type: 'tableRow',
           children: [
@@ -249,7 +257,7 @@ function SuggestionViewContent() {
   const pending = useAuthoredGroups().length;
   const projection = useEditorSelector(
     (current) => {
-      const view = current.plugin(AuthoredPlugin).read.view();
+      const view = authoredView(current);
 
       return view.preview ?? 'markup';
     },
@@ -275,11 +283,10 @@ function SuggestionViewContent() {
             aria-label="Document projection"
             className="rounded-md bg-muted p-0.5"
             onValueChange={(value) => {
-              const authored = editor.plugin(AuthoredPlugin);
               if (value === 'accepted' || value === 'proposed') {
-                authored.api.setView({ preview: value });
+                authoredSetView(editor, { preview: value });
               } else if (value === 'markup') {
-                authored.api.setView({ intent: 'edit' });
+                authoredSetView(editor, { intent: 'edit' });
               }
             }}
             size="sm"
@@ -353,10 +360,10 @@ export function SuggestionPersistenceTab() {
           onClick={() => {
             setSaved(
               structuredClone({
-                document: editor.read.persisted(),
+                document: persistedGet(editor),
                 comments: {
-                  anchors: editor.plugin(CommentsPlugin).api.anchors(),
-                  threads: editor.plugin(CommentsPlugin).api.getThreads(),
+                  anchors: commentsAnchors(editor),
+                  threads: commentsGetThreads(editor),
                 },
               })
             );

@@ -160,13 +160,14 @@ npx shadcn@latest add @plate/comment-static @plate/editor-static
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
+import { selectionSet } from 'platejs';
+import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-const thread = comments.getThread(threadId);
-const attachment = comments.attachment(threadId);
+const thread = commentsGetThread(editor, threadId);
+const attachment = commentsAttachment(editor, threadId);
 
 if (attachment?.type === "range" && attachment.status === "attached") {
-  editor.update.selection.set(attachment.range);
+  editor.update((tx) => { selectionSet(tx, attachment.range); });
 }
 ```
 
@@ -191,14 +192,13 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
+import { commentsCreateThread, commentsReply, commentsSetData } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-
-await comments.createThread({ body, data: { priority: "high" }, target });
-await comments.reply(threadId, body, { data: { reactions: [] } });
-await comments.setData(threadId, { priority: "low" });
-await comments.setData(threadId, { reactions: ["+1"] }, { messageId });
-await comments.setData(threadId, null);
+await commentsCreateThread(editor, { body, data: { priority: "high" }, target });
+await commentsReply(editor, threadId, body, { data: { reactions: [] } });
+await commentsSetData(editor, threadId, { priority: "low" });
+await commentsSetData(editor, threadId, { reactions: ["+1"] }, { messageId });
+await commentsSetData(editor, threadId, null);
 ```
 
 传给 `createThread` 的 `data` 属于线程，第一条消息不带数据。`setData` 替换线程的数据；传入 `messageId` 时替换该消息的数据；传入 `null` 时删除数据。它经过 `mutate`，操作名为 `'setData'`，不进入文档历史。回复、编辑消息和解决线程都保留记录已有的数据。不是 JSON 对象的值返回 `invalid`。已保存行或 `mutate` 返回的记录带 `data: null` 时（例如可为空的 JSON 列），按没有数据读取。已保存行的 `data` 是其他非 JSON 对象的值时，该行不加载，并产生 `'invalid-thread'` 问题。
@@ -217,10 +217,12 @@ Comments 把每个对话分成两部分。线程行保存人们写下的内容�
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
+import { valueGet } from 'platejs';
+import { commentsAnchors } from 'platejs/comments';
 
 const revision = {
-  commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-  document: editor.read.value(),
+  commentAnchors: commentsAnchors(editor),
+  document: valueGet(editor),
   revisionId,
 };
 
@@ -234,7 +236,7 @@ await repository.put(revision, { ifMatch: previousRevision });
 命名根中的锚点（例如白板便签文字中的锚点）带有 `root`，页面锚点省略 `root`：
 
 ```ts
-editor.plugin(CommentsPlugin).api.anchors();
+commentsAnchors(editor);
 // {
 //   t1: {
 //     start: { elementId: "p0", offset: 0 },
@@ -284,9 +286,10 @@ Comments 逐行接收数据。格式错误的线程、重复的线程 ID，以�
 ```tsx
 import { CommentsPlugin } from "platejs/comments/react";
 import * as React from "react";
+import { commentsSubscribeAnchors } from 'platejs/comments';
 
 React.useEffect(
-  () => editor.plugin(CommentsPlugin).api.subscribeAnchors(scheduleSave),
+  () => commentsSubscribeAnchors(editor, scheduleSave),
   [editor, scheduleSave]
 );
 ```
@@ -299,8 +302,8 @@ React.useEffect(
 React.useEffect(
   () => () => {
     queueSave({
-      commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-      document: editor.read.value(),
+      commentAnchors: commentsAnchors(editor),
+      document: valueGet(editor),
     });
   },
   [editor]
@@ -313,7 +316,7 @@ React.useEffect(
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseCommentsPlugin } from 'platejs/comments';
+import { BaseCommentsPlugin, commentsApplyRemote } from 'platejs/comments';
 
 const candidate = createEditor({
   initialValue: importedDocument,
@@ -328,7 +331,7 @@ const candidate = createEditor({
   userId: editor.userId,
 });
 
-candidate.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
+commentsApplyRemote(candidate, { upserts });
 setEditor(candidate);
 ```
 
@@ -371,10 +374,11 @@ Comments 把每个线程、回复、编辑和解决记录为操作所经过的�
 ```ts
 import { createEditorView } from "platejs";
 import { CommentsPlugin } from "platejs/comments/react";
+import { commentsCreateThread } from 'platejs/comments';
 
 const ai = createEditorView(editor, { authorId: "ai" });
 
-await ai.plugin(CommentsPlugin).api.createThread({
+await commentsCreateThread(ai, {
   body,
   history: "skip",
   target: { range, type: "range" },
@@ -419,7 +423,7 @@ comments.applyRemote({
 
 - **单调版本与墓碑：** 服务端按线程分配递增整数 `version`。`applyRemote` 会忽略版本落后于本地记录或已记录删除墓碑的旧更新和旧删除。
 - **回声对账：** 在服务端广播回声中携带发起请求的 `mutationId`。当本地 `mutate` 仍在途时，`applyRemote` 会缓冲匹配的回声，使本地完成时干净应用，不会误判 `stale` 或破坏撤销回放。
-- **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 `editor.api.sync.subscribeEvent` 喂给 `applyRemote`，只读文档权限的协作者同样适用。
+- **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 `syncSubscribeEvent` 喂给 `applyRemote`，只读文档权限的协作者同样适用。
 
 ### 所有权
 
@@ -494,40 +498,42 @@ console.table(report);
 
 ### 数据与锚点
 
+从 `platejs/comments` 导入独立辅助函数，并将 `editor` 作为第一个参数传入：
+
 | 方法 | 用途 |
 | --- | --- |
-| `api.getThreads()` | 读取不可变的语义线程记录 |
-| `api.getThread(id)` | 读取稳定的单条记录；不存在时返回 `undefined` |
-| `api.anchors()` | 读取随该文档版本保存的 `CommentAnchors`；编辑器销毁后抛出错误 |
+| `commentsGetThreads(editor)` | 读取不可变的语义线程记录 |
+| `commentsGetThread(editor, id)` | 读取稳定的单条记录；不存在时返回 `undefined` |
+| `commentsAnchors(editor)` | 读取随该文档版本保存的 `CommentAnchors`；编辑器销毁后抛出错误 |
 | `encodeCommentAnchor(editor, range)` | 来自 `platejs/comments` 的无状态工具，把实时视图范围编码为持久 `CommentAnchor`；编辑器已销毁、跨根、无效或为空时返回 `null` |
-| `api.applyRemote(update)` | 应用增量版本化远程 `{ upserts, deletes }` 并按 `mutationId` 对账回声 |
-| `api.getSnapshot()` | 读取稳定的线程 ID、可见 ID、待提交输入与 `issues` |
-| `api.discardOrphan(id)` | 删除没有已加载线程的保存锚点（实时或未解析）；返回 `'discarded'` 或 `'not-orphan'` |
-| `api.attachment(id)` | 读取调用视图中的 `CommentAttachment`（已附着范围含 `{ range, elementId, quote }`，建议目标含已解析的 `{ status, activeChangeId, groupId, ranges, locations }`）；线程不存在时返回 `null` |
-| `api.idsAt(location)` | 按记录顺序读取调用视图中该位置未解决的重叠评论 ID；未指定根的位置属于该视图的根 |
-| `api.activeIds()` | 读取调用视图展示层拥有的当前活动未解决线程 ID |
-| `api.setActive(ids)` | 为调用视图展示层选择有序 ID 组；`[]` 清空选择 |
-| `api.subscribeActive(listener)` | 观察调用视图展示层的活动线程 ID 变化 |
-| `api.subscribeSnapshot(listener)` | 观察 `getSnapshot()` 的任何变化（线程、可见性、待提交输入或 `issues`） |
-| `api.subscribeAttachments(listener)` | 观察调用视图中的范围附着映射和投影变化（建议目标请观察 authored 审阅变化） |
-| `api.subscribeAnchors(listener)` | 观察线程获得、失去或替换保存的锚点 |
+| `commentsApplyRemote(editor, update)` | 应用增量版本化远程 `{ upserts, deletes }` 并按 `mutationId` 对账回声 |
+| `commentsGetSnapshot(editor)` | 读取稳定的线程 ID、可见 ID、待提交输入与 `issues` |
+| `commentsDiscardOrphan(editor, id)` | 删除没有已加载线程的保存锚点（实时或未解析）；返回 `'discarded'` 或 `'not-orphan'` |
+| `commentsAttachment(editor, id)` | 读取调用视图中的 `CommentAttachment`（已附着范围含 `{ range, elementId, quote }`，建议目标含已解析的 `{ status, activeChangeId, groupId, ranges, locations }`）；线程不存在时返回 `null` |
+| `commentsIdsAt(editor, location)` | 按记录顺序读取调用视图中该位置未解决的重叠评论 ID；未指定根的位置属于该视图的根 |
+| `commentsActiveIds(editor)` | 读取调用视图展示层拥有的当前活动未解决线程 ID |
+| `commentsSetActive(editor, ids)` | 为调用视图展示层选择有序 ID 组；`[]` 清空选择 |
+| `commentsSubscribeActive(editor, listener)` | 观察调用视图展示层的活动线程 ID 变化 |
+| `commentsSubscribeSnapshot(editor, listener)` | 观察 `commentsGetSnapshot(editor)` 的任何变化（线程、可见性、待提交输入或 `issues`） |
+| `commentsSubscribeAttachments(editor, listener)` | 观察调用视图中的范围附着映射和投影变化（建议目标请观察 authored 审阅变化） |
+| `commentsSubscribeAnchors(editor, listener)` | 观察线程获得、失去或替换保存的锚点 |
 
 ### 评论操作
 
 | 方法 | 用途 |
 | --- | --- |
-| `api.begin(range?)` | 在调用视图中捕获输入（支持只读与预览视图）；光标位置扩展为所在文本区块 |
-| `api.pendingRange()` | 读取调用视图中待提交输入映射后的范围 |
-| `api.cancel()` | 关闭待提交输入并释放范围。已经发出的 `create` 仍会完成 |
-| `api.create(body, options?)` | 发布待提交线程（`operation: 'createThread'`）；等待 `CommentMutationResult<string>` |
-| `api.createThread(input)` | 发布范围、元素或 authored-change 线程；等待 `CommentMutationResult<string>` |
-| `api.reply(id, body, options?)` | 向未解决线程追加消息；`{ data, signal }` 设置应用数据与取消信号 |
-| `api.edit(id, messageId, body, options?)` | 在适配器授权下编辑消息 |
-| `api.removeMessage(id, messageId, options?)` | 删除消息；没有消息时删除线程 |
-| `api.removeThread(id, options?)` | 在适配器授权下删除线程 |
-| `api.setData(id, data, options?)` | 替换线程的应用数据，或用 `{ messageId }` 替换某条消息的数据；`null` 删除数据 |
-| `api.resolve(id, options?)` | 记录规范的解决人和时间；传入 `{ history: 'skip' }` 可跳过会话撤销 |
-| `api.reopen(id, options?)` | 清空解决状态元数据；传入 `{ history: 'skip' }` 可跳过会话撤销 |
+| `commentsBegin(editor, range?)` | 在调用视图中捕获输入（支持只读与预览视图）；光标位置扩展为所在文本区块 |
+| `commentsPendingRange(editor)` | 读取调用视图中待提交输入映射后的范围 |
+| `commentsCancel(editor)` | 关闭待提交输入并释放范围。已经发出的 `commentsCreate` 仍会完成 |
+| `commentsCreate(editor, body, options?)` | 发布待提交线程（`operation: 'createThread'`）；等待 `CommentMutationResult<string>` |
+| `commentsCreateThread(editor, input)` | 发布范围、元素或 authored-change 线程；等待 `CommentMutationResult<string>` |
+| `commentsReply(editor, id, body, options?)` | 向未解决线程追加消息；`{ data, signal }` 设置应用数据与取消信号 |
+| `commentsEdit(editor, id, messageId, body, options?)` | 在适配器授权下编辑消息 |
+| `commentsRemoveMessage(editor, id, messageId, options?)` | 删除消息；没有消息时删除线程 |
+| `commentsRemoveThread(editor, id, options?)` | 在适配器授权下删除线程 |
+| `commentsSetData(editor, id, data, options?)` | 替换线程的应用数据，或用 `{ messageId }` 替换某条消息的数据；`null` 删除数据 |
+| `commentsResolve(editor, id, options?)` | 记录规范的解决人和时间；传入 `{ history: 'skip' }` 可跳过会话撤销 |
+| `commentsReopen(editor, id, options?)` | 清空解决状态元数据；传入 `{ history: 'skip' }` 可跳过会话撤销 |
 
 `createThread` 接收 `CreateCommentThreadInput`：
 

@@ -28,12 +28,6 @@
     },
     {
       "path": "./html.json"
-    },
-    {
-      "path": "./lock.json"
-    },
-    {
-      "path": "./table.json"
     }
   ]
 }

@@ -10,7 +10,15 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type Editor, isElementNode, isTextNode } from '../core';
+import {
+  type Editor,
+  isElementNode,
+  isTextNode,
+  childrenGet,
+  textInsert,
+  nodesInsert,
+  getEditableElement,
+} from '../core';
 import { isObj, isString } from '../core/plugin-utils';
 import { reviveEditorView } from '../core/view-local-ports';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
@@ -164,7 +172,7 @@ function CaretSlot(props: SlotProps) {
         : {
             Comp: props.Comp,
             editableRef: {
-              current: view.api.dom.editable() as HTMLDivElement | null,
+              current: getEditableElement(view) as HTMLDivElement | null,
             },
             editor: view,
           }
@@ -201,7 +209,7 @@ function isSingleEmptyDefaultBlock(
   editor: Editor,
   root: string | undefined
 ): boolean {
-  const kids = editor.read.children(root);
+  const kids = childrenGet(editor, root);
   if (kids.length !== 1) return false;
   for (
     let cur = kids[0];
@@ -282,13 +290,11 @@ const attachEmptyDocInsert = (
       getEventTargetElement(ev.target)?.closest(
         '[data-foreign-surface],[role="application"]'
       ) ||
-      !editor.read
-        .children(root)
-        .every(
-          (b) =>
-            (isElementNode(b) && editor.kit.schema.isVoid(b.type)) ||
-            isStruckAuthoredNode(b)
-        )
+      !childrenGet(editor, root).every(
+        (b) =>
+          (isElementNode(b) && editor.kit.schema.isVoid(b.type)) ||
+          isStruckAuthoredNode(b)
+      )
     ) {
       return;
     }
@@ -297,14 +303,12 @@ const attachEmptyDocInsert = (
     if (imm) ev.stopImmediatePropagation();
     editor.tx(
       (tx) => {
-        tx.text.insert(text, { root: normRoot });
+        textInsert(tx, text, { root: normRoot });
         if (tx.children(normRoot).length) return;
-        tx.insertNodes(
-          [],
-          0,
-          [{ children: [{ text }], type: 'paragraph' }],
-          normRoot
-        );
+        nodesInsert(tx, [{ children: [{ text }], type: 'paragraph' }], {
+          at: [0],
+          root: normRoot,
+        });
         const pt = { offset: text.length, path: [0, 0] };
         tx.setSelection({
           anchor: pt,

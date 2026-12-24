@@ -1,5 +1,5 @@
 import {
-  BaseBoardArrowPlugin,
+  boardArrowInsert,
   type BoardArrowAnchor,
   type BoardArrowEnd,
   type BoardArrowSide,
@@ -220,7 +220,8 @@ export const attachBoardConnect = (_host: HTMLElement, core: BoardViewCore) => {
       }
       core.cancelInteraction();
       core.insertAndSelect((tx) =>
-        tx.plugin(BaseBoardArrowPlugin).insert(
+        boardArrowInsert(
+          tx,
           {
             ...core.styleFor(boardTypesOf(core.editor).arrow(), style),
             end: writtenOf(end),

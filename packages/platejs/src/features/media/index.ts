@@ -3,6 +3,7 @@ import {
   type CapabilitySlot,
   definePlugin,
   type Descendant,
+  DetailsPolicyPort,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
@@ -14,15 +15,36 @@ import {
   mapPath,
   type NodeKey,
   type Path,
+  type PortToken,
   pathEquals,
   pathIsAncestor,
   type PluginInputRule,
   pluginNodeType,
   type Point,
+  type StateStore,
   type Step,
   type Transaction,
+  blockAt,
+  blocksInsert,
+  childrenGet,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  nodesPath,
+  nodesRemove,
+  nodesReplace,
+  nodesReplaceChildren,
+  rootGet,
+  selectionGet,
+  textDeleteAt,
+  valueGet,
+  nodesInsert,
+  nodesSet,
 } from '../../core';
+import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
+import { getTxScope } from '../../core/scope-coords';
 import { selectionRoot } from '../../core/tree-selection';
+import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import {
   decideInterchangeUrl,
@@ -214,13 +236,13 @@ function applyMediaBlockInputRule(
 ): boolean {
   const matchedText = match[0] ?? '';
   if (!matchedText) return false;
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const root = point?.root ?? (sel && 'root' in sel ? sel.root : undefined);
   const leafPath =
     point?.path ?? (sel?.kind === 'text' ? sel.anchor.path : [0, 0]);
   const blockIndex = leafPath[0] ?? 0;
-  const leaf = editor.read.node(leafPath, root);
-  const block = editor.read.blockAt(blockIndex, root);
+  const leaf = nodeGet(editor, leafPath, root);
+  const block = blockAt(editor, blockIndex, root);
 
   const committed = editor.tx(
     (tx) => {
@@ -233,7 +255,12 @@ function applyMediaBlockInputRule(
         const delLen = endOffset - startOffset;
         const remainingLen = leaf.text.length - delLen;
         if (delLen > 0) {
-          tx.deleteText(leafPath, startOffset, delLen, root);
+          textDeleteAt(
+            tx,
+            { offset: startOffset, path: leafPath },
+            delLen,
+            root
+          );
         }
         const onlyMatchedBlock =
           block &&
@@ -241,9 +268,9 @@ function applyMediaBlockInputRule(
           block.children.length === 1 &&
           remainingLen === 0;
         const insertIndex = onlyMatchedBlock ? blockIndex : blockIndex + 1;
-        tx.insertNodes([], insertIndex, [node], root);
+        nodesInsert(tx, [node], { at: [insertIndex], root });
       } else {
-        tx.insertNodes([], blockIndex, [node], root);
+        nodesInsert(tx, [node], { at: [blockIndex], root });
       }
     },
     { merge: false, origin: 'input-rule:media' }
@@ -255,16 +282,21 @@ const IMAGE_URL_EXT_RE =
   /^https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i;
 
 function editsPlainly(editor: Editor) {
-  const view =
-    getEditorViewAuthored(editor) ??
-    (editor.kit.pluginsByKey.has('authored')
-      ? editor.plugin({ key: 'authored' }).api.view()
-      : undefined);
+  const view = getEditorViewAuthored(editor);
+  const authoredPort = editor.getPort(AuthoredPolicyPort) as
+    | {
+        readonly getMode?: () => string;
+        readonly getViewMode?: () => string;
+      }
+    | undefined;
+  const viewMode = authoredPort?.getViewMode?.();
   return (
     !view?.preview &&
     view?.intent !== 'propose' &&
-    editor.getPort(AuthoredPolicyPort)?.getMode() !== 'suggesting' &&
-    !editor.read.view.isReadOnly()
+    viewMode !== 'accepted' &&
+    viewMode !== 'proposed' &&
+    authoredPort?.getMode?.() !== 'suggesting' &&
+    !editor.state.readOnly
   );
 }
 function mediaPasteRule(
@@ -286,8 +318,7 @@ function mediaPasteRule(
       }
       if (!/^[ \t]*https?:\/\/\S+[ \t]*$/i.test(text)) return undefined;
       if (
-        (selectionRoot(selection) ?? 'main') !==
-        (editor.read.view.root() ?? 'main')
+        (selectionRoot(selection) ?? 'main') !== (editor.state.root ?? 'main')
       ) {
         return undefined;
       }
@@ -301,9 +332,7 @@ function mediaPasteRule(
         return undefined;
       }
       const entry = getBlockEntry();
-      const paragraph = editor.kit.pluginsByKey.has('paragraph')
-        ? editor.plugin({ key: 'paragraph' }).schema.type
-        : 'paragraph';
+      const paragraph = resolvePluginNodeType(editor, 'paragraph');
       const block = entry?.[0];
       if (
         !block ||
@@ -338,8 +367,8 @@ function mediaPasteRule(
         root?: string;
       };
       const entry =
-        tx.nodes.get(key, root) ??
-        (originalPath ? tx.nodes.get(originalPath, root) : undefined);
+        nodesGet(tx, key, root) ??
+        (originalPath ? nodesGet(tx, originalPath, root) : undefined);
       if (!entry || !editsPlainly(editor)) return;
       const [line, path] = entry;
       const lineKey = tx.key(line, root);
@@ -364,10 +393,7 @@ function mediaPasteRule(
           text += child.text;
         } else if (
           isElementNode(child) &&
-          child.type ===
-            (editor.kit.pluginsByKey.has('link')
-              ? editor.plugin({ key: 'link' }).schema.type
-              : 'link') &&
+          child.type === resolvePluginNodeType(editor, 'link') &&
           child.children.length === 1 &&
           isTextNode(child.children[0]) &&
           Object.keys(child.children[0]).length === 1 &&
@@ -394,14 +420,14 @@ function mediaPasteRule(
             sourceUrl: parsed.sourceUrl,
           }
         : { url: encodeInterchangeUrlInput(url) };
-      const inserted = tx.plugin({ key: type }).insert(input, {
+      const inserted = mediaInsertInTx(editor, tx, type, input, {
         before: path,
         replaceEmpty: false,
         select: false,
         root: root ?? 'main',
       });
       if (!inserted) return;
-      const current = lineKey && tx.nodes.get(lineKey, root);
+      const current = lineKey && nodesGet(tx, lineKey, root);
       if (!current) return;
       const position = tx.selection();
       const start = {
@@ -411,7 +437,7 @@ function mediaPasteRule(
       };
       const moved = (p: Point) =>
         pathIsAncestor(current[1], p.path) ? start : p;
-      tx.nodes.replaceChildren([{ text: '' }], { at: current[1], root });
+      nodesReplaceChildren(tx, [{ text: '' }], { at: current[1], root });
       if (position?.kind === 'text' && selectionRoot(position) === root) {
         tx.setSelection({
           ...position,
@@ -433,16 +459,14 @@ export const ImageRules = Object.freeze({
         const rawUrl = (match[0] ?? '').trim();
         const safeUrl = sanitizeInterchangeUrl(rawUrl, 'image');
         if (!safeUrl) return false;
-        const imgPlugin = editor.plugin(BaseImagePlugin);
-        const opts = imgPlugin.options as BaseMediaPluginOptions | undefined;
-        const isUrlFn = opts?.isUrl ?? opts?.initialState?.isUrl ?? null;
+        const opts = resolveMediaEffectiveOptions(editor, 'image');
+        const isUrlFn = opts.isUrl ?? null;
         if (isUrlFn) {
           if (!isUrlFn(safeUrl)) return false;
         } else if (!IMAGE_URL_EXT_RE.test(safeUrl)) {
           return false;
         }
-        const transformUrlFn =
-          opts?.transformUrl ?? opts?.initialState?.transformUrl ?? null;
+        const transformUrlFn = opts.transformUrl ?? null;
         const finalUrl = transformUrlFn
           ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl), 'image') ??
             safeUrl)
@@ -463,10 +487,8 @@ export const ImageRules = Object.freeze({
       const rawUrl = (match[2] ?? '').trim();
       const safeUrl = sanitizeInterchangeUrl(rawUrl, 'image');
       if (!safeUrl) return false;
-      const imgPlugin = editor.plugin(BaseImagePlugin);
-      const opts = imgPlugin.options as BaseMediaPluginOptions | undefined;
-      const transformUrlFn =
-        opts?.transformUrl ?? opts?.initialState?.transformUrl ?? null;
+      const opts = resolveMediaEffectiveOptions(editor, 'image');
+      const transformUrlFn = opts.transformUrl ?? null;
       const finalUrl = transformUrlFn
         ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl), 'image') ?? safeUrl)
         : safeUrl;
@@ -534,6 +556,177 @@ const createMediaInitialState = (): MediaPluginState => ({
   isUrl: null,
   transformUrl: null,
 });
+
+interface MediaPluginConfigEntry {
+  readonly options: BaseMediaPluginOptions;
+  readonly state?: StateStore<MediaPluginState>;
+}
+
+const MEDIA_PLUGIN_CONFIGS =
+  /*#__PURE__*/
+  new WeakMap<object, Map<string, MediaPluginConfigEntry>>();
+
+const MEDIA_GUARD_OPTIONS_BY_SESSION =
+  /*#__PURE__*/
+  new WeakMap<object, MediaGuardPluginOptions>();
+
+const isMediaEditor = (target: Editor | Transaction): target is Editor =>
+  'tx' in target && typeof target.tx === 'function';
+
+const resolveMediaTarget = (
+  target: Editor | Transaction
+): { readonly editor: Editor; readonly tx?: Transaction } => {
+  if (isMediaEditor(target)) return { editor: target };
+  const editor =
+    getTxScope(target)?.txEditor ??
+    (target as unknown as Record<symbol, Editor | undefined>)[
+      TX_SURFACE_EDITOR
+    ] ??
+    (getTxDraft(target)?.params.editor as Editor | undefined);
+  if (!editor) {
+    throw new Error('Transaction is not bound to an editor.');
+  }
+  return { editor, tx: target };
+};
+
+function resolvePluginNodeType(editor: Editor, key: string): string {
+  const entry = editor.kit?.pluginsByKey?.get(key);
+  if (!entry) return key;
+  if (entry.elementType) return entry.elementType;
+  const specNode = (
+    entry.handle?.spec as
+      | { readonly node?: { readonly type?: string } }
+      | undefined
+  )?.node;
+  const optType = (entry.options as { readonly type?: string } | undefined)
+    ?.type;
+  return optType ?? specNode?.type ?? key;
+}
+
+const MEDIA_NORMALIZE_PORT: PortToken<
+  (type: string, rawUrl: string) => NormalizedMediaUrl | undefined
+> = Object.freeze({
+  description: 'media.normalizeUrl',
+  id:
+    /*#__PURE__*/
+    Symbol.for('platejs.port.media.normalizeUrl'),
+});
+
+const MEDIA_NORMALIZE_IMPLS =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    (
+      targetType: string,
+      rawUrl: string
+    ) => ReturnType<typeof runMediaNormalizeUrl>
+  >();
+
+function registerMediaPluginConfig(
+  editor: Editor,
+  type: string,
+  options: BaseMediaPluginOptions,
+  state?: StateStore<MediaPluginState>
+): () => void {
+  const session = getRawSession(editor);
+  let map = MEDIA_PLUGIN_CONFIGS.get(session);
+  if (!map) {
+    map = new Map();
+    MEDIA_PLUGIN_CONFIGS.set(session, map);
+  }
+  const entry: MediaPluginConfigEntry = { options, state };
+  map.set(type, entry);
+  const rawSession = EDITOR_INTERNALS.get(editor)?.getRawSession();
+  if (rawSession && !MEDIA_NORMALIZE_IMPLS.has(rawSession)) {
+    const normalizePortImpl = (targetType: string, rawUrl: string) =>
+      runMediaNormalizeUrl(editor, targetType, rawUrl);
+    MEDIA_NORMALIZE_IMPLS.set(rawSession, normalizePortImpl);
+    rawSession.registerPort(MEDIA_NORMALIZE_PORT, normalizePortImpl);
+  }
+  return () => {
+    const cur = MEDIA_PLUGIN_CONFIGS.get(session);
+    if (cur?.get(type) === entry) {
+      cur.delete(type);
+      if (cur.size === 0) {
+        MEDIA_PLUGIN_CONFIGS.delete(session);
+        const impl = rawSession && MEDIA_NORMALIZE_IMPLS.get(rawSession);
+        if (rawSession && impl) {
+          MEDIA_NORMALIZE_IMPLS.delete(rawSession);
+          rawSession.unregisterPort(MEDIA_NORMALIZE_PORT, impl);
+        }
+      }
+    }
+  };
+}
+
+function resolveMediaEffectiveOptions(
+  editor: Editor,
+  type: string,
+  explicitOptions?: BaseMediaPluginOptions,
+  explicitState?: { readonly get: () => Partial<MediaPluginState> }
+): BaseMediaPluginOptions {
+  const saved = MEDIA_PLUGIN_CONFIGS.get(getRawSession(editor))?.get(type);
+  const kitOptions = editor.kit?.pluginsByKey?.get(type)?.options as
+    | BaseMediaPluginOptions
+    | undefined;
+  const opts =
+    explicitOptions ?? saved?.options ?? kitOptions ?? DEFAULT_MEDIA_OPTIONS;
+  const entry = editor.kit?.pluginsByKey?.get(type);
+  const s =
+    explicitState?.get?.() ??
+    saved?.state?.get?.() ??
+    (entry &&
+      (editor._resolvePlugin?.(type, entry.handle).state.get() as
+        | Partial<MediaPluginState>
+        | undefined));
+  const isEmbed = type === 'mediaEmbed' || type === 'media_embed';
+  const defaultTransform = isEmbed ? extractMediaEmbedInput : null;
+  return {
+    ...opts,
+    isUrl: s?.isUrl ?? opts.isUrl ?? opts.initialState?.isUrl ?? null,
+    transformUrl:
+      s?.transformUrl ??
+      (opts.transformUrl !== undefined
+        ? opts.transformUrl
+        : opts.initialState?.transformUrl !== undefined
+          ? opts.initialState.transformUrl
+          : defaultTransform),
+  };
+}
+
+function resolveMediaGuardOptions(editor: Editor): MediaGuardPluginOptions {
+  return (
+    MEDIA_GUARD_OPTIONS_BY_SESSION.get(getRawSession(editor)) ??
+    (editor.kit?.pluginsByKey?.get(MediaGuardPlugin.key)?.options as
+      | MediaGuardPluginOptions
+      | undefined) ??
+    DEFAULT_MEDIA_GUARD_OPTIONS
+  );
+}
+
+/** Normalized URL and optional provider metadata returned by media URL normalization. */
+export type NormalizedMediaUrl = Readonly<{
+  provider?: string;
+  sourceUrl?: string;
+  url: string;
+}>;
+
+/** Placement options accepted by media `insert` verbs. */
+export type MediaInsertOptions = Readonly<{
+  after?: NodeKey | Path;
+  at?: Path;
+  before?: NodeKey | Path;
+  replaceEmpty?: boolean;
+  root?: string;
+  select?: boolean;
+  [key: string]: unknown;
+}>;
+
+/** Targeting options accepted by media `set` and `setUrl` verbs. */
+export type MediaSetOptions = Readonly<{
+  at?: Path;
+  root?: string;
+}>;
 
 function resolveMediaInterchangeRole(type: string): InterchangeUrlRole {
   if (type === 'image' || type === 'img') return 'image';
@@ -659,217 +852,260 @@ function resolveMediaTargetPath(
   return null;
 }
 
+function mediaInsertInTx(
+  editor: Editor,
+  tx: Transaction,
+  type: string,
+  input: string | (MediaInsertInput & Readonly<Record<string, unknown>>),
+  insertOptions?: MediaInsertOptions,
+  explicitOptions?: BaseMediaPluginOptions,
+  explicitState?: { readonly get: () => Partial<MediaPluginState> }
+): boolean {
+  const rawInput = typeof input === 'string' ? { url: input } : input;
+  if (!rawInput || typeof rawInput.url !== 'string') return false;
+  const normalized = normalizeMediaUrlForType(
+    rawInput.url,
+    type,
+    resolveMediaEffectiveOptions(editor, type, explicitOptions, explicitState)
+  );
+  if (!normalized) return false;
+
+  if (
+    !tx.selection() &&
+    !insertOptions?.at &&
+    !insertOptions?.after &&
+    !insertOptions?.before
+  ) {
+    return false;
+  }
+  const { caption, ...rest } = rawInput;
+  let derivedFileName: string | undefined;
+  if (
+    type === 'file' &&
+    rest.name === undefined &&
+    !normalized.url.startsWith('blob:')
+  ) {
+    try {
+      const parsedUrl = new URL(normalized.url);
+      const segments = parsedUrl.pathname.split('/');
+      for (let idx = segments.length - 1; idx >= 0; idx -= 1) {
+        const seg = segments[idx];
+        if (seg.length > 0) {
+          derivedFileName = decodeURIComponent(seg);
+          break;
+        }
+      }
+    } catch {
+      // Non-absolute URLs keep name omitted.
+    }
+  }
+  const children: readonly Descendant[] =
+    typeof caption === 'string'
+      ? [{ text: caption }]
+      : Array.isArray(caption) && caption.length > 0
+        ? (caption as readonly Descendant[])
+        : [{ text: '' }];
+  const element: ElementNode = {
+    ...Object.fromEntries(
+      Object.entries(rest).filter(([, value]) => value !== undefined)
+    ),
+    ...(type === 'mediaEmbed' && !rest.id ? { id: crypto.randomUUID() } : {}),
+    ...(derivedFileName !== undefined ? { name: derivedFileName } : {}),
+    ...(normalized.provider && rest.provider === undefined
+      ? { provider: normalized.provider }
+      : {}),
+    ...(normalized.sourceUrl && rest.sourceUrl === undefined
+      ? { sourceUrl: normalized.sourceUrl }
+      : {}),
+    children,
+    type,
+    url: normalized.url,
+  };
+
+  const sel = tx.selection();
+  const root =
+    insertOptions?.root ??
+    (sel && 'root' in sel && typeof sel.root === 'string'
+      ? sel.root
+      : undefined);
+
+  if (Array.isArray(insertOptions?.at) && insertOptions.at.length === 1) {
+    const rootChildren = tx.children(root);
+    const idx = Math.max(0, Math.min(insertOptions.at[0], rootChildren.length));
+    nodesInsert(tx, [element], { at: [idx], root });
+    if (insertOptions.select) {
+      const insertedPath: Path = [idx];
+      tx.setSelection({
+        anchor: { offset: 0, path: [...insertedPath, 0] },
+        focus: { offset: 0, path: [...insertedPath, 0] },
+        kind: 'text',
+        ...(root ? { root } : {}),
+      });
+    }
+    return true;
+  }
+
+  const inserted = blocksInsert(tx, element, {
+    replaceEmpty: true,
+    select: false,
+    ...insertOptions,
+    ...(root ? { root } : {}),
+  });
+  if (inserted === false || inserted === undefined) return false;
+  if (Array.isArray(inserted) && insertOptions?.select) {
+    tx.setSelection({
+      anchor: { offset: 0, path: [...(inserted as Path), 0] },
+      focus: { offset: 0, path: [...(inserted as Path), 0] },
+      kind: 'text',
+      ...(root ? { root } : {}),
+    });
+  }
+  return true;
+}
+
+function mediaSetInTx(
+  tx: Transaction,
+  type: string,
+  patchInput: Readonly<Record<string, unknown>>,
+  setOptions?: MediaSetOptions
+): boolean {
+  if (!patchInput || typeof patchInput !== 'object') return false;
+  const { element, ...patch } = patchInput as {
+    readonly element?: ElementNode;
+    readonly [key: string]: unknown;
+  };
+  const sel = tx.selection();
+  const root =
+    setOptions?.root ??
+    (sel && 'root' in sel && typeof sel.root === 'string'
+      ? sel.root
+      : undefined);
+  const path = resolveMediaTargetPath(tx, type, element, setOptions?.at, root);
+  if (!path) return false;
+  if (Object.keys(patch).length === 0) return true;
+  nodesSet(tx, patch, { at: path, root });
+  return true;
+}
+
+function mediaSetUrlInTx(
+  editor: Editor,
+  tx: Transaction,
+  type: string,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  setOptions?: MediaSetOptions,
+  explicitOptions?: BaseMediaPluginOptions,
+  explicitState?: { readonly get: () => Partial<MediaPluginState> }
+): boolean {
+  const rawUrl = typeof input === 'string' ? input : input?.url;
+  const element =
+    typeof input === 'object' && input !== null ? input.element : undefined;
+  if (typeof rawUrl !== 'string') return false;
+  const normalized = normalizeMediaUrlForType(
+    rawUrl,
+    type,
+    resolveMediaEffectiveOptions(editor, type, explicitOptions, explicitState)
+  );
+  if (!normalized) return false;
+  const sel = tx.selection();
+  const root =
+    setOptions?.root ??
+    (sel && 'root' in sel && typeof sel.root === 'string'
+      ? sel.root
+      : undefined);
+  const path = resolveMediaTargetPath(tx, type, element, setOptions?.at, root);
+  if (!path) return false;
+  const patch: Record<string, unknown> = { url: normalized.url };
+  if (type === 'mediaEmbed' || type === 'media_embed') {
+    if (!nodesGet(tx, path, root)?.[0].id) patch.id = crypto.randomUUID();
+    patch.provider = normalized.provider;
+    patch.sourceUrl = normalized.sourceUrl;
+  }
+  nodesSet(tx, patch, { at: path, root });
+  return true;
+}
+
+function runMediaInsert(
+  target: Editor | Transaction,
+  type: string,
+  input: string | (MediaInsertInput & Readonly<Record<string, unknown>>),
+  insertOptions?: MediaInsertOptions
+): boolean {
+  const { editor, tx } = resolveMediaTarget(target);
+  if (tx) return mediaInsertInTx(editor, tx, type, input, insertOptions);
+  let ok = false;
+  const committed = editor.tx((innerTx) => {
+    ok = mediaInsertInTx(editor, innerTx, type, input, insertOptions);
+  });
+  return committed !== null && ok;
+}
+
+function runMediaSet(
+  target: Editor | Transaction,
+  type: string,
+  patchInput: Readonly<Record<string, unknown>>,
+  setOptions?: MediaSetOptions
+): boolean {
+  const { editor, tx } = resolveMediaTarget(target);
+  if (tx) return mediaSetInTx(tx, type, patchInput, setOptions);
+  let ok = false;
+  const committed = editor.tx((innerTx) => {
+    ok = mediaSetInTx(innerTx, type, patchInput, setOptions);
+  });
+  return committed !== null && ok;
+}
+
+function runMediaSetUrl(
+  target: Editor | Transaction,
+  type: string,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  setOptions?: MediaSetOptions
+): boolean {
+  const { editor, tx } = resolveMediaTarget(target);
+  if (tx) return mediaSetUrlInTx(editor, tx, type, input, setOptions);
+  let ok = false;
+  const committed = editor.tx((innerTx) => {
+    ok = mediaSetUrlInTx(editor, innerTx, type, input, setOptions);
+  });
+  return committed !== null && ok;
+}
+
 function createMediaPluginUpdate(type: string) {
   return (ctx: Record<string, unknown>) => {
+    const editor = ctx.editor as Editor;
     const tx = ctx.tx as Transaction;
     const options = (ctx.options ??
       DEFAULT_MEDIA_OPTIONS) as BaseMediaPluginOptions;
     const state = ctx.state as
       | { readonly get: () => Partial<MediaPluginState> }
       | undefined;
-    const getEffectiveOptions = (): BaseMediaPluginOptions => {
-      const s = state?.get?.();
-      return {
-        ...options,
-        isUrl: s?.isUrl ?? options.isUrl ?? options.initialState?.isUrl ?? null,
-        transformUrl:
-          s?.transformUrl ??
-          options.transformUrl ??
-          options.initialState?.transformUrl ??
-          null,
-      };
-    };
 
     return {
       insert: (
         input: string | (MediaInsertInput & Readonly<Record<string, unknown>>),
-        insertOptions?: Readonly<{
-          readonly at?: Path;
-          readonly replaceEmpty?: boolean;
-          readonly root?: string;
-          readonly select?: boolean;
-          readonly [key: string]: unknown;
-        }>
-      ): boolean => {
-        const rawInput = typeof input === 'string' ? { url: input } : input;
-        if (!rawInput || typeof rawInput.url !== 'string') return false;
-        const normalized = normalizeMediaUrlForType(
-          rawInput.url,
-          type,
-          getEffectiveOptions()
-        );
-        if (!normalized) return false;
-
-        if (
-          !tx.selection() &&
-          !insertOptions?.at &&
-          !insertOptions?.after &&
-          !insertOptions?.before
-        ) {
-          return false;
-        }
-        const { caption, ...rest } = rawInput;
-        let derivedFileName: string | undefined;
-        if (
-          type === 'file' &&
-          rest.name === undefined &&
-          !normalized.url.startsWith('blob:')
-        ) {
-          try {
-            const parsedUrl = new URL(normalized.url);
-            const segments = parsedUrl.pathname.split('/');
-            for (let idx = segments.length - 1; idx >= 0; idx -= 1) {
-              const seg = segments[idx];
-              if (seg.length > 0) {
-                derivedFileName = decodeURIComponent(seg);
-                break;
-              }
-            }
-          } catch {
-            // Non-absolute URLs keep name omitted.
-          }
-        }
-        const children: readonly Descendant[] =
-          typeof caption === 'string'
-            ? [{ text: caption }]
-            : Array.isArray(caption) && caption.length > 0
-              ? (caption as readonly Descendant[])
-              : [{ text: '' }];
-        const element: ElementNode = {
-          ...Object.fromEntries(
-            Object.entries(rest).filter(([, value]) => value !== undefined)
-          ),
-          ...(type === 'mediaEmbed' && !rest.id
-            ? { id: crypto.randomUUID() }
-            : {}),
-          ...(derivedFileName !== undefined ? { name: derivedFileName } : {}),
-          ...(normalized.provider && rest.provider === undefined
-            ? { provider: normalized.provider }
-            : {}),
-          ...(normalized.sourceUrl && rest.sourceUrl === undefined
-            ? { sourceUrl: normalized.sourceUrl }
-            : {}),
-          children,
-          type,
-          url: normalized.url,
-        };
-
-        const sel = tx.selection();
-        const root =
-          insertOptions?.root ??
-          (sel && 'root' in sel && typeof sel.root === 'string'
-            ? sel.root
-            : undefined);
-
-        if (Array.isArray(insertOptions?.at) && insertOptions.at.length === 1) {
-          const rootChildren = tx.children(root);
-          const idx = Math.max(
-            0,
-            Math.min(insertOptions.at[0], rootChildren.length)
-          );
-          tx.insertNodes([], idx, [element], root);
-          if (insertOptions.select) {
-            const insertedPath: Path = [idx];
-            tx.setSelection({
-              anchor: { offset: 0, path: [...insertedPath, 0] },
-              focus: { offset: 0, path: [...insertedPath, 0] },
-              kind: 'text',
-              ...(root ? { root } : {}),
-            });
-          }
-          return true;
-        }
-
-        const inserted = tx.blocks.insert(element, {
-          replaceEmpty: true,
-          select: false,
-          ...insertOptions,
-          ...(root ? { root } : {}),
-        });
-        if (inserted === false || inserted === undefined) return false;
-        if (Array.isArray(inserted) && insertOptions?.select) {
-          tx.setSelection({
-            anchor: { offset: 0, path: [...(inserted as Path), 0] },
-            focus: { offset: 0, path: [...(inserted as Path), 0] },
-            kind: 'text',
-            ...(root ? { root } : {}),
-          });
-        }
-        return true;
-      },
+        insertOptions?: MediaInsertOptions
+      ): boolean =>
+        mediaInsertInTx(editor, tx, type, input, insertOptions, options, state),
       set: (
         patchInput: Readonly<Record<string, unknown>>,
-        setOptions?: Readonly<{ readonly at?: Path; readonly root?: string }>
-      ): boolean => {
-        if (!patchInput || typeof patchInput !== 'object') return false;
-        const { element, ...patch } = patchInput as {
-          readonly element?: ElementNode;
-          readonly [key: string]: unknown;
-        };
-        const sel = tx.selection();
-        const root =
-          setOptions?.root ??
-          (sel && 'root' in sel && typeof sel.root === 'string'
-            ? sel.root
-            : undefined);
-        const path = resolveMediaTargetPath(
-          tx,
-          type,
-          element,
-          setOptions?.at,
-          root
-        );
-        if (!path) return false;
-        if (Object.keys(patch).length === 0) return true;
-        tx.setNodeProps(path, patch, root);
-        return true;
-      },
+        setOptions?: MediaSetOptions
+      ): boolean => mediaSetInTx(tx, type, patchInput, setOptions),
       setUrl: (
         input:
           | string
           | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
-        setOptions?: Readonly<{ readonly at?: Path; readonly root?: string }>
-      ): boolean => {
-        const rawUrl = typeof input === 'string' ? input : input?.url;
-        const element =
-          typeof input === 'object' && input !== null
-            ? input.element
-            : undefined;
-        if (typeof rawUrl !== 'string') return false;
-        const normalized = normalizeMediaUrlForType(
-          rawUrl,
-          type,
-          getEffectiveOptions()
-        );
-        if (!normalized) return false;
-        const sel = tx.selection();
-        const root =
-          setOptions?.root ??
-          (sel && 'root' in sel && typeof sel.root === 'string'
-            ? sel.root
-            : undefined);
-        const path = resolveMediaTargetPath(
-          tx,
-          type,
-          element,
-          setOptions?.at,
-          root
-        );
-        if (!path) return false;
-        const patch: Record<string, unknown> = { url: normalized.url };
-        if (type === 'mediaEmbed' || type === 'media_embed') {
-          if (!tx.nodes.get(path, root)?.[0].id) patch.id = crypto.randomUUID();
-          patch.provider = normalized.provider;
-          patch.sourceUrl = normalized.sourceUrl;
-        }
-        tx.setNodeProps(path, patch, root);
-        return true;
-      },
+        setOptions?: MediaSetOptions
+      ): boolean =>
+        mediaSetUrlInTx(editor, tx, type, input, setOptions, options, state),
     };
   };
 }
 
-type MediaUrlOptions = Readonly<{
+/** Placement and caption options for async media URL insertion via `*InsertUrl`. */
+export type MediaUrlOptions = Readonly<{
   after?: NodeKey | Path;
   at?: Path;
   before?: NodeKey | Path;
@@ -887,19 +1123,19 @@ function captureMediaTarget(
   if (opts.replaceEmpty !== undefined && (opts.before || opts.at)) {
     throw new Error('replaceEmpty applies only to an after landing');
   }
-  if (editor.read.view.isReadOnly() || editor.read.readOnly()) return undefined;
-  const sel = editor.read.selection();
+  if (editor.state.readOnly) return undefined;
+  const sel = selectionGet(editor);
   const point = sel?.kind === 'text' ? sel.anchor : undefined;
-  let root = opts.root ?? point?.root ?? sel?.root ?? editor.read.view.root();
+  let root = opts.root ?? point?.root ?? sel?.root ?? editor.state.root;
   let before = opts.before !== undefined;
   const ref = opts.after ?? opts.before;
   let path: Path | undefined;
   if (ref !== undefined && !Array.isArray(ref)) {
     for (const candidate of new Set([
       root ?? 'main',
-      ...Object.keys(editor.read.value().roots ?? {}),
+      ...Object.keys(valueGet(editor).roots ?? {}),
     ])) {
-      const match = editor.read.nodes.path(ref, candidate);
+      const match = nodesPath(editor, ref, candidate);
       if (match) {
         path = match;
         root = candidate;
@@ -911,8 +1147,8 @@ function captureMediaTarget(
     if (index === undefined || index < 0) return undefined;
     const siblings =
       opts.at.length === 1
-        ? editor.read.children(root)
-        : editor.read.node(opts.at.slice(0, -1), root)?.children;
+        ? childrenGet(editor, root)
+        : nodeGet(editor, opts.at.slice(0, -1), root)?.children;
     if (!Array.isArray(siblings) || index > siblings.length) return undefined;
     before = index < siblings.length;
     path = before ? opts.at : [...opts.at.slice(0, -1), index - 1];
@@ -924,20 +1160,20 @@ function captureMediaTarget(
   if (lock?.isRootLocked(root) || lock?.isPathLocked(path, root)) {
     return undefined;
   }
-  let block = editor.read.node(path, root);
-  while (block && (isTextNode(block) || editor.read.schema.isInline(block))) {
+  let block = nodeGet(editor, path, root);
+  while (block && (isTextNode(block) || editor.state.schema.isInline(block))) {
     path = path.slice(0, -1);
-    block = editor.read.node(path, root);
+    block = nodeGet(editor, path, root);
   }
   if (!block || !isElementNode(block)) return undefined;
   if (block.type === 'summary' && path.length > 1) {
     const parent = path.slice(0, -1);
-    const key = editor.read.key(parent, root);
-    const details = editor.plugin({ key: 'details' });
-    if (details.installed && key && !details.api.isOpen(key)) path = parent;
+    const key = nodeKey(editor, parent, root);
+    const detailsPort = editor.getPort(DetailsPolicyPort);
+    if (detailsPort && key && !detailsPort.isOpen(editor, key)) path = parent;
   }
   if (path.length > 1) {
-    const parent = editor.read.node(path.slice(0, -1), root);
+    const parent = nodeGet(editor, path.slice(0, -1), root);
     if (
       !parent ||
       !isElementNode(parent) ||
@@ -946,9 +1182,82 @@ function captureMediaTarget(
       return undefined;
     }
   }
-  const key = editor.read.key(path, root);
+  const key = nodeKey(editor, path, root);
   if (!key) return undefined;
   return { key: String(key), root, before };
+}
+
+async function runMediaInsertUrl(
+  editor: Editor,
+  type: string,
+  resolve: () => string | null | undefined | Promise<string | null | undefined>,
+  opts: MediaUrlOptions = {}
+): Promise<boolean> {
+  // Hold the block key while the user is entering a URL. Its text or position may change.
+  const target = captureMediaTarget(editor, type, opts);
+  if (!target) return false;
+  const url = await resolve();
+  if (!url || !url.trim()) return false;
+  const { key, root, before } = target;
+  const landing = before
+    ? { before: key, replaceEmpty: false }
+    : { after: key, replaceEmpty: opts.replaceEmpty ?? !opts.at };
+  const current = captureMediaTarget(editor, type, {
+    root,
+    ...(before ? { before: key } : { after: key }),
+  });
+  if (current?.key !== key) return false;
+  const insertInput = {
+    url,
+    ...(opts.caption === undefined ? {} : { caption: opts.caption }),
+  };
+  const insertOpts: MediaInsertOptions = {
+    ...landing,
+    root,
+    select: opts.select,
+  };
+  const entry = editor.kit?.pluginsByKey?.get(type);
+  if (entry) {
+    const resolved = editor.plugin(entry.handle);
+    const updateSurface = Reflect.get(resolved, 'update') as
+      | {
+          readonly insert?: (
+            input: unknown,
+            options?: MediaInsertOptions
+          ) => boolean;
+        }
+      | undefined;
+    if (typeof updateSurface?.insert === 'function') {
+      return updateSurface.insert(insertInput, insertOpts);
+    }
+  }
+  return runMediaInsert(editor, type, insertInput, insertOpts);
+}
+
+function runMediaNormalizeUrl(
+  editor: Editor,
+  type: string,
+  rawUrl: string,
+  explicitOptions?: BaseMediaPluginOptions,
+  explicitState?: { readonly get: () => MediaPluginState }
+): NormalizedMediaUrl | undefined {
+  if (typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  const normalized = normalizeMediaUrlForType(
+    trimmed,
+    type,
+    resolveMediaEffectiveOptions(editor, type, explicitOptions, explicitState)
+  );
+  if (!normalized) return undefined;
+  const role = resolveMediaInterchangeRole(type);
+  if (role !== 'embed' && editor.kit.pluginsByKey.has(MediaGuardPlugin.key)) {
+    const { isAllowedUrl } = resolveMediaGuardPolicy(
+      resolveMediaGuardOptions(editor)
+    );
+    if (isAllowedUrl && !isAllowedUrl(normalized.url)) return undefined;
+  }
+  return normalized;
 }
 
 function createMediaPluginApi(type: string) {
@@ -961,69 +1270,16 @@ function createMediaPluginApi(type: string) {
     readonly options: BaseMediaPluginOptions;
     readonly state?: { readonly get: () => MediaPluginState };
   }) => ({
-    insertUrl: async (
+    insertUrl: (
       resolve: () =>
         | string
         | null
         | undefined
         | Promise<string | null | undefined>,
       opts: MediaUrlOptions = {}
-    ): Promise<boolean> => {
-      // Hold the block key while the user is entering a URL. Its text or position may change.
-      const target = captureMediaTarget(editor, type, opts);
-      if (!target) return false;
-      const url = await resolve();
-      if (!url || !url.trim()) return false;
-      const { key, root, before } = target;
-      const landing = before
-        ? { before: key, replaceEmpty: false }
-        : { after: key, replaceEmpty: opts.replaceEmpty ?? !opts.at };
-      const current = captureMediaTarget(editor, type, {
-        root,
-        ...(before ? { before: key } : { after: key }),
-      });
-      if (current?.key !== key) return false;
-      return (
-        editor.plugin({ key: type }).update.insert(
-          {
-            url,
-            ...(opts.caption === undefined ? {} : { caption: opts.caption }),
-          },
-          { ...landing, root, select: opts.select }
-        ) === true
-      );
-    },
-    normalizeUrl: (
-      rawUrl: string
-    ): { provider?: string; sourceUrl?: string; url: string } | undefined => {
-      if (typeof rawUrl !== 'string') return undefined;
-      const trimmed = rawUrl.trim();
-      if (!trimmed) return undefined;
-      const s = state?.get?.();
-      const isUrl =
-        s?.isUrl ?? options.isUrl ?? options.initialState?.isUrl ?? null;
-      const transformUrl =
-        s?.transformUrl ??
-        options.transformUrl ??
-        options.initialState?.transformUrl ??
-        null;
-      const normalized = normalizeMediaUrlForType(trimmed, type, {
-        isUrl,
-        transformUrl,
-      });
-      if (!normalized) return undefined;
-      const role = resolveMediaInterchangeRole(type);
-      if (
-        role !== 'embed' &&
-        editor.kit.pluginsByKey.has(MediaGuardPlugin.key)
-      ) {
-        const { isAllowedUrl } = resolveMediaGuardPolicy(
-          editor.plugin(MediaGuardPlugin).options
-        );
-        if (isAllowedUrl && !isAllowedUrl(normalized.url)) return undefined;
-      }
-      return normalized;
-    },
+    ): Promise<boolean> => runMediaInsertUrl(editor, type, resolve, opts),
+    normalizeUrl: (rawUrl: string): NormalizedMediaUrl | undefined =>
+      runMediaNormalizeUrl(editor, type, rawUrl, options, state),
   });
 }
 
@@ -1051,6 +1307,16 @@ export const BaseImagePlugin = definePlugin<
   MediaPluginState
 >({
   __nodeType: pluginNodeType<ImageElement>(),
+  activate: ({ editor, onCleanup, options, state }) => {
+    (onCleanup as (fn: () => void) => void)(
+      registerMediaPluginConfig(
+        editor as Editor,
+        'image',
+        options as BaseMediaPluginOptions,
+        state as StateStore<MediaPluginState> | undefined
+      )
+    );
+  },
   api: createMediaPluginApi('image'),
   dom: {
     element: (el) => ({
@@ -1121,6 +1387,16 @@ export const BaseVideoPlugin = definePlugin<
   MediaPluginState
 >({
   __nodeType: pluginNodeType<VideoElement>(),
+  activate: ({ editor, onCleanup, options, state }) => {
+    (onCleanup as (fn: () => void) => void)(
+      registerMediaPluginConfig(
+        editor as Editor,
+        'video',
+        options as BaseMediaPluginOptions,
+        state as StateStore<MediaPluginState> | undefined
+      )
+    );
+  },
   api: createMediaPluginApi('video'),
   initialState: createMediaInitialState,
   key: 'video',
@@ -1140,6 +1416,16 @@ export const BaseAudioPlugin = definePlugin<
   MediaPluginState
 >({
   __nodeType: pluginNodeType<AudioElement>(),
+  activate: ({ editor, onCleanup, options, state }) => {
+    (onCleanup as (fn: () => void) => void)(
+      registerMediaPluginConfig(
+        editor as Editor,
+        'audio',
+        options as BaseMediaPluginOptions,
+        state as StateStore<MediaPluginState> | undefined
+      )
+    );
+  },
   api: createMediaPluginApi('audio'),
   initialState: createMediaInitialState,
   key: 'audio',
@@ -1159,6 +1445,16 @@ export const BaseFilePlugin = definePlugin<
   MediaPluginState
 >({
   __nodeType: pluginNodeType<FileElement>(),
+  activate: ({ editor, onCleanup, options, state }) => {
+    (onCleanup as (fn: () => void) => void)(
+      registerMediaPluginConfig(
+        editor as Editor,
+        'file',
+        options as BaseMediaPluginOptions,
+        state as StateStore<MediaPluginState> | undefined
+      )
+    );
+  },
   api: createMediaPluginApi('file'),
   initialState: createMediaInitialState,
   key: 'file',
@@ -1178,6 +1474,16 @@ export const BaseMediaEmbedPlugin = definePlugin<
   MediaEmbedPluginState
 >({
   __nodeType: pluginNodeType<MediaEmbedElement>(),
+  activate: ({ editor, onCleanup, options, state }) => {
+    (onCleanup as (fn: () => void) => void)(
+      registerMediaPluginConfig(
+        editor as Editor,
+        'mediaEmbed',
+        options as BaseMediaPluginOptions,
+        state as StateStore<MediaPluginState> | undefined
+      )
+    );
+  },
   api: createMediaPluginApi('mediaEmbed'),
   initialState: () => ({
     ...createMediaInitialState(),
@@ -1413,12 +1719,12 @@ const safeRemoveOrRefillDraft = (
   key: NodeKey,
   paragraphType: string
 ): void => {
-  const entry = tx.nodes.get(key);
+  const entry = nodesGet(tx, key);
   if (!entry) return;
   const [node, path] = entry;
   let onlyChild = false;
   if (path.length > 1) {
-    const parent = tx.nodes.get(path.slice(0, -1))?.[0];
+    const parent = nodesGet(tx, path.slice(0, -1))?.[0];
     onlyChild = Boolean(
       parent && isElementNode(parent) && parent.children.length <= 1
     );
@@ -1439,12 +1745,13 @@ const safeRemoveOrRefillDraft = (
     }
   }
   if (onlyChild) {
-    tx.nodes.replace(
+    nodesReplace(
+      tx,
       { children: [{ text: '' }], type: paragraphType },
       { at: key }
     );
   } else {
-    tx.nodes.remove({ at: key });
+    nodesRemove(tx, { at: key });
   }
 };
 
@@ -1748,15 +2055,12 @@ export const MediaGuardPlugin = definePlugin({
     el.type === 'image' || el.type === 'img';
 
   const isLiveDraft = (key: NodeKey): boolean =>
-    isImageUploadDraft(ed.read.nodes.get(key)?.[0]);
+    isImageUploadDraft(nodesGet(ed, key)?.[0]);
 
   const isProposingOrPreview = (): boolean => {
     const authored = ed.getPort(AuthoredPolicyPort);
     if (authored?.getMode() === 'suggesting') return true;
-    const viewAuthored = (ed.read.view as Record<string, unknown> | undefined)
-      ?.authored as
-      | { readonly intent?: string; readonly preview?: unknown }
-      | undefined;
+    const viewAuthored = getEditorViewAuthored(ed);
     return Boolean(
       viewAuthored &&
       (viewAuthored.intent === 'propose' || 'preview' in viewAuthored)
@@ -1764,7 +2068,7 @@ export const MediaGuardPlugin = definePlugin({
   };
 
   const applyEditUpdate = (fn: (tx: Transaction) => void): boolean => {
-    if (closed || ed.read.view.isReadOnly()) return false;
+    if (closed || ed.state.readOnly) return false;
     const authored = ed.getPort(AuthoredPolicyPort) as
       | {
           readonly withViewAuthored?: <T>(
@@ -1827,7 +2131,7 @@ export const MediaGuardPlugin = definePlugin({
           if (live.length === 0) return;
           const removed = applyEditUpdate((tx) => {
             for (const item of live) {
-              if (isImageUploadDraft(tx.nodes.get(item.draftKey)?.[0])) {
+              if (isImageUploadDraft(nodesGet(tx, item.draftKey)?.[0])) {
                 safeRemoveOrRefillDraft(tx, item.draftKey, 'paragraph');
               }
             }
@@ -1840,16 +2144,20 @@ export const MediaGuardPlugin = definePlugin({
 
         applyEditUpdate((tx) => {
           for (const item of items) {
-            const target = tx.nodes.get(item.draftKey);
+            const target = nodesGet(tx, item.draftKey);
             if (!target || !isImageUploadDraft(target[0])) continue;
-            tx.setNodeProps(target[1], {
-              ...item.properties,
-              kind: undefined,
-              type: item.elementType,
-              url: importedUrl,
-            });
+            nodesSet(
+              tx,
+              {
+                ...item.properties,
+                kind: undefined,
+                type: item.elementType,
+                url: importedUrl,
+              },
+              { at: target[1] }
+            );
             if (hasNonEmptyMediaChildren(item.caption)) {
-              tx.nodes.replaceChildren(item.caption, { at: target[1] });
+              nodesReplaceChildren(tx, item.caption, { at: target[1] });
             }
           }
         });
@@ -1904,7 +2212,12 @@ export const MediaGuardPlugin = definePlugin({
     }: {
       readonly onCleanup: (fn: () => void) => void;
     }) => {
+      const session = getRawSession(ed);
+      MEDIA_GUARD_OPTIONS_BY_SESSION.set(session, options ?? {});
       onCleanup(() => {
+        if (MEDIA_GUARD_OPTIONS_BY_SESSION.get(session) === (options ?? {})) {
+          MEDIA_GUARD_OPTIONS_BY_SESSION.delete(session);
+        }
         closed = true;
         for (const ac of new Set(inFlight.values())) ac.abort();
         inFlight.clear();
@@ -1944,7 +2257,7 @@ export const MediaGuardPlugin = definePlugin({
             : undefined;
 
         const readOnly = Boolean(
-          ed.read.view.isReadOnly() || state?.view?.isReadOnly?.()
+          ed.state.readOnly || state?.view?.isReadOnly?.()
         );
         const proposing = isProposingOrPreview();
         const hasUploadPlugin = Boolean(ed.kit?.pluginsByKey?.has('upload'));
@@ -2109,8 +2422,8 @@ export const MediaGuardPlugin = definePlugin({
         ];
         const existing = new Set(
           collectMatchingImages(
-            (r) => (r === 'main' ? ed.read.children() : ed.read.root(r)),
-            (el) => ed.read.key(el),
+            (r) => (r === 'main' ? childrenGet(ed) : (rootGet(ed, r) ?? [])),
+            (el) => nodeKey(ed, el),
             roots,
             scan.importUrls
           ).map((m) => m.key)
@@ -2130,7 +2443,7 @@ export const MediaGuardPlugin = definePlugin({
 
           for (let i = added.length - 1; i >= 0; i -= 1) {
             const { element, key, url } = added[i];
-            if (!tx.nodes.get(key)) continue;
+            if (!nodesGet(tx, key)) continue;
             const draftProps: Record<string, unknown> = {};
             const allProps: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(element)) {
@@ -2152,10 +2465,10 @@ export const MediaGuardPlugin = definePlugin({
               kind: 'image',
               type: 'upload',
             };
-            const targetEntry = tx.nodes.get(key);
+            const targetEntry = nodesGet(tx, key);
             if (!targetEntry) continue;
-            tx.nodes.replace(draft, { at: key });
-            const replaced = tx.nodes.get(targetEntry[1])?.[0];
+            nodesReplace(tx, draft, { at: key });
+            const replaced = nodesGet(tx, targetEntry[1])?.[0];
             const draftKey =
               replaced && isElementNode(replaced)
                 ? (tx.key(replaced) as NodeKey)
@@ -2253,4 +2566,207 @@ export {
   BaseVideoPlugin as VideoPlugin,
   BaseFilePlugin as FilePlugin,
   BaseMediaEmbedPlugin as MediaEmbedPlugin,
+};
+
+/** Normalizes and policy-checks a media URL for the given media plugin `type` on `editor`. */
+export const mediaNormalizeUrl = (
+  editor: Editor,
+  type: 'audio' | 'file' | 'image' | 'mediaEmbed' | 'video',
+  rawUrl: string
+): NormalizedMediaUrl | undefined => runMediaNormalizeUrl(editor, type, rawUrl);
+
+/** Resolves an image URL asynchronously while preserving the target block, then inserts the image. */
+export const imageInsertUrl = (
+  editor: Editor,
+  resolve: () => string | null | undefined | Promise<string | null | undefined>,
+  opts?: MediaUrlOptions
+): Promise<boolean> => runMediaInsertUrl(editor, 'image', resolve, opts);
+
+/** Normalizes and policy-checks an image URL on `editor`. */
+export const imageNormalizeUrl = (
+  editor: Editor,
+  rawUrl: string
+): NormalizedMediaUrl | undefined =>
+  runMediaNormalizeUrl(editor, 'image', rawUrl);
+
+/** Inserts an image block into `target` (editor or active transaction). */
+export const imageInsert = (
+  target: Editor | Transaction,
+  input: string | ImageInsertInput,
+  options?: MediaInsertOptions
+): boolean => runMediaInsert(target, 'image', input, options);
+
+/** Updates layout or metadata properties on a targeted image element in `target`. */
+export const imageSet = (
+  target: Editor | Transaction,
+  patchInput: Readonly<Record<string, unknown>>,
+  options?: MediaSetOptions
+): boolean => runMediaSet(target, 'image', patchInput, options);
+
+/** Normalizes and replaces the URL of a targeted image element in `target`. */
+export const imageSetUrl = (
+  target: Editor | Transaction,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  options?: MediaSetOptions
+): boolean => runMediaSetUrl(target, 'image', input, options);
+
+/** Resolves a media embed URL asynchronously while preserving the target block, then inserts the embed. */
+export const mediaEmbedInsertUrl = (
+  editor: Editor,
+  resolve: () => string | null | undefined | Promise<string | null | undefined>,
+  opts?: MediaUrlOptions
+): Promise<boolean> => runMediaInsertUrl(editor, 'mediaEmbed', resolve, opts);
+
+/** Normalizes and parses a third-party media embed URL on `editor`. */
+export const mediaEmbedNormalizeUrl = (
+  editor: Editor,
+  rawUrl: string
+): NormalizedMediaUrl | undefined =>
+  runMediaNormalizeUrl(editor, 'mediaEmbed', rawUrl);
+
+/** Inserts a media embed block into `target` (editor or active transaction). */
+export const mediaEmbedInsert = (
+  target: Editor | Transaction,
+  input: string | ProviderMediaInsertInput,
+  options?: MediaInsertOptions
+): boolean => runMediaInsert(target, 'mediaEmbed', input, options);
+
+/** Updates layout or provider properties on a targeted media embed element in `target`. */
+export const mediaEmbedSet = (
+  target: Editor | Transaction,
+  patchInput: Readonly<Record<string, unknown>>,
+  options?: MediaSetOptions
+): boolean => runMediaSet(target, 'mediaEmbed', patchInput, options);
+
+/** Normalizes and replaces the URL and provider metadata of a targeted media embed element in `target`. */
+export const mediaEmbedSetUrl = (
+  target: Editor | Transaction,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  options?: MediaSetOptions
+): boolean => runMediaSetUrl(target, 'mediaEmbed', input, options);
+
+/** Resolves a file URL asynchronously while preserving the target block, then inserts the file block. */
+export const fileInsertUrl = (
+  editor: Editor,
+  resolve: () => string | null | undefined | Promise<string | null | undefined>,
+  opts?: MediaUrlOptions
+): Promise<boolean> => runMediaInsertUrl(editor, 'file', resolve, opts);
+
+/** Normalizes and policy-checks a file attachment URL on `editor`. */
+export const fileNormalizeUrl = (
+  editor: Editor,
+  rawUrl: string
+): NormalizedMediaUrl | undefined =>
+  runMediaNormalizeUrl(editor, 'file', rawUrl);
+
+/** Inserts a file attachment block into `target` (editor or active transaction). */
+export const fileInsert = (
+  target: Editor | Transaction,
+  input: string | FileInsertInput,
+  options?: MediaInsertOptions
+): boolean => runMediaInsert(target, 'file', input, options);
+
+/** Updates properties on a targeted file attachment element in `target`. */
+export const fileSet = (
+  target: Editor | Transaction,
+  patchInput: Readonly<Record<string, unknown>>,
+  options?: MediaSetOptions
+): boolean => runMediaSet(target, 'file', patchInput, options);
+
+/** Normalizes and replaces the URL of a targeted file attachment element in `target`. */
+export const fileSetUrl = (
+  target: Editor | Transaction,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  options?: MediaSetOptions
+): boolean => runMediaSetUrl(target, 'file', input, options);
+
+/** Resolves a video URL asynchronously while preserving the target block, then inserts the video block. */
+export const videoInsertUrl = (
+  editor: Editor,
+  resolve: () => string | null | undefined | Promise<string | null | undefined>,
+  opts?: MediaUrlOptions
+): Promise<boolean> => runMediaInsertUrl(editor, 'video', resolve, opts);
+
+/** Normalizes and policy-checks a video URL on `editor`. */
+export const videoNormalizeUrl = (
+  editor: Editor,
+  rawUrl: string
+): NormalizedMediaUrl | undefined =>
+  runMediaNormalizeUrl(editor, 'video', rawUrl);
+
+/** Inserts a video block into `target` (editor or active transaction). */
+export const videoInsert = (
+  target: Editor | Transaction,
+  input: string | ProviderMediaInsertInput,
+  options?: MediaInsertOptions
+): boolean => runMediaInsert(target, 'video', input, options);
+
+/** Updates properties on a targeted video element in `target`. */
+export const videoSet = (
+  target: Editor | Transaction,
+  patchInput: Readonly<Record<string, unknown>>,
+  options?: MediaSetOptions
+): boolean => runMediaSet(target, 'video', patchInput, options);
+
+/** Normalizes and replaces the URL of a targeted video element in `target`. */
+export const videoSetUrl = (
+  target: Editor | Transaction,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  options?: MediaSetOptions
+): boolean => runMediaSetUrl(target, 'video', input, options);
+
+/** Resolves an audio URL asynchronously while preserving the target block, then inserts the audio block. */
+export const audioInsertUrl = (
+  editor: Editor,
+  resolve: () => string | null | undefined | Promise<string | null | undefined>,
+  opts?: MediaUrlOptions
+): Promise<boolean> => runMediaInsertUrl(editor, 'audio', resolve, opts);
+
+/** Normalizes and policy-checks an audio URL on `editor`. */
+export const audioNormalizeUrl = (
+  editor: Editor,
+  rawUrl: string
+): NormalizedMediaUrl | undefined =>
+  runMediaNormalizeUrl(editor, 'audio', rawUrl);
+
+/** Inserts an audio block into `target` (editor or active transaction). */
+export const audioInsert = (
+  target: Editor | Transaction,
+  input: string | AlignedMediaInsertInput,
+  options?: MediaInsertOptions
+): boolean => runMediaInsert(target, 'audio', input, options);
+
+/** Updates properties on a targeted audio element in `target`. */
+export const audioSet = (
+  target: Editor | Transaction,
+  patchInput: Readonly<Record<string, unknown>>,
+  options?: MediaSetOptions
+): boolean => runMediaSet(target, 'audio', patchInput, options);
+
+/** Normalizes and replaces the URL of a targeted audio element in `target`. */
+export const audioSetUrl = (
+  target: Editor | Transaction,
+  input:
+    | string
+    | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
+  options?: MediaSetOptions
+): boolean => runMediaSetUrl(target, 'audio', input, options);
+
+/** Validates a media URL against `MediaGuardPlugin`'s allowlist policy on `editor`. */
+export const mediaGuardValidateUrl = (
+  editor: Editor,
+  url: string
+): MediaGuardUrlValidation => {
+  const { isAllowedUrl } = resolveMediaGuardPolicy(
+    resolveMediaGuardOptions(editor)
+  );
+  return checkMediaUrl(url, isAllowedUrl);
 };

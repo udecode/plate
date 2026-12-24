@@ -1,14 +1,26 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 
-import { type Editor, isElementNode, type NodeKey } from '../../../core';
-import type { TableElement } from '../../../features/table';
+import {
+  type Editor,
+  isElementNode,
+  type NodeKey,
+  childrenGet,
+  getEditableElement,
+  getEditorRootElement,
+  nodeKey,
+  resolveDOMNode,
+} from '../../../core';
+import {
+  resolveTableConfig,
+  type TableElement,
+  tableColumnWidths,
+} from '../../../features/table';
 import { useEditorSelector } from '../../react';
 import {
   escapeTableAttrValue,
   findTablePathByKeyOrElement,
   resolveDisplayTableColumnWidths,
 } from './dom-utils';
-import { TablePlugin } from './plugin';
 import type { TableOverlayDomTarget } from './types';
 
 const PASSIVE_TABLE_ELEMENTS = new WeakMap<
@@ -270,12 +282,12 @@ export function bindPassiveTableElement(
     wrapperEl.closest<HTMLElement>('[data-editor-node-key]') ??
     wrapperEl.closest<HTMLElement>('[data-widget-key]');
   const tableNodeKey =
-    editor.read.key(element) ??
+    nodeKey(editor, element) ??
     ((hostEl?.getAttribute('data-editor-node-key') ??
       hostEl?.getAttribute('data-widget-key')) as NodeKey | null);
 
   if (tableNodeKey) {
-    if (hostEl && editor.api?.dom?.resolveDOMNode?.(element) === hostEl) {
+    if (hostEl && resolveDOMNode(editor, element) === hostEl) {
       notifyPassiveTableDomMount(editor, tableNodeKey);
     } else {
       queueMicrotask(() => {
@@ -285,12 +297,8 @@ export function bindPassiveTableElement(
   }
 
   try {
-    const tablePlugin = editor.plugin(TablePlugin);
-    const rawDefaultWidth = (
-      tablePlugin.store?.get?.() as
-        | Readonly<{ defaultTableWidth?: number | null }>
-        | undefined
-    )?.defaultTableWidth;
+    if (!editor.kit?.pluginsByKey?.has('table')) return;
+    const rawDefaultWidth = resolveTableConfig(editor).defaultTableWidth;
     const defaultTableWidth =
       typeof rawDefaultWidth === 'number' ? rawDefaultWidth : null;
     const displayWidths = resolveDisplayTableColumnWidths(element, editor);
@@ -311,7 +319,7 @@ export function bindPassiveTableElement(
       const resolvedWidths =
         displayWidths && displayWidths.length > 0
           ? displayWidths
-          : (tablePlugin.api?.columnWidths?.(element) ?? []);
+          : tableColumnWidths(editor, element);
       syncPassiveTableColumnWidths(
         tableEl,
         wrapperEl,
@@ -371,7 +379,7 @@ function containsTableElement(nodes: readonly unknown[]): boolean {
 
 /** Returns whether the current document contains at least one table block. */
 export function useHasTables(): boolean {
-  return useEditorSelector((ed) => containsTableElement(ed.read.children()), {
+  return useEditorSelector((ed) => containsTableElement(childrenGet(ed)), {
     dependsOn: ['structure', 'replace'],
   });
 }
@@ -412,9 +420,9 @@ function resolvePassiveTableDom(
   };
 
   const candidates = [
-    tableNode ? editor.api?.dom?.resolveDOMNode?.(tableNode) : null,
-    editor.api?.dom?.resolveDOMNode?.(tableNodeKey),
-    tablePath ? editor.api?.dom?.resolveDOMNode?.(tablePath) : null,
+    tableNode ? resolveDOMNode(editor, tableNode) : null,
+    resolveDOMNode(editor, tableNodeKey),
+    tablePath ? resolveDOMNode(editor, tablePath) : null,
   ];
   for (const candidate of candidates) {
     const resolved = extractFromHost(candidate);
@@ -423,8 +431,8 @@ function resolvePassiveTableDom(
 
   const root =
     rootHint ??
-    editor.api?.dom?.root?.() ??
-    editor.api?.dom?.editable?.() ??
+    getEditorRootElement(editor) ??
+    getEditableElement(editor) ??
     null;
   if (root) {
     const escaped = escapeTableAttrValue(String(tableNodeKey));
@@ -445,7 +453,7 @@ function resolvePassiveTableDom(
       if (!item.tableEl.isConnected) continue;
       if (
         (tableNode && item.element === tableNode) ||
-        String(editor.read.key(item.element)) === targetKeyStr
+        String(nodeKey(editor, item.element)) === targetKeyStr
       ) {
         const wrapperEl = item.tableEl.closest<HTMLDivElement>(
           '[data-table-wrapper="true"]'

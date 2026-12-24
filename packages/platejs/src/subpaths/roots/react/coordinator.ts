@@ -14,6 +14,21 @@ import {
   type Point,
   type Selection,
   type Transaction,
+  blockAt,
+  childrenGet,
+  DeleteSlice,
+  writeClipboardSelection,
+  writeClipboardSlice,
+  InsertBreak,
+  nodeGet,
+  pointsEnd,
+  pointsStart,
+  selectionGet,
+  selectionSetNodes,
+  textDelete,
+  textInsertAt,
+  valueGet,
+  nodesReplaceChildren,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { MountedSurfacesPlugin } from '../../../core/input-surfaces';
@@ -151,7 +166,7 @@ const setSaRoot = (e: Ed, k: string | null) => {
 };
 const epIdx = (ep: Ep, fb = 0) =>
   ep.owner ? (ep.owner.ownerPath[0] ?? fb) : (ep.point.path[0] ?? fb);
-const blkAt = (ed: Ed, r?: string) => (i: number) => ed.read.blockAt(i, r);
+const blkAt = (ed: Ed, r?: string) => (i: number) => blockAt(ed, i, r);
 const blkElOf = (el: El, i: number) =>
   S.MOUNTED_HANDLE_BY_EDITABLE.get(el)?.getBlockElement(i) ??
   (el.children.item(i) as El | null);
@@ -240,7 +255,7 @@ function rootLeaves(ed: Ed, r: string | undefined) {
       else if (isElementNode(n)) walk(n.children, p);
     }
   };
-  walk(ed.read.children(r), []);
+  walk(childrenGet(ed, r), []);
   return out;
 }
 
@@ -255,12 +270,12 @@ function hasFlowInSpan(
   const hi = Math.max(a, b) - (excl ? 1 : 0);
   const tEd = N.edFor(ed, r);
   for (let i = lo; i <= hi; i += 1) {
-    if (flowChild(ed, tEd.read.blockAt(i, r))) return true;
+    if (flowChild(ed, blockAt(tEd, i, r))) return true;
   }
   return false;
 }
 const hasFlow = (ed: Ed, r: string | undefined) =>
-  hasFlowInSpan(ed, r, 0, N.edFor(ed, r).read.children(r).length - 1);
+  hasFlowInSpan(ed, r, 0, childrenGet(N.edFor(ed, r), r).length - 1);
 
 function extractText(ed: Ed, vs: Vs) {
   const { eEp, oR, sEp } = spanOf(vs);
@@ -269,7 +284,7 @@ function extractText(ed: Ed, vs: Vs) {
   const oEd = N.edFor(ed, oR);
   const parts: string[] = [];
   for (let i = sI; i <= eI; i += 1) {
-    const blk = oEd.read.blockAt(i, oR);
+    const blk = blockAt(oEd, i, oR);
     if (!blk) continue;
     const ch = flowChild(ed, blk);
     const tEd = ch ? N.edFor(ed, ch) : oEd;
@@ -309,7 +324,7 @@ function replaceInTx(ed: Ed, txEd: Ed, tx: Transaction, vs: Vs, ins: string) {
     r?: string
   ) => {
     if (a && f && cmpPt(a, f) < 0) {
-      tx.text.delete({ at: { anchor: a, focus: f }, root: r });
+      textDelete(tx, { at: { anchor: a, focus: f }, root: r });
     }
   };
   const sO = sEp.owner;
@@ -320,9 +335,11 @@ function replaceInTx(ed: Ed, txEd: Ed, tx: Transaction, vs: Vs, ins: string) {
   } else {
     if (sO) {
       const ck = sO.childRoot;
-      const cEnd = tx.points.end([], ck);
+      const cEnd = pointsEnd(tx, [], ck);
       if (!eO && cEnd && cmpPt(sEp.point, cEnd) < 0) {
-        txEd.update.slice.delete({ at: mkSel(sEp.point, cEnd, ck), root: ck });
+        txEd.update((t) => {
+          t.run(DeleteSlice, { at: mkSel(sEp.point, cEnd, ck), root: ck });
+        });
         const c = tx.selection();
         if (c?.kind === 'text' && c.root === ck) land = c.anchor;
       } else del(sEp.point, cEnd, ck);
@@ -332,8 +349,15 @@ function replaceInTx(ed: Ed, txEd: Ed, tx: Transaction, vs: Vs, ins: string) {
     if (sO && eO) {
       for (let bi = hi; bi >= lo; bi -= 1) {
         const ch = flowChild(ed, tx.children(oR)[bi]);
-        if (ch) del(tx.points.start([], ch), tx.points.end([], ch), ch);
-        else tx.removeNodes([], bi, 1, oR);
+        if (ch) del(pointsStart(tx, [], ch), pointsEnd(tx, [], ch), ch);
+        else {
+          nodesReplaceChildren(tx, [], {
+            at: [],
+            count: 1,
+            index: bi,
+            root: oR,
+          });
+        }
       }
     } else if (lo <= hi) {
       const ranges: Array<{ anchor: Point; focus: Point }> = [];
@@ -347,23 +371,25 @@ function replaceInTx(ed: Ed, txEd: Ed, tx: Transaction, vs: Vs, ins: string) {
       for (let bi = lo; bi <= hi; bi += 1) {
         const ch = flowChild(ed, tx.children(oR)[bi]);
         if (ch) {
-          push(seg ? tx.points.end([bi - 1], oR) : null);
-          del(tx.points.start([], ch), tx.points.end([], ch), ch);
+          push(seg ? pointsEnd(tx, [bi - 1], oR) : null);
+          del(pointsStart(tx, [], ch), pointsEnd(tx, [], ch), ch);
         } else if (!seg) {
           seg =
-            !sO && bi === lo ? sEp.point : (tx.points.start([bi], oR) ?? null);
+            !sO && bi === lo ? sEp.point : (pointsStart(tx, [bi], oR) ?? null);
         }
       }
-      push(eO ? tx.points.end([hi], oR) : eEp.point);
+      push(eO ? pointsEnd(tx, [hi], oR) : eEp.point);
       for (let i = ranges.length - 1; i >= 0; i -= 1) {
-        tx.text.delete({ at: ranges[i], root: oR });
+        textDelete(tx, { at: ranges[i], root: oR });
       }
     }
-    if (eO) del(tx.points.start([], eO.childRoot), eEp.point, eO.childRoot);
+    if (eO) del(pointsStart(tx, [], eO.childRoot), eEp.point, eO.childRoot);
   }
   const rKey = sO ? sO.childRoot : oKey;
   const r = N.nk(rKey);
-  if (ins.length) tx.insertText(land.path, land.offset, ins, r);
+  if (ins.length) {
+    textInsertAt(tx, { offset: land.offset, path: land.path }, ins, r);
+  }
   tx.setSelection(
     collapsedSel({ offset: land.offset + ins.length, path: land.path }, r)
   );
@@ -735,7 +761,7 @@ function attachNestedPluginEvents(el: El, rv: Ed) {
           add(cur.spec?.on);
         }
         if (!list.size) continue;
-        const { api } = rv.plugin(entry.handle);
+        const { api } = rv._resolvePlugin(entry.key, entry.handle);
         for (const h of list) {
           if (h({ api, editor: rv, event: synth }) === true) {
             // native-override: nested plugin handler returned true to claim event and cancel default behavior
@@ -819,7 +845,7 @@ function focusPort(
   o?: { preventScroll?: boolean; root?: string }
 ) {
   const ps = o?.preventScroll ?? true;
-  const curSel = ed.read.selection();
+  const curSel = selectionGet(ed);
   const selKey = selKeyOf(curSel);
   const tKey =
     (typeof o?.root === 'string' ? o.root : undefined) ?? selKey ?? vk;
@@ -940,7 +966,7 @@ export function attachCrossRootController(
       const b = bEdge(nr, adj, adj < idx);
       if (!b || cmpPt(anchor, b) !== 0) return false;
     }
-    ed.tx((tx) => tx.selection.setNodes([[idx]], { root: nr }), {
+    ed.tx((tx) => selectionSetNodes(tx, [[idx]], { root: nr }), {
       origin: 'input:crossRootMove',
       save: false,
     });
@@ -954,7 +980,7 @@ export function attachCrossRootController(
     if (vs.viewportBacked) return;
     const txEd = N.multiEd(ed);
     const undo = () => {
-      S.RESTORED_VER.set(model, model.read.version());
+      S.RESTORED_VER.set(model, model.state.version);
       wProj(ed, vs);
       clear();
       ov.sync();
@@ -978,14 +1004,14 @@ export function attachCrossRootController(
     );
     wProj(ed, null);
     if (meta?.origin === 'input:crossRootEnter') {
-      txEd
-        .update({ merge: true, origin: meta.origin })
-        .break.insert({ root: res.rootKey });
+      txEd.update({ merge: true, origin: meta.origin }, (tx) => {
+        tx.run(InsertBreak, { root: res.rootKey });
+      });
     }
     const fEl = mEl(ed, res.rootKey, res.owner);
     if (fEl) {
       if (doc.activeElement !== fEl) foc(fEl);
-      wSel(txEd, res.rootKey, fEl, txEd.read.selection());
+      wSel(txEd, res.rootKey, fEl, selectionGet(txEd));
     }
   };
   const seedClip = () => {
@@ -1017,7 +1043,7 @@ export function attachCrossRootController(
     const dOff = hit?.offset ?? 0;
     const hitEd = nearEd(hitEl) ?? nearEd(dn);
     const isOuter = (bi: number) => {
-      const b = ed.read.blockAt(bi, nr);
+      const b = blockAt(ed, bi, nr);
       return !b || !firstChild(b);
     };
     const mk = (editable: El, pt: Point, owner?: Owner, ch?: boolean): Hit => ({
@@ -1138,7 +1164,7 @@ export function attachCrossRootController(
     const sh = Boolean(o?.shift);
     const px = o?.prefX;
     const txt = (r: string | undefined, pt: Point) => {
-      const n = edOf(r).read.node(pt.path, r);
+      const n = nodeGet(edOf(r), pt.path, r);
       return n && isTextNode(n) ? n.text : '';
     };
     const mk = (pt: Point, t?: Owner, tEl?: El | null) => ({
@@ -1186,7 +1212,7 @@ export function attachCrossRootController(
     let entering = false;
     let first = true;
     while (true) {
-      const node = block >= 0 ? edOf(tRoot).read.blockAt(block, tRoot) : null;
+      const node = block >= 0 ? blockAt(edOf(tRoot), block, tRoot) : null;
       const ck = flowChild(ed, node);
       if (ck) {
         entering = true;
@@ -1196,7 +1222,7 @@ export function attachCrossRootController(
           ownerRoot: tRoot ?? 'main',
         };
         tRoot = ck;
-        block = back ? edOf(ck).read.children(ck).length - 1 : 0;
+        block = back ? childrenGet(edOf(ck), ck).length - 1 : 0;
         break;
       }
       if (node && (!first || !owner || (vert && !fn))) break;
@@ -1274,10 +1300,10 @@ export function attachCrossRootController(
     if (!fromEmptySet && !owned(tgt)) return;
 
     if (key === 'Delete' || key === 'Backspace' || (mod && lo === 'x')) {
-      const cur = ed.read.selection();
+      const cur = selectionGet(ed);
       if (cur?.kind === 'text' && (cur.root ?? 'main') === vk) {
         const idx = cur.focus.path[0];
-        const node = ed.read.blockAt(idx, nr);
+        const node = blockAt(ed, idx, nr);
         const ck = node && firstChild(node);
         if (ck && isSetBlk(ed, node, ck)) selectSetOwner(idx, cur.anchor);
       }
@@ -1418,7 +1444,7 @@ export function attachCrossRootController(
       nr === undefined &&
       hasFlow(ed, nr)
     ) {
-      const curSel = ed.read.selection();
+      const curSel = selectionGet(ed);
       const sa =
         !curSel || N.nk(selectionRoot(curSel)) === nr ? selectAllVs() : null;
       if (sa) {
@@ -1441,9 +1467,9 @@ export function attachCrossRootController(
     if (!isArrow || ((mod || altKey) && !isMetaV && !isWordA)) return;
 
     const fCopy = nr === undefined ? N.getFocusedContentRootCopy(ed) : null;
+    const childView = fCopy?.childRoot ? rView(ed, fCopy.childRoot) : null;
     const sel =
-      ed.read.selection() ??
-      (fCopy?.childRoot ? rView(ed, fCopy.childRoot)?.read.selection() : null);
+      selectionGet(ed) ?? (childView ? selectionGet(childView) : null);
     if (sel?.kind !== 'text') return;
     const selRoot = N.nk(sel.root);
     let aRoot: string | undefined = nr;
@@ -1471,7 +1497,7 @@ export function attachCrossRootController(
       }
       const oNorm = N.nk(aOwner?.ownerRoot);
       const oBlk = aOwner
-        ? edOf(oNorm).read.node(aOwner.ownerPath, oNorm)
+        ? nodeGet(edOf(oNorm), aOwner.ownerPath, oNorm)
         : null;
       const inFlow =
         aOwner &&
@@ -1490,7 +1516,7 @@ export function attachCrossRootController(
     const aEd = edOf(aRoot);
     const edge = bEdge(aRoot, idx, !back);
     if (!edge) return;
-    const curBlk = aEd.read.blockAt(idx, aRoot);
+    const curBlk = blockAt(aEd, idx, aRoot);
     const curC = curBlk && firstChild(curBlk);
     const onSet = Boolean(curC && isSetBlk(ed, curBlk, curC));
     const caret = vert ? caretClientRect(aEl) : null;
@@ -1500,7 +1526,7 @@ export function attachCrossRootController(
     if (!onSet && !atEdge) return;
 
     const adj = idx + delta;
-    const sib = adj < 0 ? null : aEd.read.blockAt(adj, aRoot);
+    const sib = adj < 0 ? null : blockAt(aEd, adj, aRoot);
     const ck = sib ? firstChild(sib) : null;
     const tOwn = ck
       ? { childRoot: ck, ownerPath: [adj], ownerRoot: aKey }
@@ -1527,7 +1553,7 @@ export function attachCrossRootController(
         writeEdSel(slotEl, slotEl, 0, slotEl, 0);
       } else {
         if (fromEmptySet && doc.activeElement !== aEl) foc(aEl);
-        wSel(aEd, aKey, aEl, aEd.read.selection());
+        wSel(aEd, aKey, aEl, selectionGet(aEd));
       }
       return;
     }
@@ -1592,13 +1618,13 @@ export function attachCrossRootController(
     const tEd = rView(ed, k) ?? model;
     const apply = () => {
       if (disposed || !tEl.isConnected) return;
-      const lat = tEd.read.selection();
+      const lat = selectionGet(tEd);
       if (lat && selKeyOf(lat) === k) focusWrite(ed, tEd, k, tEl, lat);
     };
     apply();
     defer(() => {
       if (tEl.isConnected) apply();
-      else if (model.read.selection()) restoreFocusForCommit(k, forkMap);
+      else if (selectionGet(model)) restoreFocusForCommit(k, forkMap);
     });
   };
   const handleCrossRootCommit = (commit: Commit, localSel: Sel | null) => {
@@ -1696,7 +1722,7 @@ export function attachCrossRootController(
         created.has(selKey)
       ) {
         defer(() => {
-          const lat = model.read.selection();
+          const lat = selectionGet(model);
           if (!lat || selKeyOf(lat) !== selKey) return;
           const a = doc.activeElement;
           const onTgt =
@@ -1739,8 +1765,7 @@ export function attachCrossRootController(
     // native-override: cross-root projected view selection spans separate roots with no native range
     ev.preventDefault();
     if (cd) {
-      const { clipboard } = ed.api.dom;
-      if (sa && clipboard.writeSelection) clipboard.writeSelection(cd);
+      if (sa) writeClipboardSelection(ed, cd);
       else {
         const text = extractText(ed, active);
         const content = text
@@ -1751,8 +1776,7 @@ export function attachCrossRootController(
           slice: { content, openEnd: 1, openStart: 1 },
           text,
         };
-        if (clipboard.writeSlice) clipboard.writeSlice(cd, pay);
-        else cd.setData('text/plain', text);
+        writeClipboardSlice(ed, cd, pay);
       }
     }
     if (kind === 'copy') {
@@ -1764,7 +1788,7 @@ export function attachCrossRootController(
       wProj(ed, null);
       ed.tx(
         (tx) =>
-          tx.text.delete({
+          textDelete(tx, {
             at: { anchor: sa.anchor.point, focus: sa.focus.point },
             root: nr,
           }),
@@ -1774,7 +1798,7 @@ export function attachCrossRootController(
       );
       ov.sync();
       if (doc.activeElement !== el) foc(el);
-      wSel(ed, vk, el, ed.read.selection());
+      wSel(ed, vk, el, selectionGet(ed));
     } else replaceProjected(active, '', { origin: 'input:cut' });
   };
   const onBeforeInput = (raw: Event) => {
@@ -1873,7 +1897,7 @@ export function attachCrossRootController(
       return;
     }
     const prev =
-      hit.editable === el && (isDir || isRight) ? ed.read.selection() : null;
+      hit.editable === el && (isDir || isRight) ? selectionGet(ed) : null;
     const prevIdx = prev?.kind === 'text' ? (prev.anchor.path[0] ?? 0) : -1;
     const hitIdx = hit.endpoint.point.path[0] ?? 0;
     const cross =
@@ -2003,7 +2027,7 @@ export function attachCrossRootController(
         : null;
       if (lift) {
         const next = mkSel(outPt, lift, nr);
-        if (!N.sameRootSel(ed.read.selection(), next, vk)) {
+        if (!N.sameRootSel(selectionGet(ed), next, vk)) {
           setSel(ed, next, 'input:prose-to-set-lift');
         }
         wSel(ed, vk, el, next);
@@ -2079,7 +2103,7 @@ export function attachCrossRootController(
       PENDING_FOCUS.delete(model);
       defer(() => {
         if (!el.isConnected) return;
-        const lat = ed.read.selection();
+        const lat = selectionGet(ed);
         if (lat && selKeyOf(lat) === vk) focusWrite(ed, ed, vk, el, lat);
       });
     }
@@ -2094,7 +2118,7 @@ export function attachCrossRootController(
   const shouldAct = () =>
     nr !== undefined ||
     Boolean(EDITOR_INTERNALS.get(ed)?.isView) ||
-    Object.keys(ed.read.value().roots ?? {}).length > 0 ||
+    Object.keys(valueGet(ed).roots ?? {}).length > 0 ||
     S.getMountedRootKeys(ed).size > 1 ||
     rProj(ed) !== null;
   const activate = () => {
@@ -2112,7 +2136,7 @@ export function attachCrossRootController(
     if (!ownFoc(el)) return;
     focused = true;
     recFocus(ed, vk, el);
-    const cur = ed.read.selection();
+    const cur = selectionGet(ed);
     if (supFocusRestore) {
       if (cur && selKeyOf(cur) === vk) savedSel = cur;
       return;
@@ -2138,7 +2162,7 @@ export function attachCrossRootController(
     if (exp) {
       defer(() => {
         if (!ownFoc(el)) return;
-        const lat = ed.read.selection();
+        const lat = selectionGet(ed);
         const isExp =
           lat?.kind === 'text' &&
           (lat.root ?? 'main') === vk &&
@@ -2149,7 +2173,7 @@ export function attachCrossRootController(
   };
   const onBlur = () => {
     focused = false;
-    const s = ed.read.selection();
+    const s = selectionGet(ed);
     if (s && selKeyOf(s) === vk) {
       S.saveRootSelection(ed, vk, s);
       savedSel = s;
@@ -2215,7 +2239,7 @@ export function attachCrossRootController(
   const offNested = isNested ? attachNestedPluginEvents(el, ed) : undefined;
 
   const unsubCommit = ed.subscribeCommit((commit: Commit) => {
-    const localSel = ed.read.selection();
+    const localSel = selectionGet(ed);
     const needsAct =
       !offEv &&
       (commit.steps.some((s) => s.kind === 'rootOp') ||

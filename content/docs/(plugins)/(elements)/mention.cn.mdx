@@ -116,13 +116,10 @@ export const editor = createEditor({
 ```tsx
 <InlineComboboxItem
   onSelect={(tx) => {
-    tx.plugin(MentionPlugin).insert(
-      {
+    mentionInsert(tx, {
         label: item.label,
         ref: item.ref,
-      },
-      { trailingSpace: true }
-    );
+      }, { trailingSpace: true });
   }}
 >
   {item.label}

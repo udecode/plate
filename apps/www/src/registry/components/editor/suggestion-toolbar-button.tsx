@@ -1,7 +1,8 @@
 'use client';
 
 import { PencilLineIcon } from 'lucide-react';
-import { AuthoredPlugin } from 'platejs/authored';
+import { isEditorViewing } from 'platejs';
+import { authoredView, authoredSetView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
@@ -25,16 +26,13 @@ function SuggestionToolbarButtonContent({ className }: { className?: string }) {
   const readOnly = useEditorReadOnly();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const authored = editor.plugin(AuthoredPlugin);
   const guard = useEditorActionGuard();
-  const view = useEditorSelector(
-    (current) => current.plugin(AuthoredPlugin).read.view(),
-    { dependsOn: 'authored' }
-  );
-  const viewing = useEditorSelector(
-    (current) => current.read.view.isViewing(),
-    { dependsOn: 'readOnly' }
-  );
+  const view = useEditorSelector((current) => authoredView(current), {
+    dependsOn: 'authored',
+  });
+  const viewing = useEditorSelector((current) => isEditorViewing(current), {
+    dependsOn: 'readOnly',
+  });
   const syncReadOnly =
     syncApi !== null &&
     (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
@@ -52,7 +50,7 @@ function SuggestionToolbarButtonContent({ className }: { className?: string }) {
       pressed={isSuggesting}
       onClick={() => {
         if (lockedSuggesting || (guard && !guard('suggestion'))) return;
-        authored.api.setView({ intent: isSuggesting ? 'edit' : 'propose' });
+        authoredSetView(editor, { intent: isSuggesting ? 'edit' : 'propose' });
       }}
       tooltip={isSuggesting ? 'Turn off suggesting' : 'Suggest edits'}
     >

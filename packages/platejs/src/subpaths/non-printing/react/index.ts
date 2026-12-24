@@ -17,6 +17,11 @@ import {
   BaseNonPrintingPlugin,
   collectNonPrintingEntryDecorations,
   getNonPrintingBreakElementKind,
+  getNonPrintingSessionStore,
+  getNonPrintingViewStore,
+  nonPrintingIsEnabled,
+  nonPrintingSetEnabled,
+  nonPrintingToggle,
   resolveNonPrintingSymbols,
 } from '../../../features/non-printing';
 import {
@@ -26,6 +31,8 @@ import {
   useOptionalEditor,
 } from '../../react';
 import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
+
+export { nonPrintingIsEnabled, nonPrintingSetEnabled, nonPrintingToggle };
 
 const EMPTY_SUBSCRIBE = () => () => {};
 const RETURN_FALSE = () => false;
@@ -77,9 +84,9 @@ function syncNonPrintingBlockWidgets(
   }
   if (!enabled) return;
 
-  const plugin = editor.plugin(BaseNonPrintingPlugin);
+  const installed = editor.kit.pluginsByKey.has('non_printing');
   const symbols = resolveNonPrintingSymbols(
-    plugin.installed ? plugin.state.get('symbols') : undefined
+    installed ? getNonPrintingSessionStore(editor).get('symbols') : undefined
   );
   const ownerDoc = host.ownerDocument;
   const elements = host.querySelectorAll<HTMLElement>(
@@ -201,11 +208,15 @@ export const NonPrintingPlugin = toReactPlugin(
         readonly editor: Editor;
         readonly entry: readonly [Descendant, Path];
       }) => {
-        const plugin = editor.plugin(BaseNonPrintingPlugin);
-        if (!plugin.installed || !plugin.api.isEnabled()) {
+        if (
+          !editor.kit.pluginsByKey.has('non_printing') ||
+          !nonPrintingIsEnabled(editor)
+        ) {
           return [];
         }
-        const symbols = resolveNonPrintingSymbols(plugin.state.get('symbols'));
+        const symbols = resolveNonPrintingSymbols(
+          getNonPrintingSessionStore(editor).get('symbols')
+        );
         const decorations = collectNonPrintingEntryDecorations(
           editor,
           entry,
@@ -241,40 +252,41 @@ export type UseNonPrintingResult = Readonly<{
  */
 export function useNonPrinting(): UseNonPrintingResult {
   const editor = useOptionalEditor();
-  const plugin = editor?.plugin(NonPrintingPlugin);
-  const installed = plugin?.installed ?? false;
+  const installed = Boolean(editor?.kit.pluginsByKey.has('non_printing'));
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
-      if (!installed || !plugin) return EMPTY_SUBSCRIBE();
+      if (!installed || !editor) return EMPTY_SUBSCRIBE();
 
-      const unsubscribeView = plugin.viewStore.subscribe(onStoreChange);
-      const unsubscribeStore = plugin.store.subscribe(onStoreChange);
+      const unsubscribeView =
+        getNonPrintingViewStore(editor).subscribe(onStoreChange);
+      const unsubscribeStore =
+        getNonPrintingSessionStore(editor).subscribe(onStoreChange);
 
       return () => {
         unsubscribeView();
         unsubscribeStore();
       };
     },
-    [installed, plugin]
+    [editor, installed]
   );
 
   const getSnapshot = useCallback(
-    () => (installed && plugin ? plugin.api.isEnabled() : false),
-    [installed, plugin]
+    () => (installed && editor ? nonPrintingIsEnabled(editor) : false),
+    [editor, installed]
   );
 
   const enabled = useSyncExternalStore(subscribe, getSnapshot, RETURN_FALSE);
 
   const setEnabled = useCallback(
     (next: boolean) =>
-      installed && plugin ? plugin.api.setEnabled(next) : false,
-    [installed, plugin]
+      installed && editor ? nonPrintingSetEnabled(editor, next) : false,
+    [editor, installed]
   );
 
   const toggle = useCallback(
-    () => (installed && plugin ? plugin.api.toggle() : false),
-    [installed, plugin]
+    () => (installed && editor ? nonPrintingToggle(editor) : false),
+    [editor, installed]
   );
 
   return { enabled, installed, setEnabled, toggle };

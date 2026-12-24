@@ -61,7 +61,7 @@ const editor = useCreateEditor({
 Install `platejs` and register `NonPrintingPlugin` (React) or `BaseNonPrintingPlugin` (headless):
 
 ```tsx
-import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
+import { NonPrintingPlugin, useNonPrinting, nonPrintingSetEnabled, nonPrintingToggle } from 'platejs/non-printing/react';
 import { useCreateEditor } from 'platejs/react';
 
 const editor = useCreateEditor({
@@ -77,10 +77,8 @@ const editor = useCreateEditor({
     }),
   ],
 });
-
-const nonPrinting = editor.plugin(NonPrintingPlugin);
-nonPrinting.api.setEnabled(true);
-nonPrinting.api.toggle();
+nonPrintingSetEnabled(editor, true);
+nonPrintingToggle(editor);
 ```
 
 For headless editors or custom decoration renderers without React, import `BaseNonPrintingPlugin`, `DEFAULT_NON_PRINTING_SYMBOLS`, `resolveNonPrintingSymbols`, `collectNonPrintingTextDecorations`, and `collectNonPrintingEntryDecorations` from `platejs`.

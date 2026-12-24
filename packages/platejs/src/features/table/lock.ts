@@ -1,4 +1,9 @@
-import { type Editor, LockPolicyPort, type Path } from '../../core';
+import {
+  type Editor,
+  LockPolicyPort,
+  type Path,
+  selectionGet,
+} from '../../core';
 import { resolveBorderTargetScope } from './borders';
 import { isTableGridLocked } from './presentation.internal';
 import { readTableCellInfo, resolveTableEntryForTarget } from './queries-cell';
@@ -26,7 +31,7 @@ export function computeTableLockState(
   if (!lockPort) return UNLOCKED_TABLE_LOCK_STATE;
 
   const tableSel = readTableSelectionInfo(editor);
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   const selRoot =
     sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
 

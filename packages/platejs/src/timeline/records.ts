@@ -1,4 +1,5 @@
 import type { Editor } from '../core';
+import { recordsGet } from '../core';
 import { getTimelineInternalController } from './clock';
 import { isValidStoredEasing } from './math';
 import type {
@@ -89,7 +90,7 @@ export function bindTimelineRecordTrack<
   const { filter, toKeyframe } = options;
 
   const projectFromView = () => {
-    const allRecords = editor.read.records();
+    const allRecords = recordsGet(editor);
     const collection = Object.hasOwn(allRecords, setName)
       ? allRecords[setName]
       : undefined;

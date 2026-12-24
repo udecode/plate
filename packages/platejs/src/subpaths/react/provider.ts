@@ -16,12 +16,19 @@ import React, {
 
 import {
   AuthoredPolicyPort,
+  canRedo,
+  canUndo,
   type Commit,
   type Descendant,
   type DocumentValue,
   type Editor as CoreEditor,
+  getEditableElement,
+  hasHistory,
+  redo,
   sameValue,
   type Selection,
+  textString,
+  undo,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { createCoreEditorView } from '../../core/scope';
@@ -30,7 +37,9 @@ import {
   setEditorViewAuthored,
   type ViewAuthoredState,
 } from '../../core/view-authored-state';
-import { isComposingKeyEvent, isHotkey } from '../../dom';
+import { isComposingKeyEvent } from '../../dom';
+import { historyKey } from '../../dom/input/android';
+import { usesAppleDOMHotkeys } from '../../dom/platform';
 import {
   EditorContext,
   EditorReadOnlyContext,
@@ -55,7 +64,6 @@ import {
   focusEditableWithSelection,
   resolveHostBlockPath,
 } from '../foreign-surface/react/hooks';
-import { getEditorHistoryPort } from '../history/react/port';
 import {
   getEditorReadOnlyState,
   setEditorReadOnly,
@@ -248,9 +256,7 @@ export interface EditorRootProps<TEditor = Editor> {
 }
 
 const getEdEl = (ed: CoreEditor) =>
-  EDITOR_DOM_RUNTIME.get(ed)?.editableElement ??
-  ed.api?.dom?.editable?.() ??
-  null;
+  EDITOR_DOM_RUNTIME.get(ed)?.editableElement ?? getEditableElement(ed) ?? null;
 const normMain = (r?: string) => (r === 'main' ? undefined : r);
 
 function bindNestedKeyDown(
@@ -303,7 +309,7 @@ function EditorRootObservers({
     const scopes = ctrl?.getViewScopeChain?.();
     if (scopes?.some((s) => s.rawOptions?.document)) return undefined;
     const lens = scopes?.some((s) => s.lens);
-    const root = props.root ?? editor.read.view.root();
+    const root = props.root ?? editor.state.root;
     const scoped = (sel: Selection | null) =>
       !root || (sel && resolveSelectionRoot(sel) === root) ? sel : null;
     const observed = lens ? editor : source;
@@ -354,7 +360,7 @@ function EditorRootObservers({
       }
       if (phase & 2 && cb.onTextChange && commit.changed.has('text')) {
         invoke(
-          () => cb.onTextChange?.({ ...ev, text: editor.read.text.string([]) }),
+          () => cb.onTextChange?.({ ...ev, text: textString(editor, []) }),
           'text-change-listener'
         );
       }
@@ -394,7 +400,7 @@ function EditorRootObservers({
       : undefined;
     const sCommit = observed.subscribe((c) => enqueue(c, 4));
     if (last.current?.editor !== editor) {
-      last.current = { editor, version: editor.read.version() };
+      last.current = { editor, version: editor.state.version };
     }
     const cur = observed.lastCommit();
     if (cur && cur.version > last.current.version) enqueue(cur, 7);
@@ -437,7 +443,7 @@ function ScopedContentHost({
     props.disabled || (props.readOnly ?? meta?.readOnly ?? ctxRo)
   );
   const isNested = Boolean(meta?.nested);
-  const normParent = normMain(parentEd?.read?.view?.root?.());
+  const normParent = normMain(parentEd?.state.root);
   const resolvedRoot = normMain(props.root ?? rootCtx?.root ?? normParent);
   const source = meta?.source ?? parentEd;
   const [hostGen, replaceHost] = useReducer((n: number) => n + 1, 0);
@@ -675,7 +681,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
           ...(scopedAuthored && { authored: scopedAuthored }),
           ...(lens !== undefined && { lens }),
           ...(readOnly !== undefined && { readOnly }),
-          root: root ?? editor.read.view.root() ?? 'main',
+          root: root ?? editor.state.root ?? 'main',
         })
       : null;
     if (view && readOnly === true) setEditorViewing(view, true);
@@ -777,17 +783,21 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
         cfg.undo === 'host' &&
         !isNativeTextControlTarget(event.composedPath?.()[0] ?? event.target)
       ) {
-        const redo = isHotkey(['mod+shift+z', 'mod+y'], event);
-        if (redo || isHotkey('mod+z', event)) {
-          const port = getEditorHistoryPort(parentEd);
-          if (port && ((redo ? port.canRedo?.() : port.canUndo?.()) ?? true)) {
-            // native-override: nested editors can route undo and redo to host history.
-            event.preventDefault();
-            event.stopPropagation();
-            if (redo) port.redo();
-            else port.undo();
-            return;
-          }
+        const mod = usesAppleDOMHotkeys()
+          ? event.metaKey && !event.ctrlKey
+          : event.ctrlKey && !event.metaKey;
+        const isRedo = mod ? historyKey(event) : undefined;
+        if (
+          isRedo !== undefined &&
+          hasHistory(parentEd) &&
+          (isRedo ? canRedo(parentEd) : canUndo(parentEd))
+        ) {
+          // native-override: nested editors can route undo and redo to host history.
+          event.preventDefault();
+          event.stopPropagation();
+          if (isRedo) redo(parentEd);
+          else undo(parentEd);
+          return;
         }
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -898,10 +908,7 @@ export function EditorProvider<TEditor = Editor>({
             ownE ??
             rt?.editableRef.current ??
             (rt?.editableElement as HTMLDivElement | null) ??
-            (core.api?.dom?.editable?.() as
-              | HTMLDivElement
-              | null
-              | undefined) ??
+            (getEditableElement(core) as HTMLDivElement | null) ??
             mrt?.editableRef.current ??
             (mrt?.editableElement as HTMLDivElement | null) ??
             null

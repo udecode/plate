@@ -10,6 +10,7 @@ import {
   PinIcon,
   QuoteIcon,
 } from 'lucide-react';
+import { getEditableElement, nodesById, resolveDOMNode } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -1557,15 +1558,15 @@ export function jumpToEditorBlockAnchor(
     root?: ParentNode | null;
   }>
 ): boolean {
-  const root = target.root ?? editor.api.dom.editable();
+  const root = target.root ?? getEditableElement(editor);
   const quote = target.quote ? trimExcerpt(target.quote) : '';
   let element: HTMLElement | null = null;
 
   if (target.blockId) {
-    const entry = editor.read.nodes.byId(target.blockId);
+    const entry = nodesById(editor, target.blockId);
 
     try {
-      element = entry ? editor.api.dom.resolveDOMNode(entry.key) : null;
+      element = entry ? resolveDOMNode(editor, entry.key) : null;
     } catch {
       element = null;
     }

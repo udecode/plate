@@ -170,7 +170,7 @@ This choice is never automatic. Do not switch renderers at a character
 threshold, and do not combine a block adapter with whole-document
 virtualization.
 
-`FindKit` (`FindBar`) and `editor.api.dom.scrollIntoView` scroll matches inside
+`FindKit` (`FindBar`) and `scrollEditorIntoView` scroll matches inside
 scrollable and tall CodeMirror blocks below sticky headers. CodeMirror search
 (`Mod+F`) also searches inside the active block. Browser page Find can inspect
 only the mounted viewport DOM. The copy button and print layout use the full
@@ -320,7 +320,7 @@ editor kit installs no renderer. An app that draws diagrams adds one to its copy
 of the insert menu:
 
 ```tsx
-import { BaseCodeBlockPlugin } from 'platejs';
+import { BaseCodeBlockPlugin, codeBlockInsert } from 'platejs';
 
 const insertItem = {
   icon: <WorkflowIcon />,
@@ -329,9 +329,9 @@ const insertItem = {
   onSelect: () => {
     const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
-    if (!codeBlock.installed || editor.read.view.isReadOnly()) return;
+    if (!codeBlock.installed || editor.state.readOnly) return;
 
-    codeBlock.update.insert({ language: 'mermaid' }, { select: true });
+    codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
 };
 ```
@@ -482,7 +482,7 @@ For the runtime model, see [Plugin Input Rules](/docs/plugin-input-rules).
 Add a structural action that calls `BaseCodeBlockPlugin` directly. Enable it only for a contiguous sibling selection with one homogeneous active state.
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS } from 'platejs';
+import { BaseCodeBlockPlugin, PLUGINS, codeBlockToggle } from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
@@ -491,9 +491,9 @@ const turnIntoItem = {
   onSelect: () => {
     const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
-    if (!codeBlock.installed || editor.read.view.isReadOnly()) return;
+    if (!codeBlock.installed || editor.state.readOnly) return;
 
-    codeBlock.update.toggle();
+    codeBlockToggle(editor);
   },
 };
 ```
@@ -503,7 +503,7 @@ const turnIntoItem = {
 Add an item whose callback calls the installed code-block feature:
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS } from 'platejs';
+import { BaseCodeBlockPlugin, PLUGINS, codeBlockInsert } from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
@@ -512,9 +512,9 @@ const insertItem = {
   onSelect: () => {
     const codeBlock = editor.plugin(BaseCodeBlockPlugin);
 
-    if (!codeBlock.installed || editor.read.view.isReadOnly()) return;
+    if (!codeBlock.installed || editor.state.readOnly) return;
 
-    codeBlock.update.insert({}, { select: true });
+    codeBlockInsert(editor, {}, { select: true });
   },
 };
 ```
@@ -543,11 +543,11 @@ Produces transient syntax decorations with Lowlight. Syntax tokens are not store
 Install `CodeBlockPlugin`, then mutate code blocks through its command group.
 
 ```tsx
-editor.update.codeBlock.insert();
-editor.update.codeBlock.toggle();
-editor.update.codeBlock.tab();
-editor.update.codeBlock.untab();
-editor.update.codeBlock.selectAll();
+codeBlockInsert(editor);
+codeBlockToggle(editor);
+codeBlockTab(editor);
+codeBlockUntab(editor);
+codeBlockSelectAll(editor);
 ```
 
 - `insert()` converts an empty selected block in place. For non-empty or

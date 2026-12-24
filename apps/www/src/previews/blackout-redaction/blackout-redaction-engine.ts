@@ -14,13 +14,20 @@ import {
   nodeAt,
   nodeText,
   nodeTexts,
+  historySnapshot,
+  nodesById,
+  nodesSet,
+  nodesUnset,
+  valueGet,
+  undo,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
-  BaseInkPlugin,
   type InkCopy,
   type InkLine,
   type InkMark,
+  inkRemove,
+  inkMark,
 } from 'platejs/ink';
 import { scanMigrationDlpMatches } from 'platejs/workspace/migrator';
 
@@ -557,13 +564,14 @@ export const redactSensitiveSpans = (
 
   editor.update((tx) => {
     for (const span of spans) {
-      const entry = tx.nodes.byId(span.blockId);
+      const entry = nodesById(tx, span.blockId);
       if (!entry || !isElementNode(entry.node)) continue;
       const anchor = pointAtOffset(entry.node, entry.path, span.start);
       const focus = pointAtOffset(entry.node, entry.path, span.end);
       if (!anchor || !focus) continue;
 
-      tx.nodes.set(
+      nodesSet(
+        tx,
         { [REDACTION_MARK]: true },
         { at: { anchor, focus }, match: isTextNode, split: true }
       );
@@ -579,16 +587,15 @@ export const applyBlackoutTargets = (
   markId: string,
   targets: readonly BlackoutTarget[]
 ): number => {
-  const ink = editor.plugin(BaseInkPlugin);
-  if (ink.read.mark(markId)) {
+  if (inkMark(editor, markId)) {
     const history = editor.plugin(HistoryPlugin);
-    if (history.installed && editor.read.history().undos.length > 0) {
-      history.api.undo();
+    if (history.installed && historySnapshot(editor).undos.length > 0) {
+      undo(editor);
     }
-    if (ink.read.mark(markId)) {
+    if (inkMark(editor, markId)) {
       editor.update((tx) => {
         tx.history.skip();
-        tx.plugin(BaseInkPlugin).remove([markId]);
+        inkRemove(tx, [markId]);
       });
     }
   }
@@ -600,7 +607,7 @@ export const clearRedactionAt = (
   parentPath: Path,
   text: object
 ): boolean => {
-  const parent = nodeAt(editor.read.value(), parentPath);
+  const parent = nodeAt(valueGet(editor), parentPath);
   if (!parent || !isElementNode(parent)) return false;
 
   const siblings = parent.children;
@@ -614,7 +621,7 @@ export const clearRedactionAt = (
 
   const lastNode = siblings[last];
   editor.update((tx) => {
-    tx.nodes.unset(REDACTION_MARK, {
+    nodesUnset(tx, REDACTION_MARK, {
       at: {
         anchor: { offset: 0, path: [...parentPath, first] },
         focus: {

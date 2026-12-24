@@ -1,10 +1,13 @@
 import { cn } from 'cn';
+import { nodesGet } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
   BaseTableRowPlugin,
   countTableLeadingHeaderRows,
+  tableColumnWidths,
+  tableCell,
 } from 'platejs/table';
 import * as React from 'react';
 
@@ -13,9 +16,7 @@ export function TableElementStatic({
   ...props
 }: EditorElementProps<typeof BaseTablePlugin>) {
   const { element } = props;
-  const columnCount = props.editor
-    .plugin(BaseTablePlugin)
-    .api.columnWidths(element).length;
+  const columnCount = tableColumnWidths(props.editor, element).length;
   const columnWidths = Array.isArray(element.columnWidths)
     ? element.columnWidths
     : undefined;
@@ -130,10 +131,9 @@ export function TableCellElementStatic(
 ) {
   const { editor, element, path } = props;
   const isHeader = element.header === true;
-  const table = editor.plugin(BaseTablePlugin);
   const tableElement =
     path.length >= 2
-      ? editor.read.nodes.get(path.slice(0, -2), { type: BaseTablePlugin })?.[0]
+      ? nodesGet(editor, path.slice(0, -2), { type: BaseTablePlugin })?.[0]
       : undefined;
   const compact = tableElement?.density === 'compact';
   const striped = tableElement?.striped === true;
@@ -142,7 +142,7 @@ export function TableCellElementStatic(
     ? countTableLeadingHeaderRows(tableElement)
     : 0;
 
-  const info = table.read.cell({ at: path });
+  const info = tableCell(editor, { at: path });
   const { borders, size } = info ?? {
     borders: undefined,
     size: { minHeight: 0, width: 0 },

@@ -13,9 +13,17 @@ import {
   type RootKey,
   defineIndex,
   definePlugin,
+  fieldGet,
   property,
   schema,
   selectionRoot as plateSelectionRoot,
+  nodesInsert,
+  nodesSet,
+  nodesUnset,
+  rootsCreate,
+  rootsReplace,
+  selectionGet,
+  valueGet,
 } from 'platejs';
 import {
   type CrossRefFormat,
@@ -350,9 +358,9 @@ export const BaseSectionBreakPlugin = definePlugin(
 ).extend(() => ({
   activate: ({ afterPublish, editor }) => {
     const clearLegacySections = () => {
-      const field = tryReadPaginationPage(editor.read);
+      const field = tryReadPaginationPage(editor);
       if (!field.installed || !field.value?.sections?.length) return;
-      if (!hasSectionBreak(editor.read.value().children)) return;
+      if (!hasSectionBreak(valueGet(editor).children)) return;
 
       try {
         editor.update({ history: 'skip' }, (tx) => {
@@ -705,10 +713,10 @@ const resolveSectionBodyRoot = (
   editor: Editor,
   explicitRoot?: string
 ): string | null => {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   const candidate =
     explicitRoot ??
-    editor.read.view.root() ??
+    editor.state.root ??
     (selection ? plateSelectionRoot(selection) : undefined) ??
     'main';
 
@@ -728,17 +736,19 @@ const stripSectionsField = (page: PageSettings): PageSettings => {
   return withoutSections;
 };
 
-type PageFieldReader = Readonly<{
-  getField: (field: typeof paginationPageField) => PageSettings | null;
-}>;
+type PageFieldReader =
+  | Editor
+  | Readonly<{
+      getField: (field: typeof paginationPageField) => PageSettings | null;
+    }>;
 
-type PageFieldWriter = PageFieldReader &
-  Readonly<{
-    setField: (
-      field: typeof paginationPageField,
-      value: PageSettings | null
-    ) => void;
-  }>;
+type PageFieldWriter = Readonly<{
+  getField: (field: typeof paginationPageField) => PageSettings | null;
+  setField: (
+    field: typeof paginationPageField,
+    value: PageSettings | null
+  ) => void;
+}>;
 
 const tryReadPaginationPage = (
   reader: PageFieldReader
@@ -746,7 +756,11 @@ const tryReadPaginationPage = (
   | Readonly<{ installed: false; value: null }>
   | Readonly<{ installed: true; value: PageSettings | null }> => {
   try {
-    return { installed: true, value: reader.getField(paginationPageField) };
+    const value =
+      'getField' in reader
+        ? reader.getField(paginationPageField)
+        : fieldGet(reader, paginationPageField);
+    return { installed: true, value };
   } catch {
     return { installed: false, value: null };
   }
@@ -762,7 +776,7 @@ const clearBakedSectionsIfInstalled = (tx: PageFieldWriter): void => {
 };
 
 const targetEditorForRoot = (editor: Editor, root: string): Editor => {
-  const current = editor.read.view.root() ?? 'main';
+  const current = editor.state.root ?? 'main';
   if (current === root) return editor;
   return root === 'main'
     ? createEditorView(editor, { root: undefined })
@@ -780,7 +794,7 @@ export function refreshPageChrome(
   options?: Readonly<{ root?: string }>
 ) {
   const targetRoot = resolveSectionBodyRoot(editor, options?.root) ?? 'main';
-  const docSnapshot = editor.read.value();
+  const docSnapshot = valueGet(editor);
   if (targetRoot !== 'main' && docSnapshot.roots?.[targetRoot] === undefined) {
     return;
   }
@@ -817,7 +831,7 @@ export function refreshPageChrome(
               slug = `${kind}_${counters[kind]}_${n}`;
             }
             taken.add(slug);
-            tx.nodes.set({ bookmark: slug }, { at });
+            nodesSet(tx, { bookmark: slug }, { at });
           }
         } else if (
           node.type === PAGE_CHROME_CROSS_REF_TYPE &&
@@ -828,7 +842,7 @@ export function refreshPageChrome(
             node.targetId,
             pickEnum(CROSS_REF_FORMATS, node.format) ?? 'label-and-number'
           );
-          if (node.label !== label) tx.nodes.set({ label }, { at });
+          if (node.label !== label) nodesSet(tx, { label }, { at });
         }
         if (Array.isArray(node.children)) walk(node.children, at);
       });
@@ -860,7 +874,7 @@ export function insertSectionBreak(
 ) {
   const targetRoot = resolveSectionBodyRoot(editor, options?.root);
   if (!targetRoot) return;
-  const docSnapshot = editor.read.value();
+  const docSnapshot = valueGet(editor);
   if (targetRoot !== 'main' && docSnapshot.roots?.[targetRoot] === undefined) {
     return;
   }
@@ -878,7 +892,8 @@ export function insertSectionBreak(
         ? [Math.min(children.length, (selection.anchor.path[0] ?? 0) + 1)]
         : [children.length];
 
-    tx.nodes.insert(
+    nodesInsert(
+      tx,
       {
         breakType: 'nextPage',
         ...props,
@@ -903,7 +918,7 @@ export function updateSectionBreak(
 ) {
   const targetRoot = resolveSectionBodyRoot(editor, options?.root);
   if (!targetRoot || at.length !== 1) return;
-  const docSnapshot = editor.read.value();
+  const docSnapshot = valueGet(editor);
   if (targetRoot !== 'main' && docSnapshot.roots?.[targetRoot] === undefined) {
     return;
   }
@@ -914,7 +929,7 @@ export function updateSectionBreak(
     const targetNode = children[at[0]];
     if (targetNode?.type !== PAGE_CHROME_SECTION_BREAK_TYPE) return;
 
-    tx.nodes.set(patch, { at });
+    nodesSet(tx, patch, { at });
 
     if (targetRoot === 'main') {
       clearBakedSectionsIfInstalled(tx);
@@ -1039,7 +1054,7 @@ export function applyPageNumberSettings(
       | undefined;
 
     if (!existingTarget) {
-      tx.roots.create(targetRootKey, [
+      rootsCreate(tx, targetRootKey, [
         {
           children: [
             { text: '' },
@@ -1071,7 +1086,7 @@ export function applyPageNumberSettings(
           { text: '' },
         ],
       };
-      tx.roots.replace(targetRootKey, [
+      rootsReplace(tx, targetRootKey, [
         nextFirstBlock as never,
         ...(existingTarget.slice(1) as never[]),
       ]);
@@ -1081,7 +1096,8 @@ export function applyPageNumberSettings(
       | readonly PageChromeNodeLike[]
       | undefined;
     if (existingOpposite && hasPageNumberField(existingOpposite)) {
-      tx.roots.replace(
+      rootsReplace(
+        tx,
         oppositeRootKey,
         stripPageNumberFieldsFromNodes(existingOpposite)
       );
@@ -1112,11 +1128,12 @@ export function applyPageNumberSettings(
       | undefined;
     if (!showOnFirstPage) {
       if (!existingFirst) {
-        tx.roots.create(firstKey, [
+        rootsCreate(tx, firstKey, [
           { children: [{ text: '' }], type: 'paragraph' },
         ]);
       } else if (hasPageNumberField(existingFirst)) {
-        tx.roots.replace(
+        rootsReplace(
+          tx,
           firstKey,
           stripPageNumberFieldsFromNodes(existingFirst)
         );
@@ -1173,7 +1190,7 @@ export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
         (key.startsWith('header:') || key.startsWith('footer:')) &&
         hasPageNumberField(nodes)
       ) {
-        tx.roots.replace(key, stripPageNumberFieldsFromNodes(nodes));
+        rootsReplace(tx, key, stripPageNumberFieldsFromNodes(nodes));
       }
     }
 
@@ -1234,7 +1251,7 @@ export function removeStoryArea(
 
     for (const rootKey of keysToClear) {
       if (roots[rootKey] !== undefined) {
-        tx.roots.replace(rootKey, [
+        rootsReplace(tx, rootKey, [
           { children: [{ text: '' }], type: 'paragraph' },
         ]);
       }
@@ -1254,7 +1271,7 @@ export function removeStoryArea(
           const unsetKeys: string[] = [];
           if (clearStory) unsetKeys.push(storyProp);
           if (clearNumbering) unsetKeys.push('pageNumbering');
-          tx.nodes.unset(unsetKeys, { at: [i] });
+          nodesUnset(tx, unsetKeys, { at: [i] });
         }
       } else {
         let changed = false;
@@ -1273,7 +1290,7 @@ export function removeStoryArea(
           return nextNode;
         });
         if (changed) {
-          tx.roots.replace(bodyRoot, nextNodes);
+          rootsReplace(tx, bodyRoot, nextNodes);
         }
       }
     }

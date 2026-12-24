@@ -26,7 +26,8 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from 'lucide-react';
-import { createEditorView, isElementNode } from 'platejs';
+import { createEditorView, isElementNode, nodeGet, rootsGet } from 'platejs';
+import { boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -56,7 +57,7 @@ import {
   useStrokePath,
 } from 'platejs/board/react';
 import { getActiveElement } from 'platejs/dom';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import { type ImageElement, ImagePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
@@ -723,28 +724,26 @@ export function BoardToolbar() {
       const lock = editor.plugin(BaseLockPlugin);
 
       if (!lock.installed) return selectedFrame.id;
-      if (lock.read.isLocked(selectedFrame.key)) return null;
+      if (isLocked(editor, selectedFrame.key)) return null;
 
-      const owner = editor.read
-        .roots()
-        .find((entry) => entry.root === selectedFrame.root)?.owners[0];
+      const owner = rootsGet(editor).find(
+        (entry) => entry.root === selectedFrame.root
+      )?.owners[0];
       const ownerView =
         owner && createEditorView(editor, { root: owner.root ?? 'main' });
-      const ownerNode = owner && ownerView?.read.node(owner.path);
+      const ownerNode =
+        owner && (ownerView ? nodeGet(ownerView, owner.path) : undefined);
       const boardRef =
         (ownerNode ? ownerView?.key(ownerNode) : null) ?? selectedFrame.root;
 
       if (
         boardRef &&
-        editor
-          .plugin(BoardPlugin)
-          .read.shapes(boardRef)
-          .some(
-            (shape) =>
-              shape.kind === 'shape' &&
-              shape.frame === selectedFrame.id &&
-              lock.read.isLocked(shape.key)
-          )
+        boardShapes(editor, boardRef).some(
+          (shape) =>
+            shape.kind === 'shape' &&
+            shape.frame === selectedFrame.id &&
+            isLocked(editor, shape.key)
+        )
       ) {
         return null;
       }

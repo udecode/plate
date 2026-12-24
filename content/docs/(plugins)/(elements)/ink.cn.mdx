@@ -160,11 +160,11 @@ export function InkEditor() {
 为了支持刷新后的 **Dim** 与 **Bring back**，已处理的笔迹及其保存的块副本仍保留在文档中。如需永久清理，请在 `editor.update` 中调用 `dropDigitized`（或在 `InkSwitchToolbarButton` 菜单中选择 **Drop digitized ink**）：
 
 ```ts
-import { BaseInkPlugin } from 'platejs/ink';
+import { BaseInkPlugin, inkDropDigitized } from 'platejs/ink';
 
 editor.update((tx) => {
   // 清除所有已数字化笔迹，以及不再被任何保留笔迹引用的副本。
-  tx.plugin(BaseInkPlugin).dropDigitized();
+  inkDropDigitized(tx);
 });
 ```
 

@@ -19,6 +19,13 @@ import {
   isElementNode,
   isElementType,
   nodeText,
+  nodesAbove,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  nodesReplaceChildren,
+  nodesToArray,
+  valueGet,
 } from 'platejs';
 import {
   AI_BLOCK_DEFAULT_AUTHOR_ID,
@@ -30,9 +37,20 @@ import {
   INLINE_TAB_ITEM_TYPE,
   inspectAiBlockCloudSafe,
 } from 'platejs/ai/blocks';
-import { type AuthoredChange, AuthoredPlugin } from 'platejs/authored';
+import {
+  type AuthoredChange,
+  AuthoredPlugin,
+  authoredChanges,
+  authoredDecide,
+  authoredOutcome,
+  authoredPropose,
+  authoredReviewOf,
+  authoredSetView,
+  authoredView as plateAuthoredView,
+  authoredWithdraw,
+} from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin, markdownParseSlice } from 'platejs/markdown';
 import {
   type EditorElementProps,
   EditorElement,
@@ -60,6 +78,7 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   AI_BLOCK_TYPE,
   BaseAiBlockPlugin,
+  setAiBlockConfig,
   flattenNestedAiBlocks,
 } from './ai-block-plugin';
 
@@ -121,12 +140,10 @@ const isAiBlock = (node: unknown): node is ElementNode =>
   isElementType(node, AI_BLOCK_TYPE);
 
 const findAiBlock = (editor: Editor, blockId: string) =>
-  editor.read.nodes
-    .toArray({
-      at: [],
-      match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
-    })
-    .at(0) as readonly [ElementNode, number[]] | undefined;
+  nodesToArray(editor, {
+    at: [],
+    match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
+  }).at(0) as readonly [ElementNode, number[]] | undefined;
 
 const textOf = (node: Descendant): string => {
   if (isAiBlock(node)) return '';
@@ -165,7 +182,7 @@ const splitPageSections = (
 ): PageSection[] => {
   const sections: PageSection[] = [];
 
-  (editor.read.value().children as Descendant[]).forEach((node, index) => {
+  (valueGet(editor).children as Descendant[]).forEach((node, index) => {
     let current = sections.at(-1);
 
     if (!current || isHeading(node)) {
@@ -227,7 +244,7 @@ export const collectAiBlockSections = (
 
   if (scope === 'tab') {
     for (let depth = blockPath.length - 1; depth > 0; depth -= 1) {
-      const ancestor = editor.read.nodes.get(blockPath.slice(0, depth));
+      const ancestor = nodesGet(editor, blockPath.slice(0, depth));
 
       if (ancestor && isElementType(ancestor[0], INLINE_TAB_ITEM_TYPE)) {
         const tab = ancestor[0];
@@ -407,7 +424,7 @@ const toRefreshBody = (
   if (typeof output === 'string' && markdown.installed) {
     // Parse as a slice (not a full document) so inserted nodes carry no `fill.*`
     // ids that a synced room would refuse; lossy output falls back to paragraphs.
-    const parsed = markdown.api.parseSlice(output);
+    const parsed = markdownParseSlice(editor, output);
 
     if (parsed.ok && parsed.slice.content.length > 0) {
       return flattenNestedAiBlocks(parsed.slice.content);
@@ -439,13 +456,11 @@ export const getAiBlockRefreshChanges = (
 
   if (!authored.installed) return [];
 
-  return authored.read
-    .changes()
-    .items.filter(
-      (change) =>
-        change.authorId === AI_BLOCK_DEFAULT_AUTHOR_ID &&
-        change.data?.blockId === blockId
-    );
+  return authoredChanges(editor).items.filter(
+    (change) =>
+      change.authorId === AI_BLOCK_DEFAULT_AUTHOR_ID &&
+      change.data?.blockId === blockId
+  );
 };
 
 const sameBlockContent = (
@@ -480,20 +495,15 @@ export const applyAiBlockRefresh = (
     (tx) => {
       tx.history.newBatch();
 
-      const entry = tx.nodes
-        .toArray({
-          at: [],
-          match: (node: Descendant) =>
-            isAiBlock(node) && node.blockId === blockId,
-        })
-        .at(0);
+      const entry = nodesToArray(tx, {
+        at: [],
+        match: (node: Descendant) =>
+          isAiBlock(node) && node.blockId === blockId,
+      }).at(0);
 
       if (!entry) return;
-
-      const authored = tx.plugin(AuthoredPlugin);
-
-      if (prior.length > 0) authored.withdraw(prior);
-      authored.propose({
+      if (prior.length > 0) authoredWithdraw(tx, prior);
+      authoredPropose(tx, {
         changeId,
         data: {
           blockId,
@@ -503,7 +513,7 @@ export const applyAiBlockRefresh = (
         },
       });
 
-      const current = tx.nodes.get(entry[1]);
+      const current = nodesGet(tx, entry[1]);
 
       if (!current || !isAiBlock(current[0])) return;
 
@@ -540,7 +550,7 @@ export const applyAiBlockRefresh = (
         const inserted = body.slice(prefix, body.length - suffix);
 
         if (inserted.length > 0) {
-          tx.nodes.insert(inserted, {
+          nodesInsert(tx, inserted, {
             at: [...current[1], oldChildren.length - suffix],
           });
         }
@@ -550,10 +560,10 @@ export const applyAiBlockRefresh = (
           index >= prefix;
           index -= 1
         ) {
-          tx.nodes.remove({ at: [...current[1], index] });
+          nodesRemove(tx, { at: [...current[1], index] });
         }
       } else {
-        tx.nodes.replaceChildren(body, { at: current[1] });
+        nodesReplaceChildren(tx, body, { at: current[1] });
       }
       proposed = true;
     }
@@ -701,7 +711,7 @@ const formatTime = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 const findSectionTitle = (editor: Editor, sectionId: string) => {
-  const heading = (editor.read.value().children as Descendant[]).find(
+  const heading = (valueGet(editor).children as Descendant[]).find(
     (node, index) => isHeading(node) && sectionIdOf(node, index) === sectionId
   );
 
@@ -735,10 +745,9 @@ export function AiBlockElement(
     element.contextTargetId
       ? element.contextTargetId
       : undefined;
-  const readOnly = useEditorSelector(
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
-  );
+  const readOnly = useEditorSelector((current) => current.state.readOnly, {
+    dependsOn: 'readOnly',
+  });
   const targetTitle = useEditorSelector((current) =>
     targetId ? findSectionTitle(current, targetId) : null
   );
@@ -766,14 +775,14 @@ export function AiBlockElement(
     () => readSourceRecord(sourceKey),
     () => null
   );
-  const revision = useEditorSelector((current) => current.read.revision(), {
+  const revision = useEditorSelector((current) => current.state.version, {
     dependsOn: 'document',
   });
   const authoredView = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
 
-      return authored.installed ? authored.read.view() : null;
+      return authored.installed ? plateAuthoredView(current) : null;
     },
     { dependsOn: 'authored' }
   );
@@ -796,9 +805,9 @@ export function AiBlockElement(
 
       return (
         authored.installed &&
-        authored.read
-          .reviewOf(first)
-          .marks.some((mark) => mark.kind === 'delete')
+        authoredReviewOf(current, first).marks.some(
+          (mark) => mark.kind === 'delete'
+        )
       );
     },
     { dependsOn: 'authored' }
@@ -812,9 +821,7 @@ export function AiBlockElement(
   } | null>(null);
   const lastOutcome = useEditorSelector(
     (current) =>
-      lastRefresh
-        ? current.plugin(AuthoredPlugin).read.outcome(lastRefresh.changeId)
-        : null,
+      lastRefresh ? authoredOutcome(current, lastRefresh.changeId) : null,
     { dependsOn: 'authored' }
   );
   const [busy, setBusy] = React.useState(false);
@@ -1010,20 +1017,19 @@ export function AiBlockElement(
     }
 
     editor.update((tx) => {
-      tx.plugin(BaseAiBlockPlugin).setConfig(blockId, next);
+      setAiBlockConfig(tx, blockId, next);
     });
     setReviewedPrompt(next.prompt);
     void refresh(next.prompt);
   };
 
   const toggleChanges = () => {
-    editor
-      .plugin(AuthoredPlugin)
-      .api.setView(
-        showingChanges
-          ? { preview: 'proposed' }
-          : { intent: lastIntentRef.current }
-      );
+    authoredSetView(
+      editor,
+      showingChanges
+        ? { preview: 'proposed' }
+        : { intent: lastIntentRef.current }
+    );
   };
 
   const decide = (action: 'accept' | 'reject') => {
@@ -1032,13 +1038,11 @@ export function AiBlockElement(
     if (changes.length === 0) return;
     // A preview view takes no writes, so deciding returns to inline changes.
     if (!showingChanges) {
-      editor
-        .plugin(AuthoredPlugin)
-        .api.setView({ intent: lastIntentRef.current });
+      authoredSetView(editor, { intent: lastIntentRef.current });
     }
 
     editor.update((tx) => {
-      tx.plugin(AuthoredPlugin).decide([{ action, changes }]);
+      authoredDecide(tx, [{ action, changes }]);
     });
   };
 
@@ -1345,20 +1349,17 @@ function AiBlockPromptForm({
   );
   // The form mounts when it opens, so the page is read once per open.
   const [page] = React.useState(() => {
-    const selected = editor.read.nodes.above({ type: AI_BLOCK_TYPE })?.[0];
-    const path = editor.read.nodes
-      .toArray({
-        at: [],
-        match: (node: Descendant) =>
-          isAiBlock(node) && node.blockId === blockId,
-      })
-      .at(0)?.[1];
+    const selected = nodesAbove(editor, { type: AI_BLOCK_TYPE })?.[0];
+    const path = nodesToArray(editor, {
+      at: [],
+      match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
+    }).at(0)?.[1];
 
     return {
       headings: listAiBlockHeadingSections(editor, blockId),
       insideTab:
         !!path &&
-        !!editor.read.nodes.above({ at: path, type: INLINE_TAB_ITEM_TYPE }),
+        !!nodesAbove(editor, { at: path, type: INLINE_TAB_ITEM_TYPE }),
       // A block the slash menu just inserted holds the selection.
       takesFocus:
         editing || (isAiBlock(selected) && selected.blockId === blockId),

@@ -1,4 +1,10 @@
-import { createEditor, type Descendant, type Range, type Value } from 'platejs';
+import {
+  createEditor,
+  type Descendant,
+  type Range,
+  type Value,
+  valueGet,
+} from 'platejs';
 import {
   type CommentMessage,
   type CommentResolution,
@@ -98,7 +104,7 @@ const buildAnchoredDocument = (
       return [id, anchor];
     })
   );
-  return { anchors, document: fixture.read.value() };
+  return { anchors, document: valueGet(fixture) };
 };
 
 const leadText =

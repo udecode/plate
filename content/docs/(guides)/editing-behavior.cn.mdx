@@ -258,9 +258,9 @@ export const AppLinkPlugin = LinkPlugin.configure({
 | `rules.merge` | 核心规则引擎与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
 | `rules.normalize` | 核心规则引擎与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesnormalize) |
 | `rules.selection` | Affinity 核心插件与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesselection) |
-| `tx.nodes.merge(...)` | Plate 事务命令 | [Transforms](/cn/docs/api/editor-transforms#方法分组) |
+| `nodesMerge(tx, ...)` | Plate 事务动词 | [Transforms](/cn/docs/api/editor-transforms#动词分组) |
 | `editorReads.nodes.shouldMergeNodesRemovePrevNode` | 由 Plate 合并规则中间件扩展的内部 Plate 描述符 | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
-| `tx.plugin(TablePlugin).merge()` | 表格功能包 | [表格](/cn/docs/table#编辑行为) |
+| `tableMerge(tx)` | 表格功能包 | [表格](/cn/docs/table#编辑行为) |
 
 ## 修正时机
 
@@ -273,7 +273,7 @@ export const AppLinkPlugin = LinkPlugin.configure({
 ### 全文档修复
 
 ```ts
-editor.update.value.repair();
+editor.update((tx) => { valueRepair(tx); });
 ```
 
 当加载的数据或已安装的修正函数需要全根（all-root）维护扫描时调用该方法。它会启动一次跳过历史记录的更新，扫描主文档和命名根，若值已处于规范状态则不发布任何提交。它不能在另一个更新内部运行。常规功能命令使用变更范围收尾机制。

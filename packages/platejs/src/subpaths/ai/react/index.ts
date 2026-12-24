@@ -194,9 +194,40 @@ export type CopilotPluginState = {
 };
 
 /** React plugin for interactive AI drafting, streaming previews, and review actions. */
-export { type AIDefinition, AIPlugin } from './AIPlugin';
+export {
+  aiAccept,
+  aiApply,
+  type AIDefinition,
+  aiDiscard,
+  aiExportContextMarkdown,
+  aiFindCommentRange,
+  aiFinish,
+  aiHide,
+  AIPlugin,
+  aiPush,
+  aiPushTableCell,
+  aiReject,
+  aiReset,
+  aiSet,
+  aiSetError,
+  aiSetShowChanges,
+  aiShow,
+  aiStart,
+  aiStop,
+  aiSuggest,
+  aiToggleShowChanges,
+} from './AIPlugin';
 
-export { CopilotPlugin } from './CopilotPlugin';
+export {
+  copilotAccept,
+  copilotAcceptNextWord,
+  copilotIsSuggested,
+  CopilotPlugin,
+  copilotReject,
+  copilotSetBlockSuggestion,
+  copilotStop,
+  copilotTriggerSuggestion,
+} from './CopilotPlugin';
 export { getSuggestionPlainText } from './copilotInline.internal';
 
 /** Entry describing an editor agent tool registered with WebMCP. */

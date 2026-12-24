@@ -155,32 +155,47 @@ const editor = createEditor({
 
 ## API
 
-### `editor.plugin(IndentPlugin).update.increase`
+从 `platejs`（或 `platejs/react`）导入独立缩进辅助函数。
+
+### `indentIncrease`
 
 缩进编辑器中的选定块，并在至少一个可写块发生变更时返回 `true`。安装了 `ListPlugin` 时，列表项会连同嵌套项和后续块一起缩进。
 
-<API name="increase">
-  <APIOptions type="IndentChangeOptions" optional>
-    扁平块目标与筛选选项（`at`、`match`、`mode`）。
-  </APIOptions>
+<API name="indentIncrease">
+  <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
+    <APIItem name="options" type="IndentChangeOptions" optional>
+      扁平块目标与筛选选项（`at`、`match`、`mode`）。
+    </APIItem>
+  </APIParameters>
 </API>
 
-### `editor.plugin(IndentPlugin).update.decrease`
+### `indentDecrease`
 
 减少选定块的缩进，并在至少一个可写块发生变更时返回 `true`。安装了 `ListPlugin` 时，列表项会连同嵌套项和后续块一起减少缩进，最外层列表项会清除列表属性。
 
-<API name="decrease">
-  <APIOptions type="IndentChangeOptions" optional>
-    扁平块目标与筛选选项（`at`、`match`、`mode`）。
-  </APIOptions>
+<API name="indentDecrease">
+  <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
+    <APIItem name="options" type="IndentChangeOptions" optional>
+      扁平块目标与筛选选项（`at`、`match`、`mode`）。
+    </APIItem>
+  </APIParameters>
 </API>
 
-### `editor.plugin(IndentPlugin).update.set`
+### `indentSet`
 
 在匹配的非列表块上设置正整数 `indent` 级别（若配置了 `indentMax` 则按上限截断）；传入 `0` 或负数时清除 `indent`。
 
-<API name="set">
+<API name="indentSet">
   <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
     <APIItem name="level" type="number">
       目标缩进级别。
     </APIItem>
@@ -190,14 +205,19 @@ const editor = createEditor({
   </APIParameters>
 </API>
 
-### `editor.plugin(IndentPlugin).update.clear`
+### `indentClear`
 
 移除匹配非列表块上的 `indent`，同时保持列表项及其嵌套续行块不变。
 
-<API name="clear">
-  <APIOptions type="IndentChangeOptions" optional>
-    扁平块目标与筛选选项（`at`、`match`、`mode`）。
-  </APIOptions>
+<API name="indentClear">
+  <APIParameters>
+    <APIItem name="editor" type="Editor | EditorTransaction">
+      目标编辑器或事务。
+    </APIItem>
+    <APIItem name="options" type="IndentChangeOptions" optional>
+      扁平块目标与筛选选项（`at`、`match`、`mode`）。
+    </APIItem>
+  </APIParameters>
 </API>
 
 ## 类型
@@ -222,16 +242,14 @@ const editor = createEditor({
 
 ## 工具栏按钮
 
-工具栏组件直接调用 descriptor-scoped update：
+工具栏组件直接调用独立缩进辅助函数：
 
 ```tsx
-import { IndentPlugin, useEditor } from 'platejs/react';
+import { indentDecrease, indentIncrease, useEditor } from 'platejs/react';
 
 const editor = useEditor();
-const { update } = editor.plugin(IndentPlugin);
-
 <>
-  <ToolbarButton onClick={() => update.increase()}>Indent</ToolbarButton>
-  <ToolbarButton onClick={() => update.decrease()}>Outdent</ToolbarButton>
+  <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
+  <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
 </>
 ```

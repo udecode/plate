@@ -15,6 +15,7 @@ import {
   XIcon,
   ZapIcon,
 } from 'lucide-react';
+import { undo } from 'platejs';
 import {
   BoardNotePlugin,
   BoardPlugin,
@@ -522,7 +523,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
                   className="size-7 px-0"
                   disabled={!canUndo}
                   variant="ghost"
-                  onClick={() => editor.api.history.undo()}
+                  onClick={() => undo(editor)}
                 >
                   <Undo2Icon className="size-3.5" />
                 </Pill>

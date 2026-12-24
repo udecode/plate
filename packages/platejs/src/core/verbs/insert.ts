@@ -53,6 +53,7 @@ export const collapseExpandedRange = (
   return deleteExpandedTextRange(draft, sel.anchor, sel.focus, root);
 };
 
+/** Inserts nodes at a target path, point, range, or current selection in a transaction. */
 export const nodesInsert = (
   tx: Transaction,
   nodes: Descendant | readonly Descendant[],
@@ -60,6 +61,7 @@ export const nodesInsert = (
     readonly at?: any;
     readonly root?: string;
     readonly select?: boolean;
+    readonly split?: unknown;
   }
 ) => {
   const draft = getTxDraft(tx);

@@ -21,6 +21,9 @@
   "include": ["../src/subpaths/database/react/**/*"],
   "references": [
     {
+      "path": "./core.json"
+    },
+    {
       "path": "./database.json"
     },
     {

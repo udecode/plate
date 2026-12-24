@@ -208,23 +208,23 @@ LinkPlugin.configure({
 `LinkPlugin` 将链接更新方法安装到编辑器上。配置后的编辑器会推断参数类型，无需传入编辑器或事务对象。
 
 ```tsx
-editor.update.link.upsert({
+linkUpsert(editor, {
   target: '_blank',
   text: 'Plate',
   url: 'https://platejs.org',
 });
-editor.update.link.unwrap({ split: true });
+linkUnwrap(editor, { split: true });
 ```
 
 | 更新方法 | 说明 |
 | --- | --- |
-| `editor.update.link.upsert(options)` | 处理 URL 输入后，在 `options.at ?? selection` 插入、包裹或更新链接。接受 `{ url, text?, target?, at? }`。传入 `target: null` 或 `target: undefined` 会移除 `target`，省略 `target` 则保留已有链接的 `target`。传入 `at` 时保持当前实时选区不变。在跨链接或覆盖链接的选区上按块原子替换，无法容纳链接的块（如代码块或包含提及的选区）保持原样。文档发生变化时返回 `true`，无变化或被拒绝时返回 `undefined`。 |
-| `editor.update.link.unwrap(options?)` | 解包匹配的链接（`{ at?, mode?, split? }`）。开启 `split` 时只取消选中文本的链接，光标处则取消整个链接。移除链接时返回 `true`，否则返回 `undefined`。 |
+| `linkUpsert(tx, options)` | 处理 URL 输入后，在 `options.at ?? selection` 插入、包裹或更新链接。接受 `{ url, text?, target?, at? }`。传入 `target: null` 或 `target: undefined` 会移除 `target`，省略 `target` 则保留已有链接的 `target`。传入 `at` 时保持当前实时选区不变。在跨链接或覆盖链接的选区上按块原子替换，无法容纳链接的块（如代码块或包含提及的选区）保持原样。文档发生变化时返回 `true`，无变化或被拒绝时返回 `undefined`。 |
+| `linkUnwrap(tx, options?)` | 解包匹配的链接（`{ at?, mode?, split? }`）。开启 `split` 时只取消选中文本的链接，光标处则取消整个链接。移除链接时返回 `true`，否则返回 `undefined`。 |
 
 `upsert` 会编码未转义的 URI 字符，并在修改文档前按 `allowedSchemes` 校验结果。有效百分号转义保持不变，无协议 URL 存为相对链接；仅修改已有链接的 `text` 或 `target` 而 URL 未变时跳过协议准入校验。
 
 ```tsx
-if (!editor.update.link.upsert({ url })) {
+if (!linkUpsert(editor, { url })) {
   // URL 不被允许、没有选区，或该位置不能放链接。
 }
 ```
@@ -306,18 +306,22 @@ export const TagPlugin = definePlugin('tag', {
 
 <ComponentSource name="link" />
 
-其他复制 UI 需要打开或关闭工具栏时，使用这个精确描述符。
+其他复制 UI 需要打开、提交或关闭链接工具栏时，直接调用导出的辅助函数。
 
 ```tsx
-import { linkPlugin } from '@/components/editor/link';
+import {
+  submitLinkForm,
+  triggerLink,
+  triggerLinkEdit,
+  triggerLinkInsert,
+  unlinkLink,
+} from '@/components/editor/link';
 
-const link = editor.plugin(linkPlugin);
-
-link.api.trigger({ focused: true });
-link.api.triggerEdit();
-link.api.triggerInsert({ focused: true });
-link.api.submit();
-link.api.unlink();
+triggerLink(editor, { focused: true });
+triggerLinkEdit(editor);
+triggerLinkInsert(editor, { focused: true });
+submitLinkForm(editor);
+unlinkLink(editor);
 ```
 
 ## Pro 与 Business

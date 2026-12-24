@@ -2,8 +2,9 @@
 
 import { cn } from 'cn';
 import { ExternalLinkIcon } from 'lucide-react';
+import { focusEditor, selectionSetNodes } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
-import { MediaEmbedPlugin } from 'platejs/media';
+import { MediaEmbedPlugin, mediaEmbedSet } from 'platejs/media';
 import {
   EditorElement,
   useEditor,
@@ -85,7 +86,7 @@ export function MediaEmbedElement(
               onResizeEnd={(width) =>
                 editor.update((tx) => {
                   tx.history.isolate();
-                  tx.plugin(MediaEmbedPlugin).set({ width }, { at: path });
+                  mediaEmbedSet(tx, { width }, { at: path });
                 })
               }
               width={props.element.width}
@@ -161,10 +162,12 @@ export function MediaEmbedElement(
                     // second click of a double-click follows the link.
                     if (!readOnly && event.detail !== 2) {
                       event.preventDefault();
-                      editor.update.selection.setNodes([props.element], {
-                        mode: 'object',
+                      editor.update((tx) => {
+                        selectionSetNodes(tx, [props.element], {
+                          mode: 'object',
+                        });
                       });
-                      editor.api.dom.focus();
+                      focusEditor(editor);
                     }
                   }}
                 >

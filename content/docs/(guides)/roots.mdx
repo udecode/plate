@@ -55,18 +55,18 @@ Use `tx.roots.*` only for a targeted named-root change.
 
 ## Reading and writing roots
 
-Read the primary document with `editor.read.children()`. Read an extra root by key.
+Read the primary document with `childrenGet(editor)`. Read an extra root by key.
 
 ```tsx
-const body = editor.read.children();
-const header = editor.read.root("header");
+const body = childrenGet(editor);
+const header = rootGet(editor, "header");
 ```
 
 Create, fork, replace, or delete extra roots inside `editor.update`.
 
 ```tsx
 editor.update((tx) => {
-  tx.roots.create("aside:1", [
+  rootsCreate(tx, "aside:1", [
     { type: "paragraph", children: [{ text: "Aside" }] },
   ]);
 });
@@ -111,7 +111,7 @@ that run elsewhere and how the editor `createEditor` returns picks a view.
 
 Content roots attach a separately addressed editable root to an element in
 another root. `element.childRoots[slot]` stores the root key, and the detached
-content lives in `editor.read.root(rootKey)`. Keep ordinary structural content
+content lives in `rootGet(editor, rootKey)`. Keep ordinary structural content
 in the element's `children`.
 
 ```tsx
@@ -144,10 +144,10 @@ and creating the named root in the same transaction.
 const bodyRoot = `synced-block:${crypto.randomUUID()}:body`;
 
 editor.update((tx) => {
-  tx.roots.create(bodyRoot, [
+  rootsCreate(tx, bodyRoot, [
     { type: "paragraph", children: [{ text: "Synced body" }] },
   ]);
-  tx.nodes.insert({
+  nodesInsert(tx, {
     type: "syncedBlock",
     childRoots: { body: bodyRoot },
     children: [{ text: "" }],
@@ -189,7 +189,7 @@ while a selection in a nested shared root stays put.
 
 ```tsx
 editor.update((tx) => {
-  tx.roots.fork(nextRoot, { at: path, slot: "body" });
+  rootsFork(tx, nextRoot, { at: path, slot: "body" });
 });
 ```
 
@@ -355,7 +355,7 @@ can give focus to an element of its own instead of its editable. Pass
 `nodeSelectionFocus`, a ref to that element, and give the element
 `contentEditable={false}`. That element takes focus when the editor moves focus
 into the root, as after an undo, on a click that selects an object in the root
-or on a call to `editor.api.dom.focus()`. It takes focus only while no range is
+or on a call to `focusEditor(editor)`. It takes focus only while no range is
 shown into the root and the root's own selection is none or a node selection of
 its top-level blocks. A node selection the root kept while the caret was in
 another root becomes the selection again once the element holds focus, so a key

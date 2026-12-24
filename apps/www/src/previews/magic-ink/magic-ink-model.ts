@@ -9,15 +9,25 @@ import {
   nodeText,
   pathCompare,
   pathEquals,
+  childrenGet,
+  nodesById,
+  nodesInsert,
+  nodesRemove,
+  nodesSplit,
+  textDelete,
+  textInsert,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import { applyPreserveCase, findTextMatches } from 'platejs/find';
 import {
-  BaseInkPlugin,
   type InkBrush,
   type InkCopy,
   type InkMark,
   type InkSample,
+  inkCopy,
+  inkSetDigitized,
+  inkShownMarks,
+  inkSubmitRound,
 } from 'platejs/ink';
 
 export const MAGIC_INK_COLOR = '#7c3aed';
@@ -635,10 +645,10 @@ export const classifyMagicMarks = (
     structures?: Readonly<Record<string, StructureTarget>>;
   } = {}
 ): MagicAction[] => {
-  const ink = editor.plugin(BaseInkPlugin).read;
-  const marks = ink
-    .shownMarks()
-    .filter((m) => m.brush.color.toLowerCase() === MAGIC_INK_COLOR);
+  const readCopy = (id: string) => inkCopy(editor, id);
+  const marks = inkShownMarks(editor).filter(
+    (m) => m.brush.color.toLowerCase() === MAGIC_INK_COLOR
+  );
   if (marks.length === 0) return [];
 
   const metrics = new Map(marks.map((m) => [m.id, analyzeStroke(m.samples)]));
@@ -646,7 +656,7 @@ export const classifyMagicMarks = (
   const actions: MagicAction[] = [];
 
   const textBlock = (id: string) => {
-    const node = editor.read.nodes.byId(id)?.node;
+    const node = nodesById(editor, id)?.node;
     if (!node || !isElementNode(node)) return null;
     if (node.type !== 'paragraph' && node.type !== 'heading') return null;
     return { node, text: nodeText(node) };
@@ -685,13 +695,13 @@ export const classifyMagicMarks = (
       });
     });
     const blockId = crossing
-      .map((m) => primaryBlockOf(m, ink.copy))
+      .map((m) => primaryBlockOf(m, readCopy))
       .find((id): id is string => Boolean(id && textBlock(id)));
     const targetBlk = blockId ? textBlock(blockId) : null;
     if (!blockId || !targetBlk || tableBlocks.has(blockId)) continue;
 
     const grid = cluster.filter(
-      (m) => crossing.includes(m) || primaryBlockOf(m, ink.copy) === blockId
+      (m) => crossing.includes(m) || primaryBlockOf(m, readCopy) === blockId
     );
     tableBlocks.add(blockId);
     for (const m of grid) used.add(m.id);
@@ -719,7 +729,7 @@ export const classifyMagicMarks = (
   for (const mark of marks) {
     if (used.has(mark.id)) continue;
     const s = metrics.get(mark.id);
-    const blockId = primaryBlockOf(mark, ink.copy);
+    const blockId = primaryBlockOf(mark, readCopy);
     if (!s || !blockId) continue;
 
     if (
@@ -755,7 +765,7 @@ export const classifyMagicMarks = (
     }
 
     if (s.isHorizontal && s.w <= 150) {
-      const hit = crossedWord(mark, ink.copy);
+      const hit = crossedWord(mark, readCopy);
       if (!hit) continue;
       const key = hit.word.toLowerCase();
       const prev = rewrites.get(key);
@@ -779,7 +789,7 @@ export const classifyMagicMarks = (
   for (const mark of marks) {
     const s = metrics.get(mark.id);
     if (!s?.isSlice || used.has(mark.id)) continue;
-    const gap = slicedGap(mark, s, ink.copy);
+    const gap = slicedGap(mark, s, readCopy);
     const blk = gap && textBlock(gap.blockId);
     if (
       !blk ||
@@ -803,7 +813,7 @@ export const classifyMagicMarks = (
     actions.push({ ...split, kind: 'split-block' });
   }
 
-  const children = editor.read.children();
+  const children = childrenGet(editor);
   for (const [key, rw] of rewrites) {
     const count = findTextMatches(children, rw.fromWord, {
       wholeWord: true,
@@ -848,9 +858,8 @@ export const executeMagicActions = (
   editor.update((tx) => {
     tx.history.newBatch();
     if (allMarkIds.length > 0) {
-      const ink = tx.plugin(BaseInkPlugin);
-      const round = ink.submitRound(allMarkIds, { status: 'pending' });
-      ink.setDigitized(allMarkIds, {
+      const round = inkSubmitRound(tx, allMarkIds, { status: 'pending' });
+      inkSetDigitized(tx, allMarkIds, {
         at: Date.now(),
         by: 'ai',
         ...(round ? { roundId: round.id } : {}),
@@ -863,18 +872,18 @@ export const executeMagicActions = (
       .filter((action) => action.kind === 'split-block')
       .map((action) => ({
         ...action,
-        path: tx.nodes.byId(action.blockId)?.path ?? [],
+        path: nodesById(tx, action.blockId)?.path ?? [],
       }))
       .sort((a, b) => pathCompare(b.path, a.path) || b.offset - a.offset);
     for (const { blockId, offset } of splits) {
-      const entry = tx.nodes.byId(blockId);
+      const entry = nodesById(tx, blockId);
       if (!entry) continue;
       const head = nodeText(entry.node).slice(0, offset).trimEnd();
       const anchor = pointAtOffset(entry.node, entry.path, head.length);
       const focus = pointAtOffset(entry.node, entry.path, offset);
       if (!anchor || !focus) continue;
-      tx.text.delete({ at: { anchor, focus } });
-      tx.nodes.split({
+      textDelete(tx, { at: { anchor, focus } });
+      nodesSplit(tx, {
         always: true,
         at: anchor,
         match: (_node: unknown, path: Path) => pathEquals(path, entry.path),
@@ -885,23 +894,25 @@ export const executeMagicActions = (
     // Structural transforms run before word rewrites, which then also update new table/list/callout text.
     for (const action of runnable) {
       if (action.kind === 'to-table') {
-        const entry = tx.nodes.byId(action.blockId);
+        const entry = nodesById(tx, action.blockId);
         if (!entry) continue;
         const { headers, rows } = parseParagraphToTable(nodeText(entry.node));
-        tx.nodes.remove({ at: entry.path });
-        tx.nodes.insert(
+        nodesRemove(tx, { at: entry.path });
+        nodesInsert(
+          tx,
           makeTableNode(`${action.blockId}-table`, headers, rows),
           { at: entry.path }
         );
         summary.push('Table');
       } else if (action.kind === 'structure-block') {
-        const entry = tx.nodes.byId(action.blockId);
+        const entry = nodesById(tx, action.blockId);
         if (!entry) continue;
         const text = nodeText(entry.node);
         const at = entry.path;
-        tx.nodes.remove({ at });
+        nodesRemove(tx, { at });
         if (action.target === 'callout') {
-          tx.nodes.insert(
+          nodesInsert(
+            tx,
             {
               children: [{ children: [{ text }], type: 'paragraph' }],
               icon: '💡',
@@ -933,15 +944,15 @@ export const executeMagicActions = (
             })),
           ];
           for (const [i, blk] of listBlocks.entries()) {
-            tx.nodes.insert(blk, { at: [at[0] + i] });
+            nodesInsert(tx, blk, { at: [at[0] + i] });
           }
           summary.push(`${items.length || 1} bullets`);
         }
       } else if (action.kind === 'delete-block') {
         if (tx.children().length <= 1) continue;
-        const entry = tx.nodes.byId(action.blockId);
+        const entry = nodesById(tx, action.blockId);
         if (!entry) continue;
-        tx.nodes.remove({ at: entry.path });
+        nodesRemove(tx, { at: entry.path });
         summary.push('1 cut');
       }
     }
@@ -953,8 +964,8 @@ export const executeMagicActions = (
         wholeWord: true,
       });
       for (const m of [...hits].reverse()) {
-        tx.text.delete({ at: { anchor: m.anchor, focus: m.focus } });
-        tx.text.insert(applyPreserveCase(m.text, rep), { at: m.anchor });
+        textDelete(tx, { at: { anchor: m.anchor, focus: m.focus } });
+        textInsert(tx, applyPreserveCase(m.text, rep), { at: m.anchor });
       }
       if (hits.length > 0) {
         rewrittenWords.push(rep);

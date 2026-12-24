@@ -2,14 +2,20 @@ import {
   type NodeKey,
   type Editor as CoreEditor,
   type Path,
+  type StateStore,
   isElementNode,
   createPortToken,
   definePlugin as defineCorePlugin,
   isTextNode,
   pathCompare,
   pathEquals,
+  getEditableElement,
+  nodeGet,
+  nodeKey,
+  nodesGet,
+  resolveDOMNode,
 } from '../../../core';
-import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { EDITOR_INTERNALS, getRawSession } from '../../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../../core/edit-only';
 import { renderDecoratedLeaf } from '../../../dom/mount-decorators';
 import { viewRangeDecorations } from '../../../react/plate-view-shared';
@@ -36,11 +42,17 @@ type NavigationRootFeedback = {
 
 function navigationMount(editor: CoreEditor) {
   if (!EDITOR_INTERNALS.get(editor)?.isView) return undefined;
-  const el = editor.api.dom.editable();
+  const el = getEditableElement(editor);
   return el && NAV_MOUNTS.get(el);
 }
 
-const NAV_FEEDBACK_BY_ROOT = new WeakMap<HTMLElement, NavigationRootFeedback>();
+const NAV_FEEDBACK_BY_ROOT =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, NavigationRootFeedback>();
+
+const NAV_FEEDBACK_STATE_STORES =
+  /*#__PURE__*/
+  new WeakMap<object, StateStore<{ duration: number }>>();
 
 function escapeNavAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -139,11 +151,9 @@ function resolveNavigationDomElement(
     return unwrapped;
   };
   const candidates = [
-    key !== null && key !== undefined
-      ? editor.api?.dom?.resolveDOMNode?.(key)
-      : null,
-    node ? editor.api?.dom?.resolveDOMNode?.(node) : null,
-    path ? editor.api?.dom?.resolveDOMNode?.(path) : null,
+    key !== null && key !== undefined ? resolveDOMNode(editor, key) : null,
+    node ? resolveDOMNode(editor, node) : null,
+    path ? resolveDOMNode(editor, path) : null,
   ];
   for (const candidate of candidates) {
     if (
@@ -182,12 +192,249 @@ function resolveNavigationDomElement(
   return null;
 }
 
-const NAV_FEEDBACK_CAP_ID = Symbol('platejs.navigation_feedback');
+const NAV_FEEDBACK_CAP_ID =
+  /*#__PURE__*/
+  Symbol('platejs.navigation_feedback');
 
-const NAV_FEEDBACK_PORT = createPortToken<{
-  readonly trackRoot: (root: HTMLElement) => void;
-  readonly untrackRoot: (root: HTMLElement) => void;
-}>('navigation_feedback');
+const NAV_FEEDBACK_PORT =
+  /*#__PURE__*/
+  createPortToken<{
+    readonly trackRoot: (root: HTMLElement) => void;
+    readonly untrackRoot: (root: HTMLElement) => void;
+  }>('navigation_feedback');
+
+const resolveNavFeedbackDuration = (editor: CoreEditor): number => {
+  const fromStore = NAV_FEEDBACK_STATE_STORES.get(getRawSession(editor))?.get(
+    'duration'
+  );
+  if (typeof fromStore === 'number') return fromStore;
+  const entry = editor.kit.pluginsByKey.get('navigation_feedback');
+  const configured = (
+    entry?.options?.initialState as { readonly duration?: unknown } | undefined
+  )?.duration;
+  return typeof configured === 'number' ? configured : 1600;
+};
+
+/** Clears any active navigation target highlight flash on `editor`. */
+export function navigationFeedbackClear(editor: CoreEditor): boolean {
+  if (typeof document === 'undefined') return false;
+  const root = navigationMount(editor)?.handle.dom;
+  const active = root && NAV_FEEDBACK_BY_ROOT.get(root);
+  if (!active || (!active.clearRange && !active.applied.length)) {
+    return false;
+  }
+  restoreNavigationFeedback(active);
+  return true;
+}
+
+/** Temporarily highlights a navigated element or text range on `editor`. */
+export function navigationFeedbackFlashTarget(
+  editor: CoreEditor,
+  target: NavigationFlashTargetOptions
+): boolean {
+  const mount = navigationMount(editor);
+  if (!mount || !target || !mount.handle.dom.isConnected) return false;
+  const { handle, editor: owner } = mount;
+  const root = handle.dom;
+  const viewRoot = editor.state.root ?? 'main';
+  const onlyEditable = isEditOnly(
+    editor.kit.pluginsByKey.get('navigation_feedback'),
+    'decorate'
+  );
+  if (onlyEditable && editor.state.readOnly) return false;
+  const duration = target.duration ?? resolveNavFeedbackDuration(editor);
+  if (!Number.isFinite(duration) || duration < 0) {
+    throw new RangeError(
+      'Flash duration must be a finite non-negative number.'
+    );
+  }
+
+  const elements: HTMLElement[] = [];
+  const kind = target.range ? 'range' : 'element';
+  let trackKey: NodeKey | string | null = null;
+  if (target.range) {
+    const { anchor, focus } = target.range;
+    if (
+      target.key !== undefined ||
+      target.path !== undefined ||
+      !anchor ||
+      !focus ||
+      !compareAnchorPoints(anchor, focus) ||
+      [anchor, focus].some((point) => {
+        if (
+          (point.root ?? 'main') !== viewRoot ||
+          !Number.isInteger(point.offset) ||
+          point.offset < 0
+        ) {
+          return true;
+        }
+        const leaf = nodeGet(editor, point.path);
+        return !isTextNode(leaf) || point.offset > leaf.text.length;
+      }) ||
+      Object.keys(target.attributes ?? {}).some(
+        (name) =>
+          NAV_RESERVED_ATTRS.has(name) ||
+          !(
+            name === 'style' ||
+            name === 'className' ||
+            /^(aria|data)-[\w-]+$/.test(name)
+          )
+      )
+    ) {
+      return false;
+    }
+  } else if (target.key !== undefined || target.path !== undefined) {
+    let resolvedKey: NodeKey | string | null = target.key ?? null;
+    let resolvedPath: Path | null = target.path ?? null;
+    let resolvedNode: unknown = null;
+    if (resolvedKey !== null) {
+      const entry = nodesGet(editor, resolvedKey);
+      if (entry) {
+        resolvedNode = entry[0];
+        resolvedPath = entry[1];
+      }
+    }
+    if (resolvedNode === null && resolvedPath !== null) {
+      resolvedNode = nodeGet(editor, resolvedPath);
+      const pathKey = nodeKey(editor, resolvedPath);
+      if (pathKey !== null && pathKey !== undefined) {
+        resolvedKey = pathKey;
+      }
+    }
+    if (
+      !resolvedPath ||
+      !isElementNode(resolvedNode) ||
+      nodeKey(editor, resolvedPath) !== resolvedKey
+    ) {
+      return false;
+    }
+    const el = resolveNavigationDomElement(
+      editor,
+      root,
+      resolvedKey,
+      resolvedNode,
+      resolvedPath
+    );
+    if (!el || !root.contains(el)) return false;
+    elements.push(el);
+    trackKey = resolvedKey;
+  } else {
+    return false;
+  }
+
+  if (!target.range && elements.length === 0) return false;
+
+  let feedback = NAV_FEEDBACK_BY_ROOT.get(root);
+  if (!feedback) {
+    const created: NavigationRootFeedback = {
+      applied: [],
+      owner: editor,
+      pulse: 0,
+      targetKey: null,
+      timeout: null,
+      unsubscribeCommit: null,
+    };
+    feedback = created;
+    NAV_FEEDBACK_BY_ROOT.set(root, created);
+    NAV_CLEANUP_BY_ROOT.set(root, () => {
+      restoreNavigationFeedback(created);
+      if (NAV_FEEDBACK_BY_ROOT.get(root) === created) {
+        NAV_FEEDBACK_BY_ROOT.delete(root);
+        NAV_CLEANUP_BY_ROOT.delete(root);
+      }
+      editor.getPort(NAV_FEEDBACK_PORT)?.untrackRoot(root);
+    });
+  } else {
+    feedback.owner = editor;
+  }
+  editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
+
+  restoreNavigationFeedback(feedback);
+  feedback.pulse += 1;
+  const { pulse } = feedback;
+  feedback.targetKey = trackKey;
+  feedback.applied = elements.map((el) =>
+    applyViewAttributes(el, target.attributes, pulse, duration, kind)
+  );
+
+  if (target.range) {
+    const rangeAnchor = editor.anchor(target.range, {
+      association: 'inward',
+      deletion: 'drop',
+    });
+    const marker = root.ownerDocument.createElement('span');
+    applyViewAttributes(marker, target.attributes, pulse, duration, 'range');
+    const attrs = Object.fromEntries(
+      [...marker.attributes].map(({ name, value }) => [name, value])
+    );
+    viewRangeDecorations.set(
+      owner,
+      Object.assign(
+        (leaf: import('../../../core').TextNode, path: Path) => {
+          const range = rangeAnchor.resolve();
+          if (!range) return [];
+          const { anchor, focus } = range;
+          const [start, end] =
+            compareAnchorPoints(anchor, focus) < 0
+              ? [anchor, focus]
+              : [focus, anchor];
+          if (
+            pathCompare(path, start.path) < 0 ||
+            pathCompare(path, end.path) > 0
+          ) {
+            return [];
+          }
+          const anchorOffset = pathEquals(path, start.path) ? start.offset : 0;
+          const focusOffset = pathEquals(path, end.path)
+            ? end.offset
+            : leaf.text.length;
+          return anchorOffset < focusOffset
+            ? [{ anchorOffset, focusOffset, attrs }]
+            : [];
+        },
+        { render: renderDecoratedLeaf }
+      )
+    );
+    handle.flush();
+    const unsub = onlyEditable
+      ? EDITOR_INTERNALS.get(editor)?.subscribeViewState?.(() => {
+          if (editor.state.readOnly) {
+            restoreNavigationFeedback(feedback);
+          }
+        })
+      : undefined;
+    feedback.clearRange = () => {
+      unsub?.();
+      rangeAnchor.release();
+      viewRangeDecorations.set(owner, () => []);
+      handle.flush();
+      viewRangeDecorations.delete(owner);
+    };
+  }
+  const activeFeedback = feedback;
+  const canTrackByKey =
+    trackKey !== null && Boolean(nodesGet(editor, trackKey));
+  if (canTrackByKey && trackKey !== null) {
+    activeFeedback.unsubscribeCommit = editor.subscribeCommit((commit) => {
+      if (activeFeedback.targetKey === null) return;
+      if (!commit.docChanged && !commit.sessionSwapped) return;
+      if (!nodesGet(editor, activeFeedback.targetKey)) {
+        restoreNavigationFeedback(activeFeedback);
+      }
+    });
+  }
+
+  activeFeedback.timeout = setTimeout(() => {
+    if (
+      NAV_FEEDBACK_BY_ROOT.get(root) === activeFeedback &&
+      activeFeedback.pulse === pulse
+    ) {
+      restoreNavigationFeedback(activeFeedback);
+    }
+  }, duration);
+
+  return true;
+}
 
 /** React plugin highlighting navigated targets with a temporary visual flash. */
 export const NavigationFeedbackPlugin =
@@ -195,232 +442,20 @@ export const NavigationFeedbackPlugin =
   wrapReactHandle(
     /*#__PURE__*/
     defineCorePlugin({
-      api: ({ editor, state }) => ({
-        clear: (): boolean => {
-          if (typeof document === 'undefined') return false;
-          const root = navigationMount(editor)?.handle.dom;
-          const active = root && NAV_FEEDBACK_BY_ROOT.get(root);
-          if (!active || (!active.clearRange && !active.applied.length)) {
-            return false;
-          }
-          restoreNavigationFeedback(active);
-          return true;
-        },
-        flashTarget: (target: NavigationFlashTargetOptions): boolean => {
-          const mount = navigationMount(editor);
-          if (!mount || !target || !mount.handle.dom.isConnected) return false;
-          const { handle, editor: owner } = mount;
-          const root = handle.dom;
-          const viewRoot = editor.read.view.root() ?? 'main';
-          const onlyEditable = isEditOnly(
-            editor.kit.pluginsByKey.get('navigation_feedback'),
-            'decorate'
-          );
-          if (onlyEditable && editor.read.view.isReadOnly()) return false;
-          const duration = target.duration ?? state.get('duration') ?? 1600;
-          if (!Number.isFinite(duration) || duration < 0) {
-            throw new RangeError(
-              'Flash duration must be a finite non-negative number.'
-            );
-          }
-
-          const elements: HTMLElement[] = [];
-          const kind = target.range ? 'range' : 'element';
-          let trackKey: NodeKey | string | null = null;
-          if (target.range) {
-            const { anchor, focus } = target.range;
-            if (
-              target.key !== undefined ||
-              target.path !== undefined ||
-              !anchor ||
-              !focus ||
-              !compareAnchorPoints(anchor, focus) ||
-              [anchor, focus].some((point) => {
-                if (
-                  (point.root ?? 'main') !== viewRoot ||
-                  !Number.isInteger(point.offset) ||
-                  point.offset < 0
-                ) {
-                  return true;
-                }
-                const leaf = editor.read.node(point.path);
-                return !isTextNode(leaf) || point.offset > leaf.text.length;
-              }) ||
-              Object.keys(target.attributes ?? {}).some(
-                (name) =>
-                  NAV_RESERVED_ATTRS.has(name) ||
-                  !(
-                    name === 'style' ||
-                    name === 'className' ||
-                    /^(aria|data)-[\w-]+$/.test(name)
-                  )
-              )
-            ) {
-              return false;
-            }
-          } else if (target.key !== undefined || target.path !== undefined) {
-            let resolvedKey: NodeKey | string | null = target.key ?? null;
-            let resolvedPath: Path | null = target.path ?? null;
-            let resolvedNode: unknown = null;
-            if (resolvedKey !== null) {
-              const entry = editor.read.nodes.get(resolvedKey);
-              if (entry) {
-                resolvedNode = entry[0];
-                resolvedPath = entry[1];
-              }
-            }
-            if (resolvedNode === null && resolvedPath !== null) {
-              resolvedNode = editor.read.node(resolvedPath);
-              const pathKey = editor.read.key(resolvedPath);
-              if (pathKey !== null && pathKey !== undefined) {
-                resolvedKey = pathKey;
-              }
-            }
-            if (
-              !resolvedPath ||
-              !isElementNode(resolvedNode) ||
-              editor.read.key(resolvedPath) !== resolvedKey
-            ) {
-              return false;
-            }
-            const el = resolveNavigationDomElement(
-              editor,
-              root,
-              resolvedKey,
-              resolvedNode,
-              resolvedPath
-            );
-            if (!el || !root.contains(el)) return false;
-            elements.push(el);
-            trackKey = resolvedKey;
-          } else {
-            return false;
-          }
-
-          if (!target.range && elements.length === 0) return false;
-
-          let feedback = NAV_FEEDBACK_BY_ROOT.get(root);
-          if (!feedback) {
-            const created: NavigationRootFeedback = {
-              applied: [],
-              owner: editor,
-              pulse: 0,
-              targetKey: null,
-              timeout: null,
-              unsubscribeCommit: null,
-            };
-            feedback = created;
-            NAV_FEEDBACK_BY_ROOT.set(root, created);
-            NAV_CLEANUP_BY_ROOT.set(root, () => {
-              restoreNavigationFeedback(created);
-              if (NAV_FEEDBACK_BY_ROOT.get(root) === created) {
-                NAV_FEEDBACK_BY_ROOT.delete(root);
-                NAV_CLEANUP_BY_ROOT.delete(root);
-              }
-              editor.getPort(NAV_FEEDBACK_PORT)?.untrackRoot(root);
-            });
-          } else {
-            feedback.owner = editor;
-          }
-          editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
-
-          restoreNavigationFeedback(feedback);
-          feedback.pulse += 1;
-          const { pulse } = feedback;
-          feedback.targetKey = trackKey;
-          feedback.applied = elements.map((el) =>
-            applyViewAttributes(el, target.attributes, pulse, duration, kind)
-          );
-
-          if (target.range) {
-            const rangeAnchor = editor.anchor(target.range, {
-              association: 'inward',
-              deletion: 'drop',
-            });
-            const marker = root.ownerDocument.createElement('span');
-            applyViewAttributes(
-              marker,
-              target.attributes,
-              pulse,
-              duration,
-              'range'
-            );
-            const attrs = Object.fromEntries(
-              [...marker.attributes].map(({ name, value }) => [name, value])
-            );
-            viewRangeDecorations.set(
-              owner,
-              Object.assign(
-                (leaf: import('../../../core').TextNode, path: Path) => {
-                  const range = rangeAnchor.resolve();
-                  if (!range) return [];
-                  const { anchor, focus } = range;
-                  const [start, end] =
-                    compareAnchorPoints(anchor, focus) < 0
-                      ? [anchor, focus]
-                      : [focus, anchor];
-                  if (
-                    pathCompare(path, start.path) < 0 ||
-                    pathCompare(path, end.path) > 0
-                  ) {
-                    return [];
-                  }
-                  const anchorOffset = pathEquals(path, start.path)
-                    ? start.offset
-                    : 0;
-                  const focusOffset = pathEquals(path, end.path)
-                    ? end.offset
-                    : leaf.text.length;
-                  return anchorOffset < focusOffset
-                    ? [{ anchorOffset, focusOffset, attrs }]
-                    : [];
-                },
-                { render: renderDecoratedLeaf }
-              )
-            );
-            handle.flush();
-            const unsub = onlyEditable
-              ? EDITOR_INTERNALS.get(editor)?.subscribeViewState?.(() => {
-                  if (editor.read.view.isReadOnly()) {
-                    restoreNavigationFeedback(feedback);
-                  }
-                })
-              : undefined;
-            feedback.clearRange = () => {
-              unsub?.();
-              rangeAnchor.release();
-              viewRangeDecorations.set(owner, () => []);
-              handle.flush();
-              viewRangeDecorations.delete(owner);
-            };
-          }
-          const activeFeedback = feedback;
-          const canTrackByKey =
-            trackKey !== null && Boolean(editor.read.nodes.get(trackKey));
-          if (canTrackByKey && trackKey !== null) {
-            activeFeedback.unsubscribeCommit = editor.subscribeCommit(
-              (commit) => {
-                if (activeFeedback.targetKey === null) return;
-                if (!commit.docChanged && !commit.sessionSwapped) return;
-                if (!editor.read.nodes.get(activeFeedback.targetKey)) {
-                  restoreNavigationFeedback(activeFeedback);
-                }
-              }
-            );
-          }
-
-          activeFeedback.timeout = setTimeout(() => {
-            if (
-              NAV_FEEDBACK_BY_ROOT.get(root) === activeFeedback &&
-              activeFeedback.pulse === pulse
-            ) {
-              restoreNavigationFeedback(activeFeedback);
-            }
-          }, duration);
-
-          return true;
-        },
-      }),
+      activate: ({ editor, state }) => {
+        NAV_FEEDBACK_STATE_STORES.set(
+          getRawSession(editor as CoreEditor),
+          state as StateStore<{ duration: number }>
+        );
+      },
+      api: ({ editor, state }) => {
+        NAV_FEEDBACK_STATE_STORES.set(getRawSession(editor), state);
+        return {
+          clear: (): boolean => navigationFeedbackClear(editor),
+          flashTarget: (target: NavigationFlashTargetOptions): boolean =>
+            navigationFeedbackFlashTarget(editor, target),
+        };
+      },
       capabilities: [
         {
           createSessionState: (host) => {

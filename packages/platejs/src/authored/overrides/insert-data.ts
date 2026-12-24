@@ -7,6 +7,10 @@ import {
   isTextNode,
   pathEquals,
   type Point,
+  ReplaceSlice,
+  selectionGet,
+  textDelete,
+  textInsertAt,
 } from '../../core';
 import { isPlainTextPaste } from '../../core/transfer-formats';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
@@ -41,7 +45,7 @@ export function createInsertDataMiddleware(
     nodes: readonly Descendant[],
     tracker: PasteTracker | undefined
   ): boolean => {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     if (sel && sel.kind !== 'text' && sel.kind !== 'node') return false;
     const docRoot =
       sel && 'root' in sel && typeof sel.root === 'string'
@@ -94,7 +98,7 @@ export function createInsertDataMiddleware(
             !pathEquals(curSel.anchor.path, curSel.focus.path) ||
             curSel.anchor.offset !== curSel.focus.offset;
           const pt = isExpanded
-            ? (tx.text.delete({
+            ? (textDelete(tx, {
                 at: { anchor: curSel.anchor, focus: curSel.focus },
                 root: docRoot,
               }),
@@ -111,7 +115,12 @@ export function createInsertDataMiddleware(
                 k !== 'text' && single[k] !== undefined && single[k] !== false
             );
             if (!hasExtraMarks) {
-              tx.insertText(pt.path, pt.offset, single.text, docRoot);
+              textInsertAt(
+                tx,
+                { offset: pt.offset, path: pt.path },
+                single.text,
+                docRoot
+              );
               const nextPt: Point = {
                 offset: pt.offset + single.text.length,
                 path: pt.path,
@@ -141,7 +150,12 @@ export function createInsertDataMiddleware(
                   inlineNodes[0][k] === false
               )
             ) {
-              tx.insertText(pt.path, pt.offset, inlineNodes[0].text, docRoot);
+              textInsertAt(
+                tx,
+                { offset: pt.offset, path: pt.path },
+                inlineNodes[0].text,
+                docRoot
+              );
               const nextPt: Point = {
                 offset: pt.offset + inlineNodes[0].text.length,
                 path: pt.path,
@@ -202,23 +216,16 @@ export function createInsertDataMiddleware(
   ): boolean => {
     if (tracker) tracker.active += 1;
     try {
-      const updateWithMeta = editor.update({
-        merge: false,
-        origin: 'clipboard:paste',
-      }) as unknown as {
-        readonly slice?: {
-          readonly replace?: (s: DecodedEditorFragmentSlice) => unknown;
-        };
-      } | null;
-      if (typeof updateWithMeta?.slice?.replace === 'function') {
-        updateWithMeta.slice.replace(slice);
-        return true;
-      }
-      if (typeof editor.update?.slice?.replace === 'function') {
-        editor.update.slice.replace(slice);
-        return true;
-      }
-      return false;
+      editor.update(
+        {
+          merge: false,
+          origin: 'clipboard:paste',
+        },
+        (tx) => {
+          tx.run(ReplaceSlice, { slice });
+        }
+      );
+      return true;
     } finally {
       if (tracker) tracker.active = Math.max(0, tracker.active - 1);
     }

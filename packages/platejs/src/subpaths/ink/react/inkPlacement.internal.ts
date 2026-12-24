@@ -1,9 +1,11 @@
+import { nodesGet, schemaGet } from '../../../core';
 import type {
   InkCopy,
   InkCopyPlace,
   InkMark,
   InkSample,
 } from '../../../features/ink';
+import { createBaseInkRead } from '../../../features/ink/lib/baseInkRuntime.internal';
 import { alignClusterPlacements } from '../../../features/ink/lib/inkCluster.internal';
 import {
   type InkBox,
@@ -33,7 +35,7 @@ import {
   inkVoidBoxOf,
   sameInkBox,
 } from './inkMeasure.internal';
-import { InkPlugin } from './inkPlugin.internal';
+import { getInkViewStore } from './inkPlugin.internal';
 import {
   clipPlacedCandidate,
   containerOwnsMarkedBlock,
@@ -361,7 +363,7 @@ export const createInkPlacer = ({
   layer,
   view,
 }: Readonly<{ editable: HTMLElement; layer: HTMLElement; view: Editor }>) => {
-  const { read } = view.plugin(InkPlugin);
+  const read = createBaseInkRead(view);
   const layouts = createInkLayouts();
   let lowestOf = new WeakMap<Element, readonly HTMLElement[]>();
   const textBlocks = new WeakMap<
@@ -402,7 +404,7 @@ export const createInkPlacer = ({
   };
 
   const activeMarks = () => {
-    const { viewStore } = view.plugin(InkPlugin);
+    const viewStore = getInkViewStore(view);
     const showDigitized = viewStore.get('digitizedMode') !== 'hide';
     const hiddenAuthors = viewStore.get('hiddenAuthors');
     const shownMarks = read.shownMarks();
@@ -429,11 +431,11 @@ export const createInkPlacer = ({
     );
 
   const inkBlock = (key: NodeKey): ResolvedBlock | undefined => {
-    const node = view.read.nodes.get(key)?.[0];
+    const node = nodesGet(view, key)?.[0];
 
     if (!node) return undefined;
 
-    const { schema } = view.read;
+    const schema = schemaGet(view);
     let bySchema = textBlocks.get(schema.identity());
 
     if (!bySchema) {
@@ -1093,7 +1095,7 @@ export const createInkPlacer = ({
       for (const key of keys) {
         if (markedKeys.has(key)) return true;
 
-        const node = view.read.nodes.get(key)?.[0];
+        const node = nodesGet(view, key)?.[0];
         const id = idOf(node);
 
         if (id !== undefined && markIndex.byBlock.has(id)) {
@@ -1209,7 +1211,7 @@ export const createInkPlacer = ({
       if (!key) return true;
 
       const markIndex = indexed(marks);
-      const id = idOf(view.read.nodes.get(key)?.[0]);
+      const id = idOf(nodesGet(view, key)?.[0]);
 
       if (
         markedKeys.has(key) ||

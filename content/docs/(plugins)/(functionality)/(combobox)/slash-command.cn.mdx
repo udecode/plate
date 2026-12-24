@@ -91,6 +91,7 @@ import { PenLineIcon } from 'lucide-react';
 import { createEditor } from 'platejs/react';
 
 import { SlashPlugin } from '@/components/editor/slash';
+import { textInsert } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -104,7 +105,7 @@ const editor = createEditor({
             keywords: ['sign'],
             label: 'Signature',
             onSelect: (_editor, tx) => {
-              tx.text.insert('Signed by the review team.');
+              textInsert(tx, 'Signed by the review team.');
             },
           },
         ],

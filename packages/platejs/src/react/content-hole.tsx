@@ -17,6 +17,7 @@ import {
   type NodeKey,
   type Path,
   pathStartsWith,
+  selectionGet,
 } from '../core';
 import type {
   EditorDomElement,
@@ -295,7 +296,7 @@ function mountContentDOMHost(
     !stateRef.current.readOnly &&
     editable
   ) {
-    const sel = editor.read.selection();
+    const sel = selectionGet(editor);
     const { path: widgetPath, root: curRoot } = stateRef.current;
     if (
       sel?.kind === 'text' &&

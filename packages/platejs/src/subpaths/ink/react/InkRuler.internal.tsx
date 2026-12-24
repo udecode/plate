@@ -7,7 +7,7 @@ import {
   startPointerDrag,
 } from './inkInput.internal';
 import { normalizeRulerAngle } from './inkMeasure.internal';
-import { InkPlugin } from './inkPlugin.internal';
+import { getInkViewStore, InkPlugin, inkSetRuler } from './inkPlugin.internal';
 import { type Editor, useViewStore } from './vnextCompat.internal';
 
 const RULER_WIDTH = 440;
@@ -121,9 +121,9 @@ export function InkRuler({
           // native-override: mouse wheel over the on-screen ruler rotates it instead of scrolling the document
           e.preventDefault();
           const step = e.shiftKey ? 15 : 5;
-          const current = view.plugin(InkPlugin).viewStore.get('ruler').angle;
+          const current = getInkViewStore(view).get('ruler').angle;
 
-          view.plugin(InkPlugin).api.setRuler({
+          inkSetRuler(view, {
             angle: normalizeRulerAngle(current + (e.deltaY > 0 ? step : -step)),
           });
         },
@@ -162,7 +162,7 @@ export function InkRuler({
         const { x: baseX, y: baseY } = ruler;
 
         begin(event, ([px, py], _me, [sx, sy]) => {
-          view.plugin(InkPlugin).api.setRuler({
+          inkSetRuler(view, {
             x: Math.round(baseX + px - sx),
             y: Math.round(baseY + py - sy),
           });
@@ -198,7 +198,7 @@ export function InkRuler({
         data-ink-ruler-close=""
         onClick={(e) => {
           e.stopPropagation();
-          view.plugin(InkPlugin).api.setRuler({ visible: false });
+          inkSetRuler(view, { visible: false });
         }}
         onPointerDown={(e) => e.stopPropagation()}
         title="Hide ruler"
@@ -215,9 +215,7 @@ export function InkRuler({
             const raw =
               (Math.atan2(py - ruler.y, px - ruler.x) * 180) / Math.PI;
 
-            view
-              .plugin(InkPlugin)
-              .api.setRuler({ angle: snapAngle(raw, moveEvent.shiftKey) });
+            inkSetRuler(view, { angle: snapAngle(raw, moveEvent.shiftKey) });
           })
         }
         title="Drag to rotate ruler (Shift for 15° steps)"

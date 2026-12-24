@@ -125,7 +125,7 @@ attaches computed clipboard styles to an element, the decoders skip the browser
 `medium` default size, its paired `Times` / `Times New Roman` default font, and
 `text-align: start`. Chromatic colors, non-white highlights, shaded paragraphs
 and cells with their paired text colors, and programmatic HTML parsing
-(`parseHtml` / `editor.api.html.parse`) keep their explicit styles.
+(`parseHtml` / `htmlParse`) keep their explicit styles.
 
 Font weight is not a font mark. [Bold](/docs/basic-marks) owns it, so a pasted
 `font-weight` of 600 or more stores `bold`.
@@ -156,9 +156,9 @@ Plugin for font size formatting. Applies `font-size` style to selected text.
 
 ## Transforms
 
-Each font plugin exposes `update.set(value)`, `update.toggle(value)`, `update.clear()`, `read.value()`, and `read.isActive(value?)` on its plugin portal (for example, `editor.plugin(FontColorPlugin).update.clear()` or `editor.update.color.clear()`).
+Import standalone font helpers from `platejs` (or `platejs/react`). Each font plugin pairs with `Set`, `Clear`, `Value`, and `IsActive` helpers (for example, `fontColorClear(editor)` or `fontColorValue(editor)`).
 
-### `editor.update.backgroundColor.set`
+### `fontBackgroundColorSet`
 
 Set the font background color mark on the selected text.
 
@@ -166,9 +166,10 @@ Set the font background color mark on the selected text.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `value` | `string` | The background color value to set (e.g., `'#ff0000'`, `'red'`). |
 
-### `editor.update.color.set`
+### `fontColorSet`
 
 Set the font color mark on the selected text.
 
@@ -176,9 +177,10 @@ Set the font color mark on the selected text.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `value` | `string` | The color value to set (e.g., `'#0000ff'`, `'blue'`). |
 
-### `editor.update.fontFamily.set`
+### `fontFamilySet`
 
 Set the font family mark on the selected text.
 
@@ -186,9 +188,10 @@ Set the font family mark on the selected text.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `value` | `string` | The font family value to set (e.g., `'Arial'`, `'Times New Roman'`). |
 
-### `editor.update.fontSize.set`
+### `fontSizeSet`
 
 Set the font size mark on the selected text.
 
@@ -196,6 +199,7 @@ Set the font size mark on the selected text.
 
 | Name | Type | Description |
 | --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
 | `value` | `string` | The font size value to set (e.g., `'16px'`, `'1.2em'`). |
 
 ## Pro and Business

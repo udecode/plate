@@ -8,6 +8,17 @@ import {
   type Point,
   type TextSelection,
   type Transaction,
+  pointsEnd,
+  pointsStart,
+  sliceReplace,
+  textInsertAt,
+  blockCount,
+  insertClipboardData,
+  nodesGet,
+  valueGet,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
 } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
 import { isClipboardNode } from '../../dom/html-clipboard';
@@ -54,14 +65,19 @@ function normalizeInlineBlockChildren(
       sameTextLeafMarks(prev, cur)
     ) {
       if (cur.text.length > 0) {
-        tx.insertText(
-          [...blockPath, i - 1],
-          prev.text.length,
+        textInsertAt(
+          tx,
+          { offset: prev.text.length, path: [...blockPath, i - 1] },
           cur.text,
           ctx.root
         );
       }
-      tx.removeNodes(blockPath, i, 1, ctx.root);
+      nodesReplaceChildren(tx, [], {
+        at: blockPath,
+        count: 1,
+        index: i,
+        root: ctx.root,
+      });
     }
   }
   let curBlock = getNodeAtDoc(tx.getValue(), blockPath, ctx.root);
@@ -79,11 +95,17 @@ function normalizeInlineBlockChildren(
     }
     const next = curBlock.children[i + 1];
     if (!next || !isTextNode(next)) {
-      tx.insertNodes(blockPath, i + 1, [{ text: '' }], ctx.root);
+      nodesInsert(tx, [{ text: '' }], {
+        at: [...blockPath, i + 1],
+        root: ctx.root,
+      });
     }
     const prev = curBlock.children[i - 1];
     if (!prev || !isTextNode(prev)) {
-      tx.insertNodes(blockPath, i, [{ text: '' }], ctx.root);
+      nodesInsert(tx, [{ text: '' }], {
+        at: [...blockPath, i],
+        root: ctx.root,
+      });
     }
   }
 }
@@ -121,7 +143,7 @@ function handleVoidBlockDrop(
     : null;
   if (!blockEl || typeof blockEl.__edBlockIdx !== 'number') return;
   const targetIdx = blockEl.__edBlockIdx;
-  const total = ctx.editor.read.blockCount(ctx.root);
+  const total = blockCount(ctx.editor, ctx.root);
   if (
     voidDrag.fromIdx < 0 ||
     voidDrag.fromIdx >= total ||
@@ -141,7 +163,7 @@ function handleVoidBlockDrop(
   ctx.editor.tx(
     (tx) => {
       if (toIdx !== voidDrag.fromIdx) {
-        tx.moveNode([voidDrag.fromIdx], [toIdx], ctx.root, ctx.root);
+        nodesMove(tx, { at: [voidDrag.fromIdx], to: [toIdx], root: ctx.root });
       }
       tx.setSelection({
         anchorPath: [toIdx],
@@ -200,7 +222,8 @@ function handleInlineVoidDrop(
   const fromKey = activeSession.nodeKeys[0];
   const source =
     fromKey !== undefined
-      ? activeSession.sourceEditor.read.nodes.get(
+      ? nodesGet(
+          activeSession.sourceEditor,
           fromKey,
           activeSession.sourceRoot ?? 'main'
         )
@@ -235,21 +258,27 @@ function handleInlineVoidDrop(
       ctx.editor.tx(
         (tx) => {
           if (rawInsertIdx > fromIdx) {
-            tx.insertNodes(
-              targetBlockPath,
-              rawInsertIdx,
-              [draggedClone],
-              ctx.root
-            );
-            tx.removeNodes(targetBlockPath, fromIdx, 1, ctx.root);
+            nodesInsert(tx, [draggedClone], {
+              at: [...targetBlockPath, rawInsertIdx],
+              root: ctx.root,
+            });
+            nodesReplaceChildren(tx, [], {
+              at: targetBlockPath,
+              count: 1,
+              index: fromIdx,
+              root: ctx.root,
+            });
           } else {
-            tx.removeNodes(targetBlockPath, fromIdx, 1, ctx.root);
-            tx.insertNodes(
-              targetBlockPath,
-              rawInsertIdx,
-              [draggedClone],
-              ctx.root
-            );
+            nodesReplaceChildren(tx, [], {
+              at: targetBlockPath,
+              count: 1,
+              index: fromIdx,
+              root: ctx.root,
+            });
+            nodesInsert(tx, [draggedClone], {
+              at: [...targetBlockPath, rawInsertIdx],
+              root: ctx.root,
+            });
           }
           normalizeInlineBlockChildren(ctx, tx, targetBlockPath);
         },
@@ -261,7 +290,10 @@ function handleInlineVoidDrop(
     }
     ctx.editor.tx(
       (tx) => {
-        tx.insertNodes(targetBlockPath, rawInsertIdx, [draggedClone], ctx.root);
+        nodesInsert(tx, [draggedClone], {
+          at: [...targetBlockPath, rawInsertIdx],
+          root: ctx.root,
+        });
         normalizeInlineBlockChildren(ctx, tx, targetBlockPath);
         if (
           !isCopy &&
@@ -270,12 +302,12 @@ function handleInlineVoidDrop(
           fromPath.length >= 2
         ) {
           const srcBlockPath = fromPath.slice(0, -1);
-          tx.removeNodes(
-            srcBlockPath,
-            fromPath.at(-1) ?? 0,
-            1,
-            activeSession.sourceRoot
-          );
+          nodesReplaceChildren(tx, [], {
+            at: srcBlockPath,
+            count: 1,
+            index: fromPath.at(-1) ?? 0,
+            root: activeSession.sourceRoot,
+          });
           if (activeSession.sourceRoot === ctx.root) {
             normalizeInlineBlockChildren(ctx, tx, srcBlockPath);
           }
@@ -313,25 +345,27 @@ function handleInlineVoidDrop(
         if (leafNode && isTextNode(leafNode)) {
           const safeOff = Math.max(0, Math.min(offset, leafNode.text.length));
           if (safeOff === 0) {
-            tx.insertNodes(targetBlockPath, leafIdx, [draggedClone], ctx.root);
+            nodesInsert(tx, [draggedClone], {
+              at: [...targetBlockPath, leafIdx],
+              root: ctx.root,
+            });
           } else if (safeOff >= leafNode.text.length) {
-            tx.insertNodes(
-              targetBlockPath,
-              leafIdx + 1,
-              [draggedClone],
-              ctx.root
-            );
+            nodesInsert(tx, [draggedClone], {
+              at: [...targetBlockPath, leafIdx + 1],
+              root: ctx.root,
+            });
           } else {
             tx.splitLeaf(leafPath, safeOff, ctx.root);
-            tx.insertNodes(
-              targetBlockPath,
-              leafIdx + 1,
-              [draggedClone],
-              ctx.root
-            );
+            nodesInsert(tx, [draggedClone], {
+              at: [...targetBlockPath, leafIdx + 1],
+              root: ctx.root,
+            });
           }
         } else {
-          tx.insertNodes(targetBlockPath, leafIdx, [draggedClone], ctx.root);
+          nodesInsert(tx, [draggedClone], {
+            at: [...targetBlockPath, leafIdx],
+            root: ctx.root,
+          });
         }
       };
 
@@ -339,9 +373,19 @@ function handleInlineVoidDrop(
         const fromIdx = fromPath.at(-1) ?? 0;
         if (targetLeafIdx > fromIdx) {
           insertAtLeaf(targetLeafIdx, dropPt.offset);
-          tx.removeNodes(targetBlockPath, fromIdx, 1, ctx.root);
+          nodesReplaceChildren(tx, [], {
+            at: targetBlockPath,
+            count: 1,
+            index: fromIdx,
+            root: ctx.root,
+          });
         } else {
-          tx.removeNodes(targetBlockPath, fromIdx, 1, ctx.root);
+          nodesReplaceChildren(tx, [], {
+            at: targetBlockPath,
+            count: 1,
+            index: fromIdx,
+            root: ctx.root,
+          });
           insertAtLeaf(targetLeafIdx, dropPt.offset);
         }
         normalizeInlineBlockChildren(ctx, tx, targetBlockPath);
@@ -350,7 +394,12 @@ function handleInlineVoidDrop(
         normalizeInlineBlockChildren(ctx, tx, targetBlockPath);
         if (sameEditor && fromPath && fromPath.length >= 2) {
           const srcBlockPath = fromPath.slice(0, -1);
-          tx.removeNodes(srcBlockPath, fromPath.at(-1) ?? 0, 1, ctx.root);
+          nodesReplaceChildren(tx, [], {
+            at: srcBlockPath,
+            count: 1,
+            index: fromPath.at(-1) ?? 0,
+            root: ctx.root,
+          });
           normalizeInlineBlockChildren(ctx, tx, srcBlockPath);
         }
       }
@@ -395,8 +444,8 @@ export const relocateDraggedTextRich: InputHandlers['relocateDraggedTextRich'] =
         const beforeDoc = tx.getValue();
         const beforeSibs = getSibs(beforeDoc);
         const fromBlockNode = getNodeAtDoc(beforeDoc, fromBlockPath, root);
-        const fromStart = tx.points.start(fromBlockPath, root);
-        const toEnd = tx.points.end(toBlockPath, root);
+        const fromStart = pointsStart(tx, fromBlockPath, root);
+        const toEnd = pointsEnd(tx, toBlockPath, root);
         const removedCount = toBlockIdx - fromBlockIdx + 1;
         const isWholeSiblingBlocks = Boolean(
           pathEquals(fromParent, toParent) &&
@@ -467,7 +516,12 @@ export const relocateDraggedTextRich: InputHandlers['relocateDraggedTextRich'] =
         const toM = measureBlock(beforeDoc, toBlockPath, to);
         const dropAfterSel = comparePoints(dropPt, to) > 0;
         if (isWholeSiblingBlocks) {
-          tx.removeNodes(fromParent, fromBlockIdx, removedCount, root);
+          nodesReplaceChildren(tx, [], {
+            at: fromParent,
+            count: removedCount,
+            index: fromBlockIdx,
+            root,
+          });
         } else {
           deleteSelectionInTx(tx, sel, 'delete');
         }
@@ -560,14 +614,14 @@ export const relocateDraggedTextRich: InputHandlers['relocateDraggedTextRich'] =
             ...(root !== undefined ? { root } : {}),
           };
           commitCollapsedSelection(tx, safeTargetPt);
-          tx.slice.replace(draggedSlice, {
+          sliceReplace(tx, draggedSlice, {
             at: targetSel,
             ...(root !== undefined ? { root } : {}),
           });
         } else if (movedText) {
-          tx.insertText(
-            safeTargetPt.path,
-            safeTargetPt.offset,
+          textInsertAt(
+            tx,
+            { offset: safeTargetPt.offset, path: safeTargetPt.path },
             movedText,
             root
           );
@@ -600,10 +654,7 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
       (!html && /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : null) ??
       (uriListUrl && /^https?:\/\/\S+$/i.test(uriListUrl) ? uriListUrl : null);
     if (droppedUrl) {
-      if (
-        ctx.editor.kit.inputRules.some((r) => r.target === 'insertData') &&
-        ctx.editor.api.dom?.clipboard?.insertData
-      ) {
+      if (ctx.editor.kit.inputRules.some((r) => r.target === 'insertData')) {
         const rawTypes = Array.from(dt.types ?? []);
         const dropData =
           text && text.trim() === droppedUrl
@@ -616,11 +667,7 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
                   ? rawTypes
                   : [...rawTypes, 'text/plain'],
               };
-        const leaf = getNodeAtDoc(
-          ctx.editor.read.value(),
-          dropPt.path,
-          ctx.root
-        );
+        const leaf = getNodeAtDoc(valueGet(ctx.editor), dropPt.path, ctx.root);
         const safeDropPt = {
           offset:
             leaf && isTextNode(leaf)
@@ -634,7 +681,7 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
           },
           { merge: false, origin: 'dom:drag-drop', save: false }
         );
-        if (ctx.editor.api.dom.clipboard.insertData(dropData)) {
+        if (insertClipboardData(ctx.editor, dropData)) {
           ctx.editable.focus({ preventScroll: true });
           ctx.syncSelectionToDOM();
           return true;
@@ -649,7 +696,7 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
     if (html && ctx.editorSupportsRichHtml() && /<[a-z!/]/i.test(html)) {
       const boundSession = ctx.editor.getSession();
       const boundEpoch = boundSession.epoch;
-      const boundDocVersion = ctx.editor.read.docVersion();
+      const boundDocVersion = ctx.editor.state.docVersion;
       const collapsedSel: TextSelection = {
         anchor: ctx.withRoot(dropPt),
         focus: ctx.withRoot(dropPt),

@@ -50,6 +50,7 @@ import {
   spliceAndRemapSelection,
 } from './resolve';
 
+/** Unwraps matching wrapper elements around their children in a transaction. */
 export const nodesUnwrap = (
   tx: Transaction,
   opts?: TxPathOpts & {
@@ -143,6 +144,7 @@ export const nodesUnwrap = (
   );
 };
 
+/** Wraps matching nodes inside a new wrapper element in a transaction. */
 export const nodesWrap = (
   tx: Transaction,
   wrapper: ElementNode,

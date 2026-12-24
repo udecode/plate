@@ -20,8 +20,16 @@ import {
   isElementType,
   isTextNode,
   nodeText,
+  nodesBlock,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  nodesReplaceChildren,
+  nodesSet,
+  selectionGet,
+  valueGet,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import {
   type BuildingBlockDefinition,
   type DropdownPreset,
@@ -53,7 +61,7 @@ import {
 import type { MentionContextSource } from '@/registry/components/editor/mention';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
-import { BaseDropdownChipPlugin } from './dropdown-chip-plugin';
+import { insertDropdownChip } from './dropdown-chip-plugin';
 import { StyleBlueprintTokens } from './format-blocks-static';
 
 type JsonNode = Record<string, unknown>;
@@ -220,8 +228,8 @@ export function insertBuildingBlock(
   const sanitized = sanitizeBuildingBlockNodes(block.nodes);
   if (!sanitized.ok) return false;
   const nodes = toPlateBlockNodes(sanitized.nodes, tx.schema);
-  const entry = options.at === undefined ? tx.nodes.block() : undefined;
-  const top = entry ? tx.nodes.get([entry[1][0]]) : undefined;
+  const entry = options.at === undefined ? nodesBlock(tx) : undefined;
+  const top = entry ? nodesGet(tx, [entry[1][0]]) : undefined;
   let at = options.at ?? (top ? top[1][0] + 1 : 0);
 
   if (
@@ -229,10 +237,10 @@ export function insertBuildingBlock(
     isElementType(top[0], 'paragraph') &&
     top[0].children.every((child) => isTextNode(child) && child.text === '')
   ) {
-    tx.nodes.remove({ at: top[1] });
+    nodesRemove(tx, { at: top[1] });
     at = top[1][0];
   }
-  tx.nodes.insert(nodes, { at: [at] });
+  nodesInsert(tx, nodes, { at: [at] });
 
   return true;
 }
@@ -257,12 +265,11 @@ export function createDropdownMentionSource({
         keywords: ['dropdown', 'status', 'chip', preset.presetId],
         label: `${preset.label} dropdown`,
         onSelect: (tx: PluginTransaction) => {
-          const inserted = tx
-            .plugin(BaseDropdownChipPlugin)
-            .insertDropdownChip(
-              { presetId: preset.presetId, selectedValue: preset.defaultValue },
-              { trailingSpace: true }
-            );
+          const inserted = insertDropdownChip(
+            tx,
+            { presetId: preset.presetId, selectedValue: preset.defaultValue },
+            { trailingSpace: true }
+          );
           if (inserted) onInsert?.(preset);
         },
         ref: `dropdown:${preset.presetId}`,
@@ -339,9 +346,9 @@ export function BuildingBlocksPicker({
   const hits = searchBuildingBlocks(blocks, query);
 
   const insert = (block: BuildingBlockDefinition) => {
-    const at = editor.read.selection()
+    const at = selectionGet(editor)
       ? undefined
-      : editor.read.value().children.length;
+      : valueGet(editor).children.length;
     editor.update((tx) => {
       insertBuildingBlock(tx, block, { at });
     });
@@ -349,7 +356,7 @@ export function BuildingBlocksPicker({
   };
 
   const saveSelection = () => {
-    const selection = editor.read.selection();
+    const selection = selectionGet(editor);
     const name = title.trim();
     if (!selection || !name) {
       setError(name ? 'Select the blocks to save first.' : 'Name the block.');
@@ -358,7 +365,7 @@ export function BuildingBlocksPicker({
     const indexes = [selection.anchor.path[0], selection.focus.path[0]];
     const start = Math.min(...indexes);
     const end = Math.max(...indexes);
-    const nodes = stripIds(editor.read.value().children.slice(start, end + 1));
+    const nodes = stripIds(valueGet(editor).children.slice(start, end + 1));
     const sanitized = sanitizeBuildingBlockNodes(nodes);
     if (!sanitized.ok) {
       setError(`Can't save: ${sanitized.code ?? 'unsupported content'}.`);
@@ -485,7 +492,7 @@ export function proposeStyleBlueprintPlan(
     authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   }).update((tx) => {
     tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).propose({
+    authoredPropose(tx, {
       changeId,
       data: { kind: 'format-transfer', mode: 'match-format' },
     });
@@ -499,7 +506,7 @@ export function proposeStyleBlueprintPlan(
         if (!knows(tx.schema, key, 'element', type)) delete next[key];
       }
       if (!current || Object.keys(next).length === 0) return;
-      tx.nodes.set(next, { at: [at] });
+      nodesSet(tx, next, { at: [at] });
       changed = true;
     };
 
@@ -530,7 +537,7 @@ export function proposeStyleBlueprintPlan(
       ? plan.proposedNodes[row]
       : undefined;
     if (rowNode) {
-      tx.nodes.insert(toPlateBlockNodes([rowNode], tx.schema), { at: [row] });
+      nodesInsert(tx, toPlateBlockNodes([rowNode], tx.schema), { at: [row] });
       changed = true;
     }
   });
@@ -549,7 +556,7 @@ function proposeRewrite(
     authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   }).update((tx) => {
     tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).propose({
+    authoredPropose(tx, {
       changeId: `format-transfer:${crypto.randomUUID()}`,
       data: { kind: 'format-transfer', mode: 'match-style' },
     });
@@ -558,7 +565,8 @@ function proposeRewrite(
       if (!target || target.type !== node.type) return;
       if (!Array.isArray(node.children)) return;
       if (sameJson(node.children, target.children)) return;
-      tx.nodes.replaceChildren(
+      nodesReplaceChildren(
+        tx,
         toPlateBlockNodes(node.children, tx.schema, String(node.type)),
         {
           at: [index],
@@ -632,7 +640,7 @@ export function FormatAiComposer({
     [exemplar]
   );
   const busy = status.kind === 'running';
-  const readTarget = () => editor.read.value().children as readonly JsonNode[];
+  const readTarget = () => valueGet(editor).children as readonly JsonNode[];
 
   const matchFormat = () => {
     if (!blueprint) return;
@@ -702,12 +710,12 @@ export function FormatAiComposer({
   const insertBlock = (slug: string) => {
     const block = blocks.find((candidate) => candidate.slug === slug);
     if (!block) return;
-    const at = editor.read.selection() ? undefined : readTarget().length;
+    const at = selectionGet(editor) ? undefined : readTarget().length;
     createEditorView(editor, {
       authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
     }).update((tx) => {
       tx.history.newBatch();
-      tx.plugin(AuthoredPlugin).propose({
+      authoredPropose(tx, {
         changeId: `format-transfer:${crypto.randomUUID()}`,
         data: { kind: 'building-block', slug },
       });

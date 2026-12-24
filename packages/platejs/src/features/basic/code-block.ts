@@ -11,6 +11,22 @@ import {
   pathEquals,
   type Point,
   type Transaction,
+  blocksInsert,
+  nodeGet,
+  nodesAbove,
+  nodesBlock,
+  nodesGet,
+  pointsEnd,
+  pointsStart,
+  readClipboardSlice,
+  selectionGet,
+  selectionSet,
+  textDeleteAt,
+  textInsert,
+  textInsertAt,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
 } from '../../core';
 import { comparePoints } from '../../core/clone';
 import { inputStages } from '../../core/input-stages';
@@ -20,6 +36,8 @@ import {
   type BlockUpsertOptions,
   canRetype,
   nextSiblingPath,
+  runBlockUpdate,
+  runCommandWithMiddleware,
   selectedBlocks,
   upsertBlockInTx,
 } from './block-utils';
@@ -42,7 +60,7 @@ const findEnclosingCodeBlockForTextSelection = (
     readonly root?: string;
   }
 ): readonly [ElementNode, Path] | null => {
-  const above = editor.read.nodes.above({
+  const above = nodesAbove(editor, {
     at: sel.anchor.path,
     match: (node) => isCodeBlockElement(node),
     root: sel.root,
@@ -74,12 +92,12 @@ function indentCode(tx: Transaction, reverse = false) {
   const { anchor, focus, root } = sel;
   const path = anchor.path.slice(0, -1);
   if (!pathEquals(path, focus.path.slice(0, -1))) return false;
-  const block = tx.nodes.get(path, root)?.[0];
+  const block = nodesGet(tx, path, root)?.[0];
   if (!block || !isCodeBlockElement(block)) return false;
   const a = pointToCodeBlockOffset(block, anchor);
   const b = pointToCodeBlockOffset(block, focus);
   if (a === b && !reverse) {
-    tx.text.insert('  ', { root });
+    textInsert(tx, '  ', { root });
     return true;
   }
   const text = getPlainText(block.children);
@@ -109,8 +127,8 @@ function indentCode(tx: Transaction, reverse = false) {
           .slice(remaining)
           .match(/^(?: {1,2}|\t)/)?.[0].length;
         if (!count) break;
-        tx.deleteText(target, remaining, count, root);
-      } else tx.insertText(target, remaining, '  ', root);
+        textDeleteAt(tx, { offset: remaining, path: target }, count, root);
+      } else textInsertAt(tx, { offset: remaining, path: target }, '  ', root);
       changed = true;
       break;
     }
@@ -150,18 +168,22 @@ function toggleCode(tx: Transaction) {
     const text = run.map(([node]) => getPlainText(node.children)).join('\n');
     const lines = reset ? text.split('\n') : [text];
     if (run.length === 1 && lines.length === 1) {
-      tx.setNodeProps(
-        path,
+      nodesSet(
+        tx,
         { lang: undefined, language: undefined, level: undefined, type },
-        root
+        { at: path, root }
       );
     } else {
-      tx.removeNodes(parent, index, run.length, root);
-      tx.insertNodes(
-        parent,
+      nodesReplaceChildren(tx, [], {
+        at: parent,
+        count: run.length,
         index,
+        root,
+      });
+      nodesInsert(
+        tx,
         lines.map((line) => ({ children: [{ text: line }], type })),
-        root
+        { at: [...parent, index], root }
       );
       const delta = lines.length - run.length;
       for (let j = 0; j < selected.length; j++) {
@@ -206,6 +228,139 @@ function toggleCode(tx: Transaction) {
   return true;
 }
 
+/** Inserts a fenced code block on `target`. */
+export function codeBlockInsert(
+  target: Editor | Transaction,
+  props?: Readonly<Record<string, unknown>>,
+  opts?: BlockUpsertOptions
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const sel = tx.selection();
+    const last =
+      sel?.kind === 'text' &&
+      comparePoints(sel.anchor, sel.focus) !== 0 &&
+      !opts?.at &&
+      !opts?.before &&
+      !opts?.after
+        ? selectedBlocks(tx).at(-1)?.[1]
+        : undefined;
+    const block = nodesBlock(tx);
+    return (
+      blocksInsert(
+        tx,
+        { ...props, children: [{ text: '' }], type: 'codeBlock' },
+        {
+          replaceEmpty: block?.[0].type === 'paragraph' && !last && !opts?.at,
+          select: true,
+          ...(last ? { after: last } : {}),
+          ...opts,
+        }
+      ) !== false
+    );
+  });
+}
+
+/** Selects the full text contents of the enclosing code block on `target`. */
+export function codeBlockSelectAll(target: Editor | Transaction): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const sel = tx.selection();
+    if (sel?.kind !== 'text') return false;
+    const found = nodesAbove(tx, {
+      at: sel.anchor.path,
+      root: sel.root,
+      type: 'codeBlock',
+    });
+    if (!found) return false;
+    const anchor = pointsStart(tx, found[1], sel.root);
+    const focus = pointsEnd(tx, found[1], sel.root);
+    if (
+      !anchor ||
+      !focus ||
+      (!comparePoints(anchor, sel.anchor) && !comparePoints(focus, sel.focus))
+    ) {
+      return false;
+    }
+    tx.setSelection({ ...sel, anchor, focus });
+    return true;
+  });
+}
+
+/** Sets node properties (such as language) on the targeted or active code block on `target`. */
+export function codeBlockSet(
+  target: Editor | Transaction,
+  patch: Readonly<Record<string, unknown>>,
+  opts?: { readonly at?: Path; readonly root?: string }
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    if (!patch || typeof patch !== 'object') return false;
+    const sel = tx.selection();
+    const root = opts?.root ?? sel?.root;
+    let targetPath: Path | null =
+      Array.isArray(opts?.at) && opts.at.length > 0 ? opts.at : null;
+    if (!targetPath) {
+      const probe =
+        sel?.kind === 'text'
+          ? sel.anchor.path
+          : sel?.kind === 'node' && sel.paths.length > 0
+            ? sel.paths[0]
+            : null;
+      if (probe) {
+        for (let len = probe.length; len >= 1; len -= 1) {
+          const candidate = probe.slice(0, len);
+          const node = nodesGet(tx, candidate, root)?.[0];
+          if (node && isCodeBlockElement(node)) {
+            targetPath = candidate;
+            break;
+          }
+        }
+      }
+    }
+    if (!targetPath) return false;
+    nodesSet(tx, patch, { at: targetPath, root });
+    return true;
+  });
+}
+
+/** Indents or outdents the selected lines inside a code block on `target`. */
+export function codeBlockTab(
+  target: Editor | Transaction,
+  opts?: { readonly reverse?: boolean }
+): boolean {
+  return runBlockUpdate(target, (tx) => indentCode(tx, opts?.reverse));
+}
+
+/** Toggles selected blocks between code blocks and paragraphs on `target`. */
+export function codeBlockToggle(target: Editor | Transaction): boolean {
+  return Boolean(
+    runCommandWithMiddleware(target, 'codeBlock.toggle', undefined, () =>
+      runBlockUpdate(target, (tx) => toggleCode(tx))
+    )
+  );
+}
+
+/** Outdents the selected lines inside a code block on `target`. */
+export function codeBlockUntab(target: Editor | Transaction): boolean {
+  return runBlockUpdate(target, (tx) => indentCode(tx, true));
+}
+
+/** Inserts or upserts a code block on `target`. */
+export function codeBlockUpsert(
+  target: Editor | Transaction,
+  props?: Readonly<Record<string, unknown>>,
+  opts?: BlockUpsertOptions
+): boolean {
+  return runBlockUpdate(target, (tx) => {
+    const node: ElementNode = {
+      ...props,
+      children: Array.isArray(props?.children)
+        ? (props.children as readonly Descendant[])
+        : [{ text: '' }],
+      type: 'codeBlock',
+    };
+    return upsertBlockInTx(tx, node, opts);
+  });
+}
+
 const BaseCodeBlockPlugin =
   /*#__PURE__*/
   definePlugin({
@@ -236,18 +391,15 @@ const BaseCodeBlockPlugin =
     },
     shortcuts: {
       selectAll: {
-        handler: ({ editor }) =>
-          editor.plugin({ key: 'codeBlock' }).update.selectAll(),
+        handler: ({ editor }) => codeBlockSelectAll(editor),
         keys: 'mod+a',
       },
       tab: {
-        handler: ({ editor }) =>
-          editor.plugin({ key: 'codeBlock' }).update.tab(),
+        handler: ({ editor }) => codeBlockTab(editor),
         keys: 'tab',
       },
       untab: {
-        handler: ({ editor }) =>
-          editor.plugin({ key: 'codeBlock' }).update.untab(),
+        handler: ({ editor }) => codeBlockUntab(editor),
         keys: 'shift+tab',
       },
     },
@@ -269,105 +421,19 @@ const BaseCodeBlockPlugin =
         insert: (
           props?: Readonly<Record<string, unknown>>,
           opts?: BlockUpsertOptions
-        ) => {
-          const sel = tx.selection();
-          const last =
-            sel?.kind === 'text' &&
-            comparePoints(sel.anchor, sel.focus) !== 0 &&
-            !opts?.at &&
-            !opts?.before &&
-            !opts?.after
-              ? selectedBlocks(tx).at(-1)?.[1]
-              : undefined;
-          const block = tx.nodes.block();
-          return (
-            tx.blocks.insert(
-              { ...props, children: [{ text: '' }], type: 'codeBlock' },
-              {
-                replaceEmpty:
-                  block?.[0].type === 'paragraph' && !last && !opts?.at,
-                select: true,
-                ...(last ? { after: last } : {}),
-                ...opts,
-              }
-            ) !== false
-          );
-        },
-        selectAll: () => {
-          const sel = tx.selection();
-          if (sel?.kind !== 'text') return false;
-          const found = tx.nodes.above({
-            at: sel.anchor.path,
-            root: sel.root,
-            type: 'codeBlock',
-          });
-          if (!found) return false;
-          const anchor = tx.points.start(found[1], sel.root);
-          const focus = tx.points.end(found[1], sel.root);
-          if (
-            !anchor ||
-            !focus ||
-            (!comparePoints(anchor, sel.anchor) &&
-              !comparePoints(focus, sel.focus))
-          ) {
-            return false;
-          }
-          tx.setSelection({ ...sel, anchor, focus });
-          return true;
-        },
+        ) => codeBlockInsert(tx, props, opts),
+        selectAll: () => codeBlockSelectAll(tx),
         set: (
           patch: Readonly<Record<string, unknown>>,
           opts?: { readonly at?: Path; readonly root?: string }
-        ): boolean => {
-          if (!patch || typeof patch !== 'object') return false;
-          const sel = tx.selection();
-          const root = opts?.root ?? sel?.root;
-          let targetPath: Path | null =
-            Array.isArray(opts?.at) && opts.at.length > 0 ? opts.at : null;
-          if (!targetPath) {
-            const probe =
-              sel?.kind === 'text'
-                ? sel.anchor.path
-                : sel?.kind === 'node' && sel.paths.length > 0
-                  ? sel.paths[0]
-                  : null;
-            if (probe) {
-              for (let len = probe.length; len >= 1; len -= 1) {
-                const candidate = probe.slice(0, len);
-                const node = tx.nodes.get(candidate, root)?.[0];
-                if (
-                  node &&
-                  isElementNode(node) &&
-                  (node.type === 'codeBlock' ||
-                    node.type === 'code_block' ||
-                    node.type === 'code-block')
-                ) {
-                  targetPath = candidate;
-                  break;
-                }
-              }
-            }
-          }
-          if (!targetPath) return false;
-          tx.setNodeProps(targetPath, patch, root);
-          return true;
-        },
-        tab: (opts?: { reverse?: boolean }) => indentCode(tx, opts?.reverse),
-        toggle: () => toggleCode(tx),
-        untab: () => indentCode(tx, true),
+        ): boolean => codeBlockSet(tx, patch, opts),
+        tab: (opts?: { readonly reverse?: boolean }) => codeBlockTab(tx, opts),
+        toggle: () => codeBlockToggle(tx),
+        untab: () => codeBlockUntab(tx),
         upsert: (
           props?: Readonly<Record<string, unknown>>,
           opts?: BlockUpsertOptions
-        ): boolean => {
-          const node: ElementNode = {
-            ...props,
-            children: Array.isArray(props?.children)
-              ? (props.children as readonly Descendant[])
-              : [{ text: '' }],
-            type: 'codeBlock',
-          };
-          return upsertBlockInTx(tx, node, opts);
-        },
+        ): boolean => codeBlockUpsert(tx, props, opts),
       };
     },
   });
@@ -389,7 +455,7 @@ function codeSliceText(nodes: readonly Descendant[]): string {
 }
 
 function codeTarget(editor: Editor, at?: Point) {
-  const selection = editor.read.selection();
+  const selection = selectionGet(editor);
   const point =
     at ?? (selection?.kind === 'text' ? selection.anchor : undefined);
   if (!point) return undefined;
@@ -402,7 +468,7 @@ function codeTarget(editor: Editor, at?: Point) {
     return undefined;
   }
   const root = point.root ?? selection?.root;
-  const node = editor.read.node(path, root);
+  const node = nodeGet(editor, path, root);
   if (node && isElementNode(node)) return { node, path, root };
   return undefined;
 }
@@ -442,7 +508,7 @@ export const CodeBlockPlugin =
             return next();
           }
         }
-        const parsed = editor.api.dom.clipboard.readSlice(input);
+        const parsed = readClipboardSlice(editor, input);
         let text = plain;
         if (parsed.kind === 'slice') text = codeSliceText(parsed.slice.content);
         else if (parsed.kind === 'html' && (!plain || plain === parsed.html)) {
@@ -452,9 +518,9 @@ export const CodeBlockPlugin =
         editor.tx((tx) => {
           tx.tags.add('paste');
           if (language) {
-            tx.setNodeProps(path, { language, type: 'codeBlock' }, root);
+            nodesSet(tx, { language, type: 'codeBlock' }, { at: path, root });
           }
-          tx.text.insert(text.replaceAll(/\r\n?/g, '\n'));
+          textInsert(tx, text.replaceAll(/\r\n?/g, '\n'));
         });
         return true;
       }),
@@ -471,14 +537,16 @@ export const CodeBlockPlugin =
         const text = codeSliceText(input.slice.content);
         if (!text) return false;
         const selection = tx.selection();
-        if (input.at) tx.selection.set(input.at);
-        tx.text.insert(text);
+        if (input.at) selectionSet(tx, input.at);
+        textInsert(tx, text);
         if (input.select === false) tx.setSelection(selection);
         return true;
       }),
       around('delete', ({ input, next, tx }) => {
-        if (input?.direction === 'forward') return next();
-        const block = tx.nodes.block();
+        if (input?.at !== undefined || input?.direction === 'forward') {
+          return next();
+        }
+        const block = nodesBlock(tx);
         if (
           !block ||
           !isCodeBlockElement(block[0]) ||
@@ -486,15 +554,17 @@ export const CodeBlockPlugin =
         ) {
           return next();
         }
-        tx.setNodeProps(
-          block[1],
+        nodesSet(
+          tx,
           { lang: undefined, language: undefined, type: 'paragraph' },
-          tx.selection()?.root
+          { at: block[1], root: tx.selection()?.root }
         );
         return true;
       }),
       around('delete', ({ input, next, tx }) => {
-        if (input?.direction !== 'forward') return next();
+        if (input?.at !== undefined || input?.direction !== 'forward') {
+          return next();
+        }
         const sel = tx.selection();
         if (
           sel?.kind !== 'text' ||
@@ -502,24 +572,27 @@ export const CodeBlockPlugin =
         ) {
           return next();
         }
-        const block = tx.nodes.block();
-        if (
-          !block ||
-          comparePoints(tx.points.end(block[1], sel.root), sel.focus) !== 0
-        ) {
+        const block = nodesBlock(tx);
+        const blockEnd = block ? pointsEnd(tx, block[1], sel.root) : null;
+        if (!block || !blockEnd || comparePoints(blockEnd, sel.focus) !== 0) {
           return next();
         }
         const nextPath = nextSiblingPath(block[1]);
-        const sibling = tx.nodes.get(nextPath, sel.root)?.[0];
+        const sibling = nodesGet(tx, nextPath, sel.root)?.[0];
         if (!sibling || !isCodeBlockElement(sibling)) return next();
         const first = sibling.children[0];
         if (!first || !isTextNode(first)) return next();
         const split = first.text.indexOf('\n');
         if (split === -1) return next();
-        tx.deleteText([...nextPath, 0], 0, split + 1, sel.root);
-        tx.insertText(
-          sel.focus.path,
-          sel.focus.offset,
+        textDeleteAt(
+          tx,
+          { offset: 0, path: [...nextPath, 0] },
+          split + 1,
+          sel.root
+        );
+        textInsertAt(
+          tx,
+          { offset: sel.focus.offset, path: sel.focus.path },
           first.text.slice(0, split),
           sel.root
         );
@@ -527,7 +600,7 @@ export const CodeBlockPlugin =
         return true;
       }),
       around('insertBreak', ({ editor: cmdEditor, next }) => {
-        const sel = cmdEditor.read.selection();
+        const sel = selectionGet(cmdEditor);
         if (!sel || sel.kind !== 'text') return next();
         const found = findEnclosingCodeBlockForTextSelection(cmdEditor, sel);
         if (!found) return next();
@@ -547,7 +620,8 @@ export const CodeBlockPlugin =
           code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0;
         const indent = ' '.repeat(Math.max(0, indentDepth - suffixIndent));
         const committed = cmdEditor.tx((tx) => {
-          tx.text.insert(
+          textInsert(
+            tx,
             `\n${indent}`,
             sel.root !== undefined ? { root: sel.root } : undefined
           );

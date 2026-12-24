@@ -9,9 +9,27 @@ import {
   isMultiRangeSelection,
   isRange,
   rangeIsExpanded,
+  getEditableElement,
+  nodesGet,
+  resolveDOMNode,
+  rootGet,
+  valueGet,
+  nodeKey,
+  nodesAbove,
+  nodesBlocks,
+  schemaGet,
+  selectionGet,
+  selectionNodeEntries,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseLockPlugin, type LockRefusal } from 'platejs/lock';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import {
+  BaseLockPlugin,
+  type LockRefusal,
+  isLocked,
+  isOwnLocked,
+  subscribeLockRefusals,
+  unlockNodes,
+} from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -74,33 +92,33 @@ const isInheritedSelectionRefusal = (
   ownLockedKeys: readonly NodeKey[]
 ): boolean =>
   editor.read((state) => {
-    const selection = state.selection();
+    const selection = selectionGet(state);
 
     if (!selection) return false;
 
     const ownLockedSet = new Set(ownLockedKeys.map(String));
     const selectedKeys = new Set<NodeKey>();
     const addLowestBlock = (at: Location) => {
-      const entry = state.nodes.above({
+      const entry = nodesAbove(state, {
         at,
         match: (node): node is ElementNode =>
-          isElementNode(node) && state.schema.isBlock(node),
+          isElementNode(node) && schemaGet(state).isBlock(node),
         mode: 'lowest',
       });
 
       if (entry) {
-        const key = state.key(entry[0]);
+        const key = nodeKey(state, entry[0]);
 
         if (key) selectedKeys.add(key);
       }
     };
     const addRangeBlocks = (range: Location) => {
       if (isRange(range) && rangeIsExpanded(range)) {
-        for (const [node] of state.nodes.blocks({
+        for (const [node] of nodesBlocks(state, {
           at: range,
           mode: 'lowest',
         })) {
-          const key = state.key(node);
+          const key = nodeKey(state, node);
 
           if (key) selectedKeys.add(key);
         }
@@ -109,12 +127,12 @@ const isInheritedSelectionRefusal = (
       }
     };
 
-    const selectedNodes = state.selection.nodes();
+    const selectedNodes = selectionNodeEntries(state);
 
     if (selectedNodes.length > 0) {
       for (const [node, path] of selectedNodes) {
-        if (isElementNode(node) && state.schema.isBlock(node)) {
-          const key = state.key(node);
+        if (isElementNode(node) && schemaGet(state).isBlock(node)) {
+          const key = nodeKey(state, node);
 
           if (key) selectedKeys.add(key);
         } else {
@@ -135,11 +153,11 @@ const isInheritedSelectionRefusal = (
       if (ownLockedSet.has(String(key))) return false;
 
       const hasStrictLockedAncestor = Boolean(
-        state.nodes.above({
+        nodesAbove(state, {
           at: key,
           match: (node): node is ElementNode => {
             if (!isElementNode(node)) return false;
-            const ancestorKey = state.key(node);
+            const ancestorKey = nodeKey(state, node);
 
             return (
               ancestorKey !== null &&
@@ -200,135 +218,133 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
 
       if (!authored.installed) return false;
 
-      const view = authored.read.view();
+      const view = authoredView(editor);
 
       return 'intent' in view && view.intent === 'propose';
     };
 
-    const unsubscribe = lock.api.subscribeRefusals((refusal: LockRefusal) => {
-      const editable = editor.api.dom.editable();
+    const unsubscribe = subscribeLockRefusals(
+      editor,
+      (refusal: LockRefusal) => {
+        const editable = getEditableElement(editor);
 
-      if (!editable) return;
+        if (!editable) return;
 
-      const rawKeys = (refusal.blockingKeys ?? []) as readonly NodeKey[];
-      const targetElements: HTMLElement[] = [];
-      const viewRoot = editor.read.view.root();
-      const rootChildren = viewRoot
-        ? editor.read.root(viewRoot)
-        : editor.read.value().children;
-      let ownsBlockedNode = rawKeys.length === 0;
+        const rawKeys = (refusal.blockingKeys ?? []) as readonly NodeKey[];
+        const targetElements: HTMLElement[] = [];
+        const viewRoot = editor.state.root;
+        const rootChildren = viewRoot
+          ? rootGet(editor, viewRoot)
+          : valueGet(editor).children;
+        let ownsBlockedNode = rawKeys.length === 0;
 
-      for (const key of rawKeys) {
-        const entry = editor.read.nodes.get(key);
+        for (const key of rawKeys) {
+          const entry = nodesGet(editor, key);
 
-        if (!entry) continue;
+          if (!entry) continue;
 
-        if (nodeAtPath(rootChildren, entry[1]) === entry[0]) {
-          ownsBlockedNode = true;
-        }
-
-        const domNode = editor.api.dom.resolveDOMNode(entry[0]);
-
-        if (domNode instanceof HTMLElement && editable.contains(domNode)) {
-          ownsBlockedNode = true;
-          targetElements.push(domNode);
-        }
-      }
-
-      // Scope refusal feedback to the editable whose root owns the blocked nodes
-      // so off-screen virtualized blocks still toast while sibling roots stay quiet.
-      if (!ownsBlockedNode) return;
-
-      if (targetElements.length > 0) {
-        clearPulse();
-        for (const el of targetElements) {
-          el.setAttribute('data-lock-refused', 'true');
-        }
-        pulsedElementsRef.current = targetElements;
-        pulseTimerRef.current = globalThis.setTimeout(
-          clearPulse,
-          LOCK_REFUSAL_PULSE_MS
-        );
-      }
-
-      const refusalOwnLockedKeys = rawKeys.filter((key) =>
-        lock.read.isOwnLocked(key)
-      );
-      const allLockedCells =
-        refusalOwnLockedKeys.length > 0 &&
-        refusalOwnLockedKeys.every((key) => {
-          const entry = editor.read.nodes.get(key);
-
-          return (
-            entry !== undefined &&
-            isElementNode(entry[0]) &&
-            entry[0].type === 'tableCell'
-          );
-        });
-      const inheritedLock =
-        !allLockedCells &&
-        (refusalOwnLockedKeys.length > 0
-          ? isInheritedSelectionRefusal(editor, refusalOwnLockedKeys)
-          : lock.read.isLocked() && !lock.read.isOwnLocked());
-      const message = allLockedCells
-        ? 'This cell is locked.'
-        : inheritedLock
-          ? 'Locked by parent block.'
-          : 'This block is locked.';
-      const toastKey = `${message}:${refusalOwnLockedKeys.join(',')}`;
-      const now = Date.now();
-
-      if (
-        lastToastKeyRef.current === toastKey &&
-        now - lastToastAtRef.current < LOCK_REFUSAL_TOAST_COOLDOWN_MS
-      ) {
-        return;
-      }
-      lastToastAtRef.current = now;
-      lastToastKeyRef.current = toastKey;
-
-      const canOfferUnlock =
-        unlockAction &&
-        refusalOwnLockedKeys.length > 0 &&
-        refusalOwnLockedKeys.length === rawKeys.length &&
-        !editor.read.view.isReadOnly() &&
-        !isSuggestingMode() &&
-        editor.can((tx) => {
-          const lockTx = tx.plugin(BaseLockPlugin);
-
-          for (const key of refusalOwnLockedKeys) {
-            lockTx.unlock({ at: key });
+          if (nodeAtPath(rootChildren, entry[1]) === entry[0]) {
+            ownsBlockedNode = true;
           }
-        });
 
-      toast.info(message, {
-        action: canOfferUnlock
-          ? {
-              label: inheritedLock ? 'Unlock parent' : 'Unlock',
-              onClick: () => {
-                if (editor.read.view.isReadOnly() || isSuggestingMode()) return;
+          const domNode = resolveDOMNode(editor, entry[0]);
 
-                const liveKeys = refusalOwnLockedKeys.filter(
-                  (key) =>
-                    Boolean(editor.read.nodes.get(key)) &&
-                    lock.read.isOwnLocked(key)
-                );
+          if (domNode instanceof HTMLElement && editable.contains(domNode)) {
+            ownsBlockedNode = true;
+            targetElements.push(domNode);
+          }
+        }
 
-                if (liveKeys.length === 0) return;
+        // Scope refusal feedback to the editable whose root owns the blocked nodes
+        // so off-screen virtualized blocks still toast while sibling roots stay quiet.
+        if (!ownsBlockedNode) return;
 
-                editor.update((tx) => {
-                  const lockTx = tx.plugin(BaseLockPlugin);
+        if (targetElements.length > 0) {
+          clearPulse();
+          for (const el of targetElements) {
+            el.setAttribute('data-lock-refused', 'true');
+          }
+          pulsedElementsRef.current = targetElements;
+          pulseTimerRef.current = globalThis.setTimeout(
+            clearPulse,
+            LOCK_REFUSAL_PULSE_MS
+          );
+        }
 
-                  for (const key of liveKeys) {
-                    lockTx.unlock({ at: key });
-                  }
-                });
-              },
+        const refusalOwnLockedKeys = rawKeys.filter((key) =>
+          isOwnLocked(editor, key)
+        );
+        const allLockedCells =
+          refusalOwnLockedKeys.length > 0 &&
+          refusalOwnLockedKeys.every((key) => {
+            const entry = nodesGet(editor, key);
+
+            return (
+              entry !== undefined &&
+              isElementNode(entry[0]) &&
+              entry[0].type === 'tableCell'
+            );
+          });
+        const inheritedLock =
+          !allLockedCells &&
+          (refusalOwnLockedKeys.length > 0
+            ? isInheritedSelectionRefusal(editor, refusalOwnLockedKeys)
+            : isLocked(editor) && !isOwnLocked(editor));
+        const message = allLockedCells
+          ? 'This cell is locked.'
+          : inheritedLock
+            ? 'Locked by parent block.'
+            : 'This block is locked.';
+        const toastKey = `${message}:${refusalOwnLockedKeys.join(',')}`;
+        const now = Date.now();
+
+        if (
+          lastToastKeyRef.current === toastKey &&
+          now - lastToastAtRef.current < LOCK_REFUSAL_TOAST_COOLDOWN_MS
+        ) {
+          return;
+        }
+        lastToastAtRef.current = now;
+        lastToastKeyRef.current = toastKey;
+
+        const canOfferUnlock =
+          unlockAction &&
+          refusalOwnLockedKeys.length > 0 &&
+          refusalOwnLockedKeys.length === rawKeys.length &&
+          !editor.state.readOnly &&
+          !isSuggestingMode() &&
+          editor.can((tx) => {
+            for (const key of refusalOwnLockedKeys) {
+              unlockNodes(tx, { at: key });
             }
-          : undefined,
-        id: 'lock-refusal',
-      });
-    });
+          });
+
+        toast.info(message, {
+          action: canOfferUnlock
+            ? {
+                label: inheritedLock ? 'Unlock parent' : 'Unlock',
+                onClick: () => {
+                  if (editor.state.readOnly || isSuggestingMode()) return;
+
+                  const liveKeys = refusalOwnLockedKeys.filter(
+                    (key) =>
+                      Boolean(nodesGet(editor, key)) && isOwnLocked(editor, key)
+                  );
+
+                  if (liveKeys.length === 0) return;
+
+                  editor.update((tx) => {
+                    for (const key of liveKeys) {
+                      unlockNodes(tx, { at: key });
+                    }
+                  });
+                },
+              }
+            : undefined,
+          id: 'lock-refusal',
+        });
+      }
+    );
 
     return () => {
       unsubscribe();

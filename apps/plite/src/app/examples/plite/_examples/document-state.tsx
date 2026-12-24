@@ -1,4 +1,13 @@
-import { definePlugin, defineStateField, type EditorCommit } from 'platejs';
+import {
+  definePlugin,
+  defineStateField,
+  type EditorCommit,
+  lastCommitGet,
+  canRedo,
+  canUndo,
+  redo,
+  undo,
+} from 'platejs';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -110,14 +119,13 @@ const getHistoryShortcut = (event: KeyboardEvent<HTMLInputElement>) => {
 
 const DocumentStatePanel = () => {
   const editor = useEditor();
-  const historyPortal = editor.plugin(HistoryPlugin);
   const title = useStateFieldValue(documentTitle);
   const setTitle = useSetStateField(documentTitle);
   const spellcheckEnabled = useStateFieldValue(spellcheck);
   const setSpellcheckEnabled = useSetStateField(spellcheck);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const commitSummary = useEditorSelector((current) =>
-    formatCommit(current.read.lastCommit())
+    formatCommit(lastCommitGet(current))
   );
 
   const updateTitle = (event: ChangeEvent<HTMLInputElement>) => {
@@ -149,9 +157,7 @@ const DocumentStatePanel = () => {
     }
 
     const hasHistoryBatch =
-      direction === 'undo'
-        ? historyPortal.read.hasUndo()
-        : historyPortal.read.hasRedo();
+      direction === 'undo' ? canUndo(editor) : canRedo(editor);
 
     event.preventDefault();
     event.stopPropagation();
@@ -162,9 +168,9 @@ const DocumentStatePanel = () => {
     }
 
     if (direction === 'undo') {
-      historyPortal.api.undo();
+      undo(editor);
     } else {
-      historyPortal.api.redo();
+      redo(editor);
     }
     restoreTitleFocus();
   };
@@ -222,7 +228,7 @@ const DocumentStatePanel = () => {
         </Button>
         <Button
           onClick={() => {
-            historyPortal.api.undo();
+            undo(editor);
           }}
           type="button"
           variant="outline"
@@ -231,7 +237,7 @@ const DocumentStatePanel = () => {
         </Button>
         <Button
           onClick={() => {
-            historyPortal.api.redo();
+            redo(editor);
           }}
           type="button"
           variant="outline"

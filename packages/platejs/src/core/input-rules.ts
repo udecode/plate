@@ -1,9 +1,11 @@
 import { pathCompare, sameValue } from './clone';
 import type { EditorSurfaceRuntime } from './commit-pipeline';
 import { inputSteps } from './commit-pipeline';
-import type { Editor, EditorRead } from './editor-types';
+import type { Editor } from './editor-types';
 import { isFunction, isObj, isString } from './plugin-utils';
 import type { PluginInputRule } from './plugins';
+import { valueGet } from './queries/roots';
+import { marksGet } from './queries/selection';
 import { normalizeRoot } from './step-validate';
 import { getNodeAtDoc, invertStep } from './steps';
 import type { Range } from './tree-api';
@@ -152,7 +154,6 @@ const pending =
 
 function runKitInputRules(
   editor: Editor,
-  read: EditorRead,
   trigger: 'insert' | 'paste',
   point: Point,
   root?: string,
@@ -161,7 +162,7 @@ function runKitInputRules(
 ): boolean {
   const rules = editor.kit.inputRules;
   if (!rules.length || ACTIVE_INPUT_RULE_EDITORS.has(editor)) return false;
-  const doc = tx ? tx.getValue() : read.value();
+  const doc = tx ? tx.getValue() : valueGet(editor);
   if (isVetoedInputAncestor(editor, doc, point.path, root, true)) {
     return false;
   }
@@ -249,7 +250,7 @@ function dispatchInput(
     return;
   }
   const context = inputContext(editor, tx, text, data);
-  const marks = editor.read.marks();
+  const marks = marksGet(editor);
   const caretRoot = normalizeRoot(
     context.selection?.root ?? context.point.root
   );

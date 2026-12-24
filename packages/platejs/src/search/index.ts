@@ -8,6 +8,10 @@ import {
   LockPolicyPort,
   type Path,
   type Point,
+  nodeKey,
+  textDeleteAt,
+  textInsertAt,
+  valueGet,
 } from '../core';
 
 /** Text match result pairing anchor and focus points with the matched string. */
@@ -602,7 +606,7 @@ function resolveAuthoritativePath(
     return [directIdx, ...visiblePath.slice(1)];
   }
 
-  const visibleKey = editor.read.key(topVisible);
+  const visibleKey = nodeKey(editor, topVisible);
   if (visibleKey !== null && typeof session.getNodeKey === 'function') {
     for (let i = 0; i < rawChildren.length; i += 1) {
       if (session.getNodeKey(rawChildren[i]) === visibleKey) {
@@ -622,7 +626,7 @@ export function replaceAllMatches(
   options: SearchOptions = {},
   activeTx?: import('../core').Transaction
 ): number {
-  const visibleChildren = editor.read.value().children;
+  const visibleChildren = valueGet(editor).children;
   const matches = findTextMatches(visibleChildren, query, options);
   if (matches.length === 0) return 0;
 
@@ -666,9 +670,9 @@ export function replaceAllMatches(
   const applyReplacements = (tx: import('../core').Transaction) => {
     for (let i = resolved.length - 1; i >= 0; i -= 1) {
       const item = resolved[i];
-      tx.deleteText(item.path, item.offset, item.length);
+      textDeleteAt(tx, { offset: item.offset, path: item.path }, item.length);
       if (item.text.length > 0) {
-        tx.insertText(item.path, item.offset, item.text);
+        textInsertAt(tx, { offset: item.offset, path: item.path }, item.text);
       }
     }
   };
@@ -755,7 +759,7 @@ export function createSearchController(editor: Editor) {
   };
   const recompute = () => {
     matches = query
-      ? findTextMatches(editor.read.value().children, query, options)
+      ? findTextMatches(valueGet(editor).children, query, options)
       : [];
     if (matches.length === 0) activeIndex = -1;
     else if (activeIndex < 0 || activeIndex >= matches.length) activeIndex = 0;

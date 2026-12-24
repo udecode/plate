@@ -1,4 +1,5 @@
 import { cn } from 'cn';
+import { valueGet } from 'platejs';
 import {
   type PageChromeConfig,
   type PageChromeDocumentLike,
@@ -180,7 +181,7 @@ export function InlineCaptionStatic(
   const kind = isInlineCaptionKind(element.captionKind)
     ? element.captionKind
     : 'figure';
-  const number = getCaptionNumber(editor.read.value().children, path);
+  const number = getCaptionNumber(valueGet(editor).children, path);
   const bookmark = getCaptionBookmark(element, kind, number);
 
   return (
@@ -207,8 +208,9 @@ export function CrossRefStatic(
   props: EditorElementProps<typeof BaseCrossRefPlugin>
 ) {
   const { editor, element } = props;
-  const target = readPageChromeIndex(editor.read.value().children)
-    .bookmarksById[element.targetId];
+  const target = readPageChromeIndex(valueGet(editor).children).bookmarksById[
+    element.targetId
+  ];
   const label = target
     ? formatCrossRefLabel(target, element.format ?? 'label-and-number')
     : (element.label ?? UNRESOLVED_CROSS_REF_LABEL);
@@ -246,7 +248,7 @@ export function TableOfCaptionsStatic(
   const { editor, element } = props;
   const kind = element.captionKind ?? 'all';
   const entries = readPageChromeIndex(
-    editor.read.value().children
+    valueGet(editor).children
   ).captions.filter(
     (caption) => kind === 'all' || caption.captionKind === kind
   );

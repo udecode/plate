@@ -521,7 +521,7 @@ export function resolveAuthoredDecisions(
 ): AuthoredResult | undefined {
   const decisions = Array.isArray(input) ? input : [input];
   const port = editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  if (!port || decisions.length === 0 || editor.read.readOnly()) {
+  if (!port || decisions.length === 0 || editor.state.readOnly) {
     return { ids: [], status: 'unchanged' };
   }
 

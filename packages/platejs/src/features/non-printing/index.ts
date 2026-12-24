@@ -1,4 +1,5 @@
 import {
+  createStateStore,
   definePlugin,
   type Descendant,
   type Editor,
@@ -7,7 +8,10 @@ import {
   isTextNode,
   type Path,
   type Range,
+  type StateStore,
+  nodeKey as plateNodeKey,
 } from '../../core';
+import { getRawSession } from '../../core/commit-pipeline';
 
 /** Non-printing formatting mark categories rendered by `BaseNonPrintingPlugin`. */
 export type NonPrintingMarkKind =
@@ -174,7 +178,7 @@ export function collectNonPrintingTextDecorations(
 
     if (!decorations) {
       decorations = [];
-      nodeKey = String(editor.read.key(node) ?? path.join('.'));
+      nodeKey = String(plateNodeKey(editor, node) ?? path.join('.'));
     }
 
     decorations.push({
@@ -211,7 +215,7 @@ export function collectNonPrintingEntryDecorations(
   }
 
   const decorations: NonPrintingDecoration[] = [];
-  const nodeKey = String(editor.read.key(node) ?? path.join('.'));
+  const nodeKey = String(plateNodeKey(editor, node) ?? path.join('.'));
   const breakElement = getNonPrintingBreakElementKind(node, symbols);
 
   if (breakElement) {
@@ -344,26 +348,131 @@ export interface BaseNonPrintingPluginOptions {
 
 const defaultNonPrintingOptions: BaseNonPrintingPluginOptions = {};
 
+const NON_PRINTING_SESSION_STORES =
+  /*#__PURE__*/
+  new WeakMap<object, StateStore<NonPrintingState>>();
+
+const NON_PRINTING_VIEW_STORES =
+  /*#__PURE__*/
+  new WeakMap<Editor, StateStore<NonPrintingViewState>>();
+
+const readInitialNonPrintingState = (editor: Editor): NonPrintingState => {
+  const opts = editor.kit.pluginsByKey.get('non_printing')?.options;
+  const rawInitial = opts?.initialState;
+  const initial =
+    rawInitial && typeof rawInitial === 'object'
+      ? (rawInitial as Partial<NonPrintingState>)
+      : undefined;
+  return {
+    defaultEnabled:
+      typeof initial?.defaultEnabled === 'boolean'
+        ? initial.defaultEnabled
+        : typeof opts?.defaultEnabled === 'boolean'
+          ? opts.defaultEnabled
+          : false,
+    enabled: typeof initial?.enabled === 'boolean' ? initial.enabled : false,
+    symbols:
+      initial?.symbols ??
+      (opts?.symbols && typeof opts.symbols === 'object' ? opts.symbols : {}),
+  };
+};
+
+/** Returns the session-scoped state store backing `BaseNonPrintingPlugin` on `editor`. */
+export function getNonPrintingSessionStore(
+  editor: Editor
+): StateStore<NonPrintingState> {
+  const session = getRawSession(editor);
+  let store = NON_PRINTING_SESSION_STORES.get(session);
+  if (!store) {
+    store = createStateStore<NonPrintingState>(
+      readInitialNonPrintingState(editor)
+    );
+    NON_PRINTING_SESSION_STORES.set(session, store);
+  }
+  return store;
+}
+
+/** Returns the view-scoped state store backing `BaseNonPrintingPlugin` on `editor`. */
+export function getNonPrintingViewStore(
+  editor: Editor
+): StateStore<NonPrintingViewState> {
+  let store = NON_PRINTING_VIEW_STORES.get(editor);
+  if (!store) {
+    store = createStateStore<NonPrintingViewState>({ enabled: null });
+    NON_PRINTING_VIEW_STORES.set(editor, store);
+  }
+  return store;
+}
+
+const bindNonPrintingStores = (
+  editor: Editor,
+  state?: StateStore<NonPrintingState>,
+  viewStore?: StateStore<NonPrintingViewState>
+): void => {
+  const session = getRawSession(editor);
+  if (state) {
+    const prior = NON_PRINTING_SESSION_STORES.get(session);
+    if (prior && prior !== state) {
+      state.set(prior.get());
+    }
+    NON_PRINTING_SESSION_STORES.set(session, state);
+  }
+  if (viewStore) {
+    const priorView = NON_PRINTING_VIEW_STORES.get(editor);
+    if (priorView && priorView !== viewStore) {
+      const prevEnabled = priorView.get('enabled');
+      if (prevEnabled !== null) {
+        viewStore.set({ enabled: prevEnabled });
+      }
+    }
+    NON_PRINTING_VIEW_STORES.set(editor, viewStore);
+  }
+};
+
+/** Returns whether non-printing character decorations are currently enabled on `editor`. */
+export function nonPrintingIsEnabled(editor: Editor): boolean {
+  const viewEnabled = getNonPrintingViewStore(editor).get('enabled');
+  return Boolean(
+    viewEnabled ?? getNonPrintingSessionStore(editor).get('defaultEnabled')
+  );
+}
+
+/** Sets non-printing character visibility for the current view on `editor`. */
+export function nonPrintingSetEnabled(
+  editor: Editor,
+  enabled: boolean
+): boolean {
+  getNonPrintingViewStore(editor).set({ enabled });
+  return enabled;
+}
+
+/** Toggles non-printing character visibility for the current view on `editor`. */
+export function nonPrintingToggle(editor: Editor): boolean {
+  return nonPrintingSetEnabled(editor, !nonPrintingIsEnabled(editor));
+}
+
 /** Headless plugin toggling visible non-printing whitespace and break marks. */
 export const BaseNonPrintingPlugin = definePlugin({
+  activate: ({ editor, state, viewStore }) => {
+    bindNonPrintingStores(
+      editor as Editor,
+      state as StateStore<NonPrintingState>,
+      viewStore as StateStore<NonPrintingViewState> | undefined
+    );
+  },
   api: ({ editor, state }) => {
-    const view = () => editor.plugin(BaseNonPrintingPlugin).viewStore;
-    const isEnabled = (): boolean =>
-      Boolean(view().get('enabled') ?? state.get('defaultEnabled'));
-    const setEnabled = (enabled: boolean): boolean => {
-      view().set({ enabled });
-      return enabled;
-    };
+    bindNonPrintingStores(editor, state);
     return {
-      isEnabled,
-      setEnabled,
-      toggle: (): boolean => setEnabled(!isEnabled()),
+      isEnabled: (): boolean => nonPrintingIsEnabled(editor),
+      setEnabled: (enabled: boolean): boolean =>
+        nonPrintingSetEnabled(editor, enabled),
+      toggle: (): boolean => nonPrintingToggle(editor),
     };
   },
   commands: ({ editor }) => ({
     setEnabled: (enabled: boolean): boolean =>
-      editor.plugin(BaseNonPrintingPlugin).api.setEnabled(enabled),
-    toggle: (): boolean => editor.plugin(BaseNonPrintingPlugin).api.toggle(),
+      nonPrintingSetEnabled(editor, enabled),
+    toggle: (): boolean => nonPrintingToggle(editor),
   }),
   initialViewState: (): NonPrintingViewState => ({ enabled: null }),
   decorate: {
@@ -374,10 +483,9 @@ export const BaseNonPrintingPlugin = definePlugin({
       readonly editor: Editor;
       readonly refresh: (opts?: unknown) => void;
     }) => {
-      const plugin = editor.plugin(BaseNonPrintingPlugin);
       const sync = () => refresh({ nodeKeys: 'all' });
-      const stopView = plugin.viewStore.subscribe(sync);
-      const stopSymbols = plugin.state.subscribe(sync);
+      const stopView = getNonPrintingViewStore(editor).subscribe(sync);
+      const stopSymbols = getNonPrintingSessionStore(editor).subscribe(sync);
       return () => {
         stopView();
         stopSymbols();
@@ -390,9 +498,10 @@ export const BaseNonPrintingPlugin = definePlugin({
       readonly editor: Editor;
       readonly entry: readonly [Descendant, Path];
     }) => {
-      const plugin = editor.plugin(BaseNonPrintingPlugin);
-      if (!plugin.api.isEnabled()) return EMPTY_DECORATIONS;
-      const symbols = resolveNonPrintingSymbols(plugin.state.get('symbols'));
+      if (!nonPrintingIsEnabled(editor)) return EMPTY_DECORATIONS;
+      const symbols = resolveNonPrintingSymbols(
+        getNonPrintingSessionStore(editor).get('symbols')
+      );
       return collectNonPrintingEntryDecorations(editor, entry, symbols);
     },
     static: false,
@@ -407,7 +516,7 @@ export const BaseNonPrintingPlugin = definePlugin({
   shortcuts: {
     toggle: {
       handler: ({ editor }: { readonly editor: Editor }): boolean =>
-        editor.plugin(BaseNonPrintingPlugin).api.toggle(),
+        nonPrintingToggle(editor),
       keys: ['mod+shift+p', 'mod+shift+8'],
       readOnly: true,
     },

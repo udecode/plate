@@ -116,15 +116,14 @@ Use the installed table descriptor for insertion, selection reads, and updates:
 ```tsx
 import { createEditor } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
+import { tableCanMerge, tableInsert, tableInsertColumn, tableMerge } from 'platejs/table';
 
 const editor = createEditor({ plugins: [TablePlugin] });
-const table = editor.plugin(TablePlugin);
+tableInsert(editor, { rows: 3, columns: 4, header: true }, { select: true });
+tableInsertColumn(editor, { before: true });
 
-table.update.insert({ rows: 3, columns: 4, header: true }, { select: true });
-table.update.insertColumn({ before: true });
-
-if (table.read.canMerge()) {
-  table.update.merge();
+if (tableCanMerge(editor)) {
+  tableMerge(editor);
 }
 ```
 
@@ -135,14 +134,21 @@ For headless use, import `createEditor` from `platejs` and `BaseTablePlugin` fro
 Omit `at` to use the invoking editor view's selection. Pass `at` to address a specific target independently of that selection:
 
 ```tsx
-const selected = table.read.selection();
+import { selectionGet } from 'platejs';
+import {
+  tableCell,
+  tableInsertRow,
+  tableSetCellBackground,
+} from 'platejs/table';
+
+const selected = selectionGet(editor);
 
 if (selected) {
-  table.update.insertRow({ at: selected.focus, before: true });
+  tableInsertRow(editor, { at: selected.focus, before: true });
 
-  const cell = table.read.cell({ at: selected.anchor });
+  const cell = tableCell(editor, { at: selected.anchor });
   if (cell) {
-    table.update.setCellBackground({ at: cell.entry[0], color: '#fef9c3' });
+    tableSetCellBackground(editor, { at: cell.entry[0], color: '#fef9c3' });
   }
 }
 ```
@@ -157,10 +163,8 @@ Group related changes in one update:
 
 ```tsx
 editor.update((tx) => {
-  const table = tx.plugin(TablePlugin);
-
-  table.setCellBackground({ color: '#fef9c3' });
-  table.setBorders({
+  tableSetCellBackground(tx, { color: '#fef9c3' });
+  tableSetBorders(tx, {
     border: 'outer',
     value: { color: '#334155', style: 'solid', width: 2 },
   });
@@ -258,15 +262,16 @@ Table widths are stored in `columnWidths`; `null` means an unknown imported widt
 
 ```tsx
 import { TablePlugin } from 'platejs/table/react';
+import { tableCreateResize, tableResize, tableSelection } from 'platejs/table';
 
-const selected = editor.plugin(TablePlugin).read.selection();
+const selected = tableSelection(editor);
 
 if (selected) {
-  const preview = editor.plugin(TablePlugin).api.createResize(selected.table[0], {
+  const preview = tableCreateResize(editor, selected.table[0], {
     colIndex: 0,
   });
 
-  editor.plugin(TablePlugin).update.resize({
+  tableResize(editor, {
     at: selected.tableKey,
     ...preview(24),
   });
@@ -302,28 +307,28 @@ Required structural descriptor for all cells. Header cells use `type: 'tableCell
 
 ## API Reference
 
-In the reference below, `table` is `editor.plugin(TablePlugin)`. Public table types are exported from `platejs/table`.
+Import standalone table queries, transforms, and types directly from `platejs/table`.
 
 | Pure API | Result | Purpose |
 | --- | --- | --- |
-| `table.api.columnWidths(tableElement)` | `readonly number[]` | Resolve widths for every logical column; array length is the column count. |
-| `table.api.createResize(tableElement, target)` | `(delta: number) => TableResize` | Calculate constrained resize previews; throws `RangeError` for every edge while `read.authored.gridLocked(tableElement)` is `true`. |
+| `tableColumnWidths(editor, tableElement)` | `readonly number[]` | Resolve widths for every logical column; array length is the column count. |
+| `tableCreateResize(editor, tableElement, target)` | `(delta: number) => TableResize` | Calculate constrained resize previews; throws `RangeError` for every edge while `authoredGridLocked(editor, tableElement)` is `true`. |
 
 | Read | Result | Purpose |
 | --- | --- | --- |
-| `table.read.selection(options?)` | `TableSelection \| null` | Exact cell membership, direction, table identity, and bounds. |
-| `table.read.cell(options?)` | `TableCellInfo \| null` | One cell's entry, logical coordinates, spans, borders, and size. |
-| `table.read.borders(options?)` | `TableBorderStates \| null` | Aggregate `top`, `right`, `bottom`, `left`, `none`, and `outer` as `true \| false \| 'mixed'`. |
-| `table.read.header(options)` | `boolean \| 'mixed' \| null` | Header state across the targeted `cell`, `row`, or `column` scope, or `null` outside a table. |
-| `table.read.canMerge(options?)` | `boolean` | Whether a span-complete rectangular multi-cell target can merge under the current policy and view permissions. |
-| `table.read.canSplit(options?)` | `boolean` | Whether targeted merged cells can batch-unmerge (when `rows` and `columns` are omitted) or one unmerged `1x1` cell can subdivide into `{ rows, columns }` under the current policy and view permissions. |
-| `table.read.canMoveColumn(options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
-| `table.read.canMoveRow(options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
-| `table.read.canSortColumn(options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
-| `table.read.lockState(options?)` | `TableLockState` | Per-command lock availability flags matching `BaseLockPlugin` and `BaseTablePlugin` write-target rules; returns an O(1) unlocked constant when no lock exists. |
-| `table.read.serialize(options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
+| `tableSelection(editor, options?)` | `TableSelection \| null` | Exact cell membership, direction, table identity, and bounds. |
+| `tableCell(editor, options?)` | `TableCellInfo \| null` | One cell's entry, logical coordinates, spans, borders, and size. |
+| `tableBorders(editor, options?)` | `TableBorderStates \| null` | Aggregate `top`, `right`, `bottom`, `left`, `none`, and `outer` as `true \| false \| 'mixed'`. |
+| `tableHeader(editor, options)` | `boolean \| 'mixed' \| null` | Header state across the targeted `cell`, `row`, or `column` scope, or `null` outside a table. |
+| `tableCanMerge(editor, options?)` | `boolean` | Whether a span-complete rectangular multi-cell target can merge under the current policy and view permissions. |
+| `tableCanSplit(editor, options?)` | `boolean` | Whether targeted merged cells can batch-unmerge (when `rows` and `columns` are omitted) or one unmerged `1x1` cell can subdivide into `{ rows, columns }` under the current policy and view permissions. |
+| `tableCanMoveColumn(editor, options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
+| `tableCanMoveRow(editor, options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
+| `tableCanSortColumn(editor, options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
+| `tableLockState(editor, options?)` | `TableLockState` | Per-command lock availability flags matching `BaseLockPlugin` and `BaseTablePlugin` write-target rules; returns an O(1) unlocked constant when no lock exists. |
+| `tableSerialize(editor, options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
 
-Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), `canSplit` (`TableSplitOptions`), `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`), `canSortColumn` (`TableSortColumnTargetOptions`), `lockState` (`TableLockStateOptions`), and `serialize` (`TableSerializeOptions`). `countTableLeadingHeaderRows(table)` counts contiguous leading header rows that do not span into body rows.
+Read options are `TableTargetOptions`, except `tableCell` (`TableCellReadOptions`), `tableHeader` (`TableHeaderOptions`), `tableCanSplit` (`TableSplitOptions`), `tableCanMoveColumn` / `tableCanMoveRow` (`TableAxisMoveOptions`), `tableCanSortColumn` (`TableSortColumnTargetOptions`), `tableLockState` (`TableLockStateOptions`), and `tableSerialize` (`TableSerializeOptions`). `countTableLeadingHeaderRows(table)` counts contiguous leading header rows that do not span into body rows.
 
 `TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
 
@@ -331,34 +336,34 @@ Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `
 
 ## Transforms
 
-Every table update returns `boolean`: `true` for an accepted change, `false` for an unavailable target, rejected operation, or unchanged request. Whole row, column, table, and table, row, or cell formatting updates record in Suggesting, one pending suggestion per table at a time. A call through `editor.update.table` or the plugin's `update` returns `undefined` instead when the editor refuses its update up front, such as a second pending row, column, or format suggestion on one table, a second suggested column on a resized table, a merge, split, row move, or edit on a table with merged cells in Suggesting, an Editing structural or property write on a locked table, or an undo or redo that crosses another author's waiting row or column change. Invalid dimensions and numeric options throw before publication. The command rechecks eligibility even after a capability read. The copied table reads `read.authored.gridLocked(element)` to hide resize handles while a table holds a pending row, column, or format suggestion or waits as a pending deletion.
+Every table transform accepts `editor` or an active `tx` and returns `boolean`: `true` for an accepted change, `false` for an unavailable target, rejected operation, or unchanged request. Whole row, column, table, and table, row, or cell formatting updates record in Suggesting, one pending suggestion per table at a time. When the editor refuses an update up front (such as a second pending row, column, or format suggestion on one table, a second suggested column on a resized table, a merge, split, row move, or edit on a table with merged cells in Suggesting, an Editing structural or property write on a locked table, or an undo or redo that crosses another author's waiting row or column change), no mutation is committed. Invalid dimensions and numeric options throw before publication. Each transform rechecks eligibility even after a capability read. The copied table reads `authoredGridLocked(editor, element)` to hide resize handles while a table holds a pending row, column, or format suggestion or waits as a pending deletion.
 
-| Update | Options | Purpose |
+| Transform | Options | Purpose |
 | --- | --- | --- |
-| `table.update.insert(options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | Insert a table; defaults to two rows and two columns. |
-| `table.update.upsert(options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | Insert a table or replace an empty target block. |
-| `table.update.select(options)` | `TableSelectOptions` | Set a canonical cell selection (`GridCellSelection` for rectangular targets, `NodeSelection` for sparse selections) by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
-| `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
-| `table.update.insertRow(options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
-| `table.update.duplicateColumn(options?)` | `TableAxisDuplicateOptions` | Duplicate targeted columns after their trailing boundary and slice `columnWidths` atomically. |
-| `table.update.duplicateRow(options?)` | `TableAxisDuplicateOptions` | Duplicate targeted rows after their trailing boundary. |
-| `table.update.moveColumn(options)` | `TableAxisMoveOptions` | Move one logical column (`from?`, `to: 'previous' \| 'next' \| number`) and permute `columnWidths` atomically. |
-| `table.update.moveRow(options)` | `TableAxisMoveOptions` | Move one logical row (`from?`, `to: 'previous' \| 'next' \| number`) without crossing `rowSpan > 1`. |
-| `table.update.removeColumn(options?)` | `TableTargetOptions` | Remove targeted columns; remove the table when none remain. |
-| `table.update.removeRow(options?)` | `TableTargetOptions` | Remove targeted rows; remove the table when none remain. |
-| `table.update.remove(options?)` | `TableTargetOptions` | Remove the containing table. |
-| `table.update.clearCells(options?)` | `TableTargetOptions` | Reset targeted cells to an empty default paragraph without stealing selection. |
-| `table.update.toggleHeader(options)` | `TableToggleHeaderOptions` | Toggle or set `header` across the targeted `cell`, `row`, or `column` scope. |
-| `table.update.distributeColumns(options?)` | `TableDistributeColumnsOptions` | Distribute columns evenly across `width` or clear `columnWidths` to fluid auto sizing (`width: null`). |
-| `table.update.merge(options?)` | `TableTargetOptions` | Merge a complete rectangular selection. |
-| `table.update.split(options?)` | `TableSplitOptions` | Batch-unmerge every merged cell in the targeted selection, or pass `{ rows, columns }` to subdivide one unmerged `1x1` cell. |
-| `table.update.setCellBackground(options)` | `TableCellBackgroundOptions` | Set or clear backgrounds on exact selected cells. |
-| `table.update.setCellVerticalAlign(options)` | `TableCellVerticalAlignOptions` | Set or clear vertical alignment (`'top' \| 'middle' \| 'bottom' \| null`) on exact selected cells. |
-| `table.update.setStyle(options)` | `TableStyleOptions` | Update optional table-level presentation properties (`borderStyle`, `density`, `layout`, `striped`, `stickyHeader`, `stickyColumn`), unsetting omitted defaults. |
-| `table.update.sortColumn(options?)` | `TableSortColumnOptions` | Sort content body rows ascending or descending by a column while keeping leading header rows pinned, blank cells last, and non-content rows anchored. |
-| `table.update.setBorders(options)` | `TableSetBordersOptions` | Replace or clear border formatting. |
-| `table.update.toggleBorders(options)` | `TableToggleBordersOptions` | Toggle a border predicate uniformly while preserving custom color and style. |
-| `table.update.resize(options)` | `TableResizeOptions` | Resize columns (`{ at?, columns }`) or one row (`{ at?, rowIndex, height }`). |
+| `tableInsert(target, options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | Insert a table; defaults to two rows and two columns. |
+| `tableUpsert(target, options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | Insert a table or replace an empty target block. |
+| `tableSelect(target, options)` | `TableSelectOptions` | Set a canonical cell selection (`GridCellSelection` for rectangular targets, `NodeSelection` for sparse selections) by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
+| `tableInsertColumn(target, options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
+| `tableInsertRow(target, options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
+| `tableDuplicateColumn(target, options?)` | `TableAxisDuplicateOptions` | Duplicate targeted columns after their trailing boundary and slice `columnWidths` atomically. |
+| `tableDuplicateRow(target, options?)` | `TableAxisDuplicateOptions` | Duplicate targeted rows after their trailing boundary. |
+| `tableMoveColumn(target, options)` | `TableAxisMoveOptions` | Move one logical column (`from?`, `to: 'previous' \| 'next' \| number`) and permute `columnWidths` atomically. |
+| `tableMoveRow(target, options)` | `TableAxisMoveOptions` | Move one logical row (`from?`, `to: 'previous' \| 'next' \| number`) without crossing `rowSpan > 1`. |
+| `tableRemoveColumn(target, options?)` | `TableTargetOptions` | Remove targeted columns; remove the table when none remain. |
+| `tableRemoveRow(target, options?)` | `TableTargetOptions` | Remove targeted rows; remove the table when none remain. |
+| `tableRemove(target, options?)` | `TableTargetOptions` | Remove the containing table. |
+| `tableClearCells(target, options?)` | `TableTargetOptions` | Reset targeted cells to an empty default paragraph without stealing selection. |
+| `tableToggleHeader(target, options)` | `TableToggleHeaderOptions` | Toggle or set `header` across the targeted `cell`, `row`, or `column` scope. |
+| `tableDistributeColumns(target, options?)` | `TableDistributeColumnsOptions` | Distribute columns evenly across `width` or clear `columnWidths` to fluid auto sizing (`width: null`). |
+| `tableMerge(target, options?)` | `TableTargetOptions` | Merge a complete rectangular selection. |
+| `tableSplit(target, options?)` | `TableSplitOptions` | Batch-unmerge every merged cell in the targeted selection, or pass `{ rows, columns }` to subdivide one unmerged `1x1` cell. |
+| `tableSetCellBackground(target, options)` | `TableCellBackgroundOptions` | Set or clear backgrounds on exact selected cells. |
+| `tableSetCellVerticalAlign(target, options)` | `TableCellVerticalAlignOptions` | Set or clear vertical alignment (`'top' \| 'middle' \| 'bottom' \| null`) on exact selected cells. |
+| `tableSetStyle(target, options)` | `TableStyleOptions` | Update optional table-level presentation properties (`borderStyle`, `density`, `layout`, `striped`, `stickyHeader`, `stickyColumn`), unsetting omitted defaults. |
+| `tableSortColumn(target, options?)` | `TableSortColumnOptions` | Sort content body rows ascending or descending by a column while keeping leading header rows pinned, blank cells last, and non-content rows anchored. |
+| `tableSetBorders(target, options)` | `TableSetBordersOptions` | Replace or clear border formatting. |
+| `tableToggleBorders(target, options)` | `TableToggleBordersOptions` | Toggle a border predicate uniformly while preserving custom color and style. |
+| `tableResize(target, options)` | `TableResizeOptions` | Resize columns (`{ at?, columns }`) or one row (`{ at?, rowIndex, height }`). |
 
 `TableCreateOptions` contains `rows`, `columns`, and `header`. Counts must be positive safe integers. `header: true` makes the first row a header row. The placement is `BlockInsertOptions`. Pass one of `at` for exact insertion, or `after` or `before` for a live block target. `select` works with every placement, and `replaceEmpty` only with `after` or no placement. Without explicit placement, insertion follows the containing table or block.
 
@@ -366,7 +371,7 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 
 Background and border updates accept `TableTargetOptions.at`, including exact nonrectangular cell selections. `setBorders.border` is `'top'`, `'right'`, `'bottom'`, `'left'`, `'all'`, or `'outer'`; `toggleBorders.border` accepts the four sides, `'none'`, or `'outer'`. `TableCellBorder` contains optional `color`, `style`, and non-negative finite `width`.
 
-Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback, call the same update methods directly on `tx.plugin(TablePlugin)`.
+Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback, pass `tx` directly as the first argument to any of the same standalone transforms.
 
 `TablePlugin` paints structural cell selections on the rendered cell hosts. A custom `TableCellPlugin` component must attach `props.attributes`, including its `ref`, to exactly one canonical `<td>` or `<th>` element.
 

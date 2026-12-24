@@ -2,6 +2,7 @@
 
 import { LockIcon, ShieldCheckIcon } from 'lucide-react';
 import type { Descendant, Value } from 'platejs';
+import { valueReplace } from 'platejs';
 import { createAudioButtonNode } from 'platejs/doc-audio';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -231,7 +232,9 @@ export default function DocAudioDemo() {
 
   const showTab = (tab: TabKey, external: boolean) => {
     setActiveTab(tab);
-    editor.update.value.replace({ children: projectTab(tab, external) });
+    editor.update((tx) => {
+      valueReplace(tx, { children: projectTab(tab, external) });
+    });
   };
 
   const switchTab = (tab: TabKey) => {

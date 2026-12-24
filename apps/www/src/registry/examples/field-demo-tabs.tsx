@@ -2,9 +2,10 @@
 
 import { cn } from 'cn';
 import { TriangleAlertIcon } from 'lucide-react';
+import { childrenGet, htmlSerialize, valueGet } from 'platejs';
 import type { DocxDiagnostic } from 'platejs/docx';
 import type { FieldRead } from 'platejs/field';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { markdownSerialize } from 'platejs/markdown';
 import { useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -181,7 +182,7 @@ export function SubmissionPanel({
   view: string;
 }) {
   const { copy } = lease;
-  const live = useEditorSelector((c) => c.read.value(), {
+  const live = useEditorSelector((c) => valueGet(c), {
     dependsOn: 'document',
     equalityFn: Object.is,
   });
@@ -291,9 +292,9 @@ export function ExportPanel({ lease }: { lease: SubmitLease }) {
   );
   const { children, html, markdown } = useEditorSelector(
     (c) => ({
-      children: c.read.children(),
-      html: c.api.html.serialize(),
-      markdown: c.plugin(MarkdownPlugin).api.serialize(),
+      children: childrenGet(c),
+      html: htmlSerialize(c),
+      markdown: markdownSerialize(c),
     }),
     { dependsOn: 'document' }
   );

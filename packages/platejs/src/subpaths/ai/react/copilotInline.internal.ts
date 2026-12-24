@@ -1,6 +1,7 @@
 import {
   type Descendant,
   type Editor,
+  EditorMarkdownApiPort,
   type ElementNode,
   sameValue,
   type TextNode,
@@ -9,6 +10,10 @@ import {
   nodeText,
   pathParent,
   selectionRoot as plateSelectionRoot,
+  childrenGet,
+  nodesBlock,
+  nodesGet,
+  selectionGet,
 } from '../../../core';
 import {
   type AIVisibilityLens,
@@ -18,9 +23,8 @@ import {
   tryResolveAILensView,
 } from '../../../features/ai/aiPolicy.internal';
 import {
-  AuthoredPlugin,
   createAIEditorView as createEditorView,
-  MarkdownPlugin,
+  markdownSerialize,
 } from '../../../features/ai/copilotRuntime.internal';
 
 const PLUGINS = Object.freeze({
@@ -86,7 +90,7 @@ export const isCopilotCodeBlock = (
   node: ElementNode
 ): boolean =>
   node.type === PLUGINS.codeBlock ||
-  editor.read.schema.element(node.type)?.behavior?.contentMarks === false;
+  editor.state.schema.element(node.type)?.behavior?.contentMarks === false;
 
 /** Merge adjacent equal-mark `Text` leaves and drop empty `Text` leaves. */
 export const coalesceInlineNodes = (
@@ -513,14 +517,12 @@ const serializeFIMBlocks = (
 ): string => {
   if (nodes.length === 0) return '';
 
-  const markdown = view.plugin(MarkdownPlugin);
+  if (!view.getPort(EditorMarkdownApiPort)) return '';
 
-  if (!markdown.installed) return '';
-
-  const result = markdown.api.serialize({
+  const result = markdownSerialize(view, {
     document: buildSerializeDocument(view, nodes),
     lossPolicy: 'allow',
-    ...(view.plugin(AuthoredPlugin).installed
+    ...(view.kit.pluginsByKey.has('authored')
       ? { projection: 'proposed' as const }
       : {}),
   });
@@ -539,24 +541,24 @@ export const buildCopilotFIMPrompt = (
   editor: Editor,
   lens?: AIVisibilityLens
 ): string => {
-  const rawSelection = editor.read.selection();
+  const rawSelection = selectionGet(editor);
 
   if (!rawSelection) return '';
 
   const selectionRoot = plateSelectionRoot(rawSelection);
   const rootScoped =
-    selectionRoot !== undefined && selectionRoot !== editor.read.view.root()
+    selectionRoot !== undefined && selectionRoot !== editor.state.root
       ? createEditorView(editor, { root: selectionRoot })
       : editor;
   const view = tryResolveAILensView(rootScoped, lens, 'buildCopilotFIMPrompt');
 
   if (!view) return '';
 
-  const selection = view.read.selection();
+  const selection = selectionGet(view);
 
   if (!selection) return '';
 
-  const currentEntry = view.read.nodes.block({ at: selection });
+  const currentEntry = nodesBlock(view, { at: selection });
 
   if (!currentEntry) return '';
 
@@ -573,10 +575,10 @@ export const buildCopilotFIMPrompt = (
   const parentEntry =
     parentPath.length === 0
       ? null
-      : view.read.nodes.get(parentPath, { match: isElementNode });
+      : nodesGet(view, parentPath, { match: isElementNode });
   const parentChildren =
     parentPath.length === 0
-      ? view.read.children()
+      ? childrenGet(view)
       : parentEntry && isElementNode(parentEntry[0])
         ? parentEntry[0].children
         : [];

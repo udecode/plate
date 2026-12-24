@@ -33,7 +33,7 @@ const comparison = await compare({
   before: previousDocument,
   after: nextDocument,
   identity: "authoritative",
-  schema: editor.read.schema,
+  schema: editor.state.schema,
 });
 ```
 
@@ -52,18 +52,19 @@ const comparison = await compare({
 
 ```ts
 import { applyDiff, compare, prepareDiff } from "platejs/diff";
+import { valueGet } from 'platejs';
 
 const comparison = await compare({
-  before: editor.read.value(),
+  before: valueGet(editor),
   after: savedRevision,
   identity: "authoritative",
-  schema: editor.read.schema,
+  schema: editor.state.schema,
 });
 
 const prepared = prepareDiff({
   comparison,
   groupIds: selectedGroupIds,
-  schema: editor.read.schema,
+  schema: editor.state.schema,
 });
 
 if (prepared.kind === "ready") {
@@ -85,13 +86,14 @@ if (prepared.kind === "ready") {
 
 ```ts
 import { applyDiff, merge, type MergeResolution } from "platejs/diff";
+import { valueGet } from 'platejs';
 
 const result = await merge({
   base,
-  current: editor.read.value(),
+  current: valueGet(editor),
   incoming: aiDraft,
   resolutions: selectedResolutions as readonly MergeResolution[],
-  schema: editor.read.schema,
+  schema: editor.state.schema,
 });
 
 if (result.kind === "ready") {

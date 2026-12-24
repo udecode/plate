@@ -7,20 +7,28 @@ import {
 } from 'react';
 
 import {
+  AuthoredPolicyPort,
   type Editor,
   isElementNode,
   type NodeKey,
   type Path,
   type Selection,
+  childrenGet,
+  nodeGet,
+  nodeKey as plateNodeKey,
+  nodesGet,
+  resolveDOMNode,
+  selectionGet,
 } from '../../../core';
+import { getEditorViewAuthored } from '../../../core/scope';
 import { clearDOMSelection } from '../../../dom';
 import {
-  BaseTablePlugin,
   type TableCellElement,
   type TableElement,
   type TableLockState,
   TableMap,
   type TableSelection,
+  tableSelection,
 } from '../../../features/table';
 import { getPendingColumnWidthsBefore } from '../../../features/table/presentation.internal';
 import type { ResolvedTableLocation, TableNodeKey } from './types';
@@ -151,7 +159,7 @@ export function readActiveTableSelection(
   editor: Editor
 ): TableSelection | null {
   try {
-    return editor.plugin(BaseTablePlugin).api.selection();
+    return tableSelection(editor);
   } catch {
     return null;
   }
@@ -311,8 +319,8 @@ export function resolveTableDomNode(
   node?: unknown
 ): HTMLElement | null {
   const resolved =
-    (node ? editor.api?.dom?.resolveDOMNode?.(node) : null) ??
-    editor.api?.dom?.resolveDOMNode?.(nodeKey) ??
+    (node ? resolveDOMNode(editor, node) : null) ??
+    resolveDOMNode(editor, nodeKey) ??
     null;
   // While a cell portal remounts, the DOM resolver can return its table widget.
   if (
@@ -372,19 +380,26 @@ export function readAuthoredViewState(editor: Editor | null | undefined): {
     return { authoredPreview: false, previewMode: null, suggesting: false };
   }
   try {
-    const authoredPlugin = editor.plugin({ key: 'authored' }) as {
-      readonly api?: { readonly view?: () => unknown };
-      readonly installed?: boolean;
-      readonly read?: { readonly view?: () => unknown };
-    };
-    if (!authoredPlugin?.installed) {
+    const authoredPort = editor.getPort(AuthoredPolicyPort) as
+      | {
+          readonly getMode: () => 'editing' | 'suggesting';
+          readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
+        }
+      | undefined;
+    const viewAuthored = getEditorViewAuthored(editor);
+    if (!authoredPort && !viewAuthored) {
       return { authoredPreview: false, previewMode: null, suggesting: false };
     }
     const authoredView =
-      authoredPlugin.read?.view?.() ?? authoredPlugin.api?.view?.() ?? null;
-    if (typeof authoredView !== 'object' || authoredView === null) {
-      return { authoredPreview: false, previewMode: null, suggesting: false };
-    }
+      viewAuthored ??
+      (() => {
+        const vm = authoredPort?.getViewMode?.() ?? 'raw';
+        if (vm === 'accepted' || vm === 'proposed') return { preview: vm };
+        const mode = authoredPort?.getMode() ?? 'editing';
+        return mode === 'suggesting'
+          ? { intent: 'propose' }
+          : { intent: 'edit' };
+      })();
     const previewVal =
       'preview' in authoredView
         ? (authoredView as { readonly preview?: unknown }).preview
@@ -543,7 +558,7 @@ export function sameTableSummary(
 }
 
 function getSelectionPrimaryPath(editor: Editor): Path | null {
-  const sel = editor.read.selection();
+  const sel = selectionGet(editor);
   if (!sel) return null;
   if ('anchor' in sel && sel.anchor && Array.isArray(sel.anchor.path)) {
     return sel.anchor.path;
@@ -563,7 +578,7 @@ export function findTablePathByKeyOrElement(
   targetElement?: TableElement | null
 ): readonly [TableElement, Path] | null {
   if (targetKey !== undefined && targetKey !== null) {
-    const entry = editor.read.nodes.get(targetKey);
+    const entry = nodesGet(editor, targetKey);
     if (entry && isElementNode(entry[0]) && entry[0].type === 'table') {
       return [entry[0] as TableElement, entry[1]];
     }
@@ -577,7 +592,7 @@ export function findTablePathByKeyOrElement(
       if (!isElementNode(node)) continue;
       const path = [...prefix, i];
       if (node.type === 'table') {
-        const key = editor.read.key(path);
+        const key = plateNodeKey(editor, path);
         if (
           (targetElement && node === targetElement) ||
           (targetKey !== undefined &&
@@ -593,7 +608,7 @@ export function findTablePathByKeyOrElement(
     }
     return null;
   };
-  return walk(editor.read.children(), []);
+  return walk(childrenGet(editor), []);
 }
 
 export function resolveTableLocation(
@@ -609,9 +624,9 @@ export function resolveTableLocation(
   if (selPath) {
     for (let depth = selPath.length; depth >= 1; depth -= 1) {
       const prefix = selPath.slice(0, depth);
-      const node = editor.read.node(prefix);
+      const node = nodeGet(editor, prefix);
       if (node && isElementNode(node) && node.type === 'table') {
-        const key = editor.read.key(prefix);
+        const key = plateNodeKey(editor, prefix);
         if (
           tableNodeKey === undefined ||
           tableNodeKey === null ||
@@ -644,7 +659,7 @@ export function resolveTableLocation(
     colIndex,
     element,
     rowIndex,
-    tableKey: editor.read.key(tablePath),
+    tableKey: plateNodeKey(editor, tablePath),
     tablePath,
   };
 }

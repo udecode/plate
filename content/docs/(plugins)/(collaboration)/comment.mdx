@@ -156,13 +156,14 @@ Read placement through the exact view's plugin API. In this example, `editor` is
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
+import { selectionSet } from 'platejs';
+import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-const thread = comments.getThread(threadId);
-const attachment = comments.attachment(threadId);
+const thread = commentsGetThread(editor, threadId);
+const attachment = commentsAttachment(editor, threadId);
 
 if (attachment?.type === "range" && attachment.status === "attached") {
-  editor.update.selection.set(attachment.range);
+  editor.update((tx) => { selectionSet(tx, attachment.range); });
 }
 ```
 
@@ -187,14 +188,13 @@ A thread and each of its messages can carry `data`, a JSON object your applicati
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
+import { commentsCreateThread, commentsReply, commentsSetData } from 'platejs/comments';
 
-const comments = editor.plugin(CommentsPlugin).api;
-
-await comments.createThread({ body, data: { priority: "high" }, target });
-await comments.reply(threadId, body, { data: { reactions: [] } });
-await comments.setData(threadId, { priority: "low" });
-await comments.setData(threadId, { reactions: ["+1"] }, { messageId });
-await comments.setData(threadId, null);
+await commentsCreateThread(editor, { body, data: { priority: "high" }, target });
+await commentsReply(editor, threadId, body, { data: { reactions: [] } });
+await commentsSetData(editor, threadId, { priority: "low" });
+await commentsSetData(editor, threadId, { reactions: ["+1"] }, { messageId });
+await commentsSetData(editor, threadId, null);
 ```
 
 The `data` passed to `createThread` belongs to the thread; its first message gets none. `setData` replaces the data of a thread, or of one message when you pass `messageId`, and `null` removes it. It runs through `mutate` with the operation `'setData'` and stays outside document history. Replies, message edits and resolution keep the data a record already has. A value that is not a JSON object answers `invalid`. A saved row or a record `mutate` returns with `data: null` reads as one without data, such as a nullable JSON column. A saved row whose `data` is any other value that is not a JSON object drops with an `'invalid-thread'` issue.
@@ -213,10 +213,12 @@ Comments keeps each conversation in two parts. The thread row holds what people 
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
+import { valueGet } from 'platejs';
+import { commentsAnchors } from 'platejs/comments';
 
 const revision = {
-  commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-  document: editor.read.value(),
+  commentAnchors: commentsAnchors(editor),
+  document: valueGet(editor),
   revisionId,
 };
 
@@ -227,7 +229,7 @@ In this example, `repository` is your application's storage adapter. It checks t
 
 `anchors()` returns `CommentAnchors`, a record of `CommentAnchor` values keyed by thread ID. It includes live threads, creates still waiting on `mutate`, unresolved anchors awaiting content, and orphans. Threads on a suggestion have no entry; their thread row keeps the change ID and member metadata instead. When a live thread's text is deleted, `anchors()` preserves its last valid anchor so reloading or hydrating does not drop it.
 
-An anchor in a named root, such as a board note, carries `root`. A page anchor omits `root`, as in this `editor.plugin(CommentsPlugin).api.anchors()` result:
+An anchor in a named root, such as a board note, carries `root`. A page anchor omits `root`, as in this `commentsAnchors(editor)` result:
 
 ```json
 {
@@ -279,9 +281,10 @@ Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` 
 ```tsx
 import { CommentsPlugin } from "platejs/comments/react";
 import * as React from "react";
+import { commentsSubscribeAnchors } from 'platejs/comments';
 
 React.useEffect(
-  () => editor.plugin(CommentsPlugin).api.subscribeAnchors(scheduleSave),
+  () => commentsSubscribeAnchors(editor, scheduleSave),
   [editor, scheduleSave]
 );
 ```
@@ -294,8 +297,8 @@ Anchors stay readable in every React layout and passive effect cleanup when the 
 React.useEffect(
   () => () => {
     queueSave({
-      commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
-      document: editor.read.value(),
+      commentAnchors: commentsAnchors(editor),
+      document: valueGet(editor),
     });
   },
   [editor]
@@ -308,7 +311,7 @@ For an explicit full-document import, construct the complete replacement editor 
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseCommentsPlugin } from 'platejs/comments';
+import { BaseCommentsPlugin, commentsApplyRemote } from 'platejs/comments';
 
 const candidate = createEditor({
   initialValue: importedDocument,
@@ -323,7 +326,7 @@ const candidate = createEditor({
   userId: editor.userId,
 });
 
-candidate.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
+commentsApplyRemote(candidate, { upserts });
 setEditor(candidate);
 ```
 
@@ -366,10 +369,11 @@ Comments records each thread, reply, edit, and resolution as the author of the e
 ```ts
 import { createEditorView } from "platejs";
 import { CommentsPlugin } from "platejs/comments/react";
+import { commentsCreateThread } from 'platejs/comments';
 
 const ai = createEditorView(editor, { authorId: "ai" });
 
-await ai.plugin(CommentsPlugin).api.createThread({
+await commentsCreateThread(ai, {
   body,
   history: "skip",
   target: { range, type: "range" },
@@ -414,7 +418,7 @@ comments.applyRemote({
 
 - **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
 - **Echo reconciliation:** Include the initiating `mutationId` on echoed broadcasts. If the local `mutate` call is still in flight, `applyRemote` buffers the matching echo so local completion applies cleanly without tripping stale checks or breaking undo replay.
-- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` with external storage can push comment upserts and deletes from `mutate` through `server.broadcast` and feed them into `applyRemote` through `editor.api.sync.subscribeEvent`, including for peers with read-only document access.
+- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` with external storage can push comment upserts and deletes from `mutate` through `server.broadcast` and feed them into `applyRemote` through `syncSubscribeEvent`, including for peers with read-only document access.
 
 #### Built-in CRDT sync
 
@@ -515,19 +519,19 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 <ApiReference entrypoint="platejs/comments/react" runtimeOnly />
 
-### Plugin API (`editor.plugin(CommentsPlugin).api`)
+### Standalone helpers (`platejs/comments`)
 
-| Group | Methods |
+| Group | Helpers |
 | --- | --- |
-| Reads | `getThreads()`, `getThread(id)`, `getSnapshot()`, `anchors()`, `attachment(id)`, `idsAt(location)`, `activeIds()`, `pendingRange()` |
-| Presentation and sync | `setActive(ids)`, `applyRemote(update)`, `discardOrphan(id)` |
-| Pending composer | `begin(range?)`, `cancel()`, `create(body, options?)` |
-| Durable actions | `createThread(input)`, `reply(id, body, options?)`, `edit(id, messageId, body, options?)`, `removeMessage(id, messageId, options?)`, `removeThread(id, options?)`, `setData(id, data, options?)`, `resolve(id, options?)`, `reopen(id, options?)` |
-| Subscriptions | `subscribeThread(id, fn)`, `subscribeThreads(fn)`, `subscribeAttachments(fn)`, `subscribeSnapshot(fn)`, `subscribeActive(fn)`, `subscribeAnchors(fn)` |
+| Reads | `commentsGetThreads(editor)`, `commentsGetThread(editor, id)`, `commentsGetSnapshot(editor)`, `commentsAnchors(editor)`, `commentsAttachment(editor, id)`, `commentsIdsAt(editor, location)`, `commentsActiveIds(editor)`, `commentsPendingRange(editor)` |
+| Presentation and sync | `commentsSetActive(editor, ids)`, `commentsApplyRemote(editor, update)`, `commentsDiscardOrphan(editor, id)` |
+| Pending composer | `commentsBegin(editor, range?)`, `commentsCancel(editor)`, `commentsCreate(editor, body, options?)` |
+| Durable actions | `commentsCreateThread(editor, input)`, `commentsReply(editor, id, body, options?)`, `commentsEdit(editor, id, messageId, body, options?)`, `commentsRemoveMessage(editor, id, messageId, options?)`, `commentsRemoveThread(editor, id, options?)`, `commentsSetData(editor, id, data, options?)`, `commentsResolve(editor, id, options?)`, `commentsReopen(editor, id, options?)` |
+| Subscriptions | `commentsSubscribeThread(editor, id, fn)`, `commentsSubscribeThreads(editor, fn)`, `commentsSubscribeAttachments(editor, fn)`, `commentsSubscribeSnapshot(editor, fn)`, `commentsSubscribeActive(editor, fn)`, `commentsSubscribeAnchors(editor, fn)` |
 
-- `create` and `createThread` resolve to `Promise<CommentMutationResult<string>>`; all other durable actions resolve to `Promise<CommentMutationResult<undefined>>`. Check `result.status === 'applied'` before clearing composer input (`'aborted'`, `'invalid'` with `reason`, `'rejected'`, and `'stale'` keep input intact).
-- Pass ranges from the calling view to `begin` and `createThread`, and read `pendingRange()`, `attachment(id)`, and `subscribeAttachments(fn)` through the exact view consuming them.
-- `subscribeThread` and `subscribeThreads` observe semantic thread changes only; `subscribeAttachments` observes placement mapping; `subscribeAnchors` fires before `mutate` on create and when saved anchors or orphan issues change.
+- `commentsCreate` and `commentsCreateThread` resolve to `Promise<CommentMutationResult<string>>`; all other durable actions resolve to `Promise<CommentMutationResult<undefined>>`. Check `result.status === 'applied'` before clearing composer input (`'aborted'`, `'invalid'` with `reason`, `'rejected'`, and `'stale'` keep input intact).
+- Pass ranges from the calling view to `commentsBegin` and `commentsCreateThread`, and read `commentsPendingRange(editor)`, `commentsAttachment(editor, id)`, and `commentsSubscribeAttachments(editor, fn)` through the exact view consuming them.
+- `commentsSubscribeThread` and `commentsSubscribeThreads` observe semantic thread changes only; `commentsSubscribeAttachments` observes placement mapping; `commentsSubscribeAnchors` fires before `mutate` on create and when saved anchors or orphan issues change.
 
 ### Copied UI and floating margin column
 

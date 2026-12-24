@@ -171,11 +171,11 @@ Addressed state lives in its own `ink-digitized` record set rather than mutating
 Addressed marks and their saved block copies remain stored in the document so **Dim** and **Bring back** work after reload. To permanently purge them, call `dropDigitized` inside `editor.update` (or choose **Drop digitized ink** from `InkSwitchToolbarButton`):
 
 ```ts
-import { BaseInkPlugin } from 'platejs/ink';
+import { BaseInkPlugin, inkDropDigitized } from 'platejs/ink';
 
 editor.update((tx) => {
   // Drop every digitized mark and every copy no remaining mark references.
-  tx.plugin(BaseInkPlugin).dropDigitized();
+  inkDropDigitized(tx);
 });
 ```
 
@@ -233,25 +233,23 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 Use `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` to measure live block, `[data-ink-box]` void, or text geometry and write strokes in normalized `(u, v)` coordinates across the target box.
 
 ```ts
-import { InkPlugin } from 'platejs/ink/react';
-
-const ink = editor.plugin(InkPlugin).api;
-const layout = ink.measureAnchor({
+import { InkPlugin, inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/ink/react';
+const layout = inkMeasureAnchor(editor, {
   blockId: 'p-1',
   kind: 'text',
   text: 'review',
 });
 
 if (layout) {
-  ink.addAnchoredMark({
-    brush: { color: '#ef4444', opacity: 1, size: 3 },
-    samples: [
-      [0, 1.05],
-      [0.5, 1.02],
-      [1, 1.05],
-    ],
-    target: { blockId: 'p-1', kind: 'text', text: 'review' },
-  });
+  inkAddAnchoredMark(editor, {
+        brush: { color: '#ef4444', opacity: 1, size: 3 },
+        samples: [
+          [0, 1.05],
+          [0.5, 1.02],
+          [1, 1.05],
+        ],
+        target: { blockId: 'p-1', kind: 'text', text: 'review' },
+      });
 }
 ```
 

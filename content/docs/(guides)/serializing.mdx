@@ -10,7 +10,7 @@ Use a format parser or serializer when content crosses an application boundary.
 
 | Task | Surface |
 | --- | --- |
-| Persist the complete editor document, pending proposals included | `editor.read.value()` |
+| Persist the complete editor document, pending proposals included | `valueGet(editor)` |
 | Export a clean accepted or proposed document | `projectAuthoredDocument` from `platejs/authored` |
 | Extract plain text | `serializePlainText` from `platejs` or `platejs/react` |
 | Convert semantic HTML | `platejs/html`; Node parsing uses `platejs/html/server` |
@@ -25,12 +25,12 @@ diagnostics, loss policy, limits, and retained source.
 
 ## Save Plate JSON
 
-`editor.read.value()` includes the primary children, named roots, and persistent
+`valueGet(editor)` includes the primary children, named roots, and persistent
 metadata.
 
 ```ts
-const document = editor.read.value();
-const schema = editor.read.schema.identity();
+const document = valueGet(editor);
+const schema = editor.state.schema.identity();
 
 await saveDocument({ document, schema });
 ```
@@ -46,8 +46,9 @@ the pending proposals. To save a clean document instead, project it:
 
 ```ts
 import { projectAuthoredDocument } from 'platejs/authored';
+import { valueGet } from 'platejs';
 
-const accepted = projectAuthoredDocument(editor.read.value(), {
+const accepted = projectAuthoredDocument(valueGet(editor), {
   projection: 'accepted',
 });
 ```
@@ -144,7 +145,7 @@ In Node.js, import `parseHtml` and `serializeHtml` from `platejs/html/server`.
 Install `linkedom` for that server-only DOM adapter.
 
 Install `HtmlPlugin` when a configured editor should expose
-`editor.api.html.parse`, `parseSlice`, and `serialize`. See [HTML](/docs/html).
+`htmlParse`, `parseSlice`, and `serialize`. See [HTML](/docs/html).
 
 ## Convert Markdown
 
@@ -158,8 +159,8 @@ const output = serializeMarkdown(document, {
 });
 ```
 
-Install `MarkdownPlugin` for `editor.api.markdown.parse`, `parseSlice`,
-`parseInline`, `parsePlaceholders`, `stream`, and `serialize`. Use `editor.api.markdown.stream()` for
+Install `MarkdownPlugin` for `markdownParse`, `parseSlice`,
+`parseInline`, `parsePlaceholders`, `stream`, and `serialize`. Use `markdownStream(editor)` for
 incremental Markdown previews with strict final reconciliation. See
 [Markdown](/docs/markdown).
 
@@ -170,11 +171,12 @@ starts, then publish a successful document explicitly.
 
 ```ts
 import { importDocx } from 'platejs/docx';
+import { valueReplace } from 'platejs';
 
 const result = await importDocx(file, { plugins: EditorKit });
 
 if (result.ok) {
-  editor.update((tx) => tx.value.replace(result.document));
+  editor.update((tx) => valueReplace(tx, result.document));
 }
 ```
 
@@ -231,7 +233,7 @@ warnings and the requested document, slice, string, or Blob. Failure carries a
 nonempty error-first diagnostic tuple and no publishable carrier.
 
 ```ts
-const result = editor.api.markdown.serialize({ projection: 'accepted' });
+const result = markdownSerialize(editor, { projection: 'accepted' });
 
 showDiagnostics(result.diagnostics);
 if (!result.ok) return;
@@ -263,9 +265,9 @@ parsing returns a closed, rootless `ContentSlice`. The insertion owner fits that
 slice once the destination is known.
 
 ```ts
-const result = editor.api.markdown.parseSlice(source);
+const result = markdownParseSlice(editor, source);
 
-if (result.ok) editor.update.slice.replace(result.slice);
+if (result.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
 ```
 
 Do not turn a complete document into `children` before replacement; that drops

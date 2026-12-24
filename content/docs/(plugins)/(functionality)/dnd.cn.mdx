@@ -80,6 +80,7 @@ import {
   type RenderNodeWrapperProps,
   useDropIndicator,
 } from 'platejs/react';
+import { startEditorDrag } from 'platejs';
 
 function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
   return (
@@ -91,7 +92,7 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
         draggable
         type="button"
         onDragStart={(event) => {
-          if (!editor.api.dom.drag.start(event.nativeEvent, { node: element })) {
+          if (!startEditorDrag(editor, event.nativeEvent, { node: element })) {
             event.preventDefault();
           }
         }}
@@ -137,8 +138,8 @@ export const DragHandlePlugin = definePlugin('dragHandle', {
     wrapNode: {
       component: DragHandle,
       match: ({ editor, element }) =>
-        editor.read.schema.isBlockContent(element) &&
-        editor.read.nodes.isSelectable(element),
+        editor.state.schema.isBlockContent(element) &&
+        !editor.state.schema.isVoid(element),
     },
   },
 });
@@ -154,14 +155,14 @@ export const DragHandlePlugin = definePlugin('dragHandle', {
 
 ```tsx
 onDragStart={(event) => {
-  const drag = editor.api.dom.drag.start(event.nativeEvent, { node: element });
+  const drag = startEditorDrag(editor, event.nativeEvent, { node: element });
 
   if (!drag) {
     event.preventDefault();
     return;
   }
 
-  const rect = editor.api.dom.resolveDOMNode(element)?.getBoundingClientRect();
+  const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
   const image = document.createElement('div');
 
   image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
@@ -188,7 +189,7 @@ onDragStart={(event) => {
 `editor.api.transfer` 执行与放置相同的规则。每次调用是一个撤销步骤，并返回其结果。
 
 ```tsx
-const outcome = editor.api.transfer.move({
+const outcome = transferMove(editor, {
   nodes: [editor.key(element)],
   to: { edge: 'after', key: editor.key(target) },
 });
@@ -198,10 +199,10 @@ if (outcome.status === 'refused') {
 }
 ```
 
-`to` 也接受 `'next'` 和 `'previous'`，在父级内将区块越过最近的同级区块并保留选区；位于不同父级下的区块会以 `policy` 拒绝。不传 `nodes` 时，转移携带 `editor.read.transfer.nodes()` 返回的区块。传入 `announce` 可在移动完成时向屏幕阅读器播报：
+`to` 也接受 `'next'` 和 `'previous'`，在父级内将区块越过最近的同级区块并保留选区；位于不同父级下的区块会以 `policy` 拒绝。不传 `nodes` 时，转移携带 `transferNodes(editor)` 返回的区块。传入 `announce` 可在移动完成时向屏幕阅读器播报：
 
 ```tsx
-editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
+transferMove(editor, { announce: 'Moved down', to: 'next' });
 ```
 
 传入另一个编辑器作为 `from`，即可从该编辑器移动或复制。在相互独立的编辑器之间，移动总是复制。
@@ -213,8 +214,8 @@ editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
 ```tsx
 const to = { key: editor.key(previous), side: 'end' } as const;
 
-if (editor.read.transfer.check({ nodes: [editor.key(element)], to }).admitted) {
-  editor.api.transfer.move({ announce: 'Moved beside', nodes: [editor.key(element)], to });
+if (transferCheck(editor, { nodes: [editor.key(element)], to }).admitted) {
+  transferMove(editor, { announce: 'Moved beside', nodes: [editor.key(element)], to });
 }
 ```
 
@@ -305,7 +306,7 @@ around(editorReads.transfer.side, ({ input, next }) =>
 
 ## API 参考
 
-### `editor.api.transfer.move`
+### `transferMove(editor, input)`
 
 <API name="move">
 <APIParameters>
@@ -337,17 +338,17 @@ around(editorReads.transfer.side, ({ input, next }) =>
 </APIReturns>
 </API>
 
-### `editor.api.transfer.copy`
+### `transferCopy(editor, input)`
 
-输入与 `move` 相同，并保留源内容。
+输入与 `transferMove` 相同，并保留源内容。
 
-### `editor.read.transfer.check`
+### `transferCheck(editor, input, options?)`
 
-`editor.read.transfer.check(input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` 在不执行移动（或传入 `intent: 'copy'` 时复制）的情况下判断是否接受，使用放置指示线所依据的同一套 schema、不可写检查、重定向和否决。返回 `{ admitted: true, to }` 或 `{ admitted: false, reason }`。只在提交时才发现的拒绝（例如有损放置）不会被预测。
+`transferCheck(editor, input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` 在不执行移动（或传入 `intent: 'copy'` 时复制）的情况下判断是否接受，使用放置指示线所依据的同一套 schema、不可写检查、重定向和否决。返回 `{ admitted: true, to }` 或 `{ admitted: false, reason }`。只在提交时才发现的拒绝（例如有损放置）不会被预测。
 
-### `editor.read.transfer.nodes`
+### `transferNodes(editor, options?)`
 
-`editor.read.transfer.nodes(options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `editor.api.transfer.move`。
+`transferNodes(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `transferMove(editor, ...)`。
 
 ### `useDropIndicator`
 

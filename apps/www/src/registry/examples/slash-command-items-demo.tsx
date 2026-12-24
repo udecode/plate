@@ -1,6 +1,7 @@
 'use client';
 
 import { CheckIcon, PenLineIcon } from 'lucide-react';
+import { textInsert } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -24,7 +25,7 @@ export default function SlashCommandItemsDemo() {
               keywords: ['sign'],
               label: 'Signature',
               onSelect: (_editor, tx) => {
-                tx.text.insert('Signed by the review team.');
+                textInsert(tx, 'Signed by the review team.');
               },
             },
             {
@@ -32,7 +33,7 @@ export default function SlashCommandItemsDemo() {
               icon: () => <CheckIcon />,
               label: 'Approval stamp',
               onSelect: (_editor, tx) => {
-                tx.text.insert('Approved.');
+                textInsert(tx, 'Approved.');
               },
             },
           ],

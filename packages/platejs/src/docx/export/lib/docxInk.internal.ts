@@ -1,8 +1,5 @@
 import { type Descendant, type Editor, isElementNode } from '../../../core';
-import {
-  type EditorDocumentValue,
-  getCompiledPlatePlugin,
-} from '../../internal/plateAdapter.internal';
+import type { EditorDocumentValue } from '../../internal/plateAdapter.internal';
 import type { CompiledBlock } from './compileAstTypes';
 
 export type DocxInkPassage = Readonly<{
@@ -15,31 +12,25 @@ export type DocxInkPassage = Readonly<{
 const MAX_DOCX_INK_WIDTH_PX = 560;
 
 /**
- * Probe `BaseInkPlugin` dynamically (zero static dependency from `platejs/docx`
- * to `platejs/ink`) and collect pure-JS passive PNG renders for live ink marks.
+ * Probe `BaseInkPlugin` dynamically via the view-bound plugin handle (zero
+ * static dependency from `platejs/docx` to `platejs/ink`) and collect pure-JS
+ * passive PNG renders scoped to `editor`.
  */
 export const collectDocxInkPassages = (
   editor: Editor
 ): readonly DocxInkPassage[] => {
-  const compiledInk = getCompiledPlatePlugin(editor, 'ink');
+  const inkEntry = editor.kit.pluginsByKey.get('ink');
+  const inkPortal = inkEntry && editor.plugin(inkEntry.handle);
+  const exportPassages = (
+    inkPortal?.installed ? Reflect.get(inkPortal, 'read') : undefined
+  )?.documentPassagesExport as (() => readonly DocxInkPassage[]) | undefined;
 
-  if (!compiledInk) return [];
+  if (!exportPassages) return [];
 
-  const portal = editor.plugin(compiledInk.handle) as Readonly<{
-    installed?: boolean;
-    read?: Readonly<{
-      documentPassagesExport?: () => readonly DocxInkPassage[];
-    }>;
-  }>;
-
-  if (!portal.installed || !portal.read?.documentPassagesExport) return [];
-
-  return portal.read
-    .documentPassagesExport()
-    .filter(
-      (passage) =>
-        passage.pngBytes.length > 0 && passage.width > 0 && passage.height > 0
-    );
+  return exportPassages().filter(
+    (passage) =>
+      passage.pngBytes.length > 0 && passage.width > 0 && passage.height > 0
+  );
 };
 
 const collectDescendantIds = (

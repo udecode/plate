@@ -5,6 +5,7 @@ import type {
   ElementNode,
   Path,
 } from '../../../core';
+import { nodeKey } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
 import { VOID_TAGS } from '../../../core/render-spec';
 import type { DOMSpec } from '../../../dom';
@@ -96,12 +97,7 @@ export function buildLeafSpecFn(
 ): NonNullable<DOMSpec['leaf']> {
   return (marks, text, path) => {
     const base = getBaseLeaf()?.(marks, text, path);
-    const props = readMarkProps(
-      editor,
-      text,
-      path,
-      editor.read.view.isReadOnly()
-    );
+    const props = readMarkProps(editor, text, path, editor.state.readOnly);
     const mark = markAttributes(props.attrs);
     const textHost = markAttributes(props.text);
     const attrs =
@@ -120,7 +116,7 @@ export function buildLeafSpecFn(
           ? textHost
           : undefined,
       placement: props.placement,
-      textKey: editor.read.key(text),
+      textKey: nodeKey(editor, text),
     };
   };
 }
