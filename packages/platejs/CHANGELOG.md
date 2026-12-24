@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.147
+
+### Patch Changes
+
+- [`ae242d4`](https://github.com/udecode/plate/commit/ae242d4dfe2d8ca3cbed2c9232289c08b363f5bd) by [@zbeyens](https://github.com/zbeyens) – Speed up board picture export by encoding PNGs synchronously without Blink idle-task stalls, gating the WebKit font-load wait to WebKit with embedded fonts, and caching static CSS property metadata and sRGB lookups.
+
+- [`9628d69`](https://github.com/udecode/plate/commit/9628d69ce31a241efeb765554b510be413f4ef09) by [@zbeyens](https://github.com/zbeyens) – Keep `computeStreamedWordDiff` equal and deleted spans fixed while streaming rewrites so words never un-strike or rearrange mid-stream.
+
 ## 54.0.0-beta.146
 
 ### Patch Changes
