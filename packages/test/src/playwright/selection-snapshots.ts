@@ -214,6 +214,14 @@ export const takeDOMSelectionSnapshot = (
   page.evaluate(() => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0) return null;
+    const anchorEl =
+      sel.anchorNode?.nodeType === 1
+        ? (sel.anchorNode as Element)
+        : sel.anchorNode?.parentElement;
+    const imeAnchor = anchorEl?.closest(
+      '[data-editor-node-selection-ime="true"]'
+    );
+    if (sel.isCollapsed && imeAnchor?.textContent === '') return null;
     return {
       anchorNodeText: sel.anchorNode?.textContent ?? null,
       anchorOffset: sel.anchorOffset,

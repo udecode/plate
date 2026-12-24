@@ -201,13 +201,25 @@ export function runEditorBrowserOp(
   const supportsRootScoped = () =>
     !(rootNode instanceof ShadowRoot) ||
     typeof (rootNode as { getSelection?: unknown }).getSelection === 'function';
+  const isNodeSelectionImeAnchor = (selection: Selection | null) => {
+    if (!selection?.isCollapsed || !selection.anchorNode) return false;
+    const anchorEl =
+      selection.anchorNode.nodeType === 1
+        ? (selection.anchorNode as Element)
+        : selection.anchorNode.parentElement;
+    const imeAnchor = anchorEl?.closest(
+      '[data-editor-node-selection-ime="true"]'
+    );
+    return Boolean(imeAnchor && imeAnchor.textContent === '');
+  };
   const hasNativeSelectionInRoot = (selection: Selection | null) =>
     Boolean(
       selection?.rangeCount &&
       selection.anchorNode &&
       selection.focusNode &&
       element.contains(selection.anchorNode) &&
-      element.contains(selection.focusNode)
+      element.contains(selection.focusNode) &&
+      !isNodeSelectionImeAnchor(selection)
     );
   const dispatchSelectionChange = () => {
     element.ownerDocument.dispatchEvent(
