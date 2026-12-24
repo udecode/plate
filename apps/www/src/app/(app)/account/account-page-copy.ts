@@ -24,7 +24,7 @@ export type AccountState =
   | { providers: AuthProviders; status: 'signed-out' }
   | { status: 'loading' };
 
-export type SetupStep = 'install' | 'key' | 'setup';
+export type SetupStep = 'install' | 'invite' | 'key' | 'setup';
 
 export type SetupProgress = Record<SetupStep, boolean>;
 
@@ -216,7 +216,22 @@ export function resolveAccountPrimaryAction(input: {
 
 export const SETUP_STEPS: readonly SetupStep[] = ['key', 'setup', 'install'];
 
+export const SETUP_STEPS_WITH_INVITE: readonly SetupStep[] = [
+  'key',
+  'setup',
+  'invite',
+  'install',
+];
+
+export function getCheckoutSetupSteps(
+  hasPendingInvite: boolean
+): readonly SetupStep[] {
+  return hasPendingInvite ? SETUP_STEPS_WITH_INVITE : SETUP_STEPS;
+}
+
 export const PLATE_GITHUB_ORG = 'plate-plus';
+
+export const GITHUB_ORG_INVITATION_URL = `https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`;
 
 export const PLAN_LABELS: Record<PlanTier, string> = {
   business: 'Business',
@@ -344,9 +359,15 @@ export const COPY = {
       'Founding Plus Personal 包含 1 个开发者席位。升级至 Pro 即可不限组织开发者。',
     stepActions: {
       install: '浏览并安装',
+      invite: '接受 GitHub 邀请',
       setup: '打开配置',
     },
-    steps: { install: '安装', key: '创建密钥', setup: '复制配置' },
+    steps: {
+      install: '安装',
+      invite: '接受 GitHub 邀请',
+      key: '创建密钥',
+      setup: '复制配置',
+    },
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
     upgradeProCredit: '升级到 Pro 组织版（首年减 $299）',
     upgradeProOrg: '升级到 Pro 组织版',
@@ -475,9 +496,15 @@ export const COPY = {
       'Founding Plus Personal covers 1 developer seat. Upgrade to a Pro org plan for unlimited developers.',
     stepActions: {
       install: 'Browse & install',
+      invite: 'Accept GitHub invite',
       setup: 'Open setup',
     },
-    steps: { install: 'Install', key: 'Create key', setup: 'Copy setup' },
+    steps: {
+      install: 'Install',
+      invite: 'Accept GitHub invite',
+      key: 'Create key',
+      setup: 'Copy setup',
+    },
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
     upgradeProOrg: 'Upgrade to Pro org',

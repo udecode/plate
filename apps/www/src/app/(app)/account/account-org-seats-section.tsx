@@ -15,17 +15,17 @@ import {
   type AccountSeatState,
   COPY,
   formatDate,
+  GITHUB_ORG_INVITATION_URL,
   PLATE_GITHUB_ORG,
 } from './account-page-copy';
 import { InlineRevokeConfirm } from './account-section-primitives';
-
-const GITHUB_ORG_INVITATION_URL = `https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`;
 
 function SeatRow({
   acceptHref,
   acceptLabel,
   action,
   handle,
+  onAcceptInvite,
   slot,
   status,
 }: {
@@ -34,6 +34,7 @@ function SeatRow({
   acceptHref?: string;
   acceptLabel?: string;
   action?: React.ReactNode;
+  onAcceptInvite?: () => void;
   slot?: string;
 }) {
   const hasTrailingControl = Boolean(action || acceptHref);
@@ -77,7 +78,12 @@ function SeatRow({
           )}
         >
           <Button asChild size="xs" variant="outline">
-            <a href={acceptHref} rel="noreferrer" target="_blank">
+            <a
+              href={acceptHref}
+              onClick={onAcceptInvite}
+              rel="noreferrer"
+              target="_blank"
+            >
               {acceptLabel}
               <ArrowUpRightIcon aria-hidden className="size-3" />
             </a>
@@ -98,6 +104,7 @@ export function AccountOrgSeatsSection({
   isPrimaryAction = false,
   linkError,
   locale,
+  onAcceptInvite,
   onInviteMember,
   onInviteUsernameChange,
   onLinkGitHub,
@@ -115,6 +122,7 @@ export function AccountOrgSeatsSection({
   revokingLicenseId: string | null;
   seatState: AccountSeatState;
   isPrimaryAction?: boolean;
+  onAcceptInvite?: () => void;
   onInviteMember: (username: string) => void;
   onInviteUsernameChange: (value: string) => void;
   onLinkGitHub: () => void;
@@ -234,6 +242,7 @@ export function AccountOrgSeatsSection({
                 acceptHref={GITHUB_ORG_INVITATION_URL}
                 acceptLabel={t.acceptGitHubInvite}
                 handle={githubUsername}
+                onAcceptInvite={onAcceptInvite}
                 slot="account-owner-seat-row"
                 status={<Badge variant="secondary">{t.ownerSeat}</Badge>}
               />
@@ -243,42 +252,49 @@ export function AccountOrgSeatsSection({
                 {t.noSeats}
               </li>
             ) : (
-              account.licenses.map((lic) => (
-                <SeatRow
-                  key={lic.id}
-                  acceptHref={
-                    selfSeatLicense?.id === lic.id && lic.invitationSentAt
-                      ? GITHUB_ORG_INVITATION_URL
-                      : undefined
-                  }
-                  acceptLabel={t.acceptGitHubInvite}
-                  action={
-                    <InlineRevokeConfirm
-                      armed={armedLicenseId === lic.id}
-                      cancelLabel={t.cancel}
-                      confirmLabel={t.confirmRevoke}
-                      disabled={revokingLicenseId === lic.id}
-                      onArm={() => setArmedLicenseId(lic.id)}
-                      onCancel={() => setArmedLicenseId(null)}
-                      onConfirm={() => {
-                        setArmedLicenseId(null);
-                        onRevokeLicense(lic.id);
-                      }}
-                      revokeLabel={t.revoke}
-                    />
-                  }
-                  handle={lic.githubUsername}
-                  status={
-                    selfSeatLicense?.id === lic.id ? (
-                      <Badge variant="secondary">{t.ownerSeat}</Badge>
-                    ) : lic.invitationSentAt ? (
-                      `${t.invited} ${formatDate(lic.invitationSentAt, locale)}`
-                    ) : (
-                      t.pending
-                    )
-                  }
-                />
-              ))
+              account.licenses.map((lic) => {
+                const isSelfSeat = selfSeatLicense?.id === lic.id;
+                return (
+                  <SeatRow
+                    key={lic.id}
+                    acceptHref={
+                      isSelfSeat && lic.invitationSentAt
+                        ? GITHUB_ORG_INVITATION_URL
+                        : undefined
+                    }
+                    acceptLabel={t.acceptGitHubInvite}
+                    action={
+                      isSelfSeat ? undefined : (
+                        <InlineRevokeConfirm
+                          armed={armedLicenseId === lic.id}
+                          cancelLabel={t.cancel}
+                          confirmLabel={t.confirmRevoke}
+                          disabled={revokingLicenseId === lic.id}
+                          onArm={() => setArmedLicenseId(lic.id)}
+                          onCancel={() => setArmedLicenseId(null)}
+                          onConfirm={() => {
+                            setArmedLicenseId(null);
+                            onRevokeLicense(lic.id);
+                          }}
+                          revokeLabel={t.revoke}
+                        />
+                      )
+                    }
+                    handle={lic.githubUsername}
+                    onAcceptInvite={isSelfSeat ? onAcceptInvite : undefined}
+                    slot={isSelfSeat ? 'account-owner-seat-row' : undefined}
+                    status={
+                      isSelfSeat ? (
+                        <Badge variant="secondary">{t.ownerSeat}</Badge>
+                      ) : lic.invitationSentAt ? (
+                        `${t.invited} ${formatDate(lic.invitationSentAt, locale)}`
+                      ) : (
+                        t.pending
+                      )
+                    }
+                  />
+                );
+              })
             )}
           </ul>
           <p className="mt-3 text-xs text-muted-foreground tabular-nums">
@@ -302,6 +318,7 @@ export function AccountOrgSeatsSection({
                 }
                 acceptLabel={t.acceptGitHubInvite}
                 handle={githubUsername}
+                onAcceptInvite={onAcceptInvite}
                 slot="account-solo-seat-row"
                 status={<Badge variant="secondary">{t.ownerSeat}</Badge>}
               />

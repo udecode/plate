@@ -44,7 +44,7 @@ export const COPY = {
     foundingNote:
       'Plate Plus 买家：使用购买时的 GitHub 账号登录即可恢复 Founding Plus。',
     invitePending: '邀请待发送',
-    inviteSent: '邀请已发送',
+    inviteSent: '邀请已发送 · 去接受',
     keyReady: '密钥就绪',
     matchesElsewhere: '其他标签页有匹配项：',
     needsKey: '需要密钥',
@@ -98,7 +98,7 @@ export const COPY = {
     foundingNote:
       'Plate Plus buyer? Sign in with the GitHub account you paid with to restore Founding Plus.',
     invitePending: 'Invite pending',
-    inviteSent: 'Invite sent',
+    inviteSent: 'Invite sent · Accept',
     keyReady: 'Key ready',
     matchesElsewhere: 'Matches in other tabs:',
     needsKey: 'Needs a key',

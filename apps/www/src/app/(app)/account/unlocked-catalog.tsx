@@ -1,6 +1,12 @@
 'use client';
 
-import { CheckIcon, LockIcon, SearchIcon, XIcon } from 'lucide-react';
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  LockIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -20,7 +26,10 @@ import {
   PRO_SKILLS,
   PRO_SLICES,
 } from './account-catalog';
-import type { TemplateSeatStatus } from './account-page-copy';
+import {
+  GITHUB_ORG_INVITATION_URL,
+  type TemplateSeatStatus,
+} from './account-page-copy';
 import {
   getBusinessItems,
   getModuleGroups,
@@ -48,6 +57,7 @@ export function UnlockedCatalog({
   apiUrl,
   entitlement,
   locale,
+  onAcceptInvite,
   onInstallCopied,
   seatStatus,
 }: {
@@ -56,6 +66,7 @@ export function UnlockedCatalog({
   entitlement: CatalogEntitlement;
   locale: AccountLocale;
   seatStatus: TemplateSeatStatus;
+  onAcceptInvite?: () => void;
   onInstallCopied?: () => void;
 }) {
   const t = COPY[locale];
@@ -157,7 +168,15 @@ export function UnlockedCatalog({
         )}
         {seatStatus === 'invited-self' && (
           <Badge asChild variant="outline">
-            <a href="#seats">{t.inviteSent}</a>
+            <a
+              href={GITHUB_ORG_INVITATION_URL}
+              onClick={onAcceptInvite}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {t.inviteSent}
+              <ArrowUpRightIcon aria-hidden className="size-3" />
+            </a>
           </Badge>
         )}
         {seatStatus === 'pending-invite' && (

@@ -27,10 +27,11 @@ import { AccountOrgSeatsSection } from './account-org-seats-section';
 import {
   COPY,
   formatAuthCallbackError,
+  getCheckoutSetupSteps,
+  GITHUB_ORG_INVITATION_URL,
   PLAN_LABELS,
   resolveAccountPrimaryAction,
   resolveAccountSeatState,
-  SETUP_STEPS,
   type SetupProgress,
   type SetupStep,
 } from './account-page-copy';
@@ -45,6 +46,7 @@ import {
 
 const SETUP_STEP_TARGET_IDS: Record<SetupStep, string> = {
   install: 'unlocked-catalog',
+  invite: 'seats',
   key: 'key-name',
   setup: 'keys',
 };
@@ -75,6 +77,7 @@ export function AccountPageClient({
     React.useState<CheckoutPlanTarget | null>(null);
   const [setupProgress, setSetupProgress] = React.useState<SetupProgress>({
     install: false,
+    invite: false,
     key: false,
     setup: false,
   });
@@ -217,6 +220,9 @@ function AccountPageContent({
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
 
   const seatState = account ? resolveAccountSeatState(account) : null;
+  const hasPendingGitHubInvite =
+    seatState?.templateSeatStatus === 'invited-self';
+  const checkoutSteps = getCheckoutSetupSteps(hasPendingGitHubInvite);
   const effectiveCheckoutProgress =
     checkoutProgress && account
       ? {
@@ -226,7 +232,7 @@ function AccountPageContent({
       : null;
   const activeCheckoutStep =
     effectiveCheckoutProgress && checkoutTargetActive
-      ? SETUP_STEPS.find((step) => !effectiveCheckoutProgress[step])
+      ? checkoutSteps.find((step) => !effectiveCheckoutProgress[step])
       : undefined;
   const isSetupVisible = isSetupOpen || Boolean(visibleCreatedToken);
   const showBannerStepAction = Boolean(
@@ -338,6 +344,9 @@ function AccountPageContent({
           <>
             {effectiveCheckoutProgress && (
               <CheckoutBanner
+                inviteHref={
+                  hasPendingGitHubInvite ? GITHUB_ORG_INVITATION_URL : undefined
+                }
                 isConfirming={isConfirmingCheckout}
                 isPlanActive={checkoutTargetActive}
                 isPrimaryAction={
@@ -350,6 +359,10 @@ function AccountPageContent({
                 onAction={
                   checkoutTargetActive
                     ? (step) => {
+                        if (step === 'invite') {
+                          onSetupStep('invite');
+                          return;
+                        }
                         if (step === 'setup') setIsSetupOpen(true);
                         goToSetupStep(step);
                       }
@@ -360,6 +373,7 @@ function AccountPageContent({
                   void sessionState.handleRefreshCheckoutStatus()
                 }
                 progress={effectiveCheckoutProgress}
+                steps={checkoutSteps}
               />
             )}
 
@@ -411,6 +425,7 @@ function AccountPageContent({
                     isPrimaryAction={primaryAction === 'invite-seat'}
                     linkError={actions.linkError}
                     locale={locale}
+                    onAcceptInvite={() => onSetupStep('invite')}
                     onInviteMember={(username) =>
                       void actions.inviteMember(username)
                     }
@@ -429,6 +444,7 @@ function AccountPageContent({
                   apiUrl={PLATE_API_URL}
                   entitlement={account.entitlement}
                   locale={locale}
+                  onAcceptInvite={() => onSetupStep('invite')}
                   onInstallCopied={() => onSetupStep('install')}
                   seatStatus={seatState.templateSeatStatus}
                 />

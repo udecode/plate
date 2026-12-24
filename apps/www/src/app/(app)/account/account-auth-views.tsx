@@ -2,6 +2,7 @@
 
 import {
   ArrowRightIcon,
+  ArrowUpRightIcon,
   CheckIcon,
   CircleCheckIcon,
   KeyRoundIcon,
@@ -87,6 +88,7 @@ function SignInConsentNotice({
 }
 
 export function CheckoutBanner({
+  inviteHref,
   isConfirming = false,
   isPlanActive,
   isPrimaryAction = true,
@@ -97,14 +99,17 @@ export function CheckoutBanner({
   onDismiss,
   onRefresh,
   progress,
+  steps = SETUP_STEPS,
 }: {
   isPlanActive: boolean;
   locale: AccountLocale;
   progress: SetupProgress;
+  inviteHref?: string;
   isConfirming?: boolean;
   isPrimaryAction?: boolean;
   isRefreshing?: boolean;
   isSetupOpen?: boolean;
+  steps?: readonly SetupStep[];
   onAction?: (step: SetupStep) => void;
   onDismiss: () => void;
   onRefresh?: () => void;
@@ -173,7 +178,7 @@ export function CheckoutBanner({
     );
   }
 
-  const activeStep = SETUP_STEPS.find((step) => !progress[step]);
+  const activeStep = steps.find((step) => !progress[step]);
 
   return (
     <div
@@ -188,7 +193,7 @@ export function CheckoutBanner({
             {activeStep ? t.checkoutTitle : t.checkoutDoneTitle}
           </p>
           <ol className="mt-2 flex flex-col gap-1.5 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-            {SETUP_STEPS.map((step, index) => {
+            {steps.map((step, index) => {
               const isActive = step === activeStep;
               return (
                 <li
@@ -216,7 +221,7 @@ export function CheckoutBanner({
                     )}
                   </span>
                   {t.steps[step]}
-                  {index < SETUP_STEPS.length - 1 && (
+                  {index < steps.length - 1 && (
                     <ArrowRightIcon
                       aria-hidden
                       className="hidden size-3 text-muted-foreground sm:inline"
@@ -230,7 +235,24 @@ export function CheckoutBanner({
         {activeStep &&
           activeStep !== 'key' &&
           onAction &&
-          !(activeStep === 'setup' && isSetupOpen) && (
+          !(activeStep === 'setup' && isSetupOpen) &&
+          (activeStep === 'invite' && inviteHref ? (
+            <Button
+              asChild
+              size="sm"
+              variant={isPrimaryAction ? 'default' : 'outline'}
+            >
+              <a
+                href={inviteHref}
+                onClick={() => onAction('invite')}
+                rel="noreferrer"
+                target="_blank"
+              >
+                {t.stepActions.invite}
+                <ArrowUpRightIcon aria-hidden className="size-3.5" />
+              </a>
+            </Button>
+          ) : (
             <Button
               onClick={() => onAction(activeStep)}
               size="sm"
@@ -239,7 +261,7 @@ export function CheckoutBanner({
             >
               {t.stepActions[activeStep]}
             </Button>
-          )}
+          ))}
       </div>
       <Button
         aria-label={t.dismiss}
