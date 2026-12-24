@@ -42,6 +42,7 @@ export type EditorComparisonRow = {
   cells: Record<EditorId, EditorComparisonCell>;
   id: string;
   label: LocalizedText;
+  href?: string;
 };
 
 export type EditorComparisonGroup = {
@@ -148,7 +149,8 @@ const no = cell('no', '');
 function row(
   id: string,
   label: LocalizedText,
-  cells: EditorCells
+  cells: EditorCells,
+  href?: string
 ): EditorComparisonRow {
   const [
     plate,
@@ -174,6 +176,7 @@ function row(
       tinymce,
       tiptap,
     },
+    ...(href ? { href } : {}),
     id,
     label,
   };
@@ -469,7 +472,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
           cn: '协作基于 Yjs provider，无内置离线操作日志',
           en: 'Uses Yjs providers for collaboration; no built-in offline oplog',
         }),
-      ]
+      ],
+      '/docs/local-sync'
     ),
     row(
       'e2ee-rooms',
@@ -490,7 +494,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
         no,
         no,
         no,
-      ]
+      ],
+      '/docs/local-sync#end-to-end-encryption-and-blind-relay'
     ),
     row(
       'workspace-graph',
@@ -508,7 +513,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
         no,
         no,
         no,
-      ]
+      ],
+      '/docs/workspace'
     ),
     row(
       'workspace-query',
@@ -526,7 +532,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
         no,
         no,
         no,
-      ]
+      ],
+      '/docs/workspace'
     ),
     row(
       'markdown-vault',
@@ -556,7 +563,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
         }),
         no,
         no,
-      ]
+      ],
+      '/docs/workspace#markdown-vault-bridge'
     ),
     row(
       'blob-store',
@@ -583,7 +591,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
           cn: '媒体嵌入在 .docx 包内，而非工作区内容寻址存储',
           en: 'Embeds media inside .docx packages rather than a workspace blob store',
         }),
-      ]
+      ],
+      '/docs/upload#content-addressed-workspace-blobs'
     ),
   ],
 };

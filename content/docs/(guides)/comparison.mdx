@@ -45,46 +45,9 @@ See [Document Model](/docs/document-model), [Roots](/docs/roots), [DOM](/docs/ap
 
 ## Local-first and multi-document workspace
 
-All eight compared editors focus on editing one document at a time and leave six local-first subsystems to application code or third-party packages: offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage. Plate ships all six as MIT modules inside `platejs`:
+All eight compared editors focus on editing one document at a time and leave six local-first subsystems to application code or third-party packages. Plate ships all six as MIT modules inside `platejs`. Select any capability row to open its docs, or tap dotted labels for details:
 
 <EditorWorkspaceComparison />
-
-### Module details
-
-- **Offline oplog and cold merge** (`platejs/sync`)
-  - Lock-free `indexedDbStorageAdapter` (no WebLocks), plus a `StorageAdapter` contract for your own store.
-  - Causal oplogs, shallow compaction, and cold three-way merge.
-  - Other editors rely on third-party `y-indexeddb` or custom app storage.
-  - Docs: [Local Sync](/docs/local-sync).
-- **Sovereign E2EE rooms** (`platejs/sync` and `platejs/e2ee-vault`)
-  - Client-side envelope encryption with `Ed25519`, `X25519`, `HKDF-SHA256`, and `AES-256-GCM`.
-  - Signed `KeyEpochRecord` rotation, device revocation, and `createBlindRelay` forwarding.
-  - 12-word BIP-39 recovery, SAS/QR pairing, Shamir M-of-N wrapping, and `.platevault.enc` archives, with MIT UI.
-  - None of the eight compared editors ship client-side E2EE rooms.
-  - Docs: [Local Sync](/docs/local-sync#end-to-end-encryption-and-blind-relay).
-- **Multi-document Workspace Graph** (`platejs/workspace`)
-  - Lazy `DocHandle` loading with explicit eviction, and live backlink and cycle tracking (`createPlateDocProjection`).
-  - Incremental cross-document indexes (`defineWorkspaceIndex`) and atomic multi-document `WorkspaceBranch` commits.
-  - Server-authoritative Shape partial sync (`platejs/workspace/server`) with filter-after-redaction.
-  - All eight compared editors leave multi-document coordination to application code.
-  - Docs: [Workspace](/docs/workspace).
-- **Local SQLite FTS5 workspace search** (`platejs/workspace/query`)
-  - A disposable SQLite cache fed by `workspace.subscribeDeltas()`, paired with `@plate/workspace-query-bar`.
-  - BM25 search, XSS-safe `snippetSegments`, and B-tree-indexed JSON1 columns.
-  - Cursor pagination, record aggregations, and change subscriptions.
-  - None of the compared editors include a local multi-document SQLite FTS5 or record rollup engine.
-  - Docs: [Workspace](/docs/workspace).
-- **Lossless Markdown Vault Bridge** (`platejs/workspace` and `platejs/markdown`)
-  - Two-way sync over plain `.md` folders without injecting block IDs. You supply the `FileSystemAdapter` for your platform.
-  - Preserves untouched spans, frontmatter comments, CRLF endings, and BOM.
-  - `.workspace/authority.lock` fencing and fail-closed `CloudSafe` egress checks.
-  - Other editors ship single-document codecs or none.
-  - Docs: [Workspace](/docs/workspace#markdown-vault-bridge) and [Markdown](/docs/markdown).
-- **Content-addressed blob store** (`platejs/workspace`)
-  - Keeps binaries outside the document behind `blob:<sha256>` handles, with SHA-256 checks on remote reads.
-  - Cached asset URLs (`createBlobUrlCache`) and cleanup of unreferenced blobs (`collectWorkspaceBlobGarbage`).
-  - Other editors rely on custom upload callbacks or embed binaries in `.docx`.
-  - Docs: [Workspace](/docs/workspace) and [Upload](/docs/upload#content-addressed-workspace-blobs).
 
 ## Sync architecture trade-offs
 

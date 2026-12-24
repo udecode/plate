@@ -232,19 +232,38 @@ function ScrollFade({
   const showCue = overflow.scrollable && !overflow.atEnd;
   const renderHint = reserveHintSpace || overflow.scrollable;
 
+  const handleScrollRight = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollBy({
+      behavior: 'smooth',
+      left: Math.max(240, Math.round(el.clientWidth * 0.7)),
+    });
+  }, []);
+
   return (
     <div className={cn('min-w-0', className)} {...dataProps}>
       {renderHint && (
-        <p
-          aria-hidden
-          className={cn(
-            'mb-1.5 flex items-center justify-end gap-1 text-right text-xs text-muted-foreground transition-opacity',
-            !showCue && 'invisible opacity-0'
-          )}
+        <div
+          aria-hidden={!showCue || undefined}
+          className="mb-1.5 flex justify-end"
         >
-          <span className="min-w-0">{hint}</span>
-          <ArrowRightIcon className="size-3 shrink-0" />
-        </p>
+          <button
+            className={cn(
+              'inline-flex items-center gap-1 text-right text-xs text-muted-foreground transition-opacity hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              showCue
+                ? 'cursor-pointer'
+                : 'pointer-events-none invisible opacity-0'
+            )}
+            disabled={!showCue}
+            tabIndex={showCue ? 0 : -1}
+            type="button"
+            onClick={handleScrollRight}
+          >
+            <span className="min-w-0">{hint}</span>
+            <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
+          </button>
+        </div>
       )}
       <div className="relative">
         <div ref={scrollRef} className={scrollClassName} onScroll={measure}>
@@ -262,6 +281,35 @@ function ScrollFade({
   );
 }
 
+function toDocsLinkHref(href: string, locale: EditorComparisonLocale) {
+  const [pathname, hash] = localizeDocsHref(href, locale).split('#', 2);
+  return hash ? { hash, pathname } : { pathname };
+}
+
+let sharedFilterId: EditorComparisonFilterId = 'all';
+const filterListeners = new Set<() => void>();
+
+function subscribeComparisonFilter(listener: () => void) {
+  filterListeners.add(listener);
+  return () => {
+    filterListeners.delete(listener);
+  };
+}
+
+function getComparisonFilterSnapshot() {
+  return sharedFilterId;
+}
+
+function getServerComparisonFilterSnapshot(): EditorComparisonFilterId {
+  return 'all';
+}
+
+function setSharedComparisonFilter(next: EditorComparisonFilterId) {
+  if (sharedFilterId === next) return;
+  sharedFilterId = next;
+  for (const listener of filterListeners) listener();
+}
+
 function ComparisonMatrixTable({
   dataName,
   groups,
@@ -272,8 +320,11 @@ function ComparisonMatrixTable({
   locale: EditorComparisonLocale;
 }) {
   const t = COPY[locale];
-  const [filterId, setFilterId] =
-    React.useState<EditorComparisonFilterId>('all');
+  const filterId = React.useSyncExternalStore(
+    subscribeComparisonFilter,
+    getComparisonFilterSnapshot,
+    getServerComparisonFilterSnapshot
+  );
   const filter =
     EDITOR_COMPARISON_FILTERS.find((item) => item.id === filterId) ??
     EDITOR_COMPARISON_FILTERS[0];
@@ -307,7 +358,7 @@ function ComparisonMatrixTable({
               )}
               type="button"
               onClick={() => {
-                setFilterId(item.id);
+                setSharedComparisonFilter(item.id);
               }}
             >
               {item.label[locale]}
@@ -385,7 +436,16 @@ function ComparisonMatrixTable({
                       )}
                       scope="row"
                     >
-                      {row.label[locale]}
+                      {row.href ? (
+                        <Link
+                          className="underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+                          href={toDocsLinkHref(row.href, locale)}
+                        >
+                          {row.label[locale]}
+                        </Link>
+                      ) : (
+                        row.label[locale]
+                      )}
                     </th>
                     <td
                       className={cn(

@@ -200,9 +200,13 @@ function renderComparisonGroupsMarkdown(
     );
 
     for (const item of group.rows) {
+      const label = item.href
+        ? `[${escapeCell(item.label[locale])}](${localizeDocsHref(item.href, locale)})`
+        : escapeCell(item.label[locale]);
+
       lines.push(
         tableRow([
-          escapeCell(item.label[locale]),
+          label,
           ...EDITORS.map((editor) =>
             renderCellMarkdown(item.cells[editor.id], locale)
           ),
