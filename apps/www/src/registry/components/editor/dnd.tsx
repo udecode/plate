@@ -3763,6 +3763,7 @@ const MOBILE_DRAG_THRESHOLD_PX = 6;
 const MOBILE_DRAG_AUTOSCROLL_BAND_PX = 48;
 const MOBILE_DRAG_AUTOSCROLL_STEP_PX = 14;
 const MOBILE_DRAG_INDENT_STEP_PX = 24;
+const MOBILE_DRAG_INDENT_MIN_STEP_PX = 12;
 const MOBILE_DRAG_COMPACT_HEIGHT_PX = 140;
 const MOBILE_HANDLE_WIDTH_PX = 32;
 
@@ -3879,9 +3880,11 @@ const findMobileScrollContainer = (
     const { overflowY } = view.getComputedStyle(node);
 
     if (
-      overflowY === 'auto' ||
-      overflowY === 'scroll' ||
-      overflowY === 'overlay'
+      (overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay') &&
+      node.clientHeight > 0 &&
+      node.scrollHeight > node.clientHeight + 1
     ) {
       return node;
     }
@@ -4008,6 +4011,8 @@ const resolveMobileDropWithIndent = (
   editable: HTMLElement,
   rawTarget: ReturnType<Editor['api']['dom']['drag']['resolveTarget']>,
   baseListKind: 'bulleted' | 'numbered' | 'task' | null,
+  baseListDepth: number,
+  startX: number,
   clientX: number
 ): MobileDropResolution | null => {
   if (!rawTarget) return null;
@@ -4050,19 +4055,51 @@ const resolveMobileDropWithIndent = (
 
   const win = editable.ownerDocument.defaultView;
   const editableStyle = win?.getComputedStyle(editable);
+  const isRtl = (editableStyle?.direction ?? 'ltr') === 'rtl';
   const paddingLeft = Number.parseFloat(editableStyle?.paddingLeft ?? '0') || 0;
-  const contentLeft = editable.getBoundingClientRect().left + paddingLeft;
+  const editableRect = editable.getBoundingClientRect();
+  const contentLeft = editableRect.left + paddingLeft;
   const maxIndent = prevListDepth + 1;
-  const rawIndent =
-    1 + Math.floor((clientX - contentLeft - 8) / MOBILE_DRAG_INDENT_STEP_PX);
-  const desiredIndent = Math.max(1, Math.min(maxIndent, rawIndent));
+  const anchorIndent = Math.max(1, Math.min(maxIndent, baseListDepth));
+  const logicalDeltaX = isRtl ? startX - clientX : clientX - startX;
+  let deltaSteps = 0;
+
+  if (logicalDeltaX > 0) {
+    const viewportWidth = win?.innerWidth ?? editableRect.right;
+    const availableForward = isRtl
+      ? Math.max(0, startX)
+      : Math.max(0, viewportWidth - startX);
+    const firstForwardStep = Math.min(
+      MOBILE_DRAG_INDENT_STEP_PX,
+      Math.max(MOBILE_DRAG_INDENT_MIN_STEP_PX, availableForward - 4)
+    );
+
+    if (logicalDeltaX >= firstForwardStep) {
+      deltaSteps =
+        1 +
+        Math.floor(
+          (logicalDeltaX - firstForwardStep) / MOBILE_DRAG_INDENT_STEP_PX
+        );
+    }
+  } else if (logicalDeltaX < 0) {
+    deltaSteps = -Math.floor(-logicalDeltaX / MOBILE_DRAG_INDENT_STEP_PX);
+  }
+
+  const desiredIndent = Math.max(
+    1,
+    Math.min(maxIndent, anchorIndent + deltaSteps)
+  );
   const indentOffsetPx = (desiredIndent - 1) * MOBILE_DRAG_INDENT_STEP_PX;
   const maxShift = Math.max(0, rawTarget.line.width - 48);
   const clampedShift = Math.min(indentOffsetPx, maxShift);
   const baseLineX = Math.max(rawTarget.line.x, contentLeft);
   const lineRight = rawTarget.line.x + rawTarget.line.width;
-  const nextX = Math.min(baseLineX + clampedShift, lineRight - 48);
-  const nextWidth = Math.max(48, lineRight - nextX);
+  const nextX = isRtl
+    ? rawTarget.line.x
+    : Math.min(baseLineX + clampedShift, lineRight - 48);
+  const nextWidth = isRtl
+    ? Math.max(48, rawTarget.line.width - clampedShift)
+    : Math.max(48, lineRight - nextX);
 
   return {
     desiredIndent,
@@ -4450,7 +4487,7 @@ function MobileRightBlockHandle({
     const startY = event.clientY;
     const baseListKind = getMobileListKind(element);
     const baseListDepth = getMobileListDepth(element);
-    const scrollContainer = findMobileScrollContainer(editable);
+    let scrollContainer: HTMLElement | null = null;
 
     let started = false;
     let dragKeys: readonly NodeKey[] = EMPTY_NODE_KEYS;
@@ -4481,9 +4518,21 @@ function MobileRightBlockHandle({
         ghost.node.style.transform = `translate3d(${ghostX}px, ${ghostY}px, 0)`;
       }
 
+      const editableRect = editable.getBoundingClientRect();
+      const editableStyle = win.getComputedStyle(editable);
+      const padLeft = Number.parseFloat(editableStyle.paddingLeft || '0') || 0;
+      const padRight =
+        Number.parseFloat(editableStyle.paddingRight || '0') || 0;
+      const minProbeX = editableRect.left + padLeft + 28;
+      const maxProbeX = editableRect.right - padRight - 28;
+      const probeX =
+        minProbeX <= maxProbeX
+          ? Math.min(Math.max(clientX, minProbeX), maxProbeX)
+          : editableRect.left + editableRect.width / 2;
+
       const rawTarget = resolveEditorDragTarget(
         editor,
-        { clientX, clientY },
+        { clientX: probeX, clientY },
         { nodes: dragKeys }
       );
       const resolution = resolveMobileDropWithIndent(
@@ -4491,6 +4540,8 @@ function MobileRightBlockHandle({
         editable,
         rawTarget,
         baseListKind,
+        baseListDepth,
+        startX,
         clientX
       );
 
@@ -4599,6 +4650,7 @@ function MobileRightBlockHandle({
         if (!ghost.node.isConnected) {
           doc.body.append(ghost.node);
         }
+        scrollContainer = findMobileScrollContainer(editable);
         scrollRaf = win.requestAnimationFrame(tickAutoScroll);
       }
 

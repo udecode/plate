@@ -806,7 +806,7 @@
           "items": [
             {
               "id": "DND-11",
-              "text": "Shows one trailing handle for the active block, opens block menu on tap, and drags a bullet nested below its sibling with live ghost"
+              "text": "Shows one trailing handle for the active block, keeps sibling indent on vertical drag, nests on rightward drag, and outdents on leftward drag"
             }
           ],
           "title": "Mobile trailing block handle and pointer touch drag"
