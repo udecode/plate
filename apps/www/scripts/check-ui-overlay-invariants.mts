@@ -2072,12 +2072,15 @@ export function checkUiOverlaySource(
       !resolveBlockBadgeSource.includes("'comment'") ||
       !resolveBlockBadgeSource.includes("'suggestion'") ||
       !resolveBlockBadgeSource.includes('changes shown inline') ||
-      !discussionBlockClassSource.includes('sm:@max-[36rem]:block') ||
+      !discussionBlockClassSource.includes('block') ||
+      /\bflex\b/.test(discussionBlockClassSource) ||
+      !discussionBlockSlotClassSource.includes('sm:absolute') ||
+      !discussionBlockSlotClassSource.includes('sm:@max-[36rem]:relative') ||
       !discussionBlockSlotClassSource.includes('sm:@max-[36rem]:h-px'))
   ) {
     violations.push({
       file: normalized,
-      fix: 'Keep resolveDiscussionBlockBadge (counting visibleComments + cards with comment/suggestion icon and Edit/Diff tooltip) and DISCUSSION_BLOCK_CLASS / DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS (with sm:@max-[36rem] mobile collapse) in discussion-shared.ts.',
+      fix: 'Keep resolveDiscussionBlockBadge (counting visibleComments + cards with comment/suggestion icon and Edit/Diff tooltip), keep DISCUSSION_BLOCK_CLASS non-flex block flow (so floated wrapped images are never trapped by a flex BFC), and keep DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS using sm:absolute with sm:@max-[36rem] mobile collapse in discussion-shared.ts.',
       invariant: 'discussion-block-badge-contract',
       line: 1,
     });

@@ -4,10 +4,9 @@ export const DISCUSSION_MARGIN_RESERVE_MIN_PX = 320;
 export const DISCUSSION_MARGIN_MIN_NATURAL_PADDING_PX = 316;
 export const DISCUSSION_MARGIN_SIDE_OFFSET_PX = 44;
 export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
-export const DISCUSSION_BLOCK_CLASS =
-  'block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block in-data-[editor-paged=true]:flex! in-data-[editor-paged=true]:flex-row in-data-[editor-paged=true]:justify-between';
+export const DISCUSSION_BLOCK_CLASS = 'relative block w-full';
 export const DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS =
-  'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12 in-data-[editor-paged=true]:start-0! in-data-[editor-paged=true]:mb-0! in-data-[editor-paged=true]:block! in-data-[editor-paged=true]:size-0!';
+  'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:absolute sm:top-0 sm:end-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:relative sm:@max-[36rem]:end-auto sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12 in-data-[editor-paged=true]:absolute! in-data-[editor-paged=true]:top-0 in-data-[editor-paged=true]:end-0! in-data-[editor-paged=true]:mb-0! in-data-[editor-paged=true]:block! in-data-[editor-paged=true]:size-0!';
 
 const MAX_TRIGGER_LINE_CENTER_OFFSET_PX = 48;
 
@@ -22,7 +21,12 @@ export function resolveDiscussionBlockTriggerOffset(
   const view = discussionBlock.ownerDocument.defaultView;
   if (!view) return 0;
 
-  if (view.getComputedStyle(discussionBlock).display !== 'flex') return 0;
+  const slot = trigger.parentElement;
+  const isSideMargin =
+    view.getComputedStyle(discussionBlock).display === 'flex' ||
+    (slot !== null && view.getComputedStyle(slot).position === 'absolute');
+
+  if (!isSideMargin) return 0;
 
   const contentWrap = discussionBlock.firstElementChild;
   const blockEl =

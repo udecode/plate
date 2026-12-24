@@ -1,0 +1,14 @@
+---
+id: 2026-12-24-media-image-wrap-crop-fixes
+date: 2026-12-24
+status: draft
+kind: fix
+summary: 'Fix image wrap layout in discussion blocks, crop shortcuts, and crop width scaling'
+change: { 'type': 'source', 'date': '2026-12-24', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-24-media-image-fix-wrap-layout-discussion-5cf9a4a5","kind":"fix","migrationNotes":[]} -->
+
+- **`media-image`**, **`media-toolbar`**, **`floating-popover`**, **`discussion`**: Keep image Wrap left/right flowing beside sibling blocks inside discussion-enabled editors, keep `MediaToolbar` aligned when switching wrap sides, handle `Enter`/`Escape` in crop mode when focus falls back to `document.body`, and scale cropped image width proportionally instead of magnifying horizontally cropped regions.

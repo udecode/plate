@@ -412,6 +412,7 @@ function ActiveMediaToolbar({
         ref={contentRef}
         align={placement === 'bottom' ? 'center' : 'end'}
         className="w-auto max-w-[calc(100vw-16px)] p-1 print:hidden"
+        repositionKey={element}
         side={placement}
         onInitialFocus={(e) => {
           // native-override: Keep editor focus when the media toolbar opens.

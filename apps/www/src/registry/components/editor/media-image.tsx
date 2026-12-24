@@ -142,6 +142,146 @@ const hasActiveCrop = (crop: ImageCrop | undefined): crop is ImageCrop =>
   crop !== undefined &&
   (crop.top > 0 || crop.right > 0 || crop.bottom > 0 || crop.left > 0);
 
+const getCropVisibleWidth = (crop: ImageCrop | undefined): number =>
+  hasActiveCrop(crop) ? Math.max(1, 100 - crop.left - crop.right) : 100;
+
+const parsePixelWidth = (
+  width: number | string | undefined
+): number | undefined => {
+  if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+    return width;
+  }
+
+  const trimmed = typeof width === 'string' ? width.trim() : undefined;
+
+  if (trimmed?.endsWith('px')) {
+    const px = Number.parseFloat(trimmed);
+
+    if (Number.isFinite(px) && px > 0) return px;
+  }
+
+  return undefined;
+};
+
+const clampCroppedPixelWidth = (
+  px: number,
+  maxWidth: number | undefined
+): number => {
+  const floored = Math.max(MIN_IMAGE_WIDTH, Math.round(px));
+
+  return maxWidth && maxWidth > 0 ? Math.min(maxWidth, floored) : floored;
+};
+
+const resolveCroppedWidth = ({
+  currentWidth,
+  maxWidth,
+  naturalWidth,
+  nextCrop,
+  prevCrop,
+  stageWidth,
+}: {
+  currentWidth: number | string | undefined;
+  maxWidth: number | undefined;
+  naturalWidth: number | undefined;
+  nextCrop: ImageCrop | undefined;
+  prevCrop: ImageCrop | undefined;
+  stageWidth: number | undefined;
+}): number | string | undefined => {
+  const prevVisibleWidth = getCropVisibleWidth(prevCrop);
+  const nextVisibleWidth = getCropVisibleWidth(nextCrop);
+
+  if (Math.abs(nextVisibleWidth - prevVisibleWidth) < 0.05) {
+    return currentWidth;
+  }
+
+  const scale = nextVisibleWidth / prevVisibleWidth;
+  const currentPx = parsePixelWidth(currentWidth);
+
+  if (currentPx !== undefined) {
+    return clampCroppedPixelWidth(currentPx * scale, maxWidth);
+  }
+
+  const trimmed =
+    typeof currentWidth === 'string' ? currentWidth.trim() : undefined;
+
+  if (trimmed?.endsWith('%')) {
+    const pct = Number.parseFloat(trimmed);
+
+    if (Number.isFinite(pct) && pct > 0) {
+      if (stageWidth && stageWidth > 0) {
+        return clampCroppedPixelWidth(
+          stageWidth * (nextVisibleWidth / 100),
+          maxWidth
+        );
+      }
+
+      const scaledPct =
+        Math.round(Math.min(100, Math.max(1, pct * scale)) * 10) / 10;
+
+      return `${scaledPct}%`;
+    }
+  }
+
+  if (stageWidth && stageWidth > 0) {
+    return clampCroppedPixelWidth(
+      stageWidth * (nextVisibleWidth / 100),
+      maxWidth
+    );
+  }
+
+  if (
+    typeof naturalWidth === 'number' &&
+    Number.isFinite(naturalWidth) &&
+    naturalWidth > 0 &&
+    nextVisibleWidth < 100
+  ) {
+    return clampCroppedPixelWidth(
+      naturalWidth * (nextVisibleWidth / 100),
+      maxWidth
+    );
+  }
+
+  return currentWidth;
+};
+
+const resolveCropStageWidth = (
+  baseWidth: number | string | undefined,
+  crop: ImageCrop | undefined,
+  maxWidth: number | undefined
+): number | string | undefined => {
+  const visibleWidth = getCropVisibleWidth(crop);
+
+  if (visibleWidth >= 100) return baseWidth;
+
+  const basePx = parsePixelWidth(baseWidth);
+
+  if (basePx !== undefined) {
+    return clampCroppedPixelWidth(basePx / (visibleWidth / 100), maxWidth);
+  }
+
+  const trimmed = typeof baseWidth === 'string' ? baseWidth.trim() : undefined;
+
+  if (trimmed?.endsWith('%')) {
+    const pct = Number.parseFloat(trimmed);
+
+    if (Number.isFinite(pct) && pct > 0) {
+      const expanded = Math.min(
+        100,
+        Math.round((pct / (visibleWidth / 100)) * 10) / 10
+      );
+
+      return `${expanded}%`;
+    }
+  }
+
+  return baseWidth;
+};
+
+const hasOpenModalDialog = (doc: Document) =>
+  doc.querySelector(
+    'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]'
+  ) !== null;
+
 const clampCropEdge = (value: number, opposite: number) => {
   const maxEdge = Math.max(0, 100 - opposite - MIN_CROP_VISIBLE);
 
@@ -348,7 +488,7 @@ function ImageElementView({
     props.element;
   const isWrapped = wrap === 'left' || wrap === 'right';
   const effectiveWrapMargin = wrapMargin ?? DEFAULT_WRAP_MARGIN;
-  const editableWidth = useEditableWidth(editor, isWrapped);
+  const editableWidth = useEditableWidth(editor, isWrapped || isCropping);
 
   const hasNaturalSize =
     typeof naturalWidth === 'number' &&
@@ -370,6 +510,16 @@ function ImageElementView({
       : undefined;
   const resolvedWrappedWidth = isWrapped
     ? resolveWrappedPixelWidth(props.element.width, editableWidth, maxWrapWidth)
+    : undefined;
+  const displayWidth = isWrapped
+    ? (resolvedWrappedWidth ?? '100%')
+    : props.element.width;
+  const cropStageWidth = isCropping
+    ? resolveCropStageWidth(
+        isWrapped ? resolvedWrappedWidth : props.element.width,
+        crop,
+        maxWrapWidth ?? editableWidth
+      )
     : undefined;
   const wrapStyle = getWrapElementStyle(
     wrap,
@@ -428,18 +578,38 @@ function ImageElementView({
     setCropping(true);
   };
 
-  const commitCrop = React.useCallback(
-    (nextCrop: ImageCrop | undefined, nextFocus: ImageFocus | undefined) => {
-      editor.update((tx) => {
-        tx.history.isolate();
-        imageSet(tx, { crop: nextCrop, focus: nextFocus }, { at: path });
-      });
-      setCropping(false);
-      setPlacingFocus(false);
-      focusEditor(editor);
-    },
-    [editor, path]
-  );
+  const commitCrop = (
+    nextCrop: ImageCrop | undefined,
+    nextFocus: ImageFocus | undefined
+  ) => {
+    const stageWidth = cropStageRef.current?.getBoundingClientRect().width;
+    const nextWidth = resolveCroppedWidth({
+      currentWidth: isWrapped
+        ? (resolvedWrappedWidth ?? props.element.width)
+        : props.element.width,
+      maxWidth: maxWrapWidth ?? editableWidth,
+      naturalWidth: intrinsicWidth,
+      nextCrop,
+      prevCrop: crop,
+      stageWidth: stageWidth && stageWidth > 0 ? stageWidth : undefined,
+    });
+
+    editor.update((tx) => {
+      tx.history.isolate();
+      imageSet(
+        tx,
+        {
+          crop: nextCrop,
+          focus: nextFocus,
+          ...(nextWidth !== props.element.width ? { width: nextWidth } : {}),
+        },
+        { at: path }
+      );
+    });
+    setCropping(false);
+    setPlacingFocus(false);
+    focusEditor(editor);
+  };
 
   const applyCrop = () => {
     commitCrop(
@@ -479,7 +649,14 @@ function ImageElementView({
     const cropToolbar = scopeElement?.closest(
       '[data-slot="image-crop-toolbar"]'
     );
+    const focusFellBackToDocument =
+      (scopeNode === null ||
+        scopeNode === doc ||
+        scopeNode === doc.body ||
+        scopeNode === doc.documentElement) &&
+      !hasOpenModalDialog(doc);
     const insideScope =
+      focusFellBackToDocument ||
       Boolean(cropToolbar) ||
       Boolean(scopeNode && cropStage?.contains(scopeNode)) ||
       Boolean(scopeNode && editable?.contains(scopeNode));
@@ -516,6 +693,15 @@ function ImageElementView({
       getEditableElement(editor)?.ownerDocument ??
       document;
     const win = doc.defaultView ?? window;
+    const active = doc.activeElement;
+
+    if (
+      active === null ||
+      active === doc.body ||
+      active === doc.documentElement
+    ) {
+      cropStageRef.current?.focus({ preventScroll: true });
+    }
 
     win.addEventListener('keydown', onCropKeyDown, true);
 
@@ -535,6 +721,8 @@ function ImageElementView({
     const stage = cropStageRef.current;
 
     if (!stage) return;
+
+    stage.focus({ preventScroll: true });
 
     const rect = stage.getBoundingClientRect();
 
@@ -1099,9 +1287,7 @@ function ImageElementView({
               maxWidth={maxWrapWidth ?? '100%'}
               minWidth={MIN_IMAGE_WIDTH}
               width={
-                isWrapped
-                  ? (resolvedWrappedWidth ?? '100%')
-                  : props.element.width
+                isCropping ? (cropStageWidth ?? displayWidth) : displayWidth
               }
               onResizeEnd={(width) =>
                 editor.update((tx) => {

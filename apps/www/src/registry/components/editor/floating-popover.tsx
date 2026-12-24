@@ -1112,6 +1112,7 @@ export function FloatingPopoverContent({
   onInitialFocus,
   onPlaced,
   ref,
+  repositionKey,
   side = 'bottom',
   sideOffset = 4,
   style,
@@ -1132,6 +1133,8 @@ export function FloatingPopoverContent({
   onInitialFocus?: (event: Event) => void;
   /** Called after the content has been positioned against its anchor. */
   onPlaced?: () => void;
+  /** Recomputes popover placement when anchor layout shifts without resizing. */
+  repositionKey?: unknown;
   side?: 'bottom' | 'left' | 'right' | 'top';
   sideOffset?: number;
 }) {
@@ -1331,6 +1334,11 @@ export function FloatingPopoverContent({
   React.useLayoutEffect(() => {
     refs.setPositionReference(anchor);
   }, [anchor, refs]);
+
+  React.useLayoutEffect(() => {
+    if (!open || !anchor || repositionKey === undefined) return;
+    update();
+  }, [anchor, open, repositionKey, update]);
 
   const measuredToken =
     (middlewareData.placedAnchor as { token?: number | null } | undefined)

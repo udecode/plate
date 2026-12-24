@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-media-image-wrap-crop-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-media-image-wrap-crop-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix image wrap layout in discussion blocks, crop shortcuts, and crop width scaling",
+  "targets": [
+    {
+      "name": "media-image",
+      "files": ["apps/www/src/registry/components/editor/media-image.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-toolbar",
+      "files": ["apps/www/src/registry/components/editor/media-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-media-image-fix-wrap-layout-discussion-5cf9a4a5",
+      "kind": "fix",
+      "summary": "Keep image Wrap left/right flowing beside sibling blocks inside discussion-enabled editors, keep `MediaToolbar` aligned when switching wrap sides, handle `Enter`/`Escape` in crop mode when focus falls back to `document.body`, and scale cropped image width proportionally instead of magnifying horizontally cropped regions.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "media-image",
+        "media-toolbar",
+        "floating-popover",
+        "discussion"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-media-image-wrap-crop-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
