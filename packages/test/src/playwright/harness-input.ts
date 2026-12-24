@@ -8,8 +8,8 @@ import {
   insertDataThroughHandle,
   pastePayloadThroughEvent,
   readClipboardHtml,
+  readClipboardPayload,
   readClipboardText,
-  readClipboardTypes,
   withExclusiveClipboardAccess,
   writeClipboardHtml,
   writeClipboardText,
@@ -62,25 +62,33 @@ export const readProjectClipboardTransport = ():
 const PASTE_TRACKER_KEY = '__editorHarnessPasteTracker';
 const getPasteLockPollIntervals = () => [2, 5, 10, 20];
 
-const preparePasteTracking = async (
+type PasteInPageMode = 'clipboard' | 'event' | 'handle' | 'track';
+
+const preparePasteInPage = async (
   root: Locator,
-  watchRoot: boolean,
-  tryFastFocus: boolean,
-  writePayload?: { html?: string; text?: string }
+  {
+    mode,
+    payload,
+    watchRoot,
+  }: {
+    mode: PasteInPageMode;
+    payload?: { html?: string; text?: string };
+    watchRoot: boolean;
+  }
 ) =>
   root.evaluate(
     async (
       element: HTMLElement,
       {
-        focusIfNeeded,
         handleKey,
-        payload,
+        innerMode,
+        innerPayload,
         trackerKey,
         watch,
       }: {
-        focusIfNeeded: boolean;
         handleKey: string;
-        payload?: { html?: string; text?: string };
+        innerMode: PasteInPageMode;
+        innerPayload?: { html?: string; text?: string };
         trackerKey: string;
         watch: boolean;
       }
@@ -92,39 +100,42 @@ const preparePasteTracking = async (
         throw new Error('This editor surface does not expose clearKernelTrace');
       }
 
-      let focused = false;
-      if (focusIfNeeded) {
-        const rootNode = element.getRootNode?.() as
-          | Document
-          | ShadowRoot
-          | undefined;
+      const rootNode = element.getRootNode?.() as
+        | Document
+        | ShadowRoot
+        | undefined;
+      const readFocused = () => {
         const active =
           rootNode && 'activeElement' in rootNode
             ? rootNode.activeElement
             : element.ownerDocument?.activeElement;
-        const hasFocus =
+        return (
           active === element ||
           (Boolean(active) &&
             typeof element.contains === 'function' &&
-            element.contains(active));
-        if (!hasFocus) {
-          handle.focus?.();
-        }
-        const nextActive =
-          rootNode && 'activeElement' in rootNode
-            ? rootNode.activeElement
-            : element.ownerDocument?.activeElement;
-        focused =
-          nextActive === element ||
-          (Boolean(nextActive) &&
-            typeof element.contains === 'function' &&
-            element.contains(nextActive));
+            element.contains(active))
+        );
+      };
+      if (!readFocused()) {
+        handle.focus?.();
       }
+      const focused = readFocused();
 
       handle.clearKernelTrace();
-      const before = handle.getLastPasteVersion?.();
+      const before = handle.getLastPasteVersion?.() as number | undefined;
+      if (before === undefined) {
+        return {
+          after: undefined,
+          applied: false,
+          before: undefined,
+          dispatched: false,
+          focused,
+          hasTracker: false,
+          reached: false,
+        };
+      }
 
-      if (watch && before !== undefined) {
+      if (watch) {
         const previous = store[trackerKey] as
           | { onPaste?: EventListener }
           | undefined;
@@ -133,7 +144,6 @@ const preparePasteTracking = async (
             capture: true,
           });
         }
-
         const state = {
           onPaste: () => {
             state.reached = true;
@@ -147,31 +157,99 @@ const preparePasteTracking = async (
         });
       }
 
-      if (payload) {
-        if (payload.html) {
-          const plain =
-            payload.text ??
-            (() => {
-              const container = document.createElement('div');
-              container.innerHTML = payload.html!;
-              return container.textContent ?? '';
-            })();
+      const toPlain = () =>
+        innerPayload?.text ??
+        (() => {
+          if (!innerPayload?.html) return '';
+          const container = (element.ownerDocument ?? document).createElement(
+            'div'
+          );
+          container.innerHTML = innerPayload.html;
+          return container.textContent ?? '';
+        })();
+
+      if (innerMode === 'clipboard' && innerPayload) {
+        if (innerPayload.html) {
           const item = new ClipboardItem({
-            'text/html': new Blob([payload.html], { type: 'text/html' }),
-            'text/plain': new Blob([plain], { type: 'text/plain' }),
+            'text/html': new Blob([innerPayload.html], { type: 'text/html' }),
+            'text/plain': new Blob([toPlain()], { type: 'text/plain' }),
           });
           await navigator.clipboard.write([item]);
         } else {
-          await navigator.clipboard.writeText(payload.text ?? '');
+          await navigator.clipboard.writeText(innerPayload.text ?? '');
         }
       }
 
-      return { before: before as number | undefined, focused };
+      if (
+        (innerMode !== 'event' && innerMode !== 'handle') ||
+        !focused ||
+        !innerPayload
+      ) {
+        return {
+          after: before,
+          applied: false,
+          before,
+          dispatched: false,
+          focused,
+          hasTracker: Boolean(store[trackerKey]),
+          reached: !watch,
+        };
+      }
+
+      const plain = toPlain();
+      if (innerMode === 'handle') {
+        if (!handle.insertData) {
+          throw new Error('This editor surface does not expose insertData');
+        }
+        handle.insertData({
+          html: innerPayload.html ?? undefined,
+          text: plain,
+        });
+      } else {
+        const data = new DataTransfer();
+        if (innerPayload.html) {
+          data.setData('text/html', innerPayload.html);
+        }
+        data.setData('text/plain', plain);
+
+        const event = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(event, 'clipboardData', { value: data });
+
+        if (element.dispatchEvent(event)) {
+          const input = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+          });
+          Object.defineProperty(input, 'dataTransfer', { value: data });
+          element.dispatchEvent(input);
+        }
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      }
+
+      const after = handle.getLastPasteVersion?.();
+      const applied = typeof after === 'number' && after !== before;
+      const reached = !watch || store[trackerKey]?.reached === true;
+
+      return {
+        after,
+        applied,
+        before,
+        dispatched: true,
+        focused: true,
+        hasTracker: Boolean(store[trackerKey]),
+        reached,
+      };
     },
     {
-      focusIfNeeded: tryFastFocus,
       handleKey: BROWSER_HANDLE_KEY,
-      payload: writePayload,
+      innerMode: mode,
+      innerPayload: payload,
       trackerKey: PASTE_TRACKER_KEY,
       watch: watchRoot,
     }
@@ -276,22 +354,6 @@ const pasteThroughTransport = async ({
   const checkReached = transport !== 'handle';
   const fuseNativePrepare = transport === 'native' && surface === page;
 
-  // Clipboard inserts commit under the paste tag, and an applied paste changes
-  // the document; a traced insert-data command only shows that the kernel
-  // planned one, and a handler can still cancel it or only move the selection.
-  let before: number | undefined;
-  if (!fuseNativePrepare) {
-    const prepared = await preparePasteTracking(root, checkReached, true);
-    if (!prepared.focused) {
-      await harness.focus();
-    }
-    ({ before } = prepared);
-    if (before === undefined) {
-      throw new Error(
-        "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
-      );
-    }
-  }
   // A handler can apply part of a paste and then throw.
   const pageErrors: Error[] = [];
   const onPageError = (error: Error) => pageErrors.push(error);
@@ -300,6 +362,7 @@ const pasteThroughTransport = async ({
   let listenerFired = !checkReached;
 
   try {
+    let before: number | undefined;
     let appliedInLock = false;
     let remainingTimeoutMs = timeoutMs;
     let lastStatus: Awaited<ReturnType<typeof readPasteStatus>> | null = null;
@@ -329,20 +392,61 @@ const pasteThroughTransport = async ({
       }
     };
 
-    if (transport === 'handle') {
-      await insertDataThroughHandle(root, payload);
-    } else if (transport === 'event') {
-      await pastePayloadThroughEvent(root, payload);
+    if (transport === 'handle' || transport === 'event') {
+      const fused = await preparePasteInPage(root, {
+        mode: transport,
+        payload,
+        watchRoot: checkReached,
+      });
+      ({ before } = fused);
+      if (before === undefined) {
+        throw new Error(
+          "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
+        );
+      }
+      if (!fused.dispatched) {
+        await harness.focus();
+        if (transport === 'handle') {
+          await insertDataThroughHandle(root, payload);
+        } else {
+          await pastePayloadThroughEvent(root, payload);
+        }
+      } else {
+        lastStatus = {
+          after: fused.after,
+          applied: fused.applied,
+          hasTracker: fused.hasTracker,
+          reached: fused.reached,
+        };
+        if (fused.reached) listenerFired = true;
+        if (fused.applied && fused.reached) {
+          appliedInLock = true;
+        }
+      }
     } else {
+      if (!fuseNativePrepare) {
+        const prepared = await preparePasteInPage(root, {
+          mode: 'track',
+          watchRoot: checkReached,
+        });
+        if (!prepared.focused) {
+          await harness.focus();
+        }
+        ({ before } = prepared);
+        if (before === undefined) {
+          throw new Error(
+            "The page's browser handle does not record pastes. Pair @platejs/test with the platejs release of its own version."
+          );
+        }
+      }
       await withExclusiveClipboardAccess(async () => {
         const lockStartedAt = Date.now();
         if (fuseNativePrepare) {
-          const prepared = await preparePasteTracking(
-            root,
-            true,
-            true,
-            payload
-          );
+          const prepared = await preparePasteInPage(root, {
+            mode: 'clipboard',
+            payload,
+            watchRoot: true,
+          });
           if (!prepared.focused) {
             await harness.focus();
           }
@@ -435,15 +539,9 @@ export const createEditorHarnessClipboard = ({
   readHtml: async () =>
     withExclusiveClipboardAccess(async () => readClipboardHtml(surface)),
   copyEventPayload: async () => copyPayloadThroughEvent(root),
-  copyNativeEventPayload: async () =>
-    withExclusiveClipboardAccess(async () =>
-      copyPayloadThroughNativeEvent(root)
-    ),
+  copyNativeEventPayload: async () => copyPayloadThroughNativeEvent(root),
   cutEventPayload: async () => cutPayloadThroughEvent(root),
-  cutNativeEventPayload: async () =>
-    withExclusiveClipboardAccess(async () =>
-      cutPayloadThroughNativeEvent(root)
-    ),
+  cutNativeEventPayload: async () => cutPayloadThroughNativeEvent(root),
   copyPayload: async () =>
     withExclusiveClipboardAccess(async () => {
       await root.press('ControlOrMeta+C');
@@ -453,14 +551,7 @@ export const createEditorHarnessClipboard = ({
       let types: string[] = [];
 
       for (let attempt = 0; attempt < 5; attempt++) {
-        const payload = await Promise.all([
-          readClipboardHtml(surface),
-          readClipboardText(surface),
-          readClipboardTypes(surface),
-        ]);
-        html = payload[0];
-        text = payload[1];
-        types = payload[2];
+        ({ html, text, types } = await readClipboardPayload(surface));
 
         if (html || text || types.length > 0) {
           break;

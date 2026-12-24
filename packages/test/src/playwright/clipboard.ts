@@ -261,6 +261,38 @@ export const readClipboardTypes = async (surface: SurfaceTarget) =>
     return Array.from(types);
   });
 
+export const readClipboardPayload = async (surface: SurfaceTarget) =>
+  surface.evaluate(async () => {
+    const contents = await navigator.clipboard.read();
+    const types = new Set<string>();
+    let html: string | null = null;
+    let text: string | null = null;
+
+    for (const item of contents) {
+      for (const type of item.types) {
+        types.add(type);
+      }
+      if (html === null && item.types.includes('text/html')) {
+        const blob = await item.getType('text/html');
+        html = await blob.text();
+      }
+      if (text === null && item.types.includes('text/plain')) {
+        const blob = await item.getType('text/plain');
+        text = await blob.text();
+      }
+    }
+
+    if (text === null) {
+      text = await navigator.clipboard.readText().catch(() => '');
+    }
+
+    return {
+      html,
+      text,
+      types: Array.from(types),
+    };
+  });
+
 export const toPlainText = async (surface: SurfaceTarget, html: string) =>
   surface.evaluate((markup) => {
     const container = document.createElement('div');

@@ -252,6 +252,7 @@ export const openExample = async (
         }
       : null;
   const readySelector = normalizedReady.selector ?? null;
+  const checkSelectionSettled = normalizedReady.selection === 'settled';
   const canVerifyReadyInline =
     !surface?.frame &&
     normalizedReady.editor === 'visible' &&
@@ -259,7 +260,7 @@ export const openExample = async (
     (normalizedReady.text === undefined ||
       readyText !== null ||
       readyTextPattern !== null) &&
-    !normalizedReady.selection;
+    (!normalizedReady.selection || checkSelectionSettled);
 
   let remountedInPage = false;
   let readyVerifiedInline = false;
@@ -281,6 +282,7 @@ export const openExample = async (
       .evaluate(
         async ({
           checkReady,
+          checkSettled,
           expectedSelector,
           expectedText,
           expectedTextPattern,
@@ -291,6 +293,7 @@ export const openExample = async (
           url,
         }: {
           checkReady: boolean;
+          checkSettled: boolean;
           expectedSelector: string | null;
           expectedText: string | null;
           expectedTextPattern: { flags: string; source: string } | null;
@@ -345,7 +348,8 @@ export const openExample = async (
             if (rect.width <= 0 || rect.height <= 0) {
               return false;
             }
-            if (!(element as Record<string, any>)[handleKey]?.selectRange) {
+            const handle = (element as Record<string, any>)[handleKey];
+            if (!handle?.selectRange) {
               return false;
             }
             const textContent = element.textContent ?? '';
@@ -365,6 +369,18 @@ export const openExample = async (
               element.getAttribute('data-editor-portals-pending') === 'true'
             ) {
               return false;
+            }
+            if (checkSettled) {
+              const sel = window.getSelection();
+              if (
+                sel?.rangeCount &&
+                sel.anchorNode &&
+                sel.focusNode &&
+                element.contains(sel.anchorNode) &&
+                element.contains(sel.focusNode)
+              ) {
+                return false;
+              }
             }
             const isPlateView =
               element.hasAttribute('data-editor-portals-ready') ||
@@ -414,6 +430,7 @@ export const openExample = async (
         },
         {
           checkReady: canVerifyReadyInline,
+          checkSettled: checkSelectionSettled,
           expectedSelector: readySelector,
           expectedText: readyText,
           expectedTextPattern: readyTextPattern,

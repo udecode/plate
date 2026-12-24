@@ -289,9 +289,20 @@ export const collapseDOMAtTextPath = async (
   point: SelectionPoint,
   options: BrowserDOMPathOptions = {}
 ) => {
+  const fast = await evaluateBrowserOp(root, {
+    align: options.align,
+    op: 'collapseDOMAtTextPath',
+    point,
+  }).catch(() => null);
+
+  if (fast?.done) {
+    return;
+  }
+
   const selection = { anchor: point, focus: point };
 
   if (
+    !fast?.materialized &&
     !(await scrollTextPathIntoViewAndCheckMaterialized(
       root,
       point.path,
@@ -302,7 +313,9 @@ export const collapseDOMAtTextPath = async (
     await setSelection(root, selection);
   }
 
-  await waitForTextPathMaterialized(root, point.path, options);
+  if (!fast?.materialized) {
+    await waitForTextPathMaterialized(root, point.path, options);
+  }
 
   if (!(await setSelectionWithHandle(root, selection))) {
     await setSelection(root, selection);
