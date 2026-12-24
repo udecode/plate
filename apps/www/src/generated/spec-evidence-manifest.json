@@ -2404,6 +2404,96 @@
         }
       ]
     },
+    "suggestion": {
+      "count": 15,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "SUG-05",
+              "text": "Backspace and Delete at the end of struck text strike the nearest live letters in Suggesting"
+            }
+          ],
+          "title": "Authored review tree native input"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-07",
+              "text": "Accepts a paragraph break inside a typed suggestion and keeps typing"
+            },
+            {
+              "id": "SUG-22",
+              "text": "Homepage removes a multi-block selection over struck text in Editing and accepts the deletion it covers"
+            },
+            {
+              "id": "SUG-10",
+              "text": "Hover quick-action pill waits for hover intent, bridges pointer movement, decides in 1 click, and opens Comment"
+            },
+            {
+              "id": "SUG-20",
+              "text": "Keeps markup visible when changing mode and restores the initial mode when reloading a snapshot"
+            },
+            {
+              "id": "SUG-20",
+              "text": "Loads the saved editor-ai suggestions with linked replies and empty initial history"
+            },
+            {
+              "id": "SUG-01",
+              "text": "Paints each typed suggestion at the first frame"
+            },
+            {
+              "id": "SUG-13",
+              "text": "Playground types and pastes direct edits without changing pending suggestions"
+            },
+            {
+              "id": "SUG-08",
+              "text": "Rejects a backward paragraph merge and keeps typing"
+            },
+            {
+              "id": "SUG-03",
+              "text": "Removes a canceled own insertion from its open discussion and restores it through undo"
+            },
+            {
+              "id": "SUG-17",
+              "text": "Restores another author's suggestion after canceling text typed inside it"
+            }
+          ],
+          "title": "Suggestion"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-23",
+              "text": "Switching the read-only view shows each projection and decides nothing"
+            }
+          ],
+          "title": "Suggestion-page"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-26",
+              "text": "Records inserting a row from the table toolbar while Suggesting, refuses a second pending table change, and keeps the caret"
+            },
+            {
+              "id": "SUG-25",
+              "text": "Records select all then Backspace in the playground and undoes cleanly"
+            }
+          ],
+          "title": "Suggestion-refusal"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-09",
+              "text": "Records bold toggle cancel, heading input rule, nested second-author edits, accept-all/reject-all, and select-all empty page typing"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
     "table": {
       "count": 23,
       "groups": [
