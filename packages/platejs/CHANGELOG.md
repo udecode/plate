@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.150
+
+### Patch Changes
+
+- [`034dd21`](https://github.com/udecode/plate/commit/034dd218c3c019949fa8c1753d3313dda8411974) by [@zbeyens](https://github.com/zbeyens) – Fix `createEditorAgent` replacement edits and minimal text landing on blocks with `held` split leaves after rejecting prior suggestions, and guard optional property `lifecycle` metadata during block-prop copy.
+
+- [`fd0987d`](https://github.com/udecode/plate/commit/fd0987d4683511849096fe346b96935b232b85f9) by [@zbeyens](https://github.com/zbeyens) – Split core history, focus, and selection helpers into leaf modules so multi-chunk bundlers tree-shake the editor runtime from shell bundles
+
+- [`3d092fc`](https://github.com/udecode/plate/commit/3d092fcfe2ad80e8676be6e59161cb4b42e7a3c6) by [@zbeyens](https://github.com/zbeyens) –
+  - Keep backward `Delete` on an expanded full-block selection after a collapsed `details` block outside the collapsed body when `at` matches the active selection.
+  - Pass `adjusted: true` to `nodesMove` in the DnD runtime so pre-shifted drops into nested containers (tables, columns, details) are not double-shifted.
+
 ## 54.0.0-beta.149
 
 ### Patch Changes
