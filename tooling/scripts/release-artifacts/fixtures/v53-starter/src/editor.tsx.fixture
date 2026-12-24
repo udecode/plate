@@ -1,0 +1,36 @@
+'use client';
+
+import { BoldPlugin, HeadingPlugin } from '@platejs/basic-nodes/react';
+import { Plate, PlateContent, usePlateEditor } from '@platejs/core/react';
+
+export const initialStarterValue = [
+  {
+    type: 'h1',
+    children: [{ text: 'Quarterly Roadmap' }],
+  },
+  {
+    type: 'p',
+    children: [
+      { text: 'Ship ' },
+      { text: 'Plate v54', bold: true },
+      { text: ' cleanly.' },
+    ],
+  },
+  {
+    type: 'hr',
+    children: [{ text: '' }],
+  },
+];
+
+export function V53StarterEditor() {
+  const editor = usePlateEditor({
+    plugins: [HeadingPlugin, BoldPlugin],
+    value: initialStarterValue,
+  });
+
+  return (
+    <Plate editor={editor}>
+      <PlateContent placeholder="Start writing..." />
+    </Plate>
+  );
+}

@@ -31,6 +31,11 @@ import {
 } from './plate-facade-diffs.mjs';
 import { createConsumerSources } from './release-artifacts/consumer-sources.mjs';
 import {
+  verifyIntactExternalCorpusSlotAsync,
+  verifyIntactQuickstartAsync,
+  verifyIntactV53StarterFixtureAsync,
+} from './release-artifacts/intact-tarball-jobs.mjs';
+import {
   auditEdgeSafeExports,
   auditInstalledPackage,
   auditPackedPackage,
@@ -109,6 +114,9 @@ export {
   materializeResolvedDependencyClosure,
   parseRuntimeExportNames,
   runTypeScriptConsumer,
+  verifyIntactExternalCorpusSlotAsync,
+  verifyIntactQuickstartAsync,
+  verifyIntactV53StarterFixtureAsync,
 };
 
 export const PLITE_RELEASE_PACKAGES = [
@@ -439,6 +447,7 @@ async function packConsumer(workDirectory, packageContracts, stagedPackDirs) {
 }
 
 async function checkPliteReleaseArtifacts({
+  intactJobsOnly = false,
   keep = false,
   packageBoundariesOnly = false,
 } = {}) {
@@ -497,6 +506,54 @@ async function checkPliteReleaseArtifacts({
     const bundles = {};
     let dceError = null;
     let sources = null;
+
+    if (intactJobsOnly) {
+      await Promise.all([
+        captureProof(errors, 'intact-tarball Quickstart consumer', () =>
+          verifyIntactQuickstartAsync({
+            directory: join(isolatedConsumerRoot, 'intact-quickstart'),
+            packedPackages,
+            stagedDepCache,
+          })
+        ),
+        captureProof(errors, 'intact-tarball pinned v53 starter fixture', () =>
+          verifyIntactV53StarterFixtureAsync({
+            directory: join(isolatedConsumerRoot, 'intact-v53-starter'),
+            packedPackages,
+            stagedDepCache,
+          })
+        ),
+        (async () => {
+          try {
+            const slotResult = await verifyIntactExternalCorpusSlotAsync({
+              directory: join(isolatedConsumerRoot, 'intact-external-corpus'),
+              packedPackages,
+              stagedDepCache,
+            });
+            if (slotResult?.status === 'phase-2a-slot') {
+              console.log(
+                'Skipped intact-tarball Phase 2A external corpus slot (pending Phase 2A adapters).'
+              );
+            } else {
+              console.log(
+                'Verified intact-tarball Phase 2A external corpus slot.'
+              );
+            }
+          } catch (error) {
+            errors.push(
+              `intact-tarball Phase 2A external corpus slot failed:\n${error instanceof Error ? error.message : String(error)}`
+            );
+          }
+        })(),
+      ]);
+      if (errors.length > 0) {
+        throw new Error(errors.join('\n\n'));
+      }
+      console.log(
+        'Verified intact-tarball Quickstart consumer and pinned v53 starter fixture.'
+      );
+      return;
+    }
 
     if (packageBoundariesOnly) {
       const peerProofs = createPackedPublicExportPeerProofs(packedPackages, {
@@ -606,6 +663,42 @@ async function checkPliteReleaseArtifacts({
         cwd: consumerDirectory,
       })
     );
+    enqueueFinal('intact-tarball Quickstart consumer', () =>
+      verifyIntactQuickstartAsync({
+        directory: join(isolatedConsumerRoot, 'intact-quickstart'),
+        packedPackages,
+        stagedDepCache,
+      })
+    );
+    if (cliBinPath) {
+      enqueueFinal('intact-tarball pinned v53 starter fixture', () =>
+        verifyIntactV53StarterFixtureAsync({
+          directory: join(isolatedConsumerRoot, 'intact-v53-starter'),
+          packedPackages,
+          stagedDepCache,
+        })
+      );
+    }
+    pool.enqueue(async () => {
+      try {
+        const slotResult = await verifyIntactExternalCorpusSlotAsync({
+          directory: join(isolatedConsumerRoot, 'intact-external-corpus'),
+          packedPackages,
+          stagedDepCache,
+        });
+        if (slotResult?.status === 'phase-2a-slot') {
+          console.log(
+            'Skipped intact-tarball Phase 2A external corpus slot (pending Phase 2A adapters).'
+          );
+        } else {
+          console.log('Verified intact-tarball Phase 2A external corpus slot.');
+        }
+      } catch (error) {
+        errors.push(
+          `intact-tarball Phase 2A external corpus slot failed:\n${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    });
 
     const stagedPackedDirsPromise = stagePackedPackages();
     const peerProofs = createPackedPublicExportPeerProofs(packedPackages, {
@@ -808,6 +901,7 @@ const isMainModule = () => {
 if (isMainModule()) {
   try {
     await checkPliteReleaseArtifacts({
+      intactJobsOnly: process.argv.includes('--intact-jobs-only'),
       keep: process.argv.includes('--keep'),
       packageBoundariesOnly: process.argv.includes('--package-boundaries-only'),
     });

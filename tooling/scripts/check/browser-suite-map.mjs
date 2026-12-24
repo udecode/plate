@@ -148,6 +148,12 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/link.tsx',
     'apps/www/tests/browser/home-playground.ts',
   ],
+  'quickstart.spec.ts': [
+    'apps/www/src/app/dev/quickstart-proof/',
+    'apps/www/src/registry/components/editor/basic-blocks.tsx',
+    'apps/www/src/registry/components/editor/basic-marks.tsx',
+    'apps/www/src/registry/components/editor/editor.tsx',
+  ],
   'styles-toolbars.spec.ts': [
     'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/fixed-toolbar.tsx',

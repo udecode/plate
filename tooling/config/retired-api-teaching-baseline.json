@@ -1,0 +1,208 @@
+{
+  "inline-retired-api": {
+    "content/docs/(guides)/authored-changes.mdx": [
+      "editor.update.result | To revise an author's own pending change atomically, call `authoredWithdraw(tx, [change])` followed immediately by `authoredPropose(tx, ...)` and the replacement edits inside one `editor.update.result(...)` call. If the replacement writes nothing or is refused, the whole update rolls back and leaves the original proposal intact. Use `editor.update.result(...)` together with `isAuthoredRefusal` (from `platejs/authored`) and `isLockRefusal` (from `platejs/lock`) to inspect `committed`, `unchanged`, and `refused` outcomes without firing UI refusal listeners. Read `revisionGet(editor)` for a reload-stable fingerprint of the stored document, or `nodesRevision(editor, id)` (`nodesRevision(tx, id)` inside updates) for a single block and its owned content roots.",
+      "tx.nodes.move | `details(id)` returns the change and its parts. Content parts include before and after slices. A content part's `action` is `replace` for a deletion and the insertion right after it that touch in the document as it stands, when neither node is the other or holds it. Paired moves (`tx.nodes.move`, `proposeComparison`, or DOCX `w:moveFrom`/`w:moveTo`) carry a shared `move` token on their `delete` and `insert` marks, emit `data-editor-authored-kind=\"delete moveFrom\"` and `\"insert moveTo\"`, and read as a `{ kind: 'move', content, from, fromRoot, to, toRoot }` part instead of separate `delete` and `insert` parts. Boundary parts distinguish paragraph splits from joins. Enclosure parts name wraps and unwraps. Grid parts (`kind: 'grid'`) summarize whole-grid, whole-row, whole-column, row/column move, and stored-rectangular cell merge/split suggestions for any element declaring `structure: { kind: 'grid' }` (such as Plate tables), carrying `action` (`'insert' | 'delete' | 'move' | 'merge' | 'split'`), `count`, `path`, `type`, and `unit` (`'grid' | 'row' | 'column' | 'cell'`) and folding a column change's matching structural column-size splice into the same part. Partial columns and arbitrary resizes stay raw content and property parts. Property parts hold the before and after values recorded with each write. A format write reads no part when it sets the value the node held when the write was recorded, or when it removes a property that the node never had and no other suggestion wrote. After a decision on another suggestion under the write, it still reads what it recorded: no part, or a `before` that rejecting the write may no longer restore. A removal of a property that the node did not have, written over another suggestion's write, reads a part that names no property."
+    ],
+    "content/docs/(guides)/clipboard.mdx": [
+      "editor.api.dom | drop policy belongs in `EditorContent`, a plugin, `editor.api.dom.clipboard`, or a",
+      "editor.api.dom | React editors expose DOM clipboard helpers through `editor.api.dom.clipboard`."
+    ],
+    "content/docs/(guides)/collaboration.mdx": [
+      "editor.api.sync | - **Explicit recovery actions:** Resolve kept items in `SyncReview` or with `editor.api.sync.decide(id, 'apply' | 'suggest' | 'discard')`. Applying an expired batch runs a 3-way branch merge that converges non-conflicting edits and refuses hard same-span conflicts (`reason: 'conflict'`). Passing `'suggest'` turns a kept plain edit into an authored proposal. Terminal `'epoch'`, `'ahead'`, or `'invalid'` stops require `editor.api.sync.recover()` to move unsent batches into kept cards and reconnect from room head. `restart()` retries transient auth or open failures only.",
+      "editor.api.sync | - **No silent loss on expired bases or refusals:** When server compaction or a schema upgrade advances past a client's base revision (`'expired'`), or when the room refuses a batch (`'conflict'`, `'refused'`, `'decision'`, `'judged'`, `'invalid'`, or `'size'`), the client moves unconfirmed edits into `editor.api.sync.kept()` with full text and lossless `exportChange()`.",
+      "editor.api.sync | 3. **Test disconnect, reload, and expired-base recovery.** Call `editor.api.sync.setOnline(false)`, edit both online and offline tabs including a tab reload with durable `storage` attached, compact the server past the offline client's base revision, reconnect, and verify clean rebases alongside `SyncReview` handling for hard conflicts (`'apply'`, `'suggest'`, `'discard'`).",
+      "editor.read.authored | - **Range and line-box anchors stay pinned across reflows.** `captureTextQuoteAnchor` and `relocateTextQuoteAnchor` (`platejs`) relocate W3C `TextQuoteSelector` anchors after edits, while `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, and `useLineBoxAnchorsFrame` (`platejs/react`, paired with `editor.read.authored.viewBlocks` from `platejs/authored`) measure batched single-frame range and line-box coordinates across scroll, zoom, and suggestion previews."
+    ],
+    "content/docs/(guides)/debugging.mdx": [
+      "editor.api.debug | logging methods through `editor.api.debug` or `editor.plugin(DebugPlugin).api`:"
+    ],
+    "content/docs/(guides)/document-model.mdx": [
+      "editor.read.list | listStart is conditional author intent: it applies only while the item is first in its numbered sequence and remains stored while ignored. listRestart forces a new sequence at that item. editor.read.list.ordinal(element) derives display numbers; ordinary edits do not rewrite following nodes."
+    ],
+    "content/docs/(guides)/editing-behavior.mdx": [
+      "tx.nodes.merge | `tx.nodes.merge(...)` evaluates Plate's internal",
+      "tx.nodes.merge | then calls `tx.nodes.merge(...)` at the end boundary. That means cross-block",
+      "tx.nodes.unset | Use `tx.nodes.unset('url', { at })` to delete an optional field. Valid property"
+    ],
+    "content/docs/(guides)/external-text.mdx": [
+      "editor.api.dom | | `scrollIntoView?(selection)` | Optional. Scroll the adapter's internal scroller so `{ anchor, focus }` is visible and return the revealed range's viewport `DOMRect` (or `null` or `void`). Plate owns outer ancestor scrolling and applies `scrollMargin` and `scrollMode` for `FindBar` and `editor.api.dom.scrollIntoView`. |"
+    ],
+    "content/docs/(guides)/locations.mdx": [
+      "tx.nodes.move | on structural locations. Destination fields such as `tx.nodes.move({ to })`",
+      "tx.selection.set | Use `[]` for the root itself. Passing `[]` to `tx.selection.set` selects the"
+    ],
+    "content/docs/(guides)/migration-v54.mdx": [
+      "createPlateEditor | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "createPlatePlugin | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "createPlatePlugin | 3. **Custom plugins:** Replace `createPlatePlugin` and `createSlatePlugin` with `definePlugin('name', { ... })` from `platejs/react` (or `platejs` for server/headless code). Declare element and mark structure under `schema: { element: ... }` or `schema: { mark: ... }`. See [Plugin](/docs/plugin).",
+      "createSlateEditor | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "createSlatePlugin | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "createSlatePlugin | 3. **Custom plugins:** Replace `createPlatePlugin` and `createSlatePlugin` with `definePlugin('name', { ... })` from `platejs/react` (or `platejs` for server/headless code). Declare element and mark structure under `schema: { element: ... }` or `schema: { mark: ... }`. See [Plugin](/docs/plugin).",
+      "editor.read.* | 5. **Reads and writes:** Replace legacy editor transform chains with `editor.read.*` / `editor.read((state) => ...)` for reads and `editor.update.*` / `editor.update((tx) => ...)` / `editor.plugin(Plugin).update.*` for writes. See [Editor Methods](/docs/editor-methods).",
+      "editor.update.* | 5. **Reads and writes:** Replace legacy editor transform chains with `editor.read.*` / `editor.read((state) => ...)` for reads and `editor.update.*` / `editor.update((tx) => ...)` / `editor.plugin(Plugin).update.*` for writes. See [Editor Methods](/docs/editor-methods).",
+      "PlateContent | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "PlateElement | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "PlateLeaf | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "PlateStatic | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "PlateText | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "toPlatePlugin | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "toReactPlugin | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types).",
+      "usePlateEditor | - Renames core hooks and shell components (`usePlateEditor` -> `useCreateEditor`, `createPlateEditor` / `createSlateEditor` -> `createEditor`, `createPlatePlugin` / `createSlatePlugin` -> `definePlugin`, `toPlatePlugin` -> `toReactPlugin`, `Plate` -> `EditorRoot`, `PlateContent` -> `EditorContent`, `PlateElement` -> `EditorElement`, `PlateLeaf` -> `EditorLeaf`, `PlateText` -> `EditorText`, `PlateStatic` -> `EditorStatic`, and their companion props types)."
+    ],
+    "content/docs/(guides)/plugin-methods.mdx": [
+      "editor.update.<plugin> | | `txOnly(method)` | A control that only changes the active transaction, such as `tx.history.merge()`. Call it on `tx`. A one-shot call through `editor.update.<plugin>` or a plugin portal throws. |",
+      "editor.update.result | Use `editor.update.result(policy?, fn)` when a caller needs to distinguish",
+      "toReactPlugin | Use `toReactPlugin()` in the owning React entrypoint to add React behavior to a reusable"
+    ],
+    "content/docs/(guides)/plugin.mdx": [
+      "toReactPlugin | ### Closed-key validation and `toReactPlugin`",
+      "toReactPlugin | `definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` reject unknown fields at runtime with a `TypeError` (and known disallowed stage fields such as `key`, `type`, or author fields in `.configure()` throw `Error`). In copied kits and application code, configure `component` or existing fields directly on the plugin; use `toReactPlugin()` only when lifting a headless base plugin to publish a reusable React-layer descriptor or add React-only authoring fields."
+    ],
+    "content/docs/(guides)/roots.mdx": [
+      "editor.api.dom | an `EditorContent` shows that root, its `editor.api.dom` calls run in the same",
+      "tx.nodes.lift | `tx.nodes.lift` counts as an unwrap of the lifted node's parent, except when it",
+      "tx.nodes.merge | `tx.nodes.merge` counts as an unwrap of the node it merges into the node",
+      "tx.nodes.set | `tx.nodes.set`, `tx.blocks.set`, `tx.blocks.reset` and `tx.blocks.toggle`",
+      "tx.nodes.unwrap | retype. `tx.nodes.wrap` and a wrapping toggle wrap. `tx.nodes.unwrap` unwraps.",
+      "tx.nodes.wrap | retype. `tx.nodes.wrap` and a wrapping toggle wrap. `tx.nodes.unwrap` unwraps."
+    ],
+    "content/docs/(guides)/schema.mdx": [
+      "tx.marks.{add,remove,toggle,set} | - **Marks:** Expanded mark commands (`tx.marks.{add,remove,toggle}`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes (`tx.marks.{add,remove,toggle,set}`) refuse inside `readOnly` subtrees.",
+      "tx.marks.{add,remove,toggle} | - **Marks:** Expanded mark commands (`tx.marks.{add,remove,toggle}`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes (`tx.marks.{add,remove,toggle,set}`) refuse inside `readOnly` subtrees.",
+      "tx.nodes.* | Schema `readOnly` is an editing refusal (no-op or leaf skip) rather than an authorization boundary. Low-level structural transforms (`tx.nodes.*`), history, and remote sync still update the document; use `LockPlugin` for commit-time write locks."
+    ],
+    "content/docs/(guides)/selection.mdx": [
+      "editor.api.dom | `editor.api.dom.resolveVisualPoint(point, { direction: 'left', unit: 'word' })`."
+    ],
+    "content/docs/(guides)/static.mdx": [
+      "editor.read.value | | `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `editor.read.value()`. Throws `TypeError` in detached mode. |",
+      "editor.read.value | The editor validates a document from `editor.read.value()` once and any other"
+    ],
+    "content/docs/(plugins)/(collaboration)/local-sync.mdx": [
+      "editor.api.localSync | Exchange binary oplog payloads between peers, devices, or files using `editor.api.localSync` (or directly via `createLocalOplog`):"
+    ],
+    "content/docs/(plugins)/(collaboration)/suggestion.mdx": [
+      "editor.update.result | When locked blocks may be present, wrap the call in `editor.update.result(...)` and check `isLockRefusal(result.refusal)` from `platejs/lock`."
+    ],
+    "content/docs/(plugins)/(collaboration)/sync.mdx": [
+      "editor.update.result | Use `isSyncRefusal(value)` to narrow `editor.update.result(...)` refusals emitted by `SyncPlugin` or `AuthoredPlugin` under a sync grant:"
+    ],
+    "content/docs/(plugins)/(elements)/board.mdx": [
+      "editor.read.board | Call mutators on `tx.plugin(BaseBoardPlugin)` inside `editor.update(...)`, and readers (`shapes(board)`, `shape(id)`, `arrowEnds(id)`, `strokePath(id)`, `slice(ids)`) on `tx.plugin(BaseBoardPlugin)` or `editor.read.board`:"
+    ],
+    "content/docs/(plugins)/(elements)/column.mdx": [
+      "editor.update.column | commands are available through `editor.update.column`.",
+      "editor.update.columnGroup | Group commands are also available through `editor.update.columnGroup`; item"
+    ],
+    "content/docs/(plugins)/(elements)/field.mdx": [
+      "tx.nodes.set | A condition says when a field applies. It is either one test, `{ ref, test, value? }`, or a list of two or more tests, `{ all: tests }` or `{ any: tests }`. Every test but `filled` and `blank` compares against `value`, which takes the shape of the named field's value (or one option's `value` for `includes` and `not-includes` on a `multiple` field). A list holds no nested list, and it may repeat a test. Loading, `insert`, `update` and a plain `tx.nodes.set` refuse a list with fewer than two tests, a nested list, an object with both `all` and `any`, and an object with both `ref` and a list. A test or a list keeps any extra keys it holds.",
+      "tx.nodes.set | A name is a text that is not empty, has no whitespace at either end, and holds no control character, line or paragraph separator or lone surrogate. Loading, `insert`, `update` and a plain `tx.nodes.set` refuse any other name. In the registry UI, the settings popover's Name input sets a field's name and shows an error for a name the rule refuses.",
+      "tx.nodes.set | Each problem appears at most once in `problems`, even when several tests in a list share it. `insert` and `update` refuse a write that introduces one of the first four problems. They never refuse a name or answer conflict, which the read reports. A problem comes from a later edit, such as deleting or changing a field a condition names, or from a write that skipped the commands, such as a plain `tx.nodes.set` or a loaded document."
+    ],
+    "content/docs/(plugins)/(elements)/reference.mdx": [
+      "toReactPlugin | `ReferenceKit` adapts `BaseReferencePlugin` locally via `toReactPlugin(BaseReferencePlugin)` with `ReferenceElement` and the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.",
+      "toReactPlugin | | `reference` | Registry UI | Adapts `BaseReferencePlugin` via `toReactPlugin`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |"
+    ],
+    "content/docs/(plugins)/(functionality)/dnd.mdx": [
+      "editor.api.transfer | `editor.api.transfer` runs the same rules as a drop. Each call is one undo step and returns its outcome.",
+      "editor.api.transfer | A block lands wherever the target's schema accepts it. A plugin refuses what its schema allows but the feature does not, such as a row in another table, with a `transferVeto` contribution. It runs on the final edge for every drag, keyboard move and `editor.api.transfer` call, after features such as lists have adjusted it."
+    ],
+    "content/docs/(plugins)/(functionality)/lint.mdx": [
+      "toReactPlugin | In React, lift it with `toReactPlugin` and style its decorations through"
+    ],
+    "content/docs/(plugins)/(functionality)/lock.mdx": [
+      "editor.update.result | Type guard from `platejs/lock` returning `true` when a refusal payload from `editor.update.result()` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).",
+      "tx.nodes.set | Direct property writes such as `tx.nodes.set({ locked: true })` or `tx.nodes.unset('locked')` on existing blocks are refused so locks only change through the plugin commands, whole-document replacement, or remote collaboration sync.",
+      "tx.nodes.unset | Direct property writes such as `tx.nodes.set({ locked: true })` or `tx.nodes.unset('locked')` on existing blocks are refused so locks only change through the plugin commands, whole-document replacement, or remote collaboration sync."
+    ],
+    "content/docs/(plugins)/(marks)/basic-marks.mdx": [
+      "editor.update.<mark> | Boolean mark plugins expose `editor.update.<mark>.toggle()`. `ScriptPlugin`",
+      "editor.update.script | exposes `editor.update.script.toggle('sub' | 'sup')`."
+    ],
+    "content/docs/(plugins)/(serializing)/markdown.mdx": [
+      "editor.api.markdown | When `MarkdownPlugin` is installed, `editor.api.markdown` exposes `parse`, `parseSlice`, `parseInline`, `parsePlaceholders`, `stream`, `serialize`, `encodeMdast`, and `decodeMdast` using the editor's installed `plugins` and `schema`. Standalone functions require `plugins` and accept optional `schema`."
+    ],
+    "content/docs/api/core.mdx": [
+      "editor.api.dom | Use `editor.api.dom` for DOM queries, focus, and clipboard insertion, and",
+      "editor.update.dom | `editor.update.dom` for transaction-scoped auto-scroll. Editor construction",
+      "toReactPlugin | ### `toReactPlugin`"
+    ],
+    "content/docs/api/core/plate-components.mdx": [
+      "editor.read.nodes | `editor.read.nodes.isSelectable(element)`.",
+      "editor.read.schema | candidates must pass `editor.read.schema.isBlockContent(element)` and",
+      "editor.read.view | | `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.read.view.isReadOnly()`. |"
+    ],
+    "content/docs/api/core/plate-editor.mdx": [
+      "editor.api.[computed] | | Plugin access       | Publishes installed APIs under `editor.api[name]` and resolves descriptor-owned portals through `editor.plugin(Plugin)`.                            |",
+      "editor.api.debug | | `editor.api.debug.error` | `(message: unknown, type?: DebugErrorType, details?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |",
+      "editor.api.debug | | `editor.api.debug.info` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log an info message when the configured log level allows it. |",
+      "editor.api.debug | | `editor.api.debug.log` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a debug message when debug logging is enabled. |",
+      "editor.api.debug | | `editor.api.debug.warn` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a warning when the configured log level allows it. |",
+      "editor.api.html | | `HtmlPlugin`           | Exposes complete-document parse, closed-slice parse, and serialization through `editor.api.html`. Whole `text/html` browser payload policy stays in `DataTransferFormat`.                                              |",
+      "editor.api.shouldNormalizeNode | | Normalization guard | Wraps `normalizeNode` so `editor.api.shouldNormalizeNode(entry)` can skip a normalization pass.                                                      |",
+      "editor.update().value | | `editor.update(policy).value.replace(input)` | `(input: SnapshotInput) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |",
+      "tx.marks.toggle | | `editor.update((tx) => tx.marks.toggle(key, value))` | `(key: string, value?: unknown) => void` | Toggle an inline mark through the Plate mark transaction group. |",
+      "tx.nodes.insert | | `editor.update((tx) => tx.nodes.insert(node, options))` | `(node: Descendant, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment through the Plate node transaction group. |",
+      "tx.nodes.set | | `editor.update((tx) => tx.nodes.set(props, options))` | `(props: Partial<Descendant>, options?: NodeSetNodesOptions) => void` | Update matching nodes through the Plate node transaction group. |",
+      "tx.selection.select | | `editor.update((tx) => tx.selection.select(location))` | `(location: Location) => void` | Update the current selection through the Plate selection transaction group. |"
+    ],
+    "content/docs/api/core/plate-plugin.mdx": [
+      "editor.api.[computed] | Plugin-owned API functions exposed through `editor.api[MyPlugin.name]` and the",
+      "editor.api.transfer | `transferVeto` refuses a drag, keyboard move or `editor.api.transfer`",
+      "editor.read.[computed] | `editor.read[name]` and through `editor.plugin(MyPlugin).read`. Declare",
+      "toReactPlugin | `definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` validate their",
+      "toReactPlugin | `toReactPlugin()` at the owning React adapter to publish a reusable",
+      "toReactPlugin | `toReactPlugin()`.",
+      "tx.nodes.set | Inside `update`, `tx.nodes.set(props, options)` accepts a typed property patch,"
+    ],
+    "content/docs/api/editor-api.mdx": [
+      "editor.update.result | #### `editor.update.result(policy?, fn) => EditorUpdateResult<R>`",
+      "editor.update.result | Use `editor.update.result(...)` when UI or programmatic callers present their"
+    ],
+    "content/docs/api/react-hooks.mdx": [
+      "editor.api.dom | Its `editor.api.dom` calls run in the view it follows, so it can focus the"
+    ],
+    "content/docs/components/block-menu.mdx": [
+      "editor.api.transfer | | Move up and move down     | `editor.api.transfer.move`   |"
+    ],
+    "skills/plate/references/plugins.md": [
+      "editor.read.* | - **No Slate 0.x transforms:** use `editor.read.*` and `editor.update(...)`, never `Transforms.*` or `Editor.*`.",
+      "editor.read.* | 4. **Read & mutate:** `createEditor` (`platejs`) or `useCreateEditor` + `EditorRoot` + `EditorContent` (`platejs/react`). Read via `editor.read.*`, `usePluginStore`, `useElement(MyPlugin)`, or `useElementSelector` (`EditorElementProps<typeof MyPlugin>`). Mutate via `editor.update((tx) => ...)` or `editor.plugin(MyPlugin)`.",
+      "toReactPlugin | 3. **Lift & factories:** `toReactPlugin(BasePlugin, adapter)` (`platejs/react`); frozen factories (`SyncPlugin.create(opts)`) for per-editor resources."
+    ],
+    "skills/plate/references/sync-and-workspace.md": [
+      "editor.api.localSync | - **Hydrate before writes, flush before destroy:** `await editor.api.localSync.whenReady()` and `await editor.api.localSync.flush()`."
+    ]
+  },
+  "legacy-fence": {},
+  "retired-receiver-getter": {},
+  "retired-receiver-member": {
+    "content/docs/(guides)/plugin-methods.mdx": [
+      "editor.update.highlight | editor.update.highlight.clear(); // clears highlights across the header",
+      "editor.update.highlight | editor.update.highlight.clear({ at: bodyBlock }); // clears one primary-document block",
+      "editor.update.result | const outcome = editor.update.result((tx) => {"
+    ],
+    "content/docs/api/editor-api.mdx": [
+      "editor.update.result | const outcome = editor.update.result({ history: \"new-batch\" }, (tx) =>"
+    ]
+  },
+  "retired-symbol": {
+    "content/docs/(guides)/plugin-methods.mdx": [
+      "toReactPlugin | export const ScriptPlugin = toReactPlugin(BaseScriptPlugin, {",
+      "toReactPlugin | import { EditorLeaf, toReactPlugin } from 'platejs/react';"
+    ],
+    "content/docs/(plugins)/(elements)/reference.mdx": [
+      "toReactPlugin | const ReferencePlugin = toReactPlugin(BaseReferencePlugin);",
+      "toReactPlugin | import { createEditor, toReactPlugin } from 'platejs/react';"
+    ],
+    "content/docs/(plugins)/(elements)/toc.mdx": [
+      "toReactPlugin | import { toReactPlugin } from 'platejs/react';",
+      "toReactPlugin | toReactPlugin(AppTocPlugin).configure({ component: TocElement }),"
+    ],
+    "content/docs/(plugins)/(functionality)/lint.mdx": [
+      "toReactPlugin | const LintPlugin = toReactPlugin(BaseLintPlugin).configure({",
+      "toReactPlugin | import { toReactPlugin } from 'platejs/react';"
+    ]
+  }
+}

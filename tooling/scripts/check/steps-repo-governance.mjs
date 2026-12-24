@@ -373,6 +373,50 @@ export const steps = [
     key: [],
   },
   {
+    name: 'doc-code-typecheck',
+    run: 'node tooling/scripts/check-doc-code-typecheck.mjs',
+    fix: 'Fix the flagged doc/skill code fence errors (or shrink tooling/config/doc-code-typecheck-baseline.json with node tooling/scripts/check-doc-code-typecheck.mjs --lower)',
+    invariant:
+      'English content/docs/**/*.mdx and skills/plate/**/*.md TypeScript/JavaScript code fences parse and typecheck cleanly against live workspace source without growing the shrink-only baseline or pseudo/legacy caps.',
+    affected: touches(
+      'apps/www/src/components/',
+      'apps/www/src/lib/',
+      'apps/www/src/registry/',
+      'apps/www/tsconfig.json',
+      'content/docs/',
+      'packages/platejs/src/',
+      'packages/test/src/',
+      'skills/plate/',
+      'tooling/config/doc-code-ambient.d.ts',
+      'tooling/config/doc-code-typecheck-baseline.json',
+      'tooling/config/tsconfig.type-tests.json',
+      'tooling/scripts/check-doc-code-typecheck.mjs',
+      'tooling/scripts/check-doc-code-typecheck.test.mjs',
+      'tooling/scripts/doc-fence-meta.mjs',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    ignoredReads: ['.tmp/doc-code-typecheck/'],
+    key: [],
+  },
+  {
+    name: 'retired-api-teaching',
+    land: true,
+    run: 'node tooling/scripts/check-retired-api-teaching.mjs',
+    fix: 'Replace retired Plate APIs in the flagged doc/skill code fences or inline backticks (or shrink tooling/config/retired-api-teaching-baseline.json with node tooling/scripts/check-retired-api-teaching.mjs --lower)',
+    invariant:
+      'English content/docs/**/*.{md,mdx} and skills/plate/**/*.md teach no retired receiver bags (editor.api/tf/read/update.<member>, tx.nodes/marks/selection, getApi/getTransforms) or retired symbols across code fences, pseudo fences, and inline backticks.',
+    affected: touches(
+      'content/docs/',
+      'skills/plate/',
+      'tooling/config/retired-api-teaching-baseline.json',
+      'tooling/scripts/check-retired-api-teaching.mjs',
+      'tooling/scripts/check-retired-api-teaching.test.mjs',
+      'tooling/scripts/doc-fence-meta.mjs',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'removed-api-teaching',
     land: true,
     private: true,
