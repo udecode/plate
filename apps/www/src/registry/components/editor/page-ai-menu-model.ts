@@ -96,9 +96,11 @@ export function usePageAiMenu({
 
     if (await writePageAiClipboard(nextMarkdown)) {
       setCopied(true);
-    } else {
-      toast.error('Clipboard access was blocked. Copy from the page instead.');
+      return true;
     }
+
+    toast.error('Clipboard access was blocked. Copy from the page instead.');
+    return false;
   };
 
   const copyForAi = async () => {

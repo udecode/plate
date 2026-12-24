@@ -368,7 +368,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'A launch spec with in-page tabs for Overview, API Spec and Rollout, toggle headings 2 to 4, and an AI block that refreshes its risk summary as a tracked suggestion; switch the page to CloudSafe private and every AI path locks.',
+      'A Checkout API v2 launch spec with in-page tabs for Overview, API Spec and Rollout, toggle headings, and an AI block that refreshes its risk summary as a surgical tracked suggestion; toggle Block AI on this page in the Use with AI menu and every AI path locks.',
     files: [
       {
         path: 'examples/inline-tabs-ai-block-demo.tsx',

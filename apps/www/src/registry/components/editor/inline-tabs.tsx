@@ -162,6 +162,12 @@ export function InlineTabGroupElement(
     activate(next, { focus: true });
   };
 
+  const activeTab = element.children[activeIndex];
+  const activeTitle = sanitizeInlineTabTitle(
+    typeof activeTab?.title === 'string' ? activeTab.title : '',
+    activeIndex + 1
+  );
+
   return (
     <EditorElement
       {...props}
@@ -183,90 +189,83 @@ export function InlineTabGroupElement(
           );
 
           return (
-            <div
-              className="group/tab relative flex shrink-0 items-center"
+            <button
+              ref={(node) => {
+                tabRefs.current[index] = node;
+              }}
+              aria-controls={`${baseId}-panel-${index}`}
+              aria-selected={isActive}
+              className={cn(
+                'relative flex h-9 max-w-48 shrink-0 items-center gap-1.5 truncate rounded-md px-2.5 text-sm text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
+                isActive &&
+                  'font-medium text-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-foreground'
+              )}
+              data-state={isActive ? 'active' : 'inactive'}
+              id={`${baseId}-tab-${index}`}
               key={String(tabKeys[index])}
+              role="tab"
+              tabIndex={isActive ? 0 : -1}
+              type="button"
+              onClick={() => activate(index)}
+              onKeyDown={onTabKeyDown}
+              onMouseDown={(event) => event.preventDefault()}
             >
-              <button
-                ref={(node) => {
-                  tabRefs.current[index] = node;
-                }}
-                aria-controls={`${baseId}-panel-${index}`}
-                aria-selected={isActive}
-                className={cn(
-                  'relative flex h-9 max-w-48 items-center gap-1.5 truncate rounded-md px-2.5 text-sm text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
-                  isActive &&
-                    'font-medium text-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-foreground'
-                )}
-                data-state={isActive ? 'active' : 'inactive'}
-                id={`${baseId}-tab-${index}`}
-                role="tab"
-                tabIndex={isActive ? 0 : -1}
-                type="button"
-                onClick={() => activate(index)}
-                onKeyDown={onTabKeyDown}
-                onMouseDown={(event) => event.preventDefault()}
-              >
-                {typeof tab.iconEmoji === 'string' && tab.iconEmoji ? (
-                  <span aria-hidden="true">{tab.iconEmoji}</span>
-                ) : null}
-                <span className="truncate">{title}</span>
-              </button>
-              {!readOnly && isActive ? (
-                <InlineTabMenu
-                  count={element.children.length}
-                  index={index}
-                  title={title}
-                  onMove={(toIndex) => {
-                    const tabKey = tabKeys[index];
-
-                    if (tabKey === undefined) return;
-                    editor.update((tx) => {
-                      tx.plugin(BaseInlineTabGroupPlugin).reorderTab(
-                        tabKey,
-                        toIndex
-                      );
-                    });
-                  }}
-                  onRemove={() => removeTab(index)}
-                  onRename={(next) => {
-                    const tabKey = tabKeys[index];
-
-                    if (tabKey === undefined) return;
-                    editor.update((tx) => {
-                      tx.plugin(BaseInlineTabGroupPlugin).renameTab(
-                        tabKey,
-                        next
-                      );
-                    });
-                  }}
-                />
+              {typeof tab.iconEmoji === 'string' && tab.iconEmoji ? (
+                <span aria-hidden="true">{tab.iconEmoji}</span>
               ) : null}
-            </div>
+              <span className="truncate">{title}</span>
+            </button>
           );
         })}
         {readOnly ? null : (
-          <Button
-            aria-label={
-              canAdd
-                ? 'Add tab'
-                : `Tabs are limited to ${INLINE_TABS_MAX_COUNT}`
-            }
-            className="ms-0.5 size-7 shrink-0 text-muted-foreground"
-            disabled={!canAdd}
-            size="icon"
-            title={
-              canAdd
-                ? 'Add tab'
-                : `Tabs are limited to ${INLINE_TABS_MAX_COUNT}`
-            }
-            type="button"
-            variant="ghost"
-            onClick={addTab}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            <PlusIcon />
-          </Button>
+          <div className="ms-0.5 flex shrink-0 items-center gap-0.5">
+            <Button
+              aria-label={
+                canAdd
+                  ? 'Add tab'
+                  : `Tabs are limited to ${INLINE_TABS_MAX_COUNT}`
+              }
+              className="size-7 shrink-0 text-muted-foreground"
+              disabled={!canAdd}
+              size="icon"
+              title={
+                canAdd
+                  ? 'Add tab'
+                  : `Tabs are limited to ${INLINE_TABS_MAX_COUNT}`
+              }
+              type="button"
+              variant="ghost"
+              onClick={addTab}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <PlusIcon />
+            </Button>
+            <InlineTabMenu
+              count={element.children.length}
+              index={activeIndex}
+              title={activeTitle}
+              onMove={(toIndex) => {
+                const tabKey = tabKeys[activeIndex];
+
+                if (tabKey === undefined) return;
+                editor.update((tx) => {
+                  tx.plugin(BaseInlineTabGroupPlugin).reorderTab(
+                    tabKey,
+                    toIndex
+                  );
+                });
+              }}
+              onRemove={() => removeTab(activeIndex)}
+              onRename={(next) => {
+                const tabKey = tabKeys[activeIndex];
+
+                if (tabKey === undefined) return;
+                editor.update((tx) => {
+                  tx.plugin(BaseInlineTabGroupPlugin).renameTab(tabKey, next);
+                });
+              }}
+            />
+          </div>
         )}
       </div>
 
@@ -332,8 +331,9 @@ function InlineTabMenu({
       <PopoverTrigger asChild>
         <Button
           aria-label={`Edit tab ${title}`}
-          className="size-6 text-muted-foreground opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          className="size-7 shrink-0 text-muted-foreground"
           size="icon"
+          title={`Edit tab ${title}`}
           type="button"
           variant="ghost"
           onMouseDown={(event) => event.preventDefault()}
@@ -341,7 +341,7 @@ function InlineTabMenu({
           <MoreHorizontalIcon />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-60 p-2">
+      <PopoverContent align="end" className="w-60 p-2">
         <form
           className="flex flex-col gap-1"
           onSubmit={(event) => {

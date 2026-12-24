@@ -1,10 +1,11 @@
 'use client';
 
 import { FileTextIcon, ShieldCheckIcon } from 'lucide-react';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { useAuthoredGroups } from 'platejs/authored/react';
+import { BaseDetailsPlugin } from 'platejs/details';
+import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import {
   type AiBlockRefreshHandler,
@@ -13,6 +14,10 @@ import {
 } from '@/registry/components/editor/ai-block';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { DetailsKit } from '@/registry/components/editor/details';
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@/registry/components/editor/dropdown-menu';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { InlineTabsKit } from '@/registry/components/editor/inline-tabs';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
@@ -44,19 +49,52 @@ const PLUGINS = [
   ...SlashKit,
 ];
 
-// Stands in for your model route; each refresh returns a sharper digest.
+const INITIAL_STATUS_BY_BLOCK_ID = {
+  'aib-launch-risks': 'Updated yesterday',
+} as const;
+
+// Stands in for your model route; each refresh pulls the latest Rollout tab changes.
 const RISK_DIGESTS = [
   [
-    'Find must open hidden tabs, or matches inside them look missing.',
-    'On phones, a 12-tab strip needs horizontal scroll to keep Add tab reachable.',
-    'Flattening pasted tab groups can drop an imported wiki’s outer grouping.',
+    'EU VAT rounding now fails only on carts with three or more currencies.',
+    'Partial refunds past 90 days fail on the legacy ledger and require manual support.',
+    'Webhook retries drop custom metadata when payloads exceed 64 KB.',
   ],
   [
-    'Canary rolls back if p95 input latency passes 120 ms in week 2.',
-    'Search and review must open the tab that holds each match.',
-    'Nested tab groups flatten on paste; warn importers before GA.',
+    'EU VAT rounding now fails only on carts with three or more currencies.',
+    'Partial refunds past 90 days fail on the legacy ledger until the v2 migration completes.',
+    'Webhook retries drop custom metadata when payloads exceed 64 KB.',
   ],
 ];
+
+// Single AI-block updates review inline inside the block; mount the global bar only for 2+ changes.
+function MultiChangeReviewBar() {
+  const groups = useAuthoredGroups();
+
+  if (groups.length < 2) return null;
+
+  return <SuggestionReviewBar compact />;
+}
+
+function OpenFirstDetails() {
+  const editor = useEditor();
+
+  React.useLayoutEffect(() => {
+    const detailsIndex = editor.read
+      .value()
+      .children.findIndex((node) => 'type' in node && node.type === 'details');
+
+    if (detailsIndex === -1) return;
+
+    const detailsKey = editor.key([detailsIndex]);
+
+    if (detailsKey !== undefined) {
+      editor.plugin(BaseDetailsPlugin).api.setOpen(detailsKey, true);
+    }
+  }, [editor]);
+
+  return null;
+}
 
 export default function InlineTabsAiBlockDemo() {
   const [privatePage, setPrivatePage] = React.useState(false);
@@ -84,7 +122,12 @@ export default function InlineTabsAiBlockDemo() {
   return (
     <UserDirectoryProvider initialUsers={USERS}>
       <EditorRoot editor={editor}>
-        <AiBlockRefreshProvider docMeta={docMeta} onRefresh={onRefresh}>
+        <OpenFirstDetails />
+        <AiBlockRefreshProvider
+          docMeta={docMeta}
+          initialStatusByBlockId={INITIAL_STATUS_BY_BLOCK_ID}
+          onRefresh={onRefresh}
+        >
           <div
             className="flex h-full min-h-[640px] flex-col bg-background"
             data-slot="inline-tabs-ai-block-demo"
@@ -97,38 +140,52 @@ export default function InlineTabsAiBlockDemo() {
               <span className="truncate text-sm font-medium">
                 {LAUNCH_SPEC_TITLE}
               </span>
-              <div className="ms-auto flex items-center gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Switch
-                    aria-describedby="cloudsafe-hint"
-                    checked={privatePage}
-                    data-slot="page-ai-cloudsafe-toggle"
-                    id="cloudsafe-toggle"
-                    onCheckedChange={setPrivatePage}
-                  />
-                  <Label
-                    className="flex items-center gap-1 text-xs font-normal text-muted-foreground"
-                    htmlFor="cloudsafe-toggle"
+              <div className="ms-auto flex shrink-0 items-center gap-2">
+                {privatePage ? (
+                  <span
+                    className="hidden h-6 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 text-xs font-medium text-amber-800 sm:inline-flex dark:text-amber-300"
+                    data-slot="page-ai-blocked-badge"
                   >
                     <ShieldCheckIcon className="size-3.5" />
-                    <span className="hidden md:inline">CloudSafe private</span>
-                  </Label>
-                  <span className="sr-only" id="cloudsafe-hint">
-                    Private pages keep AI refresh and AI sharing off.
+                    <span>AI blocked</span>
                   </span>
-                </div>
+                ) : null}
                 <PageAiMenu
                   docMeta={docMeta}
+                  menuFooter={
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="justify-between gap-2"
+                        data-slot="page-ai-cloudsafe-toggle"
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          setPrivatePage((prev) => !prev);
+                        }}
+                      >
+                        <span className="flex items-center gap-2">
+                          <ShieldCheckIcon className="size-4 text-muted-foreground" />
+                          Block AI on this page
+                        </span>
+                        <Switch
+                          aria-label="Block AI on this page"
+                          checked={privatePage}
+                          className="pointer-events-none"
+                          tabIndex={-1}
+                        />
+                      </DropdownMenuItem>
+                    </>
+                  }
                   pageTitle={LAUNCH_SPEC_TITLE}
                   pageUrl="https://platejs.org/blocks/inline-tabs-ai-block-demo"
                 />
               </div>
             </header>
-            <SuggestionReviewBar />
+            <MultiChangeReviewBar />
             <EditorContainer className="flex-1 bg-background">
               <Editor
                 aria-label={LAUNCH_SPEC_TITLE}
-                className="mx-auto max-w-3xl px-6 pt-8 pb-24 text-[16px] leading-[1.7] sm:px-12"
+                className="mx-auto max-w-3xl px-6 pt-6 pb-24 text-[16px] leading-[1.7] sm:px-12 [&_.editor-details]:mt-9! [&_.editor-details]:mb-1! [&_[data-editor-node=element]:first-child]:mt-0 [&_[data-slot=inline-tabs]]:mt-5!"
                 variant="none"
               />
             </EditorContainer>

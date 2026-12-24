@@ -96,6 +96,8 @@ export type AiBlockRefreshOptions = Readonly<{
   approvedApprovalDigestSha256?: string | null;
   docMeta?: Readonly<Record<string, unknown>> | null;
   frontmatter?: string | null;
+  /** Optional persisted status labels per blockId (e.g. `"Updated yesterday"`). */
+  initialStatusByBlockId?: Readonly<Record<string, string>>;
   now?: () => number;
   pageId?: string;
   signal?: AbortSignal;
@@ -413,10 +415,20 @@ export const getAiBlockRefreshChanges = (
     );
 };
 
+const sameBlockContent = (
+  left: Descendant | undefined,
+  right: Descendant | undefined
+): boolean =>
+  isElementNode(left) &&
+  isElementNode(right) &&
+  left.type === right.type &&
+  nodeText(left) === nodeText(right);
+
 /**
  * Writes a refreshed body as one tracked proposal by `agent:ai-block`: it
  * re-finds the block inside the transaction, withdraws the block's previous
- * pending refresh so proposals never stack, then replaces the body.
+ * pending refresh so proposals never stack, then updates only the changed span
+ * so unchanged paragraphs stay clean.
  */
 export const applyAiBlockRefresh = (
   editor: Editor,
@@ -462,7 +474,54 @@ export const applyAiBlockRefresh = (
 
       if (!current || !isAiBlock(current[0])) return;
 
-      tx.nodes.replaceChildren(body, { at: current[1] });
+      const oldChildren = current[0].children;
+      let prefix = 0;
+
+      while (
+        prefix < oldChildren.length &&
+        prefix < body.length &&
+        sameBlockContent(oldChildren[prefix], body[prefix])
+      ) {
+        prefix += 1;
+      }
+
+      let suffix = 0;
+
+      while (
+        suffix < oldChildren.length - prefix &&
+        suffix < body.length - prefix &&
+        sameBlockContent(
+          oldChildren[oldChildren.length - 1 - suffix],
+          body[body.length - 1 - suffix]
+        )
+      ) {
+        suffix += 1;
+      }
+
+      const unchangedCount = prefix + suffix;
+      const identical =
+        unchangedCount === oldChildren.length &&
+        oldChildren.length === body.length;
+
+      if (unchangedCount > 0 && !identical) {
+        const inserted = body.slice(prefix, body.length - suffix);
+
+        if (inserted.length > 0) {
+          tx.nodes.insert(inserted, {
+            at: [...current[1], oldChildren.length - suffix],
+          });
+        }
+
+        for (
+          let index = oldChildren.length - suffix - 1;
+          index >= prefix;
+          index -= 1
+        ) {
+          tx.nodes.remove({ at: [...current[1], index] });
+        }
+      } else {
+        tx.nodes.replaceChildren(body, { at: current[1] });
+      }
       proposed = true;
     }
   );
@@ -598,7 +657,7 @@ const PROMPT_STARTERS = [
 ];
 
 const REFUSAL_COPY: Record<string, string> = {
-  'cloudsafe-blocked': 'This page is CloudSafe-private, so AI is off.',
+  'cloudsafe-blocked': 'AI is blocked on this page.',
   'invalid-prompt': 'Write a prompt first.',
   'prompt-drift-requires-approval':
     'The prompt changed since it was approved. Ask an owner to approve it.',
@@ -955,6 +1014,9 @@ export function AiBlockElement(
       ? `Section · ${targetTitle}`
       : 'Section not found'
     : SCOPE_LABELS[scope];
+  const initialStatus = hasBodyContent
+    ? (refreshContext.initialStatusByBlockId?.[blockId] ?? null)
+    : null;
   const status = busy
     ? null
     : pendingAt !== null
@@ -963,7 +1025,7 @@ export function AiBlockElement(
         ? `Updated ${formatTime(lastRefresh.refreshedAt)}`
         : lastRefresh && lastOutcome === 'rejected'
           ? 'Last refresh rejected'
-          : null;
+          : initialStatus;
   const canReview = pendingAt !== null && (!readOnly || isPreview) && !busy;
 
   return (
@@ -992,7 +1054,7 @@ export function AiBlockElement(
         ) : (
           <div
             className={cn(
-              'flex flex-col gap-1.5 bg-muted/30 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2',
+              'flex flex-col gap-1.5 bg-muted/30 px-4 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2',
               !hideEmptyBody && 'border-b border-border/80'
             )}
             data-slot="ai-block-header"
@@ -1081,7 +1143,7 @@ export function AiBlockElement(
                         'h-10 min-h-10 touch-manipulation gap-1.5 rounded-md border px-3 text-xs md:h-7 md:min-h-0 md:gap-1 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:px-3',
                         isStale && cloudSafe.allowed
                           ? 'border-amber-500/30 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300 dark:hover:bg-amber-500/20 dark:hover:text-amber-200'
-                          : 'border-border/80 bg-background md:border-transparent md:bg-transparent pointer-coarse:border-border/80 pointer-coarse:bg-background'
+                          : 'border-border bg-background text-foreground shadow-2xs hover:bg-accent hover:text-accent-foreground'
                       )}
                       data-ai-block-action="refresh"
                       data-stale={isStale || undefined}
@@ -1090,7 +1152,7 @@ export function AiBlockElement(
                       title={
                         cloudSafe.allowed
                           ? 'Refresh as a tracked suggestion'
-                          : 'CloudSafe blocks AI on this page'
+                          : 'AI is blocked on this page'
                       }
                       type="button"
                       variant="ghost"
@@ -1108,7 +1170,7 @@ export function AiBlockElement(
         )}
         {busy ? (
           <div
-            className="border-b border-border/70 px-3 py-2"
+            className="border-b border-border/70 px-4 py-2"
             data-slot="ai-block-stream"
           >
             <div
@@ -1134,7 +1196,7 @@ export function AiBlockElement(
           hideEmptyBody
             ? 'h-0 overflow-hidden'
             : [
-                'px-3 py-2',
+                'px-4 py-2',
                 collapseEmptyDeletedPlaceholder &&
                   COLLAPSE_EMPTY_DELETED_PLACEHOLDER,
               ],
@@ -1147,31 +1209,34 @@ export function AiBlockElement(
       <div {...statusSurfaceProps} ref={attachStatusSurface}>
         {!cloudSafe.allowed || promptEdited || status || failure ? (
           <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 bg-muted/40 px-4 py-1.5 text-xs text-muted-foreground"
             data-slot="ai-block-status"
           >
             <div
               aria-live="polite"
-              className="flex min-w-0 flex-auto flex-wrap gap-x-3 gap-y-1"
+              className="flex min-w-0 flex-1 items-center gap-x-2.5 gap-y-1"
             >
               {cloudSafe.allowed ? null : (
-                <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 text-amber-700 dark:text-amber-400"
+                  title="AI refresh is blocked on this page"
+                >
                   <LockIcon className="size-3" />
-                  CloudSafe: AI refresh is off for this page
+                  AI blocked
                 </span>
               )}
               {promptEdited ? (
-                <span className="text-amber-700 dark:text-amber-400">
+                <span className="truncate text-amber-700 dark:text-amber-400">
                   Prompt edited. Review it before refreshing.
                 </span>
               ) : null}
-              {status ? <span>{status}</span> : null}
+              {status ? <span className="truncate">{status}</span> : null}
               {failure ? (
-                <span className="text-destructive">{failure}</span>
+                <span className="truncate text-destructive">{failure}</span>
               ) : null}
             </div>
             {canReview ? (
-              <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
+              <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                 {authoredView && (
                   <Button
                     aria-pressed={showingChanges}

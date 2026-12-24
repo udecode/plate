@@ -6,12 +6,13 @@ import {
   ChevronDownIcon,
   CopyIcon,
   ExternalLinkIcon,
-  FileTextIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
 import { nodeText } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
+import type * as React from 'react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -59,21 +60,14 @@ export function PageAiMenu({
   className,
   docMeta,
   frontmatter,
+  menuFooter,
   onAskAi,
   pageTitle,
   pageUrl,
   sections,
-}: PageAiMenuProps) {
+}: PageAiMenuProps & { menuFooter?: React.ReactNode }) {
   const editor = useEditor();
-  const {
-    blockedReason,
-    cloudSafe,
-    copied,
-    copyForAi,
-    copyPage,
-    policy,
-    refreshPolicy,
-  } = usePageAiMenu({
+  const { cloudSafe, copied, copyPage, policy, refreshPolicy } = usePageAiMenu({
     docMeta,
     frontmatter,
     getMarkdown: () => serializePage(editor),
@@ -81,6 +75,9 @@ export function PageAiMenu({
     pageUrl,
     sections,
   });
+  const secretBlocked = Boolean(policy?.secretTaintBlocked);
+  const allowCopyForAi = cloudSafe.allowed && Boolean(policy?.allowCopyForAi);
+  const allowExternalAi = cloudSafe.allowed && Boolean(policy?.allowExternalAi);
 
   return (
     <div
@@ -88,19 +85,6 @@ export function PageAiMenu({
       data-cloudsafe-blocked={cloudSafe.allowed ? undefined : 'true'}
       data-slot="page-ai-menu"
     >
-      <Button
-        aria-label={copied ? 'Copied page contents' : 'Copy page contents'}
-        className="h-8 gap-1.5 text-muted-foreground"
-        size="sm"
-        type="button"
-        variant="ghost"
-        onClick={() => void copyPage()}
-      >
-        {copied ? <CheckIcon /> : <CopyIcon />}
-        <span className="hidden sm:inline">
-          {copied ? 'Copied' : 'Copy page'}
-        </span>
-      </Button>
       <DropdownMenu
         onOpenChange={(open) => {
           if (open) refreshPolicy();
@@ -108,12 +92,12 @@ export function PageAiMenu({
       >
         <DropdownMenuTrigger>
           <Button
-            className="h-8 gap-1.5"
+            className="h-8 gap-1.5 text-muted-foreground hover:text-foreground"
             data-cloudsafe={cloudSafe.allowed ? undefined : 'blocked'}
             data-slot="page-ai-menu-trigger"
             size="sm"
             type="button"
-            variant="outline"
+            variant="ghost"
           >
             {cloudSafe.allowed ? (
               <PlateAiIcon />
@@ -126,17 +110,17 @@ export function PageAiMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
           <DropdownMenuGroup>
-            {blockedReason ? (
+            {secretBlocked ? (
               <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-amber-700 dark:text-amber-400">
                 <ShieldCheckIcon className="size-3.5" />
-                {blockedReason} · AI sharing is off
+                Page contains a secret · AI blocked
               </DropdownMenuLabel>
             ) : null}
             {onAskAi ? (
               <DropdownMenuItem
-                disabled={!policy?.allowCopyForAi}
+                disabled={!allowCopyForAi}
                 onSelect={() => {
-                  if (policy?.allowCopyForAi) onAskAi(policy.copyMarkdown);
+                  if (allowCopyForAi && policy) onAskAi(policy.copyMarkdown);
                 }}
               >
                 <PlateAiIcon />
@@ -149,10 +133,12 @@ export function PageAiMenu({
               return (
                 <DropdownMenuItem
                   data-page-ai-provider={provider.id}
-                  disabled={!policy?.allowExternalAi || !url}
+                  disabled={!allowExternalAi || !url}
                   key={provider.id}
                   onSelect={() => {
-                    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                    if (allowExternalAi && url) {
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                    }
                   }}
                 >
                   <ExternalLinkIcon />
@@ -163,12 +149,16 @@ export function PageAiMenu({
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            disabled={!policy?.allowCopyForAi}
-            onSelect={() => void copyForAi()}
+            onSelect={() => {
+              void copyPage().then((ok) => {
+                if (ok) toast.success('Page copied as Markdown');
+              });
+            }}
           >
-            <FileTextIcon />
-            Copy Markdown for AI
+            {copied ? <CheckIcon /> : <CopyIcon />}
+            {copied ? 'Copied Markdown' : 'Copy page as Markdown'}
           </DropdownMenuItem>
+          {menuFooter}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
