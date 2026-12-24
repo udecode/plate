@@ -9,6 +9,7 @@ import {
   FLAKE_WORKER_COOLDOWN_MS,
   formatFailureLines,
   FRICTION_WORKER_COOLDOWN_MS,
+  HARDEN_WORKER_COOLDOWN_MS,
   isCheckCliStep,
   MAX_RED_WORKER_ATTEMPTS,
   sanitizeBranchPart,
@@ -356,6 +357,51 @@ const buildFrictionWorkerPlan = (spec, mainRoot, now) => {
   };
 };
 
+const buildHardenWorkerPlan = (spec, mainRoot, now) => {
+  const step = String(spec?.step ?? '').trim();
+  if (!step) throw new Error('harden ephemeral worker requires step');
+  const files = (Array.isArray(spec?.files) ? spec.files : [])
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean);
+  const finding = filled(spec?.finding) ? spec.finding.trim() : '';
+  const windowBucket = Math.floor(now / HARDEN_WORKER_COOLDOWN_MS);
+  const fingerprint = `harden:${step}`;
+  const title = `CI harden: ${step}`;
+  const branch = `ci/harden-${sanitizeBranchPart(step)}-${shortHash(`${fingerprint}:${windowBucket}`, 6)}`;
+  const clientRequestId = `ephemeral-ops:harden:${sanitizeToken(step)}:${windowBucket}`;
+  const prompt = [
+    `Local CI step \`${step}\` recurred across distinct culprits on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/pstack/rules/shift-left.md\`.`,
+    '',
+    '### Recurrence Context',
+    `- Step: \`${step}\``,
+    `- Tip: ${spec?.tip ? `\`${spec.tip}\`` : 'unknown'}`,
+    ...(spec?.substrate
+      ? ['- Substrate: focus/selection/menu/DnD (2-strike 7d guard)']
+      : []),
+    ...(files.length > 0
+      ? [`- Affected files (${files.length}):`, formatFailureLines(files)]
+      : []),
+    ...(finding ? ['', '### Recurrence Finding', finding] : []),
+    '',
+    '### Instructions',
+    '1. Run `/pstack:correct` on this recurring failure class: inspect the past failure logs and commits in `events.jsonl` to find the shared root mistake.',
+    '2. Make the mistake structurally impossible in priority order: architecture/types first, then a fast `<5s` pre-land lint/invariant/check (avoid adding slow Playwright suites or docs-only prose).',
+    '3. Prove the new check fails against one of the past culprit failures (in a clean proof or unit test) and passes on `origin/next`. Do NOT escalate to `/verdict relapse` or `pandora` unless an existing `/pstack:correct` guard already failed to stop this same failure class.',
+    "4. Land via `node .agents/pstack/land.mjs --check 'pnpm check --affected'`.",
+    `5. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
+  ].join('\n');
+  return {
+    branch,
+    clientRequestId,
+    cooldownMs: HARDEN_WORKER_COOLDOWN_MS,
+    fingerprint,
+    kind: 'harden',
+    prompt,
+    step,
+    title,
+  };
+};
+
 export const buildEphemeralOpsWorkerPlan = (
   spec,
   { cwd = process.cwd(), now = Date.now() } = {}
@@ -364,6 +410,7 @@ export const buildEphemeralOpsWorkerPlan = (
   const mainRoot = resolve(cwd);
   if (kind === 'red') return buildRedWorkerPlan(spec, mainRoot);
   if (kind === 'flake') return buildFlakeWorkerPlan(spec, mainRoot, now);
+  if (kind === 'harden') return buildHardenWorkerPlan(spec, mainRoot, now);
   if (kind === 'beta-release') {
     return buildBetaReleaseWorkerPlan(spec, mainRoot, now);
   }

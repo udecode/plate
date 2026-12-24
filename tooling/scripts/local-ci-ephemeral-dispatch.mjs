@@ -7,10 +7,12 @@ import { join } from 'node:path';
 import {
   buildEphemeralOpsWorkerPlan,
   countLiveFlakeFixerThreads,
+  countLiveHardenFixerThreads,
   countLiveRedFixerThreads,
   findMatchingActiveEphemeralThread,
   groupRedEpisodes,
   MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN,
+  MAX_EPHEMERAL_HARDEN_WORKERS_PER_RUN,
   MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   PENDING_RED_GRACE_MS,
   resolveEphemeralWorkerCaps,
@@ -51,12 +53,14 @@ export async function dispatchCiRunEphemeralWorkers({
   loadAvg1m = null,
   log = (msg) => console.info(msg),
   maxFlakePerRun = MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN,
+  maxHardenPerRun = MAX_EPHEMERAL_HARDEN_WORKERS_PER_RUN,
   maxRedPerRun = MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   now = Date.now(),
   projectId = null,
   t3Home = null,
 } = {}) {
   const byStep = new Map();
+  const recurrences = new Map();
   const releases = [];
 
   for (const item of Array.isArray(emittedEvents) ? emittedEvents : []) {
@@ -76,6 +80,8 @@ export async function dispatchCiRunEphemeralWorkers({
         kind: 'red',
         shouldSpawn: true,
       });
+    } else if (event.kind === 'recurrence' && filled(event.step)) {
+      recurrences.set(event.step, event);
     } else if (event.kind === 'release' && rawWake) {
       releases.push(event);
     }
@@ -116,6 +122,15 @@ export async function dispatchCiRunEphemeralWorkers({
       tip: event.tip ?? null,
       why: event.why ?? null,
     })),
+    ...[...recurrences.values()].map((event) => ({
+      files: event.files,
+      finding: event.finding,
+      kind: 'harden',
+      step: event.step,
+      substrate: Boolean(event.substrate),
+      tip: event.tip ?? null,
+      title: event.title ?? null,
+    })),
   ];
 
   if (redSpecs.length === 0 && otherSpecs.length === 0) return [];
@@ -150,17 +165,23 @@ export async function dispatchCiRunEphemeralWorkers({
 
   const effectiveLoad =
     loadAvg1m ?? (callLocalMcp === callLocalT3McpTools ? loadavg()[0] : 0);
-  const { flakeCap, redCap, throttled } = resolveEphemeralWorkerCaps({
-    cpuCount,
-    loadAvg1m: effectiveLoad,
-    maxFlakePerRun,
-    maxRedPerRun,
-  });
+  const { flakeCap, hardenCap, redCap, throttled } = resolveEphemeralWorkerCaps(
+    {
+      cpuCount,
+      loadAvg1m: effectiveLoad,
+      maxFlakePerRun,
+      maxHardenPerRun,
+      maxRedPerRun,
+    }
+  );
   let liveRedFixers = sharedThreads
     ? countLiveRedFixerThreads(sharedThreads)
     : 0;
   let liveFlakeFixers = sharedThreads
     ? countLiveFlakeFixerThreads(sharedThreads)
+    : 0;
+  let liveHardenFixers = sharedThreads
+    ? countLiveHardenFixerThreads(sharedThreads)
     : 0;
   let offlineCount = 0;
 
@@ -244,8 +265,23 @@ export async function dispatchCiRunEphemeralWorkers({
         continue;
       }
     }
+    if (
+      spec.kind === 'harden' &&
+      sharedThreads &&
+      liveHardenFixers >= hardenCap
+    ) {
+      const plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
+      if (!findMatchingActiveEphemeralThread(sharedThreads, plan)) {
+        const why = throttled
+          ? `host-load-${throttled}: load=${effectiveLoad.toFixed(1)}/${cpuCount}, ${liveHardenFixers}/${hardenCap} live`
+          : `harden-slot-cap: ${liveHardenFixers}/${hardenCap} live`;
+        log(`[local-ci] deferred ephemeral worker "${plan.title}" (${why})`);
+        continue;
+      }
+    }
     const res = await runSpec(spec);
     if (spec.kind === 'flake' && res.spawned) liveFlakeFixers += 1;
+    if (spec.kind === 'harden' && res.spawned) liveHardenFixers += 1;
   }
   return results;
 }

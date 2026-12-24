@@ -6,6 +6,7 @@ export {
 export {
   collectDeliveredStepsForThread,
   countLiveFlakeFixerThreads,
+  countLiveHardenFixerThreads,
   countLiveRedFixerThreads,
   evaluateRedWorkerRetryState,
   findMatchingActiveEphemeralThread,
@@ -24,7 +25,9 @@ export {
   EPHEMERAL_LOAD_OVERLOADED_RATIO,
   FLAKE_WORKER_COOLDOWN_MS,
   FRICTION_WORKER_COOLDOWN_MS,
+  HARDEN_WORKER_COOLDOWN_MS,
   MAX_EPHEMERAL_FLAKE_WORKERS_PER_RUN,
+  MAX_EPHEMERAL_HARDEN_WORKERS_PER_RUN,
   MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   MAX_RED_WORKER_ATTEMPTS,
   PENDING_RED_GRACE_MS,

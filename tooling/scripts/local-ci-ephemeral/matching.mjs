@@ -103,6 +103,17 @@ export const countLiveFlakeFixerThreads = (threads = []) => {
   return count;
 };
 
+export const countLiveHardenFixerThreads = (threads = []) => {
+  const list = Array.isArray(threads) ? threads : [];
+  let count = 0;
+  for (const thread of list) {
+    if (!isLiveEphemeralThread(thread, list)) continue;
+    const cleaned = stripStatusEmojiPrefix(thread.title);
+    if (matchesPrefixToken(cleaned, 'CI harden:')) count += 1;
+  }
+  return count;
+};
+
 const threadMatchesRedPlan = (cleaned, plan) => {
   if (!cleaned) return false;
   if (cleaned.toLowerCase() === plan.title.toLowerCase()) return true;
@@ -143,6 +154,8 @@ export const findMatchingActiveEphemeralThread = (threads, plan) => {
       return thread;
     } else if (plan.kind === 'flake' && plan.step) {
       if (matchesPrefixToken(cleaned, `CI flake: ${plan.step}`)) return thread;
+    } else if (plan.kind === 'harden' && plan.step) {
+      if (matchesPrefixToken(cleaned, `CI harden: ${plan.step}`)) return thread;
     } else if (plan.kind === 'beta-release') {
       if (matchesPrefixToken(cleaned, 'Beta release (next)')) return thread;
     } else if (
@@ -515,7 +528,11 @@ export const isEphemeralWorkerInCooldown = (events, plan, now) => {
     if (!Number.isFinite(atMs)) continue;
     if (now - atMs >= plan.cooldownMs) continue;
     if (event.fingerprint === plan.fingerprint) return true;
-    if (plan.kind === 'flake' && plan.step && event.step === plan.step) {
+    if (
+      (plan.kind === 'flake' || plan.kind === 'harden') &&
+      plan.step &&
+      event.step === plan.step
+    ) {
       return true;
     }
   }
