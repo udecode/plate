@@ -1,24 +1,32 @@
 import {
   type Commit,
+  type CompiledSchema,
   type Descendant,
   type DocumentValue,
   type Editor,
   isElementNode,
   isTextNode,
-  type Path,
   type Range,
   type Selection,
   type Step,
-  childrenGet,
+  blockAt,
+  blockCount,
   nodeGet,
+  nodesPath,
   selectionGet,
   valueGet,
 } from '../core';
+import { chunkedToArray, getDocMainChunks } from '../core/chunk-list';
+import { sameValue } from '../core/clone';
+import { resolveSelectionRoot } from '../core/selection-root';
 import { applyStepsToValue, invertSteps } from '../core/steps';
+import { getActiveElement } from '../dom/platform';
+import { getContentContainer } from '../dom/reconciler';
 import {
   getSelectionForEditable,
   readDOMSelectionRange,
 } from '../dom/selection-writes';
+import type { EditorDomElement } from '../dom/types';
 
 /** Canonical identifiers for the 8 synchronous in-engine editor physics checks. */
 export const PHYSICS_CHECK_IDS = [
@@ -98,15 +106,17 @@ export interface PhysicsContext {
     readonly pendingDOMSelectionImport?: boolean;
   };
   readonly getModelRange: () => Range | null;
-  readonly getPathByNodeKey: (nodeKey: string) => Path | null;
   readonly isComposing: () => boolean;
+  readonly isVirtualized: boolean;
   readonly root?: string;
 }
 
 const DEFAULT_SCROLL_JUMP_THRESHOLD_PX = 160;
+const EXPLICIT_SCROLL_WINDOW_MS = 250;
 const VIOLATION_RING_CAP = 64;
 const STEP_INVERT_SAMPLE_INTERVAL = 4;
-const STEP_INVERT_MAX_BLOCKS = 64;
+const SMALL_DOC_BLOCK_CAP = 64;
+const PARITY_FULL_SCAN_CAP = 128;
 
 function nowMs(): number {
   return typeof performance !== 'undefined' &&
@@ -122,48 +132,23 @@ function selectionKey(selection: Range | null): string {
   return `${a}|${f}`;
 }
 
-function collectNodePlainText(node: Descendant | undefined): string {
+/** Collects plain selectable text from a node tree, respecting schema void and non-selectable rules. */
+export function collectSchemaNodeText(
+  node: Descendant | null | undefined,
+  schema?: CompiledSchema
+): string {
   if (!node) return '';
   if (isTextNode(node)) return node.text;
-  if (isElementNode(node)) {
-    let out = '';
-    for (const child of node.children) {
-      out += collectNodePlainText(child);
-    }
-    return out;
+  if (!isElementNode(node)) return '';
+  if (schema) {
+    const behavior = schema.getElementBehavior(node);
+    if (!behavior.selectable || behavior.void) return '';
   }
-  return '';
-}
-
-function nodesStructurallyEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
-    a === null ||
-    b === null
-  ) {
-    return false;
+  let out = '';
+  for (const child of node.children) {
+    out += collectSchemaNodeText(child, schema);
   }
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    for (let i = 0; i < a.length; i += 1) {
-      if (!nodesStructurallyEqual(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  const recA = a as Record<string, unknown>;
-  const recB = b as Record<string, unknown>;
-  const keysA = Object.keys(recA);
-  const keysB = Object.keys(recB);
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (!Object.hasOwn(recB, key)) return false;
-    if (!nodesStructurallyEqual(recA[key], recB[key])) return false;
-  }
-  return true;
+  return out;
 }
 
 function isRangeSelection(
@@ -353,10 +338,72 @@ function measureCollapsedCaret(
   };
 }
 
+function collectTextHostText(node: Node, editable: HTMLElement): string {
+  if (node.nodeType === 3) {
+    return (node.nodeValue ?? '').replaceAll('\uFEFF', '');
+  }
+  if (node.nodeType !== 1) return '';
+  const el = node as Element;
+  if (el.hasAttribute('data-editor-placeholder')) return '';
+  if (el !== editable && el.getAttribute('data-editor') === 'true') return '';
+  const rawLen = el.hasAttribute('data-editor-string')
+    ? el.getAttribute('data-editor-length')
+    : null;
+  let out = '';
+  for (let child = el.firstChild; child; child = child.nextSibling) {
+    out += collectTextHostText(child, editable);
+  }
+  if (rawLen !== null) {
+    const len = Number.parseInt(rawLen, 10);
+    if (Number.isFinite(len)) {
+      out = out.slice(0, len);
+    }
+  }
+  return out;
+}
+
+function collectBlockDomText(node: Element, editable: HTMLElement): string {
+  let out = '';
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1) continue;
+    const el = child as Element;
+    if (el !== editable && el.getAttribute('data-editor') === 'true') continue;
+    if (el.getAttribute('data-editor-node') === 'text') {
+      out += collectTextHostText(el, editable);
+    } else {
+      out += collectBlockDomText(el, editable);
+    }
+  }
+  return out;
+}
+
+function collectTopLevelBlockElements(
+  container: Element,
+  editable: HTMLElement,
+  out: EditorDomElement[]
+): void {
+  for (
+    let child = container.firstElementChild;
+    child;
+    child = child.nextElementSibling
+  ) {
+    if (child !== editable && child.getAttribute('data-editor') === 'true') {
+      continue;
+    }
+    if (child.getAttribute('data-editor-node') === 'element') {
+      out.push(child as EditorDomElement);
+    } else {
+      collectTopLevelBlockElements(child, editable, out);
+    }
+  }
+}
+
 function readDomBlocks(
   ctx: PhysicsContext,
-  children: readonly Descendant[]
+  focusBlockIndex: number | null,
+  touchedBlockIndices: ReadonlySet<number>
 ): {
+  readonly domBlockCount: number;
   readonly domBlocks: ReadonlyArray<{
     readonly index: number;
     readonly model: string;
@@ -364,70 +411,136 @@ function readDomBlocks(
   }>;
   readonly domText: string;
   readonly modelText: string;
+  readonly totalModelBlocks: number;
 } {
-  const { editable } = ctx;
-  const ownRoot = (node: Element) => node.closest('[data-editor="true"]');
-  const hostText = (host: Element): string => {
-    const copy = host.cloneNode(true) as Element;
-    copy
-      .querySelectorAll('[data-editor-placeholder]')
-      .forEach((node) => node.remove());
-    copy
-      .querySelectorAll('[data-editor-string][data-editor-length]')
-      .forEach((strEl) => {
-        const length = Number.parseInt(
-          strEl.getAttribute('data-editor-length') ?? '',
-          10
-        );
-        if (Number.isFinite(length)) {
-          strEl.textContent = (strEl.textContent ?? '').slice(0, length);
-        }
-      });
-    return (copy.textContent ?? '').replaceAll('\uFEFF', '');
+  const { editable, editor, root } = ctx;
+  const { schema } = editor.kit;
+  const totalModelBlocks = blockCount(editor, root);
+  const container = getContentContainer(editable);
+
+  const resolveIndex = (el: EditorDomElement, domPos: number): number => {
+    if (typeof el.__edBlockIdx === 'number') return el.__edBlockIdx;
+    if (ctx.isVirtualized) {
+      const nodeKey = el.getAttribute('data-editor-node-key');
+      const path = nodeKey ? nodesPath(editor, nodeKey, root) : null;
+      if (path && path.length === 1 && typeof path[0] === 'number') {
+        return path[0];
+      }
+    }
+    return domPos;
   };
 
-  const keyed = Array.from(
-    editable.querySelectorAll(
-      '[data-editor-node="element"][data-editor-node-key]'
-    )
-  ).flatMap((block) => {
-    if (ownRoot(block) !== editable) return [];
-    const nodeKey = block.getAttribute('data-editor-node-key');
-    const path = nodeKey ? ctx.getPathByNodeKey(nodeKey) : null;
-    return Array.isArray(path) &&
-      path.length === 1 &&
-      typeof path[0] === 'number'
-      ? [{ block, index: path[0] }]
-      : [];
-  });
-  const blockEntries =
-    keyed.length > 0
-      ? keyed
-      : Array.from(
-          editable.querySelectorAll(':scope > [data-editor-node="element"]')
-        ).map((block, index) => ({ block, index }));
+  // O(1) direct-child fast path on large non-virtualized documents (>128 blocks)
+  // avoids scanning thousands of DOM siblings while still checking exact count parity.
+  const directCount = container.childElementCount;
+  const isDirectBlockContainer =
+    !ctx.isVirtualized &&
+    directCount > PARITY_FULL_SCAN_CAP &&
+    container.firstElementChild?.getAttribute('data-editor-node') ===
+      'element' &&
+    container.lastElementChild?.getAttribute('data-editor-node') === 'element';
 
-  const domBlocks = blockEntries.map(({ block, index }) => {
-    const text = Array.from(block.querySelectorAll('[data-editor-node="text"]'))
-      .filter(
-        (host) =>
-          ownRoot(host) === editable &&
-          host.parentElement?.closest('[data-editor-node="text"]') == null
-      )
-      .map(hostText)
-      .join('');
-    return { index, model: collectNodePlainText(children[index]), text };
+  let domBlockCount: number;
+  let inspected: Array<{
+    readonly el: EditorDomElement;
+    readonly index: number;
+  }>;
+
+  if (isDirectBlockContainer) {
+    domBlockCount = directCount;
+    const samplePositions = new Set<number>([0, directCount - 1]);
+    if (
+      focusBlockIndex !== null &&
+      focusBlockIndex >= 0 &&
+      focusBlockIndex < directCount
+    ) {
+      samplePositions.add(focusBlockIndex);
+    }
+    for (const idx of touchedBlockIndices) {
+      if (idx >= 0 && idx < directCount) {
+        samplePositions.add(idx);
+      }
+    }
+    inspected = [];
+    for (const pos of samplePositions) {
+      const el = container.children[pos] as EditorDomElement | undefined;
+      if (el?.getAttribute('data-editor-node') === 'element') {
+        inspected.push({ el, index: resolveIndex(el, pos) });
+      }
+    }
+  } else {
+    const elements: EditorDomElement[] = [];
+    collectTopLevelBlockElements(container, editable, elements);
+    domBlockCount = elements.length;
+    if (!ctx.isVirtualized && domBlockCount > PARITY_FULL_SCAN_CAP) {
+      const samplePositions = new Set<number>([
+        0,
+        Math.max(0, domBlockCount - 1),
+      ]);
+      if (
+        focusBlockIndex !== null &&
+        focusBlockIndex >= 0 &&
+        focusBlockIndex < domBlockCount
+      ) {
+        samplePositions.add(focusBlockIndex);
+      }
+      for (const idx of touchedBlockIndices) {
+        if (idx >= 0 && idx < domBlockCount) {
+          samplePositions.add(idx);
+        }
+      }
+      inspected = [];
+      for (const pos of samplePositions) {
+        const el = elements[pos];
+        if (el) inspected.push({ el, index: resolveIndex(el, pos) });
+      }
+    } else {
+      inspected = elements.map((el, pos) => ({
+        el,
+        index: resolveIndex(el, pos),
+      }));
+    }
+  }
+
+  const domBlocks = inspected.map(({ el, index }) => {
+    const modelNode = blockAt(editor, index, root);
+    return {
+      index,
+      model: collectSchemaNodeText(modelNode, schema),
+      text: collectBlockDomText(el, editable),
+    };
   });
 
-  const modelText = children
-    .map((block) => collectNodePlainText(block))
-    .join('\n');
+  const modelText =
+    domBlocks.length > 0
+      ? domBlocks.map((b) => b.model).join('\n')
+      : (() => {
+          const parts: string[] = [];
+          const cap = Math.min(totalModelBlocks, PARITY_FULL_SCAN_CAP);
+          for (let i = 0; i < cap; i += 1) {
+            parts.push(collectSchemaNodeText(blockAt(editor, i, root), schema));
+          }
+          return parts.join('\n');
+        })();
+
   const domText =
     domBlocks.length > 0
       ? domBlocks.map((b) => b.text).join('\n')
       : (editable.textContent ?? '').replaceAll('\uFEFF', '');
 
-  return { domBlocks, domText, modelText };
+  return { domBlockCount, domBlocks, domText, modelText, totalModelBlocks };
+}
+
+function docValuesEqual(a: DocumentValue, b: DocumentValue): boolean {
+  const chunksA = getDocMainChunks(a);
+  const chunksB = getDocMainChunks(b);
+  if (chunksA.length !== chunksB.length) return false;
+  if (!sameValue(chunkedToArray(chunksA), chunkedToArray(chunksB))) {
+    return false;
+  }
+  if (!sameValue(a.roots, b.roots)) return false;
+  if (!sameValue(a.records, b.records)) return false;
+  return sameValue(a.meta, b.meta);
 }
 
 function checkStepInvertibilityOnCommit(
@@ -455,7 +568,8 @@ function checkStepInvertibilityOnCommit(
     };
   }
 
-  if (!strict && commit.after.children.length > STEP_INVERT_MAX_BLOCKS) {
+  // O(1) chunked length check avoids flattening huge documents on hot commits.
+  if (!strict && getDocMainChunks(commit.after).length > SMALL_DOC_BLOCK_CAP) {
     return null;
   }
 
@@ -471,7 +585,7 @@ function checkStepInvertibilityOnCommit(
     };
   }
 
-  if (!nodesStructurallyEqual(reverted.children, commit.before.children)) {
+  if (!docValuesEqual(reverted, commit.before)) {
     return {
       check: 'step-invertibility',
       detail: `Step inverse failed to restore pre-commit document on commit v${commit.version} (${docSteps.map((s) => s.kind).join(',')})`,
@@ -490,7 +604,9 @@ export interface PhysicsMonitor {
   readonly check: (options?: PhysicsCheckOptions) => PhysicsCheckReport;
   readonly clearViolations: () => void;
   readonly getViolations: () => PhysicsViolation[];
+  readonly noteBlur: () => void;
   readonly noteExplicitScroll: () => void;
+  readonly noteFocus: () => void;
   readonly noteOutsidePointerDown: () => void;
   readonly onCommit: (commit: Commit) => readonly PhysicsViolation[];
   readonly recordBaselineScroll: () => void;
@@ -502,13 +618,31 @@ export function createPhysicsMonitor(
   onViolation?: (violation: PhysicsViolation) => void
 ): PhysicsMonitor {
   const violationsRing: PhysicsViolation[] = [];
+  const touchedBlockIndices = new Set<number>();
   let commitCounter = 0;
   let lastStepInvertViolation: PhysicsViolation | null = null;
   let lastScrollJumpViolation: PhysicsViolation | null = null;
   let lastFocusViolation: PhysicsViolation | null = null;
-  let scrollBaseline = getScrollAnchor(ctx.editable);
+  let scrollBaseline: {
+    readonly scrollTop: number;
+    readonly winScrollY: number;
+  } | null = null;
   let lastExplicitScrollAt = 0;
   let lastOutsidePointerAt = 0;
+  let hadFocusInsideEditor = false;
+
+  const isActiveInside = (
+    doc: Document
+  ): {
+    readonly active: Element | null;
+    readonly inside: boolean;
+  } => {
+    const active = getActiveElement(doc);
+    const inside = Boolean(
+      active && (active === ctx.editable || ctx.editable.contains(active))
+    );
+    return { active, inside };
+  };
 
   const pushViolation = (violation: PhysicsViolation) => {
     if (violationsRing.length >= VIOLATION_RING_CAP) {
@@ -520,18 +654,26 @@ export function createPhysicsMonitor(
 
   const checkSchemaClosure = (): PhysicsViolation | null => {
     const schema = ctx.editor.state.schema as {
-      readonly assertDocument?: (doc: {
-        readonly children: readonly Descendant[];
-        readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-      }) => void;
+      readonly assertDocument?: (doc: unknown) => void;
+      readonly assertFragment?: (nodes: readonly Descendant[]) => void;
     };
-    if (typeof schema?.assertDocument !== 'function') return null;
+    const total = blockCount(ctx.editor, ctx.root);
     try {
-      const docVal = valueGet(ctx.editor);
-      schema.assertDocument({
-        children: docVal.children,
-        ...(docVal.roots ? { roots: docVal.roots } : {}),
-      });
+      if (total <= SMALL_DOC_BLOCK_CAP) {
+        if (typeof schema?.assertDocument !== 'function') return null;
+        schema.assertDocument(valueGet(ctx.editor));
+      } else if (typeof schema?.assertFragment === 'function') {
+        const sample: Descendant[] = [];
+        for (const idx of touchedBlockIndices) {
+          const blk = blockAt(ctx.editor, idx, ctx.root);
+          if (blk) sample.push(blk);
+        }
+        if (sample.length === 0) {
+          const first = blockAt(ctx.editor, 0, ctx.root);
+          if (first) sample.push(first);
+        }
+        if (sample.length > 0) schema.assertFragment(sample);
+      }
       return null;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -552,8 +694,10 @@ export function createPhysicsMonitor(
   ): PhysicsViolation | null => {
     const rawSel = selectionGet(ctx.editor);
     if (isRangeSelection(rawSel)) {
-      const selRoot = rawSel.root ?? ctx.root;
-      if (selRoot === ctx.root || (selRoot === 'main' && !ctx.root)) {
+      const rawSelRoot = resolveSelectionRoot(rawSel);
+      const selRoot = rawSelRoot === 'main' ? undefined : rawSelRoot;
+      const viewRoot = ctx.root === 'main' ? undefined : ctx.root;
+      if (selRoot === viewRoot) {
         for (const pt of [rawSel.anchor, rawSel.focus]) {
           const leaf = nodeGet(ctx.editor, pt.path, ctx.root);
           if (
@@ -600,56 +744,39 @@ export function createPhysicsMonitor(
     const found: PhysicsViolation[] = [];
 
     if (commit.docChanged && commit.steps.length > 0) {
+      if (touchedBlockIndices.size > 32) touchedBlockIndices.clear();
+      for (const step of commit.steps) {
+        const path =
+          'path' in step && Array.isArray(step.path)
+            ? step.path
+            : 'from' in step && Array.isArray(step.from)
+              ? step.from
+              : null;
+        if (path && typeof path[0] === 'number') {
+          touchedBlockIndices.add(path[0]);
+        }
+      }
+
       const shouldSample =
         commitCounter % STEP_INVERT_SAMPLE_INTERVAL === 0 ||
         commit.steps.length <= 4;
       if (shouldSample) {
-        lastStepInvertViolation = checkStepInvertibilityOnCommit(commit, false);
-        if (lastStepInvertViolation) {
-          found.push(lastStepInvertViolation);
-          pushViolation(lastStepInvertViolation);
+        const invertViolation = checkStepInvertibilityOnCommit(commit, false);
+        if (invertViolation) {
+          lastStepInvertViolation = invertViolation;
+          found.push(invertViolation);
+          pushViolation(invertViolation);
         }
-      } else {
-        lastStepInvertViolation = null;
       }
-
-      const now = nowMs();
-      if (now - lastExplicitScrollAt > 120) {
-        const currentScroll = getScrollAnchor(ctx.editable);
-        const winDelta = Math.abs(
-          currentScroll.winScrollY - scrollBaseline.winScrollY
-        );
-        const containerDelta = Math.abs(
-          currentScroll.scrollTop - scrollBaseline.scrollTop
-        );
-        const maxDelta = Math.max(winDelta, containerDelta);
-        if (maxDelta > DEFAULT_SCROLL_JUMP_THRESHOLD_PX) {
-          lastScrollJumpViolation = {
-            check: 'scroll-jump',
-            detail: `Unexpected scroll jump of ${Math.round(maxDelta)}px during commit v${commit.version}`,
-            reason: 'unexpected-scroll-jump',
-            signature: `scroll-jump:${Math.round(maxDelta / 50) * 50}`,
-          };
-          found.push(lastScrollJumpViolation);
-          pushViolation(lastScrollJumpViolation);
-        } else {
-          lastScrollJumpViolation = null;
-        }
-      } else {
-        lastScrollJumpViolation = null;
-      }
-      scrollBaseline = getScrollAnchor(ctx.editable);
     }
 
     const doc = ctx.editable.ownerDocument;
-    const active = doc.activeElement;
-    const insideNow = Boolean(
-      active && (active === ctx.editable || ctx.editable.contains(active))
-    );
+    const { active, inside } = isActiveInside(doc);
     if (
+      hadFocusInsideEditor &&
       commit.docChanged &&
       ctx.editable.isContentEditable &&
-      !insideNow &&
+      !inside &&
       commit.meta?.origin !== 'remote' &&
       commit.meta?.origin !== 'value:replace' &&
       nowMs() - lastOutsidePointerAt > 150 &&
@@ -663,7 +790,9 @@ export function createPhysicsMonitor(
       };
       found.push(lastFocusViolation);
       pushViolation(lastFocusViolation);
-    } else if (insideNow) {
+      hadFocusInsideEditor = false;
+    } else if (inside) {
+      hadFocusInsideEditor = true;
       lastFocusViolation = null;
     }
 
@@ -687,10 +816,10 @@ export function createPhysicsMonitor(
     );
 
     const doc = ctx.editable.ownerDocument;
-    const active = doc.activeElement;
-    const activeElementInsideEditor = Boolean(
-      active && (active === ctx.editable || ctx.editable.contains(active))
-    );
+    const { active, inside: activeElementInsideEditor } = isActiveInside(doc);
+    if (activeElementInsideEditor) {
+      hadFocusInsideEditor = true;
+    }
     const activeElementTag = active
       ? `${active.tagName.toLowerCase()}${active.id ? `#${active.id}` : ''}`
       : 'none';
@@ -704,9 +833,10 @@ export function createPhysicsMonitor(
       ) ||
       ctx.getInputState().modelOwnedDOMCoverageSelection === true;
 
-    const children = childrenGet(ctx.editor, ctx.root);
-    const { domBlocks, domText, modelText } = readDomBlocks(ctx, children);
     const modelSelection = ctx.getModelRange();
+    const focusBlockIndex = modelSelection?.focus.path[0] ?? null;
+    const { domBlockCount, domBlocks, domText, modelText, totalModelBlocks } =
+      readDomBlocks(ctx, focusBlockIndex, touchedBlockIndices);
     const domSelection = ctx.getDOMSelection();
     const openOverlayCount =
       includeLayout && enabled.has('overlay-hygiene')
@@ -728,6 +858,15 @@ export function createPhysicsMonitor(
 
     if (enabled.has('step-invertibility')) {
       checked.push('step-invertibility');
+      if (options.strictStepInvertibility) {
+        const lastCommit = ctx.editor.lastCommit();
+        if (lastCommit) {
+          const strictV = checkStepInvertibilityOnCommit(lastCommit, true);
+          if (strictV) {
+            lastStepInvertViolation = strictV;
+          }
+        }
+      }
       if (lastStepInvertViolation) {
         violations.push(lastStepInvertViolation);
       }
@@ -736,7 +875,18 @@ export function createPhysicsMonitor(
     if (enabled.has('model-dom-parity')) {
       checked.push('model-dom-parity');
       if (!ctx.isComposing()) {
-        if (domBlocks.length > 0) {
+        if (
+          !ctx.isVirtualized &&
+          domBlockCount > 0 &&
+          domBlockCount !== totalModelBlocks
+        ) {
+          violations.push({
+            check: 'model-dom-parity',
+            detail: `Mounted DOM block count (${domBlockCount}) differs from model block count (${totalModelBlocks})`,
+            reason: 'block-count-mismatch',
+            signature: 'model-dom-parity:block-count-mismatch',
+          });
+        } else if (domBlocks.length > 0) {
           const mismatch = domBlocks.find((b) => b.text !== b.model);
           if (mismatch) {
             violations.push({
@@ -823,22 +973,28 @@ export function createPhysicsMonitor(
       checked.push('scroll-jump');
       const threshold =
         options.scrollJumpThresholdPx ?? DEFAULT_SCROLL_JUMP_THRESHOLD_PX;
-      if (lastScrollJumpViolation) {
-        violations.push(lastScrollJumpViolation);
-      } else if (nowMs() - lastExplicitScrollAt > 120) {
-        const cur = getScrollAnchor(ctx.editable);
+      const cur = getScrollAnchor(ctx.editable);
+      if (scrollBaseline === null) {
+        scrollBaseline = cur;
+      } else if (nowMs() - lastExplicitScrollAt <= EXPLICIT_SCROLL_WINDOW_MS) {
+        scrollBaseline = cur;
+      } else {
         const maxDelta = Math.max(
           Math.abs(cur.winScrollY - scrollBaseline.winScrollY),
           Math.abs(cur.scrollTop - scrollBaseline.scrollTop)
         );
         if (maxDelta > threshold) {
-          violations.push({
+          lastScrollJumpViolation = {
             check: 'scroll-jump',
             detail: `Unexpected scroll jump of ${Math.round(maxDelta)}px`,
             reason: 'unexpected-scroll-jump',
             signature: `scroll-jump:${Math.round(maxDelta / 50) * 50}`,
-          });
+          };
+          pushViolation(lastScrollJumpViolation);
         }
+      }
+      if (lastScrollJumpViolation) {
+        violations.push(lastScrollJumpViolation);
       }
     }
 
@@ -868,15 +1024,26 @@ export function createPhysicsMonitor(
       lastStepInvertViolation = null;
       lastScrollJumpViolation = null;
       lastFocusViolation = null;
+      scrollBaseline = null;
     },
     getViolations: () => [...violationsRing],
+    noteBlur: () => {
+      hadFocusInsideEditor = false;
+    },
     noteExplicitScroll: () => {
       lastExplicitScrollAt = nowMs();
-      lastScrollJumpViolation = null;
-      scrollBaseline = getScrollAnchor(ctx.editable);
+      scrollBaseline = null;
+    },
+    noteFocus: () => {
+      hadFocusInsideEditor = true;
+      lastFocusViolation = null;
+      if (scrollBaseline === null) {
+        scrollBaseline = getScrollAnchor(ctx.editable);
+      }
     },
     noteOutsidePointerDown: () => {
       lastOutsidePointerAt = nowMs();
+      hadFocusInsideEditor = false;
     },
     onCommit,
     recordBaselineScroll: () => {

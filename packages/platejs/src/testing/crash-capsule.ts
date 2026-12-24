@@ -1,4 +1,5 @@
-import type { Point, Range } from '../core';
+import type { DocumentValue, Point, Range } from '../core';
+import { chunkedToArray, getDocMainChunks } from '../core/chunk-list';
 import type { PhysicsViolation } from './physics';
 
 /** Fixed ring-buffer capacity for zero-PII crash capsules. */
@@ -14,11 +15,9 @@ export type CrashCapsuleEventKind =
   | 'cut'
   | 'drop'
   | 'focus'
-  | 'input'
   | 'keydown'
   | 'paste'
-  | 'physics-violation'
-  | 'selectionchange';
+  | 'physics-violation';
 
 /** Active keyboard modifier recorded on a crash capsule keydown event. */
 export type CrashCapsuleModifier = 'alt' | 'ctrl' | 'meta' | 'shift';
@@ -98,7 +97,7 @@ const PRESERVED_CHARS = new Set([
 /**
  * Deterministically redacts text to canonical Unicode-class stand-ins while
  * preserving exact UTF-16 `.length`, whitespace, combining marks, CJK/RTL
- * scripts, and surrogate-pair emoji width so offsets and selections replay identically.
+ * scripts, and surrogate-pair width across BMP and supplementary planes.
  */
 export function redactUnicodeClasses(text: string): string {
   if (!text) return '';
@@ -109,6 +108,7 @@ export function redactUnicodeClasses(text: string): string {
       continue;
     }
     const cp = ch.codePointAt(0) ?? 0;
+    const isAstral = cp > 0xff_ff;
     if (ASCII_UPPER_RE.test(ch)) {
       out += 'A';
     } else if (ASCII_LOWER_RE.test(ch)) {
@@ -116,31 +116,31 @@ export function redactUnicodeClasses(text: string): string {
     } else if (ASCII_DIGIT_RE.test(ch)) {
       out += '0';
     } else if (MARK_RE.test(ch)) {
-      out += cp > 0xff_ff ? '\u{E0100}' : '\u0301';
+      out += isAstral ? '\u{E0100}' : '\u0301';
     } else if (EMOJI_RE.test(ch)) {
-      out += cp > 0xff_ff ? '😀' : '☺';
+      out += isAstral ? '😀' : '☺';
     } else if (HAN_RE.test(ch)) {
-      out += cp > 0xff_ff ? '𠀀' : '漢';
+      out += isAstral ? '𠀀' : '漢';
     } else if (HIRAGANA_RE.test(ch)) {
-      out += 'あ';
+      out += isAstral ? '\u{1B001}' : 'あ';
     } else if (KATAKANA_RE.test(ch)) {
-      out += 'ア';
+      out += isAstral ? '\u{1B000}' : 'ア';
     } else if (HANGUL_RE.test(ch)) {
-      out += '가';
+      out += isAstral ? '𠀀' : '가';
     } else if (ARABIC_RE.test(ch)) {
-      out += 'ب';
+      out += isAstral ? '\u{1EE00}' : 'ب';
     } else if (HEBREW_RE.test(ch)) {
-      out += 'א';
+      out += isAstral ? '𠀀' : 'א';
     } else if (CYRILLIC_RE.test(ch)) {
-      out += UPPERCASE_RE.test(ch) ? 'Б' : 'б';
+      out += isAstral ? '𠀀' : UPPERCASE_RE.test(ch) ? 'Б' : 'б';
     } else if (LATIN_RE.test(ch)) {
-      out += cp > 0xff_ff ? '𠀀' : UPPERCASE_RE.test(ch) ? 'É' : 'é';
+      out += isAstral ? '𠀀' : UPPERCASE_RE.test(ch) ? 'É' : 'é';
     } else if (NUMBER_RE.test(ch)) {
-      out += cp > 0xff_ff ? '𝟎' : '0';
+      out += isAstral ? '𝟎' : '0';
     } else if (PUNCT_RE.test(ch)) {
-      out += cp > 0xff_ff ? '𠀀' : '.';
+      out += isAstral ? '𠀀' : '.';
     } else {
-      out += cp > 0xff_ff ? '𠀀' : '_';
+      out += isAstral ? '𠀀' : '_';
     }
   }
   return out;
@@ -161,15 +161,39 @@ const SAFE_ENUM_KEYS = new Set([
   'variant',
 ]);
 
-const URL_PROP_KEYS = new Set(['href', 'src', 'url']);
+const URL_PROP_KEYS = new Set(['href', 'hrefs', 'links', 'src', 'url', 'urls']);
+
+function redactStringForKey(
+  val: string,
+  key: string | undefined,
+  idMap: Map<string, string>
+): string {
+  if (key && SAFE_ENUM_KEYS.has(key)) return val;
+  if (key && URL_PROP_KEYS.has(key)) return 'https://redacted.example';
+  if (key && (key === 'id' || key.endsWith('Id') || key.endsWith('Ids'))) {
+    let token = idMap.get(val);
+    if (!token) {
+      token = `id-${idMap.size + 1}`;
+      idMap.set(val, token);
+    }
+    return token;
+  }
+  return redactUnicodeClasses(val);
+}
 
 function cloneAndRedactNode(
   value: unknown,
   redactText: boolean,
-  idMap: Map<string, string>
+  idMap: Map<string, string>,
+  parentKey?: string
 ): unknown {
+  if (typeof value === 'string') {
+    return redactText ? redactStringForKey(value, parentKey, idMap) : value;
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => cloneAndRedactNode(item, redactText, idMap));
+    return value.map((item) =>
+      cloneAndRedactNode(item, redactText, idMap, parentKey)
+    );
   }
   if (!value || typeof value !== 'object') {
     return value;
@@ -184,24 +208,11 @@ function cloneAndRedactNode(
         cloneAndRedactNode(child, redactText, idMap)
       );
     } else if (!redactText) {
-      out[key] = cloneAndRedactNode(val, false, idMap);
+      out[key] = cloneAndRedactNode(val, false, idMap, key);
     } else if (typeof val === 'string') {
-      if (SAFE_ENUM_KEYS.has(key)) {
-        out[key] = val;
-      } else if (URL_PROP_KEYS.has(key)) {
-        out[key] = 'https://redacted.example';
-      } else if (key === 'id' || key.endsWith('Id')) {
-        let token = idMap.get(val);
-        if (!token) {
-          token = `id-${idMap.size + 1}`;
-          idMap.set(val, token);
-        }
-        out[key] = token;
-      } else {
-        out[key] = redactUnicodeClasses(val);
-      }
+      out[key] = redactStringForKey(val, key, idMap);
     } else if (val && typeof val === 'object') {
-      out[key] = cloneAndRedactNode(val, redactText, idMap);
+      out[key] = cloneAndRedactNode(val, redactText, idMap, key);
     } else {
       out[key] = val;
     }
@@ -221,7 +232,8 @@ export function redactDocumentValue(
   );
 }
 
-function clonePoint(pt: Point): Point {
+/** Clones a Point without copying external selection-root resolution rules. */
+export function clonePointSafe(pt: Point): Point {
   const { offset, path, root } = pt;
   return {
     offset,
@@ -230,11 +242,12 @@ function clonePoint(pt: Point): Point {
   };
 }
 
-function cloneRange(range: Range | null | undefined): Range | null {
+/** Clones a Range or returns null when absent. */
+export function cloneRangeSafe(range: Range | null | undefined): Range | null {
   if (!range) return null;
   return {
-    anchor: clonePoint(range.anchor),
-    focus: clonePoint(range.focus),
+    anchor: clonePointSafe(range.anchor),
+    focus: clonePointSafe(range.focus),
   };
 }
 
@@ -248,48 +261,72 @@ function redactCodeValue(code: string): string {
   return code;
 }
 
+function hasCommandModifier(
+  modifiers: readonly CrashCapsuleModifier[] | undefined
+): boolean {
+  if (!modifiers || modifiers.length === 0) return false;
+  return (
+    modifiers.includes('ctrl') ||
+    modifiers.includes('meta') ||
+    modifiers.includes('alt')
+  );
+}
+
+function redactViolation(violation: PhysicsViolation): PhysicsViolation {
+  const safeReason = violation.reason ?? violation.check;
+  const safeSignature = `${violation.check}:${safeReason}`;
+  return {
+    check: violation.check,
+    detail: safeSignature,
+    ...(violation.reason !== undefined ? { reason: violation.reason } : {}),
+    signature: safeSignature,
+  };
+}
+
 function redactEvent(
   event: CrashCapsuleEvent,
   redactText: boolean
 ): CrashCapsuleEvent {
   if (!redactText) return event;
+  const keepChord =
+    event.kind === 'keydown' && hasCommandModifier(event.modifiers);
   return {
     ...event,
-    ...(event.code !== undefined ? { code: redactCodeValue(event.code) } : {}),
-    ...(event.key !== undefined ? { key: redactKeyValue(event.key) } : {}),
+    ...(event.code !== undefined
+      ? { code: keepChord ? event.code : redactCodeValue(event.code) }
+      : {}),
+    ...(event.key !== undefined
+      ? { key: keepChord ? event.key : redactKeyValue(event.key) }
+      : {}),
     ...(event.text !== undefined
       ? { text: redactUnicodeClasses(event.text) }
       : {}),
-    ...(event.violation
-      ? {
-          violation: {
-            check: event.violation.check,
-            detail: event.violation.detail.replaceAll(
-              /"[^"]*"/gu,
-              '"<redacted>"'
-            ),
-            ...(event.violation.reason !== undefined
-              ? { reason: event.violation.reason }
-              : {}),
-            signature: event.violation.signature,
-          },
-        }
-      : {}),
+    ...(event.violation ? { violation: redactViolation(event.violation) } : {}),
   };
 }
 
+function materializeRootBlocks(
+  doc: DocumentValue,
+  root: string
+): ReadonlyArray<Record<string, unknown>> {
+  if (root && root !== 'main') {
+    const named =
+      doc.roots && Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined;
+    return named ?? [];
+  }
+  return chunkedToArray(getDocMainChunks(doc));
+}
+
 export interface CrashCapsuleRecorder {
-  readonly clear: (
-    nextInitialDocument: ReadonlyArray<Record<string, unknown>>
-  ) => void;
+  readonly clear: (nextInitialDoc: DocumentValue) => void;
   readonly exportCapsule: (
-    finalDocument: ReadonlyArray<Record<string, unknown>>,
+    finalDoc: DocumentValue,
     finalSelection: Range | null,
     options?: CrashCapsuleOptions
   ) => CrashCapsuleV1;
   readonly push: (
     event: Omit<CrashCapsuleEvent, 'dtMs' | 'seq'>,
-    currentDocument?: ReadonlyArray<Record<string, unknown>>
+    docAfter?: DocumentValue
   ) => void;
 }
 
@@ -300,51 +337,53 @@ function nowMs(): number {
     : Date.now();
 }
 
-/** Creates a 64-event ring-buffer recorder for zero-PII browser crash capsules. */
+/** Creates an O(1)-per-event 64-event ring-buffer recorder for zero-PII browser crash capsules. */
 export function createCrashCapsuleRecorder(params: {
   readonly getViewport: () => {
     readonly height: number;
     readonly width: number;
   };
-  readonly initialDocument: ReadonlyArray<Record<string, unknown>>;
+  readonly initialDoc: DocumentValue;
   readonly isVirtualized: boolean;
   readonly root: string;
 }): CrashCapsuleRecorder {
   let startedAt = nowMs();
   let seq = 0;
   let droppedEvents = 0;
-  let initialDoc = redactDocumentValue(params.initialDocument, false);
+  let initialDoc: DocumentValue = params.initialDoc;
+  let lastDoc: DocumentValue = params.initialDoc;
   const events: CrashCapsuleEvent[] = [];
-  const docSnapshots: Array<Array<Record<string, unknown>> | null> = [];
+  const slotDocs: DocumentValue[] = [];
   const violations: PhysicsViolation[] = [];
 
-  const push: CrashCapsuleRecorder['push'] = (rawEvent, currentDocument) => {
+  const push: CrashCapsuleRecorder['push'] = (rawEvent, docAfter) => {
     seq += 1;
+    if (docAfter !== undefined) {
+      lastDoc = docAfter;
+    }
     const entry: CrashCapsuleEvent = {
       ...rawEvent,
       dtMs: Math.max(0, Math.round(nowMs() - startedAt)),
       ...(rawEvent.selectionBefore !== undefined
-        ? { selectionBefore: cloneRange(rawEvent.selectionBefore) }
+        ? { selectionBefore: cloneRangeSafe(rawEvent.selectionBefore) }
         : {}),
       ...(rawEvent.selectionAfter !== undefined
-        ? { selectionAfter: cloneRange(rawEvent.selectionAfter) }
+        ? { selectionAfter: cloneRangeSafe(rawEvent.selectionAfter) }
         : {}),
       seq,
     };
 
     if (events.length >= CRASH_CAPSULE_CAPACITY) {
       events.shift();
-      const evictedSnap = docSnapshots.shift();
-      if (evictedSnap) {
-        initialDoc = evictedSnap;
+      const evictedDoc = slotDocs.shift();
+      if (evictedDoc !== undefined) {
+        initialDoc = evictedDoc;
       }
       droppedEvents += 1;
     }
 
     events.push(entry);
-    docSnapshots.push(
-      currentDocument ? redactDocumentValue(currentDocument, false) : null
-    );
+    slotDocs.push(lastDoc);
     if (entry.violation) {
       if (violations.length >= CRASH_CAPSULE_CAPACITY) {
         violations.shift();
@@ -354,27 +393,38 @@ export function createCrashCapsuleRecorder(params: {
   };
 
   return {
-    clear: (nextInitialDocument) => {
+    clear: (nextInitialDoc) => {
       startedAt = nowMs();
       seq = 0;
       droppedEvents = 0;
-      initialDoc = redactDocumentValue(nextInitialDocument, false);
+      initialDoc = nextInitialDoc;
+      lastDoc = nextInitialDoc;
       events.length = 0;
-      docSnapshots.length = 0;
+      slotDocs.length = 0;
       violations.length = 0;
     },
-    exportCapsule: (finalDocument, finalSelection, options = {}) => {
+    exportCapsule: (finalDoc, finalSelection, options = {}) => {
       const redactText = options.redactText !== false;
-      const outEvents = events.map((ev) => redactEvent(ev, redactText));
+      // If eviction stranded leading commit events whose causing input was already dropped,
+      // advance exportInitialDoc past those commits so replay starts from the exact pre-event state.
+      let startIdx = 0;
+      let exportInitialDoc = initialDoc;
+      if (droppedEvents > 0) {
+        while (
+          startIdx < events.length &&
+          events[startIdx]?.kind === 'commit'
+        ) {
+          const snap = slotDocs[startIdx];
+          if (snap !== undefined) exportInitialDoc = snap;
+          startIdx += 1;
+        }
+      }
+      const survivingEvents = startIdx > 0 ? events.slice(startIdx) : events;
+      const outEvents = survivingEvents.map((ev) =>
+        redactEvent(ev, redactText)
+      );
       const outViolations = violations.map((v) =>
-        redactText
-          ? {
-              check: v.check,
-              detail: v.detail.replaceAll(/"[^"]*"/gu, '"<redacted>"'),
-              ...(v.reason !== undefined ? { reason: v.reason } : {}),
-              signature: v.signature,
-            }
-          : v
+        redactText ? redactViolation(v) : v
       );
       return {
         capacity: CRASH_CAPSULE_CAPACITY,
@@ -385,10 +435,16 @@ export function createCrashCapsuleRecorder(params: {
           viewport: params.getViewport(),
         },
         events: outEvents,
-        finalDocument: redactDocumentValue(finalDocument, redactText),
-        finalSelection: cloneRange(finalSelection),
+        finalDocument: redactDocumentValue(
+          materializeRootBlocks(finalDoc, params.root),
+          redactText
+        ),
+        finalSelection: cloneRangeSafe(finalSelection),
         formatVersion: 1,
-        initialDocument: redactDocumentValue(initialDoc, redactText),
+        initialDocument: redactDocumentValue(
+          materializeRootBlocks(exportInitialDoc, params.root),
+          redactText
+        ),
         kind: 'editor-crash-capsule',
         redacted: redactText,
         violations: outViolations,

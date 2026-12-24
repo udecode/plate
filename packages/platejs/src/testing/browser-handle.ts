@@ -56,12 +56,15 @@ import type {
   MountInspection,
 } from '../dom/types';
 import {
+  clonePointSafe,
+  cloneRangeSafe,
   type CrashCapsuleModifier,
   type CrashCapsuleOptions,
   type CrashCapsuleV1,
   createCrashCapsuleRecorder,
 } from './crash-capsule';
 import {
+  collectSchemaNodeText,
   createPhysicsMonitor,
   type PhysicsCheckOptions,
   type PhysicsCheckReport,
@@ -318,11 +321,7 @@ function clonePoint(point: Point): Point {
 function cloneRange(
   range: { readonly anchor: Point; readonly focus: Point } | null | undefined
 ): Range | null {
-  if (!range) return null;
-  return {
-    anchor: clonePoint(range.anchor),
-    focus: clonePoint(range.focus),
-  };
+  return cloneRangeSafe(range);
 }
 
 function isRangeSelection(
@@ -348,12 +347,7 @@ function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
 }
 
 function collectNodeText(node: Descendant, schema?: CompiledSchema): string {
-  if (isTextNode(node)) return node.text;
-  if (schema) {
-    const behavior = schema.getElementBehavior(node);
-    if (!behavior.selectable || behavior.void) return '';
-  }
-  return node.children.map((child) => collectNodeText(child, schema)).join('');
+  return collectSchemaNodeText(node, schema);
 }
 
 function findFirstLeafPoint(
@@ -607,18 +601,6 @@ export function browserHandle(options: MountInspection): () => void {
   let repairScheduled = false;
   let skipSelectionSync = false;
   let nativeInputActive = false;
-  const idleWaiters = new Set<() => void>();
-  const flushIdleWaiters = () => {
-    if (idleWaiters.size === 0) return;
-    if (options.hasPendingDOMSelectionImport()) return;
-    for (const resolveWaiter of [...idleWaiters]) {
-      idleWaiters.delete(resolveWaiter);
-      resolveWaiter();
-    }
-  };
-  const readCurrentDocumentBlocks = (): ReadonlyArray<
-    Record<string, unknown>
-  > => childrenGet(editor, root);
   const readCurrentModelRange = (): Range | null => {
     const sel = selectionGet(editor);
     if (!sel || sel.kind !== 'text') return null;
@@ -627,8 +609,8 @@ export function browserHandle(options: MountInspection): () => void {
     const viewRoot = root === 'main' ? undefined : root;
     if (selRoot !== viewRoot) return null;
     return {
-      anchor: clonePoint(sel.anchor),
-      focus: clonePoint(sel.focus),
+      anchor: clonePointSafe(sel.anchor),
+      focus: clonePointSafe(sel.focus),
     };
   };
   const crashCapsule = createCrashCapsuleRecorder({
@@ -636,7 +618,7 @@ export function browserHandle(options: MountInspection): () => void {
       height: editable.ownerDocument.defaultView?.innerHeight ?? 0,
       width: editable.ownerDocument.defaultView?.innerWidth ?? 0,
     }),
-    initialDocument: readCurrentDocumentBlocks(),
+    initialDoc: valueGet(editor),
     isVirtualized: slotView.isVirtualized,
     root: root ?? 'main',
   });
@@ -1683,13 +1665,10 @@ export function browserHandle(options: MountInspection): () => void {
     }
     isComposing = true;
     nativeInputActive = true;
-    crashCapsule.push(
-      {
-        kind: 'compositionstart',
-        selectionBefore: readCurrentModelRange(),
-      },
-      readCurrentDocumentBlocks()
-    );
+    crashCapsule.push({
+      kind: 'compositionstart',
+      selectionBefore: readCurrentModelRange(),
+    });
     pushKernelTrace('compositionstart', {
       intent: 'composition',
       nativeAllowed: true,
@@ -1711,14 +1690,11 @@ export function browserHandle(options: MountInspection): () => void {
       typeof (rawEvent as CompositionEvent).data === 'string'
         ? (rawEvent as CompositionEvent).data
         : undefined;
-    crashCapsule.push(
-      {
-        kind: 'compositionend',
-        selectionAfter: readCurrentModelRange(),
-        ...(compData !== undefined ? { text: compData } : {}),
-      },
-      readCurrentDocumentBlocks()
-    );
+    crashCapsule.push({
+      kind: 'compositionend',
+      selectionAfter: readCurrentModelRange(),
+      ...(compData !== undefined ? { text: compData } : {}),
+    });
     pushKernelTrace('compositionend', {
       intent: 'composition',
       nativeAllowed: true,
@@ -1728,7 +1704,7 @@ export function browserHandle(options: MountInspection): () => void {
     });
   };
   const onFocusTrace = () => {
-    physicsMonitor?.recordBaselineScroll();
+    physicsMonitor?.noteFocus();
     crashCapsule.push({
       kind: 'focus',
       selectionAfter: readCurrentModelRange(),
@@ -1738,6 +1714,7 @@ export function browserHandle(options: MountInspection): () => void {
     const prevState = isComposing ? 'composition' : 'idle';
     isComposing = false;
     nativeInputActive = false;
+    physicsMonitor?.noteBlur();
     crashCapsule.push({
       kind: 'blur',
       selectionBefore: readCurrentModelRange(),
@@ -1749,7 +1726,7 @@ export function browserHandle(options: MountInspection): () => void {
       stateBefore: prevState,
     });
   };
-  const onDocScroll = () => {
+  const onUserScrollIntent = () => {
     physicsMonitor?.noteExplicitScroll();
   };
   const onDocPointerDown = (rawEvent: Event) => {
@@ -1789,16 +1766,13 @@ export function browserHandle(options: MountInspection): () => void {
     if (event.ctrlKey) modifiers.push('ctrl');
     if (event.metaKey) modifiers.push('meta');
     if (event.shiftKey) modifiers.push('shift');
-    crashCapsule.push(
-      {
-        ...(event.code ? { code: event.code } : {}),
-        ...(key ? { key } : {}),
-        kind: 'keydown',
-        ...(modifiers.length > 0 ? { modifiers } : {}),
-        selectionBefore: readCurrentModelRange(),
-      },
-      readCurrentDocumentBlocks()
-    );
+    crashCapsule.push({
+      ...(event.code ? { code: event.code } : {}),
+      ...(key ? { key } : {}),
+      kind: 'keydown',
+      ...(modifiers.length > 0 ? { modifiers } : {}),
+      selectionBefore: readCurrentModelRange(),
+    });
 
     if (key === 'Backspace' || key === 'Delete') {
       const isExpanded =
@@ -2117,15 +2091,12 @@ export function browserHandle(options: MountInspection): () => void {
       typeof event.data === 'string'
         ? event.data
         : (event.dataTransfer?.getData('text/plain') ?? undefined);
-    crashCapsule.push(
-      {
-        ...(event.inputType ? { inputType: event.inputType } : {}),
-        kind: 'beforeinput',
-        selectionBefore: readCurrentModelRange(),
-        ...(inputText !== undefined ? { text: inputText } : {}),
-      },
-      readCurrentDocumentBlocks()
-    );
+    crashCapsule.push({
+      ...(event.inputType ? { inputType: event.inputType } : {}),
+      kind: 'beforeinput',
+      selectionBefore: readCurrentModelRange(),
+      ...(inputText !== undefined ? { text: inputText } : {}),
+    });
     pendingBeforeInputTextInsert = classified.intent === 'text-insert';
     const cmdKind =
       classified.command && typeof classified.command.kind === 'string'
@@ -2230,6 +2201,10 @@ export function browserHandle(options: MountInspection): () => void {
     }
     const selBefore = cloneSelectionForTrace(selectionGet(editor));
     pendingCutSelBefore = selBefore;
+    crashCapsule.push({
+      kind: 'cut',
+      selectionBefore: readCurrentModelRange(),
+    });
     pendingCutEntry = pushKernelTrace('cut', {
       command: { kind: 'delete-slice' },
       commandDefinition: {
@@ -2323,6 +2298,14 @@ export function browserHandle(options: MountInspection): () => void {
     }
     sawBeforeInputInsertData = false;
     const selBefore = cloneSelectionForTrace(selectionGet(editor));
+    const pasteText =
+      (rawEvent as ClipboardEvent).clipboardData?.getData('text/plain') ||
+      undefined;
+    crashCapsule.push({
+      kind: 'paste',
+      selectionBefore: readCurrentModelRange(),
+      ...(pasteText !== undefined ? { text: pasteText } : {}),
+    });
     const entry = pushKernelTrace('paste', {
       command: { kind: 'insert-data' },
       commandDefinition: {
@@ -2378,6 +2361,13 @@ export function browserHandle(options: MountInspection): () => void {
     ) {
       return;
     }
+    const dropText =
+      (rawEvent as DragEvent).dataTransfer?.getData('text/plain') || undefined;
+    crashCapsule.push({
+      kind: 'drop',
+      selectionBefore: readCurrentModelRange(),
+      ...(dropText !== undefined ? { text: dropText } : {}),
+    });
     const entry = pushKernelTrace('drop', {
       command: { kind: 'insert-data' },
       commandDefinition: {
@@ -2442,7 +2432,14 @@ export function browserHandle(options: MountInspection): () => void {
   editable.addEventListener('paste', onPasteTrace, true);
   editable.addEventListener('drop', onDropTrace, true);
   doc.addEventListener('selectionchange', onSelectionChangeTrace);
-  doc.addEventListener('scroll', onDocScroll, { capture: true, passive: true });
+  doc.addEventListener('wheel', onUserScrollIntent, {
+    capture: true,
+    passive: true,
+  });
+  doc.addEventListener('touchmove', onUserScrollIntent, {
+    capture: true,
+    passive: true,
+  });
   doc.addEventListener('pointerdown', onDocPointerDown, true);
 
   const MutationObserverCtor = (
@@ -2503,20 +2500,16 @@ export function browserHandle(options: MountInspection): () => void {
       getDOMSelection: resolveDOMSelectionRange,
       getInputState: () => handle.getInputState(),
       getModelRange: () => handle.getSelection(),
-      getPathByNodeKey: (nodeKey: NodeKey) =>
-        findPathByNodeKey(editor, nodeKey, childrenGet(editor, root), root),
       isComposing: () => isComposing,
+      isVirtualized: slotView.isVirtualized,
       root,
     },
     (violation) => {
-      crashCapsule.push(
-        {
-          kind: 'physics-violation',
-          selectionAfter: readCurrentModelRange(),
-          violation,
-        },
-        readCurrentDocumentBlocks()
-      );
+      crashCapsule.push({
+        kind: 'physics-violation',
+        selectionAfter: readCurrentModelRange(),
+        violation,
+      });
     }
   );
 
@@ -2562,14 +2555,13 @@ export function browserHandle(options: MountInspection): () => void {
           selectionAfter: readCurrentModelRange(),
           ...(stepKinds.length > 0 ? { stepKinds } : {}),
         },
-        readCurrentDocumentBlocks()
+        commit.after
       );
     }
     if (!skipSelectionSync && (commit.docChanged || commit.sessionSwapped)) {
       syncTextHostsAndRepair(commit.selectionChanged || commit.docChanged);
     }
     physicsMonitor?.onCommit(commit);
-    flushIdleWaiters();
   });
 
   const findExternalTextSurface = (pt: Point): HTMLElement | null => {
@@ -2696,7 +2688,7 @@ export function browserHandle(options: MountInspection): () => void {
       return physicsMonitor.check(checkOptions);
     },
     clearCrashCapsule: () => {
-      crashCapsule.clear(readCurrentDocumentBlocks());
+      crashCapsule.clear(valueGet(editor));
     },
     clearKernelTrace: () => {
       kernelTrace.length = 0;
@@ -3028,7 +3020,7 @@ export function browserHandle(options: MountInspection): () => void {
       capsuleOptions?: CrashCapsuleOptions
     ): CrashCapsuleV1 =>
       crashCapsule.exportCapsule(
-        readCurrentDocumentBlocks(),
+        valueGet(editor),
         handle.getSelection(),
         capsuleOptions
       ),
@@ -3341,6 +3333,7 @@ export function browserHandle(options: MountInspection): () => void {
       path: Path,
       align: 'center' | 'end' | 'nearest' | 'start' = 'center'
     ): boolean => {
+      physicsMonitor?.noteExplicitScroll();
       const el = resolveElementByPath(editable, editor, slotView, path, root);
       if (el) {
         el.scrollIntoView?.({ block: align });
@@ -3526,34 +3519,12 @@ export function browserHandle(options: MountInspection): () => void {
     waitForIdle: (): Promise<void> => {
       if (destroyed) return Promise.resolve();
       const win = doc.defaultView;
-      const afterFrame = (cb: () => void) => {
-        if (win && typeof win.requestAnimationFrame === 'function') {
-          win.requestAnimationFrame(() => cb());
-        } else {
-          queueMicrotask(cb);
-        }
-      };
-      return new Promise<void>((resolveWaiter) => {
-        afterFrame(() => {
-          if (destroyed || !options.hasPendingDOMSelectionImport()) {
-            resolveWaiter();
-            return;
-          }
-          const done = () => {
-            idleWaiters.delete(done);
-            resolveWaiter();
-          };
-          idleWaiters.add(done);
-          afterFrame(() => {
-            if (!idleWaiters.has(done)) return;
-            if (destroyed || !options.hasPendingDOMSelectionImport()) {
-              done();
-              return;
-            }
-            afterFrame(done);
-          });
+      if (win && typeof win.requestAnimationFrame === 'function') {
+        return new Promise<void>((resolveWaiter) => {
+          win.requestAnimationFrame(() => resolveWaiter());
         });
-      });
+      }
+      return Promise.resolve();
     },
     flush,
   };
@@ -3562,10 +3533,6 @@ export function browserHandle(options: MountInspection): () => void {
 
   return () => {
     destroyed = true;
-    for (const resolveWaiter of [...idleWaiters]) {
-      idleWaiters.delete(resolveWaiter);
-      resolveWaiter();
-    }
     registerTextHostRepair(null);
     mutationObserver?.disconnect();
     editable.removeEventListener('compositionstart', onCompositionStart, true);
@@ -3582,7 +3549,8 @@ export function browserHandle(options: MountInspection): () => void {
     editable.removeEventListener('paste', onPasteTrace, true);
     editable.removeEventListener('drop', onDropTrace, true);
     doc.removeEventListener('selectionchange', onSelectionChangeTrace);
-    doc.removeEventListener('scroll', onDocScroll, true);
+    doc.removeEventListener('wheel', onUserScrollIntent, true);
+    doc.removeEventListener('touchmove', onUserScrollIntent, true);
     doc.removeEventListener('pointerdown', onDocPointerDown, true);
     unsub();
     for (const anchorHandle of rangeAnchors.values()) {
