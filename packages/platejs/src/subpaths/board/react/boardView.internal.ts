@@ -446,10 +446,14 @@ const subscribeTo = (listeners: Set<() => void>) => (listener: () => void) => {
 
 export const SHAPES_EDITABLE = `[data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] [data-editor="true"][contenteditable="true"]`;
 
-// Prepending a private layer keeps both rules below every host CSS layer and
-// unlayered stylesheet, and keeps them paired so a strict style-src-elem CSP
-// that blocks the sheet still leaves visible shapes and handles clickable.
-const SHAPE_POINTER_EVENTS_RULE = `@layer board-shapes { :where([data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] > [data-editor="true"] > div) { left: 0; pointer-events: none; position: absolute; top: 0; } :where([data-board-shape]) { pointer-events: auto; } :where([data-board-fill-host="true"]) { height: 100%; } }`;
+// Prepending a private layer keeps the pointer-events and fill-host rules below
+// every host CSS layer and unlayered stylesheet, and keeps them paired so a
+// strict style-src-elem CSP that blocks the sheet still leaves visible shapes
+// and handles clickable. Keeping the shape slot origin reset unlayered with
+// !important prevents host block-spacing rules (such as
+// `[data-editor] > :not(:first-child)`) from offsetting shapes when a relative
+// `wrapNode` wrapper is present.
+const SHAPE_POINTER_EVENTS_RULE = `@layer board-shapes { :where([data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] > [data-editor="true"] > div) { pointer-events: none; } :where([data-board-shape]) { pointer-events: auto; } :where([data-board-fill-host="true"]) { height: 100%; } } :where([data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] > [data-editor="true"] > div) { border: 0 !important; left: 0 !important; margin: 0 !important; padding: 0 !important; position: absolute !important; top: 0 !important; }`;
 
 const mountedPointerStyles = new WeakMap<
   Document | ShadowRoot,
