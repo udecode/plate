@@ -27,12 +27,43 @@ const markdownFilePattern = /\.mdx?$/;
 const docPlaceholderCommentPattern =
   /\/\/\s*(?:your\s+\w+\s+here|TODO\b|FIXME\b)/iu;
 const brokenInlineTripleBacktickPattern = /(?<!`)`\s*```\s*`(?!`)/u;
+const comingSoonStubPattern = /\bcoming\s+soon\b/iu;
+const privateRepoLeakPattern = /\b(?:private-apps\/|plate-private\b)/iu;
+const archiveOrCnDocPattern =
+  /(?:^|\/)(?:changelog|releases|migration)\/|\.cn\.mdx$/iu;
 
 function auditProseInlineFences(source, file, issues) {
+  const isLivePublicDoc =
+    file.startsWith('content/docs/') && !archiveOrCnDocPattern.test(file);
+  const bodyWithoutFrontmatter = source.replace(
+    /^---\r?\n[\s\S]*?\r?\n---/u,
+    ''
+  );
+  if (isLivePublicDoc && bodyWithoutFrontmatter.trim().length === 0) {
+    issues.push({
+      column: 1,
+      file,
+      line: 1,
+      reason:
+        'empty public docs stub; publish real content or delete the stub page',
+    });
+  }
+
   const lines = source.split(/\r?\n/);
   let openFence = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
+    if (isLivePublicDoc) {
+      const privateLeak = privateRepoLeakPattern.exec(line);
+      if (privateLeak) {
+        issues.push({
+          column: privateLeak.index + 1,
+          file,
+          line: index + 1,
+          reason: `private repository reference "${privateLeak[0]}" in public docs; remove private-repo paths and commands`,
+        });
+      }
+    }
     const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
@@ -48,6 +79,18 @@ function auditProseInlineFences(source, file, issues) {
       continue;
     }
     if (openFence) continue;
+    if (isLivePublicDoc) {
+      const stubMatch = comingSoonStubPattern.exec(line);
+      if (stubMatch) {
+        issues.push({
+          column: stubMatch.index + 1,
+          file,
+          line: index + 1,
+          reason:
+            '"coming soon" placeholder stub in public docs; document shipped behavior or remove the placeholder',
+        });
+      }
+    }
     const match = brokenInlineTripleBacktickPattern.exec(line);
     if (match) {
       issues.push({
