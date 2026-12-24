@@ -1214,7 +1214,6 @@ async function checkPlateDocsHouseStyle(
         () => ''
       ),
       {
-        releaseIndex: () => 'Releases',
         toolbarButtonsCatalog: () => 'Catalog',
       }
     );

@@ -5,6 +5,7 @@ import {
   getProSliceSyncCommand,
   PRO_SLICES,
 } from '../app/(app)/account/account-catalog.ts';
+import releaseIndexData from '../generated/release-index.json' with { type: 'json' };
 import {
   type EditorComparisonLocale,
   renderEditorComparisonMatrixMarkdown,
@@ -18,6 +19,7 @@ import {
   DOCS_TIERS,
   getDocsTier,
 } from './pricing.ts';
+import { renderReleaseIndexMarkdown } from './releases.ts';
 import { buildSetupPrompt } from './setup-prompts.ts';
 import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
 
@@ -51,7 +53,6 @@ export type ReferenceTagMatch = {
 };
 
 export type MdxPrimitiveRenderers = {
-  releaseIndex?: () => string;
   toolbarButtonsCatalog?: () => string;
 };
 
@@ -423,11 +424,8 @@ export function replaceMdxPrimitives(
 
       return command ? `\`\`\`bash\n${command}\n\`\`\`` : '';
     })
-    .replace(
-      RELEASE_INDEX_TAG_REGEX,
-      () =>
-        renderers?.releaseIndex?.() ??
-        'See [Plate Releases](https://github.com/udecode/plate/releases) for the full release history.'
+    .replace(RELEASE_INDEX_TAG_REGEX, () =>
+      renderReleaseIndexMarkdown(releaseIndexData)
     )
     .replace(
       TOOLBAR_BUTTONS_CATALOG_TAG_REGEX,

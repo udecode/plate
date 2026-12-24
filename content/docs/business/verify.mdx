@@ -46,6 +46,7 @@ jobs:
           entry: src/editor.ts
           suites: auto
           sarif-file: .plate-verify/results.sarif
+          comment-pr: 'true'
         env:
           PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
       - uses: github/codeql-action/upload-sarif@v3

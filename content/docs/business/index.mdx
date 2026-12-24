@@ -1,27 +1,24 @@
 ---
 title: Plate Business
-description: Add 4 self-hosted security packs to Plate Pro and run plate verify in CI with 37 available security checks.
+description: Add 4 self-hosted security packs to Plate Pro and run plate verify in your own CI.
 ---
 
 <TierCallout tier="business" />
 
-- **Everything in [Plate Pro](/docs/pro).** Templates ship baseline security. Business adds standalone packs and updates for your own apps.
-- **4 copy-owned security packs.** Sync the `@plate-business/*` modules and the `plate-security-hardening` skill into your repo.
-- **`plate verify` in your CI.** Run 6 suites with 37 available security checks without sending documents to Plate.
-- **Plan for beta upgrades.** APIs can change before 54.0.0. Use `plate-upgrade` and follow [release notes](/docs/releases) to update your app.
+- **Everything in [Plate Pro](/docs/pro).** Templates ship baseline security. Business adds 4 standalone packs for your own apps.
+- **`plate verify` in your CI.** Run up to 37 security checks without sending documents to Plate.
+- **Plan for beta upgrades.** APIs can change before 54.0.0. Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
 
-## Install Business packs and skill
+## Security packs
 
 | Pack | What it does |
 | --- | --- |
-| [Security Kernel](/docs/business/security-kernel) | Enforce sharing permissions, redact content on the wire, and record access in a WORM audit log with signed evidence export. |
-| [Agent Security](/docs/business/agent-security) | Limit what agents can read, change, and send to tools across propose-only sandboxes and MCP Apps. |
-| [Compliance PDF](/docs/business/compliance-pdf) | Remove sensitive text, image regions, and metadata from PDF exports with signed Ed25519/HMAC attestations. |
-| [Records Security](/docs/business/records-security) | Optional extension restricting access to rows, fields, portals, and linked records. |
+| [Security Kernel](/docs/business/security-kernel) | Enforce sharing permissions, redact content on the wire, and keep a WORM audit log. |
+| [Agent Security](/docs/business/agent-security) | Limit what agents can read, change, and send to tools. |
+| [Compliance PDF](/docs/business/compliance-pdf) | Remove sensitive text, image regions, and metadata from signed PDF exports. |
+| [Records Security](/docs/business/records-security) | Restrict access to rows, fields, portals, and linked records. |
 
-Start with Security Kernel. The other three packs each depend on it alone.
-
-[Set up your API key and registry](/docs/pro/installation), then sync the packs you need. This command installs all 4 in `src/server/plate-security/`.
+Start with Security Kernel. The other three depend on it alone. This command installs all 4 in `src/server/plate-security/`:
 
 ```bash
 npx @platejs/cli@beta sync \
@@ -31,86 +28,40 @@ npx @platejs/cli@beta sync \
   @plate-business/compliance-pdf
 ```
 
-Sync the `plate-security-hardening` skill for your coding agent.
+[Installation](/docs/pro/installation) covers the API key, the registry, and the `plate-security-hardening` skill.
 
-```bash
-npx @platejs/cli@beta skills sync \
-  --registry https://api.platejs.org/skills/business \
-  --token-env PLATE_API_KEY
-```
+## What plate verify checks
 
-### Wire-redaction scope
+[See a failing PR and SARIF alert on GitHub](https://github.com/udecode/plate-verify-demo/pull/1)
 
-Use `SyncServerOptions.lens` to redact blocks or text for live readers, reviewers, and editors. Use `SyncServerOptions.projectRead` for read-only peers, server reads, agents, and exports. For separate counterparty rooms, see [Security Kernel](/docs/business/security-kernel).
-
-## Four verification boundaries
-
-`plate verify` combines property-based editor fuzzing, adversarial breach probes, and shrunk counterexamples. Its 37 available security checks cover all 4 packs. Each run prints how many suites and probes ran and how many it skipped. `--suite auto` skips `browser-editor`, `browser-ime`, and packs you have not configured.
-
-| Boundary | What `plate verify` checks |
+| Boundary | What it checks |
 | --- | --- |
 | Data access | Hidden blocks, comments, rows, and fields stay private on the wire. |
 | AI and embedded apps | Agents and MCP widgets stay within propose-only and CSP permissions. |
 | Approvals and audit | Reviews pin the exact revision and audit records resist tampering. |
 | Imports and exports | Untrusted files stay isolated. Compliance PDFs omit redacted bytes and reject 1-byte tampering. |
 
-[See all 37 available security checks](/docs/business/verify#complete-37-check-coverage-table), or inspect a [failing PR and SARIF alert on GitHub](https://github.com/udecode/plate-verify-demo/pull/1).
+Each run reports the checks it ran and skipped. See the [complete coverage table](/docs/business/verify#complete-37-check-coverage-table).
 
-## `plate verify` CI and GitHub Action
-
-Run `plate verify` locally or in any CI runner with your Business API key (`PLATE_VERIFY_KEY`) or an offline Ed25519 JWT (`--offline --license-jwt`). See [Plate Verify CI](/docs/business/verify) for suite flags, license caching, baselines, `--emit-test`, and SARIF setup.
+## Run it in CI
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
+PLATE_VERIFY_KEY=$PLATE_API_KEY \
+  npx @platejs/cli@beta verify \
+  --suite auto
 ```
 
-### GitHub Actions (`udecode/plate-verify-action@v1`)
+To post PR summaries and upload SARIF results, copy the [full GitHub Actions workflow](/docs/business/verify#quickstart).
 
-Add the composite action to your pull-request workflow to post PR summaries and upload SARIF results:
+## Security and procurement
 
-```yaml title=".github/workflows/plate-verify.yml"
-name: Plate Verify
+| Need | Where |
+| --- | --- |
+| Invoice or PO | [Request a prepaid annual invoice](/pricing?from=docs&tier=business#business-invoice). Access starts when payment clears. |
+| Security review | [Security & Procurement Sheet](/security). Self-hosted modules never phone home, and `plate verify` runs for up to 72h on a cached license. |
+| Terms | [Terms](/terms), [License](/docs/license), and [Privacy](/privacy). |
+| Net-30, MSA, or OEM | [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev). No sales call required. |
 
-on:
-  pull_request:
+These tools support your internal security controls and testing. They are not legal advice, a HIPAA BAA, or regulatory certification.
 
-permissions:
-  contents: read
-  pull-requests: write
-  security-events: write
-
-jobs:
-  verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - uses: udecode/plate-verify-action@v1
-        with:
-          entry: src/editor.ts
-          suites: auto
-          sarif-file: .plate-verify/results.sarif
-          comment-pr: 'true'
-        env:
-          PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
-      - uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: .plate-verify/results.sarif
-```
-
-## B2B trust and procurement
-
-- **Hosting.** Run on Cloudflare, Vercel with a sync server, or a private network with Postgres. Installed runtime modules make zero calls back to Plate.
-- **License check.** `plate verify` sends only `PLATE_VERIFY_KEY` and caches an Ed25519 license JWT locally with 72h outage grace. Use `--offline --license-jwt` for zero network calls.
-- **Security & procurement sheet.** Print the [Security & Procurement Sheet](/security). It covers what stays in your infrastructure, SOC 2 scope, API key hashing, DPA requests, and vulnerability disclosure.
-- **Billing.** Start from [Pricing](/pricing?from=docs), or request a [prepaid annual invoice and PO at $4,990/yr](/pricing?from=docs&tier=business#business-invoice). Standard click-through Terms apply, including our 14-day documented supported-stack guarantee and 30-day written notice-and-cure period for license breaches. Access starts once payment clears.
-- **Seller.** UDECODE SRL, Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium. VAT BE0775.660.203. Belgian domestic B2B invoices support Peppol.
-- **Enterprise / OEM.** Email [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev) for Net-30/wire terms, custom MSA/DPA, OEM redistribution, or multi-entity licensing. Handled over email with no sales call required, plus an optional 15-min diligence call for Business and Enterprise buyers.
-- **Founding Plus.** Lifetime buyers get 20% off when upgrading to Business.
-- **Scope.** These tools support your internal security controls and testing. They do not provide legal advice, a HIPAA BAA, or regulatory certification.
-
-Review the [License](/docs/license), [Terms of Service](/terms), [Privacy Policy](/privacy), [Security](/security), and [Pricing](/pricing), or [manage API keys and developers](/account).
+Compare plans on [Pricing](/pricing) or manage keys and developers in [Account](/account).

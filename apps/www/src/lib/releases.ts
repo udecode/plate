@@ -1,11 +1,12 @@
 export type ReleaseIndexRelease = {
   content: string;
+  contributors: Array<{ url: string; username: string }>;
   date: string;
   packageTag?: string;
   tag: string;
   title: string;
   url: string;
-  versionPackagePrUrl?: string;
+  versionPackagePrUrl: string;
 };
 
 export type ReleaseMajorGroup<
@@ -15,9 +16,11 @@ export type ReleaseMajorGroup<
   releases: TRelease[];
 };
 
-export const NUMBER_OF_CURRENT_RELEASE_MAJORS = 2;
+export const GITHUB_RELEASES_URL = 'https://github.com/udecode/plate/releases';
+export const INITIAL_RELEASE_COUNT = 20;
+export const NUMBER_OF_CURRENT_RELEASE_MAJORS = 1;
 
-export const releaseDateFormatter = new Intl.DateTimeFormat('en-US', {
+const releaseDateFormatter = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
   month: 'short',
   timeZone: 'UTC',
@@ -25,6 +28,10 @@ export const releaseDateFormatter = new Intl.DateTimeFormat('en-US', {
 });
 
 const releaseMajorPattern = /^v?(\d+)(?:\.|$)/;
+const releaseFooterPattern = /\n*\[`(?:CHANGELOG|v[^`]+)`\]\([^)]+\)[^\n]*$/;
+const compareUrlPattern = /\]\((https:\/\/[^)]+\/compare\/[^)]+)\)/;
+const patchHeadingPattern = /^### Bug Fixes\n+/gm;
+const releaseHeadingPattern = /^### .+$/gm;
 
 export function formatReleaseDate(date: string) {
   return releaseDateFormatter.format(new Date(date));
@@ -52,8 +59,35 @@ export function getReleaseMajor(
   return releaseMajorPattern.exec(release.tag)?.[1];
 }
 
-export function getReleaseMajorAnchor(major: string) {
-  return `release-major-v${major}`;
+/**
+ * Splits generated release content into its notes and compare link, and drops
+ * the "Bug Fixes" headings from a release that has no other kind of change.
+ */
+export function getReleaseNotes({
+  content,
+}: Pick<ReleaseIndexRelease, 'content'>) {
+  const footer = releaseFooterPattern.exec(content)?.[0] ?? '';
+  const notes = content.slice(0, content.length - footer.length);
+  const headings = notes.match(releaseHeadingPattern) ?? [];
+
+  return {
+    compareUrl: compareUrlPattern.exec(footer)?.[1],
+    notes: headings.every((heading) => heading === '### Bug Fixes')
+      ? notes.replace(patchHeadingPattern, '')
+      : notes,
+  };
+}
+
+export function renderReleaseIndexMarkdown(
+  releases: ReadonlyArray<Pick<ReleaseIndexRelease, 'date' | 'tag' | 'url'>>
+) {
+  return [
+    ...releases
+      .slice(0, INITIAL_RELEASE_COUNT)
+      .map(({ date, tag, url }) => `- [${tag}](${url}) (${date})`),
+    '',
+    `[All releases on GitHub](${GITHUB_RELEASES_URL})`,
+  ].join('\n');
 }
 
 export function getReleaseMajorGroups<

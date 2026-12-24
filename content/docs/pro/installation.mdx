@@ -100,6 +100,12 @@ Sync one specific skill with `--skills`:
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
 ```
 
+Plate Business adds the `plate-security-hardening` skill at its own endpoint:
+
+```bash
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+```
+
 ## 6. Invite developers to the `plate-plus` GitHub org
 
 Full template repositories (`Plate Space`, `Paper`, `Plate Agent`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.

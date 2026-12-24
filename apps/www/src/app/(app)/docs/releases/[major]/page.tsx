@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 
 import releaseIndexData from '@/generated/release-index.json';
 import { createOgImageUrl } from '@/lib/og-signature';
-import { getPlateUiReleaseChangesByTag } from '@/lib/plate-ui-release-changes';
+import { getPlateUiReleaseChanges } from '@/lib/plate-ui-release-changes';
 import {
   getOlderReleaseMajorGroups,
   type ReleaseIndexRelease,
@@ -14,7 +14,7 @@ import { ReleasePageContent } from '../release-page-content';
 
 const releases = releaseIndexData as ReleaseIndexRelease[];
 const olderMajorGroups = getOlderReleaseMajorGroups(releases);
-const plateUiChangesByTag = getPlateUiReleaseChangesByTag();
+const plateUiChangesByTag = getPlateUiReleaseChanges().byTag;
 
 export function generateStaticParams() {
   return olderMajorGroups.map((group) => ({
@@ -35,7 +35,7 @@ export async function generateMetadata({
   if (!group) return {};
 
   const title = `v${group.major} Releases`;
-  const description = `Release history for Plate v${group.major}.`;
+  const description = getReleaseMajorDescription(group.major);
   const ogImage = createOgImageUrl(title, description);
 
   return {
@@ -68,12 +68,18 @@ export default async function ReleaseMajorPage({
 
   return (
     <ReleasePageContent
-      plateUiChangesByTag={plateUiChangesByTag}
+      description={getReleaseMajorDescription(group.major)}
+      plateUiChanges={group.releases.flatMap(
+        ({ tag }) => plateUiChangesByTag[tag] ?? []
+      )}
       releases={group.releases}
-      showLatestPlateUiChanges={false}
       title={`v${group.major} Releases`}
     />
   );
+}
+
+function getReleaseMajorDescription(major: string) {
+  return `Package release notes and Plate UI registry updates for v${major}.`;
 }
 
 function getOlderMajorGroup(major: string) {

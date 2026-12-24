@@ -26,7 +26,7 @@ const generatedFooterPattern =
   /\n*(?:For detailed changes, see \[`CHANGELOG`\]\([^)]+\)(?:\n\nThanks to [\s\S]*?)?(?:\n\nFull changelog: \[`[^`]+`\]\([^)]+\))?|\[`CHANGELOG`\]\([^)]+\)(?:\s+·\s+\[`[^`]+`\]\([^)]+\))?(?:\s+·\s+(?:Thanks to|By) [^\n]+)?|\[`v[^`]+`\]\([^)]+\)(?:\s+·\s+(?:Thanks to|By) [^\n]+)?)\s*$/;
 const changesetChangeLinePattern =
   /^-\s+\[(?<changeLabel>#\d+|`[0-9a-f]{7,40}`)\]\((?<changeUrl>[^)]+)\)\s+by\s+\[(?<username>@[A-Za-z0-9-]+(?:\\?\[bot\\?\])?)\]\((?<userUrl>[^)]+)\)\s+[–-]\s*(?<summary>.*)$/;
-const leadingIndentPattern = /^\s{4}/;
+const leadingIndentPattern = /^\s*/;
 const nestedListIndentPattern = /^(\s*)-\s{3}/;
 const semverTagPattern = /^v/;
 const releaseTypes = ['major', 'minor', 'patch'];
@@ -450,12 +450,15 @@ function formatChangeLines(body, contributorsByUsername) {
 
       while (continuationLinePattern.test(lines[index + 1] ?? '')) {
         index += 1;
-        continuationLines.push(formatWrapperContinuationLine(lines[index]));
+        continuationLines.push(lines[index]);
       }
 
       if (continuationLines.length > 0) {
         formattedLines.push(
-          ...formatWrapperOnlyChangeLines(match, continuationLines)
+          ...formatWrapperOnlyChangeLines(
+            match,
+            formatWrapperContinuationLines(continuationLines)
+          )
         );
       }
 
@@ -471,7 +474,7 @@ function formatChangeLines(body, contributorsByUsername) {
 
     formattedLines.push(
       formatChangeLine(
-        line.replace(match.groups.summary, summaryParts.join(' ')),
+        line.replace(match.groups.summary, () => summaryParts.join(' ')),
         contributorsByUsername
       )
     );
@@ -488,10 +491,15 @@ function collectChangeContributor(match, contributorsByUsername) {
   }
 }
 
-function formatWrapperContinuationLine(line) {
-  return line
-    .replace(leadingIndentPattern, '')
-    .replace(nestedListIndentPattern, '$1- ');
+function formatWrapperContinuationLines(lines) {
+  const [indent] = leadingIndentPattern.exec(lines[0]);
+
+  return lines.map((line) =>
+    (line.startsWith(indent)
+      ? line.slice(indent.length)
+      : line.trimStart()
+    ).replace(nestedListIndentPattern, '$1- ')
+  );
 }
 
 function formatWrapperOnlyChangeLines(match, continuationLines) {
@@ -602,7 +610,9 @@ function compareVersionsDesc(a, b) {
   if (parsedA.prerelease && !parsedB.prerelease) return 1;
   if (!parsedA.prerelease && parsedB.prerelease) return -1;
 
-  return parsedB.prerelease.localeCompare(parsedA.prerelease);
+  return parsedB.prerelease.localeCompare(parsedA.prerelease, 'en', {
+    numeric: true,
+  });
 }
 
 function parseVersion(version) {

@@ -26,7 +26,7 @@ import styles from './docs-tiers.module.css';
 const [ORG_SCOPE, CODE_RIGHTS] = DOCS_TIER_SCOPE.split(' · ');
 
 export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
-  const { badge, checkout, monthly, name, price } = getDocsTier(tier);
+  const { checkout, monthly, name, price } = getDocsTier(tier);
   const [amount, period] = price.split('/');
 
   return (
@@ -39,12 +39,11 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
       <div className="flex min-w-0 flex-1 flex-col justify-center p-5 sm:p-6">
         <div className="flex items-center gap-2 text-sm font-medium">
           {name}
-          <Badge
-            className={cn(tier !== 'pro' && 'text-muted-foreground')}
-            variant={tier === 'pro' ? 'default' : 'outline'}
-          >
-            {badge}
-          </Badge>
+          {tier === 'business' ? (
+            <Badge className="text-muted-foreground" variant="outline">
+              Includes Pro
+            </Badge>
+          ) : null}
         </div>
         <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-2 tabular-nums">
           <p className="text-3xl leading-none font-semibold tracking-tight">
