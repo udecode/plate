@@ -2476,6 +2476,10 @@ export function attachDragRuntime(
       }
     }
 
+    if (topSources.some((entry) => TABLE_ROW_TYPES.has(entry.node.type))) {
+      return;
+    }
+
     if (!sameSession) return;
     const currentPaths = topSources.map((e) => e.path.slice());
     let nextDest: Path = [...destParentPath, insertIdx];

@@ -8,7 +8,6 @@ import {
   getEditableElement,
   nodeKey,
   nodesInsert,
-  nodesMove,
   nodesReplaceChildren,
   nodesSet,
 } from '../../../../core';
@@ -17,8 +16,10 @@ import {
   createEmptyRow,
   type TableCellElement,
   TableMap,
+  tableCanMoveRow,
   tableInsertColumn,
   tableInsertRow,
+  tableMoveRow,
   tableRemoveColumn,
   tableRemoveRow,
 } from '../../../../features/table';
@@ -381,13 +382,15 @@ function buildTableRowMenuActions(params: {
       withLoc((ed, loc) => {
         const targetRow =
           direction === 'next' ? activeRowIndex + 1 : activeRowIndex - 1;
-        if (targetRow < 0 || targetRow >= loc.element.children.length) return;
-        ed.tx((tx) => {
-          nodesMove(tx, {
-            at: [...loc.tablePath, activeRowIndex],
-            to: [...loc.tablePath, targetRow],
-          });
-        });
+        if (
+          !tableMoveRow(ed, {
+            at: loc.tablePath,
+            from: activeRowIndex,
+            to: targetRow,
+          })
+        ) {
+          return;
+        }
         setActiveRowIndex(targetRow);
       }),
     select: () =>
@@ -652,6 +655,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
       }
     : null;
 
+  const rowMenuLoc = rowMenuOpen ? getTableLocation() : null;
   const rowMenu: TableRowMenuState | null = rowMenuOpen
     ? {
         canClear: !readOnly,
@@ -663,8 +667,28 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
         canPinHeader: !readOnly && activeRowIndex === 0,
         isHeader: activeRowIndex === 0 && Boolean(element?.stickyHeader),
         isHeaderPinned: Boolean(element?.stickyHeader),
-        next: activeRowIndex + 1 < rowCount,
-        previous: activeRowIndex > 0,
+        next:
+          activeRowIndex + 1 < rowCount &&
+          Boolean(
+            editor &&
+            rowMenuLoc &&
+            tableCanMoveRow(editor, {
+              at: rowMenuLoc.tablePath,
+              from: activeRowIndex,
+              to: activeRowIndex + 1,
+            })
+          ),
+        previous:
+          activeRowIndex > 0 &&
+          Boolean(
+            editor &&
+            rowMenuLoc &&
+            tableCanMoveRow(editor, {
+              at: rowMenuLoc.tablePath,
+              from: activeRowIndex,
+              to: activeRowIndex - 1,
+            })
+          ),
         rtl: tableRtl,
       }
     : null;

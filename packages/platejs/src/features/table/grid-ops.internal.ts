@@ -448,15 +448,19 @@ export function applySlotMoveColumnInTx(
       root,
     });
   }
-  if (Array.isArray(table.columnWidths)) {
-    const original = table.columnWidths;
-    const widths = Array.from(
-      { length: grid.w },
-      (_, i) => original[i] ?? null
-    );
+  const stored = Array.isArray(table.columnWidths)
+    ? table.columnWidths
+    : Array.isArray(table.colSizes)
+      ? table.colSizes
+      : null;
+  if (stored) {
+    const widths = Array.from({ length: grid.w }, (_, i) => stored[i] ?? null);
     const [moved] = widths.splice(from, 1);
     widths.splice(to, 0, moved);
-    nodesSet(tx, { columnWidths: widths }, { at: tablePath, root });
+    const patch: Record<string, unknown> = {};
+    if (Array.isArray(table.columnWidths)) patch.columnWidths = widths;
+    if (Array.isArray(table.colSizes)) patch.colSizes = widths;
+    nodesSet(tx, patch, { at: tablePath, root });
   }
   return true;
 }

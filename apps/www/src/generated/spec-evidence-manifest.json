@@ -385,15 +385,6 @@
         {
           "items": [
             {
-              "id": "CODE-05",
-              "text": "Code-block demos: default copies exact plain code and pastes multi-line indented code cleanly"
-            }
-          ],
-          "title": "Code-block-demos"
-        },
-        {
-          "items": [
-            {
               "id": "CODE-04",
               "text": "Preview hides source, preserves model copy, reopens Both on click, and preserves undo across view switches"
             }
@@ -402,6 +393,10 @@
         },
         {
           "items": [
+            {
+              "id": "CODE-05",
+              "text": "Header Copy writes exact plain code without line numbers and paste preserves newlines and indentation"
+            },
             {
               "id": "CODE-02",
               "text": "Native code keeps continuous input, replacement history and caret geometry at lines"

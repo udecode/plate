@@ -70,7 +70,7 @@ export function moveTableColumnInEditor(
   from: number,
   to: number
 ): boolean {
-  if (!editor || !loc || !canMoveTableColumn(loc.element, from, to)) {
+  if (!editor || !loc) {
     return false;
   }
   return tableMoveColumn(editor, { at: loc.tablePath, from, to });
@@ -354,11 +354,11 @@ export function canMoveTableColumn(
     return false;
   }
   if (!isTableColumnSpanFree(element, from)) return false;
-  if (!isTableColumnSpanFree(element, to)) return false;
-  const lo = Math.min(from, to);
-  const hi = Math.max(from, to);
-  for (let c = lo; c <= hi; c += 1) {
-    if (!isTableColumnSpanFree(element, c)) return false;
+  const gap = to > from ? to + 1 : to;
+  for (let ord = 0; ord < map.cellCount; ord += 1) {
+    const col = map.cellCols[ord];
+    const span = map.cellColSpans[ord];
+    if (col < gap && col + span > gap) return false;
   }
   return true;
 }
